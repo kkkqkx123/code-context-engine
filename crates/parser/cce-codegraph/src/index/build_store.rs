@@ -38,6 +38,7 @@ pub struct BuildRelationStore {
     relation_derived_keys: AtomicU64,
     conflict_samples: Mutex<VecDeque<SymbolKeyConflictRecord>>,
     local_symbols: Arc<LocalSymbolStore>,
+    name_candidate_counts: Mutex<HashMap<(String, String), usize>>,
 }
 
 impl BuildRelationStore {
@@ -67,6 +68,7 @@ impl BuildRelationStore {
                  CREATE TABLE files (path TEXT PRIMARY KEY, info_json TEXT NOT NULL);\
                  CREATE TABLE imports (path TEXT PRIMARY KEY, table_json TEXT NOT NULL);\
                  CREATE TABLE exports (path TEXT, seq INTEGER, export_json TEXT NOT NULL);\
+                 CREATE INDEX exports_by_path ON exports(path, seq);\
                  CREATE TABLE dependencies (\
                     seq INTEGER PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL,\
                     UNIQUE(source, target));\
@@ -115,6 +117,28 @@ impl BuildRelationStore {
                     key TEXT PRIMARY KEY, entity_id INTEGER NOT NULL);",
             )
             .map_err(|error| error.to_string())?;
+        let mut name_candidate_counts: HashMap<(String, String), usize> = HashMap::new();
+        {
+            let mut statement = connection
+                .prepare(
+                    "SELECT name, arity_key, COUNT(*) FROM name_candidates \
+                     GROUP BY name, arity_key",
+                )
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? as usize,
+                    ))
+                })
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (name, arity_key, count) = row.map_err(|error| error.to_string())?;
+                name_candidate_counts.insert((name, arity_key), count);
+            }
+        }
         let local_symbols =
             Arc::new(LocalSymbolStore::new(&path).map_err(|error| error.to_string())?);
         Ok(Self {
@@ -126,6 +150,7 @@ impl BuildRelationStore {
             relation_derived_keys: AtomicU64::new(0),
             conflict_samples: Mutex::new(VecDeque::new()),
             local_symbols,
+            name_candidate_counts: Mutex::new(name_candidate_counts),
         })
     }
 
@@ -286,14 +311,14 @@ impl BuildRelationStore {
     ) -> Result<bool, String> {
         let arity_key = SymbolCandidate::bucket_id(&candidate.name, &candidate.arity);
         let json = serde_json::to_string(candidate).map_err(|error| error.to_string())?;
+        let bucket_key = (candidate.name.clone(), arity_key.clone());
         let guard = self.connection.lock().map_err(|error| error.to_string())?;
-        let count: i64 = guard
-            .query_row(
-                "SELECT COUNT(*) FROM name_candidates WHERE name = ?1 AND arity_key = ?2",
-                params![candidate.name, arity_key],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
+        let count = *self
+            .name_candidate_counts
+            .lock()
+            .map_err(|error| error.to_string())?
+            .get(&bucket_key)
+            .unwrap_or(&0);
         let existing: Option<String> = guard
             .query_row(
                 "SELECT candidate_json FROM name_candidates \
@@ -306,7 +331,7 @@ impl BuildRelationStore {
         if existing.is_some() {
             return Ok(true);
         }
-        if count as usize >= limit {
+        if count >= limit {
             let worst: Option<String> = guard
                 .query_row(
                     "SELECT candidate_json FROM name_candidates \
@@ -331,6 +356,13 @@ impl BuildRelationStore {
                     params![candidate.name, arity_key, worst_json],
                 )
                 .map_err(|error| error.to_string())?;
+            let mut counts = self
+                .name_candidate_counts
+                .lock()
+                .map_err(|error| error.to_string())?;
+            if let Some(current) = counts.get_mut(&bucket_key) {
+                *current = current.saturating_sub(1);
+            }
         }
         guard
             .execute(
@@ -339,6 +371,11 @@ impl BuildRelationStore {
                 params![candidate.name, arity_key, candidate.sort_key, json],
             )
             .map_err(|error| error.to_string())?;
+        let mut counts = self
+            .name_candidate_counts
+            .lock()
+            .map_err(|error| error.to_string())?;
+        *counts.entry(bucket_key).or_insert(0) += 1;
         Ok(true)
     }
 
@@ -484,19 +521,16 @@ impl BuildRelationStore {
         derived_keys: &AtomicU64,
         id: EntityId,
         name_fallback: &str,
+        stored_keys: &HashMap<u64, String>,
+        preloaded: Option<(&str, &Entity)>,
     ) -> StableSymbolKey {
-        let key_json: Option<String> = connection
-            .query_row(
-                "SELECT key_json FROM symbol_keys WHERE entity_id = ?1",
-                params![id.0 as i64],
-                |row| row.get(0),
-            )
-            .optional()
-            .expect("symbol key query");
-        if let Some(json) = key_json {
-            return Self::decode(&json).expect("stored symbol key must decode");
+        if let Some(json) = stored_keys.get(&id.0) {
+            return Self::decode(json).expect("stored symbol key must decode");
         }
         derived_keys.fetch_add(1, Ordering::Relaxed);
+        if let Some((file, entity)) = preloaded {
+            return StableSymbolKey::for_entity(file, &entity.name, entity);
+        }
         let file = Self::file_path_with(connection, id).unwrap_or_default();
         match Self::entity_json_with(connection, id) {
             Some(entity) => StableSymbolKey::for_entity(&file, &entity.name, &entity),
@@ -740,12 +774,48 @@ impl BuildRelationStore {
         };
         let reader = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| StorageError::validation(format!("artifact reader: {error}")))?;
+        let mut stored_keys = HashMap::new();
+        {
+            let mut statement = reader
+                .prepare("SELECT entity_id, key_json FROM symbol_keys")
+                .map_err(|error| StorageError::validation(error.to_string()))?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
+                })
+                .map_err(|error| StorageError::validation(error.to_string()))?;
+            for row in rows {
+                let (id, json) =
+                    row.map_err(|error| StorageError::validation(error.to_string()))?;
+                stored_keys.insert(id, json);
+            }
+        }
         let entity_key = |id: EntityId, name: &str| {
-            Self::key_or_derived_with(&reader, &self.entity_derived_keys, id, name)
+            Self::key_or_derived_with(
+                &reader,
+                &self.entity_derived_keys,
+                id,
+                name,
+                &stored_keys,
+                None,
+            )
         };
         let relation_key = |id: EntityId, name: &str| {
-            Self::key_or_derived_with(&reader, &self.relation_derived_keys, id, name)
+            Self::key_or_derived_with(
+                &reader,
+                &self.relation_derived_keys,
+                id,
+                name,
+                &stored_keys,
+                None,
+            )
         };
+        let mut import_lookup = reader
+            .prepare("SELECT table_json FROM imports WHERE path = ?1")
+            .map_err(|error| StorageError::validation(error.to_string()))?;
+        let mut export_lookup = reader
+            .prepare("SELECT export_json FROM exports WHERE path = ?1 ORDER BY seq")
+            .map_err(|error| StorageError::validation(error.to_string()))?;
         let mut builder = SnapshotArtifactBuilder::new(header, options)?;
 
         {
@@ -762,32 +832,22 @@ impl BuildRelationStore {
                 let (path, info_json) =
                     row.map_err(|error| StorageError::validation(error.to_string()))?;
                 let info: FileInfo = Self::decode(&info_json).map_err(StorageError::validation)?;
-                let imports: Vec<String> = {
-                    let mut lookup = reader
-                        .prepare("SELECT table_json FROM imports WHERE path = ?1")
-                        .map_err(|error| StorageError::validation(error.to_string()))?;
-                    lookup
-                        .query_map(params![path], |row| row.get::<_, String>(0))
-                        .map_err(|error| StorageError::validation(error.to_string()))?
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| StorageError::validation(error.to_string()))?
-                };
+                let imports: Vec<String> = import_lookup
+                    .query_map(params![path], |row| row.get::<_, String>(0))
+                    .map_err(|error| StorageError::validation(error.to_string()))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| StorageError::validation(error.to_string()))?;
                 let import_table = imports
                     .first()
                     .map(|json| Self::decode::<ImportTable>(json))
                     .transpose()
                     .map_err(StorageError::validation)?
                     .unwrap_or_default();
-                let exports: Vec<String> = {
-                    let mut lookup = reader
-                        .prepare("SELECT export_json FROM exports WHERE path = ?1 ORDER BY seq")
-                        .map_err(|error| StorageError::validation(error.to_string()))?;
-                    lookup
-                        .query_map(params![path], |row| row.get::<_, String>(0))
-                        .map_err(|error| StorageError::validation(error.to_string()))?
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| StorageError::validation(error.to_string()))?
-                };
+                let exports: Vec<String> = export_lookup
+                    .query_map(params![path], |row| row.get::<_, String>(0))
+                    .map_err(|error| StorageError::validation(error.to_string()))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| StorageError::validation(error.to_string()))?;
                 let mut canonical_exports = Vec::with_capacity(exports.len());
                 for json in exports {
                     let export: ExportInfo =
@@ -811,21 +871,33 @@ impl BuildRelationStore {
         {
             let guard = self.connection.lock().expect("build store lock");
             let mut statement = guard
-                .prepare("SELECT id, entity_json FROM entities ORDER BY id")
+                .prepare("SELECT id, file, entity_json FROM entities ORDER BY id")
                 .map_err(|error| StorageError::validation(error.to_string()))?;
             let rows = statement
                 .query_map([], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
                 })
                 .map_err(|error| StorageError::validation(error.to_string()))?;
             for row in rows {
-                let (id, entity_json) =
+                let (id, file, entity_json) =
                     row.map_err(|error| StorageError::validation(error.to_string()))?;
                 let entity: Entity =
                     Self::decode(&entity_json).map_err(StorageError::validation)?;
                 let parent = entity.parent.map(|parent| entity_key(parent, &entity.name));
+                let key = Self::key_or_derived_with(
+                    &reader,
+                    &self.entity_derived_keys,
+                    EntityId(id as u64),
+                    &entity.name,
+                    &stored_keys,
+                    Some((&file, &entity)),
+                );
                 builder.push_entity(CanonicalEntity {
-                    key: entity_key(EntityId(id as u64), &entity.name),
+                    key,
                     entity_id: Some(id as u64),
                     name: entity.name,
                     signature: entity.signature,

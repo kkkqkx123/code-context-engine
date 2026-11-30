@@ -128,7 +128,16 @@ impl CrossFilePropagator {
     /// previous entries are removed first so the call is idempotent.
     pub fn insert_file(&self, file_path: &str, ctx: &ScopedTypeContext, entities: &[Entity]) {
         let normalized = normalize_project_path(file_path);
-        self.remove_file(&normalized);
+        // A fresh file needs no removal. Rebuilding collapsed name indexes
+        // from every other file on every insertion turns a full build into
+        // quadratic work; only replacements of an existing contribution pay
+        // that cost.
+        if self.file_return_index.contains_key(&normalized)
+            || self.file_param_index.contains_key(&normalized)
+            || self.file_field_index.contains_key(&normalized)
+        {
+            self.remove_file(&normalized);
+        }
         self.overload_cache.clear();
 
         let name_map: HashMap<EntityId, String> =

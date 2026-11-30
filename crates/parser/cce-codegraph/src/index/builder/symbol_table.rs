@@ -236,6 +236,9 @@ impl<'a> SymbolBuildSession<'a> {
                     .unwrap_or_default(),
             ));
         }
+        if self.owner.build_view.is_some() {
+            project_symbols.insert_symbols_bulk_with_arity(self.flat_symbols.drain(..));
+        }
         self.flat_elapsed += flat_started.elapsed();
         self.modules_elapsed += file_started.elapsed();
         Ok(())
@@ -265,9 +268,12 @@ impl<'a> SymbolBuildSession<'a> {
             metrics.symbol_table_rebuild_total.increment();
         }
 
-        let flat_started = Instant::now();
-        project_symbols.insert_symbols_bulk_with_arity(self.flat_symbols);
-        let flat_ms = (self.flat_elapsed + flat_started.elapsed()).as_millis() as u64;
+        if self.owner.build_view.is_none() {
+            let flat_started = Instant::now();
+            project_symbols.insert_symbols_bulk_with_arity(self.flat_symbols);
+            self.flat_elapsed += flat_started.elapsed();
+        }
+        let flat_ms = self.flat_elapsed.as_millis() as u64;
 
         if let Some(metrics) = &self.metrics {
             project_symbols.set_metrics(Arc::clone(metrics));

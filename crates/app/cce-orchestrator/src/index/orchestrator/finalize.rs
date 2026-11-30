@@ -369,7 +369,9 @@ impl IndexOrchestrator {
                     &parsed.path,
                     cce_codegraph::symbol_table::LocalSymbolTable::from_parsed_file(parsed),
                 );
-                project_symbols.insert_cross_file_for_file(parsed);
+                // Propagator contributions were installed during symbol
+                // registration. Reinserting here would remove this file and
+                // rebuild every collapsed name index once per file.
                 project_symbols.propagate_cross_file_variables_for_file(parsed);
                 project_symbols.clear_current_local_table();
                 project_symbols.forget_type_inference_context(&parsed.path);

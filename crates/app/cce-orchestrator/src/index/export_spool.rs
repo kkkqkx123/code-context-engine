@@ -12,6 +12,7 @@
 //! removed on drop; a leftover directory from a crashed run is cleaned up on
 //! the next full index.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -33,6 +34,7 @@ pub struct ExportSpool {
     directory: PathBuf,
     /// (encoded file path, payload file path) in append order
     entries: Vec<(String, PathBuf)>,
+    by_path: HashMap<String, PathBuf>,
 }
 
 impl ExportSpool {
@@ -63,6 +65,7 @@ impl ExportSpool {
         Ok(Self {
             directory,
             entries: Vec::new(),
+            by_path: HashMap::new(),
         })
     }
 
@@ -104,7 +107,11 @@ impl ExportSpool {
                 format!("Failed to flush spool payload for {file_path}: {error}"),
             )
         })?;
-        self.entries.push((file_path.to_string(), payload_path));
+        let file_path = file_path.to_string();
+        self.by_path
+            .entry(file_path.clone())
+            .or_insert_with(|| payload_path.clone());
+        self.entries.push((file_path, payload_path));
         Ok(())
     }
 
@@ -113,17 +120,9 @@ impl ExportSpool {
         &self,
         file_path: &str,
     ) -> Result<Vec<ChunkedResult>, OrchestratorError> {
-        let payload = self
-            .entries
-            .iter()
-            .find(|(path, _)| path == file_path)
-            .map(|(_, payload)| payload)
-            .ok_or_else(|| {
-                OrchestratorError::index(
-                    "export_spool",
-                    format!("No spooled chunks for {file_path}"),
-                )
-            })?;
+        let payload = self.by_path.get(file_path).ok_or_else(|| {
+            OrchestratorError::index("export_spool", format!("No spooled chunks for {file_path}"))
+        })?;
         let encoded = fs::read(payload).map_err(|error| {
             OrchestratorError::index(
                 "export_spool",
@@ -144,17 +143,12 @@ impl ExportSpool {
         &self,
         file_path: &str,
     ) -> Result<Option<FileSummary>, OrchestratorError> {
-        let payload = self
-            .entries
-            .iter()
-            .find(|(path, _)| path == file_path)
-            .map(|(_, payload)| payload)
-            .ok_or_else(|| {
-                OrchestratorError::index(
-                    "export_spool",
-                    format!("No spooled export payload for {file_path}"),
-                )
-            })?;
+        let payload = self.by_path.get(file_path).ok_or_else(|| {
+            OrchestratorError::index(
+                "export_spool",
+                format!("No spooled export payload for {file_path}"),
+            )
+        })?;
         let encoded = fs::read(payload).map_err(|error| {
             OrchestratorError::index(
                 "export_spool",
@@ -200,6 +194,7 @@ impl ExportSpool {
                 "Failed to remove export spool directory"
             );
         }
+        self.by_path.clear();
     }
 }
 
