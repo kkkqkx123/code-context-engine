@@ -54,6 +54,11 @@ pub struct IndexStageTimings {
     pub bm25_store_ms: u64,
     pub summary_ms: u64,
     pub relation_ms: u64,
+    /// File replay loop of symbol registration only. The closing rebuilds
+    /// it used to include are timed separately below: replay plus the
+    /// export, type-index and overload rebuilds reconstructs the old
+    /// combined total. (Flat time is inside replay for disk-backed builds,
+    /// which drain per file; it is a closing step only for in-memory builds.)
     pub relation_symbol_register_ms: u64,
     pub symbol_propagation_ms: u64,
     pub relation_register_ms: u64,
@@ -68,6 +73,7 @@ pub struct IndexStageTimings {
     pub relation_spool_write_ms: u64,
     pub relation_symbols_ms: u64,
     pub symbol_modules_ms: u64,
+    pub symbol_exports_ms: u64,
     pub symbol_type_index_ms: u64,
     pub symbol_overload_ms: u64,
     pub symbol_flat_ms: u64,
@@ -130,6 +136,28 @@ pub struct IndexStageTimings {
     /// only: they are not resident, so the comparison against
     /// `symbol_table_entries` is what shows the disk-backed saving.
     pub symbol_table_persisted_entries: u64,
+    /// Resident container breakdown for the project symbol indexes. Pure
+    /// metering: every container that grows with the entity or file count
+    /// reports its entry count so a bound can be chosen from measured data.
+    pub symbol_simple_name_buckets: u64,
+    pub symbol_simple_name_entries: u64,
+    pub symbol_entity_id_entries: u64,
+    pub symbol_file_symbol_files: u64,
+    pub symbol_file_type_files: u64,
+    pub symbol_global_type_types: u64,
+    pub symbol_global_type_members: u64,
+    pub symbol_overload_sets: u64,
+    pub symbol_overload_by_name_entries: u64,
+    pub symbol_cross_file_entries: u64,
+    pub symbol_call_frequency_entries: u64,
+    pub symbol_wildcard_entries: u64,
+    pub symbol_inference_cache_entries: u64,
+    pub symbol_type_context_files: u64,
+    pub symbol_negative_cache_entries: u64,
+    pub symbol_resolution_cache_entries: u64,
+    pub symbol_file_to_package_entries: u64,
+    /// Index errors dropped from the detail list after the detail cap.
+    /// The total error count stays exact as details plus this overflow.
     pub symbol_view_module_peak_entries: u64,
     pub symbol_view_module_peak_bytes: u64,
     pub symbol_view_name_peak_entries: u64,
@@ -143,6 +171,7 @@ pub struct IndexStageTimings {
     pub symbol_view_namespace_index_entries: u64,
     pub symbol_view_queries: u64,
     pub symbol_view_candidate_truncated: u64,
+    pub error_detail_truncated: u64,
     pub cross_file_candidate_truncated: u64,
     pub relation_nodes: u64,
     pub relation_edges: u64,

@@ -344,12 +344,19 @@ impl IndexOrchestrator {
                 format!("Failed to persist local symbols: {error}"),
             ));
         }
+        let replay_elapsed = symbols_started.elapsed();
+        record_pass(replay_elapsed, total_bytes);
         let symbol_timings = session.finish(project_symbols);
-        ctx.stages.relation_symbol_register_ms = symbols_started.elapsed().as_millis() as u64;
+        // The replay loop and the closing rebuilds are timed separately so
+        // the next cut can be aimed: replay plus the export, type-index and
+        // overload rebuilds reconstructs the old combined total. (Flat time
+        // is inside replay for disk-backed builds, which drain per file.)
+        let total_ms = symbols_started.elapsed().as_millis() as u64;
+        ctx.stages.relation_symbol_register_ms = replay_elapsed.as_millis() as u64;
         trace_rss("symbol_add_files_done");
-        record_pass(symbols_started.elapsed(), total_bytes);
-        let symbols_ms = symbols_started.elapsed().as_millis() as u64;
+        let symbols_ms = total_ms;
         ctx.stages.symbol_modules_ms += symbol_timings.modules_ms;
+        ctx.stages.symbol_exports_ms += symbol_timings.exports_ms;
         ctx.stages.symbol_type_index_ms += symbol_timings.type_index_ms;
         ctx.stages.symbol_overload_ms += symbol_timings.overload_ms;
         ctx.stages.symbol_flat_ms += symbol_timings.flat_ms;
@@ -446,6 +453,36 @@ impl IndexOrchestrator {
         ctx.stages.symbol_table_entries = symbol_capacity.resident_entries;
         ctx.stages.symbol_table_estimated_bytes = symbol_capacity.resident_bytes;
         ctx.stages.symbol_table_persisted_entries = symbol_capacity.persisted_entries;
+        ctx.stages.symbol_simple_name_buckets = symbol_capacity.simple_name_buckets;
+        ctx.stages.symbol_simple_name_entries = symbol_capacity.simple_name_entries;
+        ctx.stages.symbol_entity_id_entries = symbol_capacity.entity_id_entries;
+        ctx.stages.symbol_file_symbol_files = symbol_capacity.file_symbol_files;
+        ctx.stages.symbol_file_type_files = symbol_capacity.file_type_files;
+        ctx.stages.symbol_global_type_types = symbol_capacity.global_type_types;
+        ctx.stages.symbol_global_type_members = symbol_capacity.global_type_members;
+        ctx.stages.symbol_overload_sets = symbol_capacity.overload_sets;
+        ctx.stages.symbol_overload_by_name_entries = symbol_capacity.overload_by_name_entries;
+        ctx.stages.symbol_cross_file_entries = symbol_capacity.cross_file_entries;
+        ctx.stages.symbol_call_frequency_entries = symbol_capacity.call_frequency_entries;
+        ctx.stages.symbol_wildcard_entries = symbol_capacity.wildcard_entries;
+        ctx.stages.symbol_inference_cache_entries = symbol_capacity.inference_cache_entries;
+        ctx.stages.symbol_type_context_files = symbol_capacity.type_context_files;
+        ctx.stages.symbol_negative_cache_entries = symbol_capacity.negative_cache_entries;
+        ctx.stages.symbol_resolution_cache_entries = symbol_capacity.resolution_cache_entries;
+        ctx.stages.symbol_file_to_package_entries = symbol_capacity.file_to_package_entries;
+        tracing::debug!(
+            resident = symbol_capacity.resident_entries,
+            persisted = symbol_capacity.persisted_entries,
+            simple_name_buckets = symbol_capacity.simple_name_buckets,
+            simple_name_entries = symbol_capacity.simple_name_entries,
+            entity_ids = symbol_capacity.entity_id_entries,
+            global_types = symbol_capacity.global_type_types,
+            global_type_members = symbol_capacity.global_type_members,
+            overload_sets = symbol_capacity.overload_sets,
+            cross_file = symbol_capacity.cross_file_entries,
+            call_frequency = symbol_capacity.call_frequency_entries,
+            "Symbol capacity breakdown"
+        );
         let (nodes, edges, relation_bytes) = builder.store().capacity_counts();
         ctx.stages.relation_nodes = nodes;
         ctx.stages.relation_edges = edges;
@@ -932,15 +969,21 @@ impl IndexOrchestrator {
                 ));
                 ctx.all_batches_completed = false;
             }
-        } else if let Err(error) = self
-            .storage
-            .fail_project_manifest(
-                &ctx.operation_id,
-                "one or more required index stages did not complete",
-            )
-            .await
-        {
-            tracing::warn!(operation_id = %ctx.operation_id, error = %error, "Failed to mark index manifest candidate as failed");
+        } else {
+            let mut reason = "one or more required index stages did not complete".to_string();
+            if ctx.errors.overflow() > 0 {
+                reason.push_str(&format!(
+                    "; {} further error details omitted past the detail cap",
+                    ctx.errors.overflow()
+                ));
+            }
+            if let Err(error) = self
+                .storage
+                .fail_project_manifest(&ctx.operation_id, &reason)
+                .await
+            {
+                tracing::warn!(operation_id = %ctx.operation_id, error = %error, "Failed to mark index manifest candidate as failed");
+            }
         }
         Ok(())
     }

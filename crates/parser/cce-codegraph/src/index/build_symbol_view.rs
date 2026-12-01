@@ -192,10 +192,21 @@ impl BuildSymbolView {
     }
 
     /// Read a module's type-member index without materializing its full table.
+    ///
+    /// The narrow column carries only the type projection, so bulk callers
+    /// avoid a full record decode per file.
     pub fn module_type_index(&self, path: &str) -> Option<crate::symbol_table::TypeMemberIndex> {
-        self.store
-            .module_record(path)
-            .map(|record| record.type_index)
+        self.store.module_type_index_narrow(path)
+    }
+
+    /// Stream every persisted type-member index in path order for the global
+    /// type rebuild. Bulk rebuilds bypass the working sets; resolution reads
+    /// keep their own bounded caches.
+    pub fn for_each_module_type_index<F: FnMut(&str, crate::symbol_table::TypeMemberIndex)>(
+        &self,
+        visit: F,
+    ) {
+        self.store.for_each_module_type_index(visit);
     }
 
     /// Materialize one module through the bounded working set.
@@ -278,9 +289,14 @@ impl BuildSymbolView {
         Some(entity_id)
     }
 
+    /// Persist one global qualified key without touching the working set.
+    ///
+    /// Registration writes roughly a million keys while the set holds only
+    /// a few thousand entries, so filling it during registration only churns
+    /// evictions with no hits. Reads still load through the set on miss, so
+    /// later lookups behave exactly as before.
     pub fn insert_global_symbol(&self, key: &str, entity_id: EntityId) -> Result<(), String> {
         self.store.write_global_symbol(key, entity_id)?;
-        self.global_symbols.lock().put(key.to_string(), entity_id);
         Ok(())
     }
 
@@ -304,11 +320,12 @@ impl BuildSymbolView {
         Some(entity_id)
     }
 
+    /// Persist one namespace qualified key without touching the working set.
+    ///
+    /// Same registration-only bypass as the global index: the set is filled
+    /// by reads on miss, never by registration writes.
     pub fn insert_namespace_symbol(&self, key: &str, entity_id: EntityId) -> Result<(), String> {
         self.store.write_namespace_symbol(key, entity_id)?;
-        self.namespace_symbols
-            .lock()
-            .put(key.to_string(), entity_id);
         Ok(())
     }
 

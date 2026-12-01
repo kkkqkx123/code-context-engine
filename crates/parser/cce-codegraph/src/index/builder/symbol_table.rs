@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SymbolBuildTimings {
     pub modules_ms: u64,
+    pub exports_ms: u64,
     pub type_index_ms: u64,
     pub overload_ms: u64,
     pub flat_ms: u64,
@@ -262,8 +263,10 @@ impl<'a> SymbolBuildSession<'a> {
             ))
         });
 
-        let global_started = Instant::now();
+        let exports_started = Instant::now();
         package.rebuild_exports();
+        let exports_ms = exports_started.elapsed().as_millis() as u64;
+        let global_started = Instant::now();
         project_symbols.add_package(Arc::clone(&package));
         project_symbols.rebuild_global_type_index();
         package.clear_type_indexes();
@@ -291,6 +294,7 @@ impl<'a> SymbolBuildSession<'a> {
             files = self.file_count,
             total_ms = (self.modules_elapsed + global_started.elapsed()).as_millis() as u64,
             modules_ms = self.modules_elapsed.as_millis() as u64,
+            exports_ms,
             type_index_ms,
             overload_ms,
             flat_ms,
@@ -300,6 +304,7 @@ impl<'a> SymbolBuildSession<'a> {
         );
         SymbolBuildTimings {
             modules_ms: self.modules_elapsed.as_millis() as u64,
+            exports_ms,
             type_index_ms,
             overload_ms,
             flat_ms,

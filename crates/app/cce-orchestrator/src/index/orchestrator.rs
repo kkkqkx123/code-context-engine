@@ -486,7 +486,7 @@ struct FullIndexContext {
     total_batches: usize,
     relation_spool: Option<RelationBuildSpool>,
     export_spool: Option<ExportSpool>,
-    errors: Vec<String>,
+    errors: CappedErrors,
     total_indexed: usize,
     total_failed: usize,
     total_degraded: usize,
@@ -497,6 +497,67 @@ struct FullIndexContext {
     all_batches_completed: bool,
     published_relation_epoch: Option<i64>,
     stages: IndexStageTimings,
+}
+
+/// Cap for the per-run index error detail list.
+///
+/// Past the cap only the overflow counter grows, keeping the Incomplete
+/// payload bounded however many files fail. The exact total stays
+/// diagnosable as details plus overflow.
+const MAX_INDEX_ERROR_DETAILS: usize = 128;
+
+/// Bounded per-run error detail list with an exact overflow count.
+///
+/// Grouped in one field so recording borrows disjointly from the spool
+/// borrows held across the run.
+#[derive(Debug, Default)]
+struct CappedErrors {
+    details: Vec<String>,
+    overflow: u64,
+}
+
+impl CappedErrors {
+    /// Build from pre-context errors, counting any excess as overflow.
+    fn from_vec(mut details: Vec<String>) -> Self {
+        let overflow = details.len().saturating_sub(MAX_INDEX_ERROR_DETAILS) as u64;
+        details.truncate(MAX_INDEX_ERROR_DETAILS);
+        Self { details, overflow }
+    }
+
+    /// Record one error, counting instead of storing past the cap.
+    fn push(&mut self, message: String) {
+        if self.details.len() < MAX_INDEX_ERROR_DETAILS {
+            self.details.push(message);
+        } else {
+            self.overflow += 1;
+        }
+    }
+
+    /// Record a batch of errors under the same cap.
+    fn extend<I: IntoIterator<Item = String>>(&mut self, messages: I) {
+        for message in messages {
+            self.push(message);
+        }
+    }
+
+    /// Stored detail messages.
+    fn details(&self) -> &[String] {
+        &self.details
+    }
+
+    /// Details dropped after the cap.
+    fn overflow(&self) -> u64 {
+        self.overflow
+    }
+
+    /// Exact error total: stored details plus counted overflow.
+    fn total(&self) -> usize {
+        self.details.len() + self.overflow as usize
+    }
+
+    fn is_empty(&self) -> bool {
+        self.details.is_empty()
+    }
 }
 
 impl IndexOrchestrator {
@@ -729,6 +790,8 @@ impl IndexOrchestrator {
         let output_mode = self.determine_output_mode(&options)?;
         tracing::info!("Using output mode: {:?}", output_mode);
 
+        // The pre-context errors (at most the vector init failure) enter
+        // the same capped list so every error counts toward one total.
         let mut ctx = FullIndexContext {
             operation_id: operation_id.clone(),
             file_indexer,
@@ -737,7 +800,7 @@ impl IndexOrchestrator {
             total_batches,
             relation_spool,
             export_spool,
-            errors,
+            errors: CappedErrors::from_vec(errors),
             total_indexed: 0,
             total_failed: 0,
             total_degraded: 0,
@@ -832,11 +895,18 @@ impl IndexOrchestrator {
         // finalize issues) makes the run Incomplete: `errors` is only exposed
         // through that variant, so a Success outcome must mean the error list
         // is genuinely empty.
+        ctx.stages.error_detail_truncated = ctx.errors.overflow();
+        if ctx.errors.overflow() > 0 {
+            tracing::warn!(
+                overflow = ctx.errors.overflow(),
+                "Index error details capped; overflow counted, not stored"
+            );
+        }
         let outcome = if ctx.all_batches_completed && ctx.errors.is_empty() {
             IndexExecutionOutcome::Success
         } else {
             IndexExecutionOutcome::Incomplete {
-                errors: ctx.errors.clone(),
+                errors: ctx.errors.details().to_vec(),
             }
         };
         let result = IndexResult {
@@ -1092,5 +1162,39 @@ mod tests {
 
         let config = BatchConfig::large_project();
         assert!(config.scan_batch_size > 100);
+    }
+
+    #[test]
+    fn capped_errors_keep_exact_total_past_the_cap() {
+        let mut errors = CappedErrors::from_vec(vec!["early".to_string()]);
+        assert_eq!(errors.total(), 1);
+        assert_eq!(errors.overflow(), 0);
+        for index in 0..(MAX_INDEX_ERROR_DETAILS + 50) {
+            errors.push(format!("failure {index}"));
+        }
+        assert_eq!(errors.details().len(), MAX_INDEX_ERROR_DETAILS);
+        assert_eq!(errors.overflow(), 51);
+        assert_eq!(errors.total(), MAX_INDEX_ERROR_DETAILS + 51);
+        assert!(!errors.is_empty());
+    }
+
+    #[test]
+    fn capped_errors_extend_counts_overflow_without_storing() {
+        let mut errors = CappedErrors::default();
+        errors.extend((0..(MAX_INDEX_ERROR_DETAILS + 7)).map(|i| format!("e{i}")));
+        assert_eq!(errors.details().len(), MAX_INDEX_ERROR_DETAILS);
+        assert_eq!(errors.overflow(), 7);
+        assert_eq!(errors.total(), MAX_INDEX_ERROR_DETAILS + 7);
+    }
+
+    #[test]
+    fn capped_errors_from_vec_truncates_pre_context_excess() {
+        let seed: Vec<String> = (0..(MAX_INDEX_ERROR_DETAILS + 3))
+            .map(|i| format!("seed {i}"))
+            .collect();
+        let errors = CappedErrors::from_vec(seed);
+        assert_eq!(errors.details().len(), MAX_INDEX_ERROR_DETAILS);
+        assert_eq!(errors.overflow(), 3);
+        assert_eq!(errors.total(), MAX_INDEX_ERROR_DETAILS + 3);
     }
 }

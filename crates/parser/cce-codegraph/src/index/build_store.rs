@@ -19,7 +19,8 @@ use cce_types::{
     SnapshotBuildMetadata, StableSymbolKey, SymbolKeyConflictRecord, UnresolvedReason,
     canonical_call_context, canonical_owner_type, normalize_project_path,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, params_from_iter};
 use serde::de::DeserializeOwned;
 
 use super::build_view::{BuildEntityView, BuildIndexSink};
@@ -39,6 +40,11 @@ pub struct BuildRelationStore {
     conflict_samples: Mutex<VecDeque<SymbolKeyConflictRecord>>,
     local_symbols: Arc<LocalSymbolStore>,
     name_candidate_counts: Mutex<HashMap<(String, String), usize>>,
+    /// Module paths already written in this process. The store file is
+    /// recreated for every operation, so the first write of a path can skip
+    /// the per-table cleanup deletes; a repeated write of the same path
+    /// still deletes first to stay idempotent.
+    written_module_paths: Mutex<HashSet<String>>,
 }
 
 impl BuildRelationStore {
@@ -86,7 +92,7 @@ impl BuildRelationStore {
                  CREATE TABLE modules (\
                     path TEXT PRIMARY KEY, package_id TEXT NOT NULL,\
                     module_path TEXT NOT NULL, namespace TEXT NOT NULL,\
-                    record_json TEXT NOT NULL);\
+                    record_json TEXT NOT NULL, type_index_json TEXT NOT NULL);\
                  CREATE INDEX modules_by_path ON modules(module_path);\
                  CREATE TABLE module_exports (\
                     name TEXT NOT NULL, path TEXT NOT NULL,\
@@ -152,6 +158,7 @@ impl BuildRelationStore {
             conflict_samples: Mutex::new(VecDeque::new()),
             local_symbols,
             name_candidate_counts: Mutex::new(name_candidate_counts),
+            written_module_paths: Mutex::new(HashSet::new()),
         })
     }
 
@@ -191,6 +198,49 @@ impl BuildRelationStore {
             .map_err(|error| error.to_string())
     }
 
+    /// Pack one file's auxiliary rows into chunked multi-value inserts.
+    ///
+    /// A file with dozens of rows pays one statement per chunk instead of
+    /// one per row. Chunks stay far below the SQLite variable limit however
+    /// many rows a single file carries, so no caller widens the batch
+    /// across files and the per-file transaction keeps its granularity.
+    fn insert_aux_rows(
+        connection: &Connection,
+        prefix: &str,
+        columns_per_row: usize,
+        rows: Vec<Vec<Value>>,
+    ) -> Result<(), String> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let chunk_rows = (2000 / columns_per_row).max(1);
+        for chunk in rows.chunks(chunk_rows) {
+            let mut sql = String::with_capacity(prefix.len() + chunk.len() * columns_per_row * 4);
+            sql.push_str(prefix);
+            for (index, _) in chunk.iter().enumerate() {
+                if index > 0 {
+                    sql.push(',');
+                }
+                sql.push('(');
+                for column in 0..columns_per_row {
+                    if column > 0 {
+                        sql.push(',');
+                    }
+                    sql.push_str(&format!("?{}", index * columns_per_row + column + 1));
+                }
+                sql.push(')');
+            }
+            let mut statement = connection
+                .prepare(&sql)
+                .map_err(|error| error.to_string())?;
+            let params: Vec<Value> = chunk.iter().flat_map(|row| row.iter().cloned()).collect();
+            statement
+                .execute(params_from_iter(params))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Persist one module record and its indexed lookup columns.
     pub fn write_module_record(
         &self,
@@ -198,6 +248,8 @@ impl BuildRelationStore {
         record: &ModuleRecord,
     ) -> Result<(), String> {
         let json = serde_json::to_string(record).map_err(|error| error.to_string())?;
+        let type_json =
+            serde_json::to_string(&record.type_index).map_err(|error| error.to_string())?;
         let namespace = record
             .type_index
             .all_types()
@@ -213,8 +265,8 @@ impl BuildRelationStore {
         let guard = self.connection.lock().map_err(|error| error.to_string())?;
         guard
             .prepare_cached(
-                "INSERT OR REPLACE INTO modules(path, package_id, module_path, namespace, record_json) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR REPLACE INTO modules(path, package_id, module_path, namespace, record_json, type_index_json) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )
             .map_err(|error| error.to_string())?
             .execute(params![
@@ -222,94 +274,118 @@ impl BuildRelationStore {
                 package_id,
                 record.module_path,
                 namespace,
-                json
+                json,
+                type_json
             ])
             .map_err(|error| error.to_string())?;
-        for table in [
-            "module_exports",
-            "module_imports",
-            "module_reexports",
-            "module_types",
-        ] {
-            guard
-                .execute(
-                    &format!("DELETE FROM {table} WHERE path = ?1"),
-                    params![record.file_path],
-                )
-                .map_err(|error| error.to_string())?;
+        // The store file is recreated for every operation, so the first
+        // write of a path cannot meet stale rows and skips the cleanup
+        // deletes. A repeated registration of the same path still deletes
+        // first, keeping the write idempotent.
+        let first_write = self
+            .written_module_paths
+            .lock()
+            .map_err(|error| error.to_string())?
+            .insert(record.file_path.clone());
+        if !first_write {
+            for table in [
+                "module_exports",
+                "module_imports",
+                "module_reexports",
+                "module_types",
+            ] {
+                guard
+                    .execute(
+                        &format!("DELETE FROM {table} WHERE path = ?1"),
+                        params![record.file_path],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
         }
-        let mut insert_export = guard
-            .prepare_cached(
-                "INSERT INTO module_exports(name, path, visibility, symbol_key) \
-                 VALUES (?1, ?2, ?3, ?4)",
-            )
-            .map_err(|error| error.to_string())?;
-        for (name, _metadata, visibility) in record.export_entries() {
-            insert_export
-                .execute(params![
-                    name,
-                    record.file_path,
-                    format!("{visibility:?}"),
-                    format!("{}::{}::{}", record.file_path, record.module_path, name)
-                ])
-                .map_err(|error| error.to_string())?;
-        }
-        let mut insert_import = guard
-            .prepare_cached(
-                "INSERT INTO module_imports(local_name, path, source, symbol_name, chain_depth) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .map_err(|error| error.to_string())?;
-        for (local_name, binding) in &record.imports {
-            insert_import
-                .execute(params![
-                    local_name,
-                    record.file_path,
-                    binding.source_path,
-                    binding.symbol_name,
-                    0i64
-                ])
-                .map_err(|error| error.to_string())?;
-        }
-        let mut insert_reexport = guard
-            .prepare_cached(
-                "INSERT INTO module_reexports(local_name, path, source, symbol_name, chain_depth) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .map_err(|error| error.to_string())?;
-        for (local_name, binding) in &record.reexports {
-            insert_reexport
-                .execute(params![
-                    local_name,
-                    record.file_path,
-                    binding.original_module,
-                    binding.original_name,
-                    binding.chain_depth as i64
-                ])
-                .map_err(|error| error.to_string())?;
-        }
-        let mut insert_type = guard
-            .prepare_cached(
-                "INSERT INTO module_types(qualified_name, simple_name, member_name, path, entity_id, arity_key) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )
-            .map_err(|error| error.to_string())?;
+        let export_rows: Vec<Vec<Value>> = record
+            .export_entries()
+            .into_iter()
+            .map(|(name, _metadata, visibility)| {
+                vec![
+                    Value::Text(name.clone()),
+                    Value::Text(record.file_path.clone()),
+                    Value::Text(format!("{visibility:?}")),
+                    Value::Text(format!(
+                        "{}::{}::{}",
+                        record.file_path, record.module_path, name
+                    )),
+                ]
+            })
+            .collect();
+        Self::insert_aux_rows(
+            &guard,
+            "INSERT INTO module_exports(name, path, visibility, symbol_key) VALUES ",
+            4,
+            export_rows,
+        )?;
+        let import_rows: Vec<Vec<Value>> = record
+            .imports
+            .iter()
+            .map(|(local_name, binding)| {
+                vec![
+                    Value::Text(local_name.clone()),
+                    Value::Text(record.file_path.clone()),
+                    Value::Text(binding.source_path.clone()),
+                    binding
+                        .symbol_name
+                        .clone()
+                        .map(Value::Text)
+                        .unwrap_or(Value::Null),
+                    Value::Integer(0),
+                ]
+            })
+            .collect();
+        Self::insert_aux_rows(
+            &guard,
+            "INSERT INTO module_imports(local_name, path, source, symbol_name, chain_depth) VALUES ",
+            5,
+            import_rows,
+        )?;
+        let reexport_rows: Vec<Vec<Value>> = record
+            .reexports
+            .iter()
+            .map(|(local_name, binding)| {
+                vec![
+                    Value::Text(local_name.clone()),
+                    Value::Text(record.file_path.clone()),
+                    Value::Text(binding.original_module.clone()),
+                    Value::Text(binding.original_name.clone()),
+                    Value::Integer(binding.chain_depth as i64),
+                ]
+            })
+            .collect();
+        Self::insert_aux_rows(
+            &guard,
+            "INSERT INTO module_reexports(local_name, path, source, symbol_name, chain_depth) VALUES ",
+            5,
+            reexport_rows,
+        )?;
+        let mut type_rows: Vec<Vec<Value>> = Vec::new();
         for entry in record.type_index.all_types() {
             for (member_name, members) in &entry.members {
                 for member in members {
-                    insert_type
-                        .execute(params![
-                            entry.key.qualified,
-                            entry.key.simple,
-                            member_name,
-                            record.file_path,
-                            member.entity_id.0 as i64,
-                            ""
-                        ])
-                        .map_err(|error| error.to_string())?;
+                    type_rows.push(vec![
+                        Value::Text(entry.key.qualified.clone()),
+                        Value::Text(entry.key.simple.clone()),
+                        Value::Text(member_name.clone()),
+                        Value::Text(record.file_path.clone()),
+                        Value::Integer(member.entity_id.0 as i64),
+                        Value::Text(String::new()),
+                    ]);
                 }
             }
         }
+        Self::insert_aux_rows(
+            &guard,
+            "INSERT INTO module_types(qualified_name, simple_name, member_name, path, entity_id, arity_key) VALUES ",
+            6,
+            type_rows,
+        )?;
         Ok(())
     }
 
@@ -325,6 +401,58 @@ impl BuildRelationStore {
             .ok()
             .flatten()?;
         Self::decode(&json).ok()
+    }
+
+    /// Read one file's type-member index without decoding its full record.
+    ///
+    /// The global type rebuild only needs the type projection, so it reads
+    /// the narrow column instead of paying a full record decode per file.
+    pub fn module_type_index_narrow(
+        &self,
+        path: &str,
+    ) -> Option<crate::symbol_table::TypeMemberIndex> {
+        let guard = self.connection.lock().ok()?;
+        let json = guard
+            .query_row(
+                "SELECT type_index_json FROM modules WHERE path = ?1",
+                params![path],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        Self::decode(&json).ok()
+    }
+
+    /// Stream every persisted type-member index in path order.
+    ///
+    /// A single scan supplies the global type rebuild, replacing one full
+    /// record read and decode per file with one narrow-column pass.
+    pub fn for_each_module_type_index<F: FnMut(&str, crate::symbol_table::TypeMemberIndex)>(
+        &self,
+        mut visit: F,
+    ) {
+        let Ok(guard) = self.connection.lock() else {
+            return;
+        };
+        let Ok(mut statement) =
+            guard.prepare("SELECT path, type_index_json FROM modules ORDER BY path")
+        else {
+            return;
+        };
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map(|rows| rows.filter_map(|row| row.ok()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        drop(statement);
+        drop(guard);
+        for (path, json) in rows {
+            if let Ok(index) = Self::decode::<crate::symbol_table::TypeMemberIndex>(&json) {
+                visit(&path, index);
+            }
+        }
     }
 
     pub fn module_paths(&self) -> Vec<(String, String)> {
@@ -1374,7 +1502,7 @@ mod tests {
     use crate::index::build_view::BuildIndexSink;
     use cce_types::{
         CanonicalRelation, CanonicalRelationSnapshot, CanonicalRelationTarget, EntityKind,
-        RelationType, ResolvedRelation, Span,
+        Language, RelationType, ResolvedRelation, Span,
     };
 
     fn sample_entity(id: EntityId, name: &str) -> Entity {
@@ -1385,6 +1513,121 @@ mod tests {
             signature: format!("fn {name}()"),
             ..Entity::default()
         }
+    }
+
+    #[test]
+    fn module_record_rewrite_skips_cleanup_without_duplicating_rows() {
+        use crate::symbol::{SymbolLocation, SymbolMetadata, Visibility};
+        use crate::symbol_table::type_index::{MemberEntry, TypeEntry, TypeKey};
+        use crate::symbol_table::{
+            ImportBinding, ModuleSymbolTable, ReexportBinding, TypeMemberIndex,
+        };
+
+        let root = tempfile::tempdir().expect("temp dir");
+        let store =
+            BuildRelationStore::new(root.path().join("rewrite.sqlite3")).expect("store must open");
+
+        let mut module = ModuleSymbolTable::new(
+            "src/main",
+            "src/main.rs".to_string(),
+            Language::Rust,
+            "pkg".to_string(),
+        );
+        for name in ["alpha", "beta", "gamma"] {
+            let metadata = SymbolMetadata::new(
+                name.to_string(),
+                EntityKind::Function,
+                SymbolLocation::new("src/main.rs".to_string(), Span::default(), Language::Rust),
+            );
+            module.add_export(name.to_string(), metadata, Visibility::Public);
+        }
+        for (local, source) in [("io", "std::io"), ("fmt", "std::fmt")] {
+            module.add_import(ImportBinding {
+                local_name: local.to_string(),
+                source_path: source.to_string(),
+                symbol_name: Some(local.to_string()),
+                resolved_symbol: None,
+                is_wildcard: false,
+                condition: None,
+            });
+        }
+        module.add_reexport(ReexportBinding {
+            local_name: "re".to_string(),
+            original_module: "other".to_string(),
+            original_name: "orig".to_string(),
+            chain_depth: 1,
+            resolved_symbol: None,
+        });
+        let mut type_index = TypeMemberIndex::new();
+        let key = TypeKey::new(
+            "pkg::Widget".to_string(),
+            "Widget".to_string(),
+            "src/main.rs".to_string(),
+        );
+        type_index.insert_type(
+            key.clone(),
+            TypeEntry::new(
+                EntityId(9),
+                key.clone(),
+                EntityKind::Struct,
+                Language::Rust,
+                Visibility::Public,
+            ),
+        );
+        for (member_name, id) in [("render", 10u64), ("update", 11u64)] {
+            type_index.insert_member(
+                &key,
+                MemberEntry {
+                    entity_id: EntityId(id),
+                    name: member_name.to_string(),
+                    kind: EntityKind::Method,
+                    visibility: Visibility::Public,
+                    is_static: false,
+                    is_associated: false,
+                    span: Span::default(),
+                    file_path: "src/main.rs".to_string(),
+                    module_path: Some("src/main".to_string()),
+                    package: "pkg".to_string(),
+                },
+            );
+        }
+        module.set_type_index(type_index);
+        let record = module.to_record();
+
+        let count_rows = |store: &BuildRelationStore| -> (i64, i64, i64, i64) {
+            let guard = store.connection.lock().expect("store lock");
+            let count = |table: &str| -> i64 {
+                guard
+                    .query_row(
+                        &format!("SELECT COUNT(*) FROM {table} WHERE path = 'src/main.rs'"),
+                        [],
+                        |row| row.get(0),
+                    )
+                    .expect("count must succeed")
+            };
+            (
+                count("module_exports"),
+                count("module_imports"),
+                count("module_reexports"),
+                count("module_types"),
+            )
+        };
+
+        store
+            .write_module_record("pkg", &record)
+            .expect("first write must succeed");
+        let first = count_rows(&store);
+        assert_eq!(first, (3, 2, 1, 2));
+        let narrow = store
+            .module_type_index_narrow("src/main.rs")
+            .expect("narrow type index must decode");
+        assert_eq!(narrow.len_members(), 2);
+
+        store
+            .write_module_record("pkg", &record)
+            .expect("rewrite must succeed");
+        assert_eq!(count_rows(&store), first);
+        assert_eq!(store.module_paths().len(), 1);
     }
 
     #[test]

@@ -472,10 +472,42 @@ impl ProjectSymbolTable {
             + resident_qualified
             + self.simple_name_index.len() as u64
             + self.type_inference_contexts.len() as u64;
+        let simple_name_entries: u64 = self
+            .simple_name_index
+            .iter()
+            .map(|entry| entry.value().len() as u64)
+            .sum();
+        let (global_type_types, global_type_members) = self
+            .global_type_index
+            .read()
+            .map(|index| (index.len_types() as u64, index.len_members() as u64))
+            .unwrap_or((0, 0));
+        let overload_by_name_entries: u64 = self
+            .overload_by_name
+            .iter()
+            .map(|entry| entry.value().len() as u64)
+            .sum();
         SymbolCapacity {
             resident_entries,
             resident_bytes: resident_entries * 128,
             persisted_entries: persisted_qualified,
+            simple_name_buckets: self.simple_name_index.len() as u64,
+            simple_name_entries,
+            entity_id_entries: self.entity_id_cache.len() as u64,
+            file_symbol_files: self.file_symbol_contrib.len() as u64,
+            file_type_files: self.file_type_contrib.len() as u64,
+            global_type_types,
+            global_type_members,
+            overload_sets: self.overload_sets.len() as u64,
+            overload_by_name_entries,
+            cross_file_entries: self.cross_file_propagator.entry_count(),
+            call_frequency_entries: self.call_frequency.len() as u64,
+            wildcard_entries: self.wildcard_expansion_cache.len() as u64,
+            inference_cache_entries: self.inference_cache.len() as u64,
+            type_context_files: self.type_inference_contexts.len() as u64,
+            negative_cache_entries: self.negative_cache.len() as u64,
+            resolution_cache_entries: self.resolution_cache.lock().len() as u64,
+            file_to_package_entries: self.file_to_package.len() as u64,
         }
     }
 

@@ -31,6 +31,94 @@ fn create_test_metadata(name: &str, package: &str) -> SymbolMetadata {
     SymbolMetadata::new(name.to_string(), EntityKind::Function, location)
 }
 
+/// Disk-backed global type rebuild merges the narrow type column instead
+/// of decoding full module records, with identical merge results.
+#[test]
+fn disk_backed_global_type_rebuild_merges_narrow_type_indexes() {
+    use crate::symbol::Visibility;
+    use crate::symbol_table::type_index::{MemberEntry, TypeEntry, TypeKey};
+    use crate::symbol_table::{ModuleSymbolTable, TypeMemberIndex};
+
+    let root = tempfile::tempdir().expect("temp dir");
+    let store = Arc::new(
+        crate::index::BuildRelationStore::new(root.path().join("types.sqlite3"))
+            .expect("build store must open"),
+    );
+    let view = Arc::new(crate::index::BuildSymbolView::new(
+        Arc::clone(&store),
+        &cce_config::SymbolResolutionConfig::default(),
+    ));
+    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
+    table.attach_build_view(Arc::clone(&view));
+
+    let package = Arc::new(PackageSymbolTable::new_with_view(
+        "pkg".to_string(),
+        "pkg".to_string(),
+        "/project".to_string(),
+        Language::Rust,
+        Some(Arc::clone(&view)),
+    ));
+    let mut module = ModuleSymbolTable::new(
+        "src/main",
+        "src/main.rs".to_string(),
+        Language::Rust,
+        "pkg".to_string(),
+    );
+    module.add_export(
+        "Widget".to_string(),
+        create_test_metadata("Widget", "pkg"),
+        Visibility::Public,
+    );
+    let mut type_index = TypeMemberIndex::new();
+    let key = TypeKey::new(
+        "src/main::Widget".to_string(),
+        "Widget".to_string(),
+        "src/main.rs".to_string(),
+    );
+    type_index.insert_type(
+        key.clone(),
+        TypeEntry::new(
+            EntityId(9),
+            key.clone(),
+            EntityKind::Struct,
+            Language::Rust,
+            Visibility::Public,
+        ),
+    );
+    type_index.insert_member(
+        &key,
+        MemberEntry {
+            entity_id: EntityId(10),
+            name: "render".to_string(),
+            kind: EntityKind::Method,
+            visibility: Visibility::Public,
+            is_static: false,
+            is_associated: false,
+            span: Span::default(),
+            file_path: "src/main.rs".to_string(),
+            module_path: Some("src/main".to_string()),
+            package: "pkg".to_string(),
+        },
+    );
+    module.set_type_index(type_index);
+    package
+        .install_disk_module(module)
+        .expect("disk module must persist");
+    table.add_package(package);
+
+    table.rebuild_global_type_index();
+
+    let global = table.global_type_index();
+    assert_eq!(global.len_types(), 1);
+    assert_eq!(global.len_members(), 1);
+    assert!(global.get_members("src/main::Widget", "render").is_some());
+    drop(global);
+    let capacity = table.capacity_counts();
+    assert_eq!(capacity.file_type_files, 1);
+    assert_eq!(capacity.global_type_types, 1);
+    assert_eq!(capacity.global_type_members, 1);
+}
+
 #[test]
 fn test_add_and_get_package() {
     let project = ProjectSymbolTable::new(PathBuf::from("/project"));

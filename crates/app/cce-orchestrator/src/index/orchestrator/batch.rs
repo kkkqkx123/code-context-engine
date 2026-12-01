@@ -244,11 +244,11 @@ impl IndexOrchestrator {
                 )
                 .await;
             ctx.stages.batch_process_ms += stage_started.elapsed().as_millis() as u64;
-            ctx.errors.extend(batch_result.errors.iter().cloned());
+            ctx.errors.extend(batch_result.errors);
             ctx.total_skipped_permanent += batch_result.skipped_permanent.len();
             // Baseline for batch-level (infrastructure) errors: per-file
             // processing failures are merged above and must not abort the loop.
-            let errors_before_batch = ctx.errors.len();
+            let errors_before_batch = ctx.errors.total();
 
             // Per-file state projections must cover only the files that
             // actually produced results; failed files stay at their initial
@@ -801,7 +801,7 @@ impl IndexOrchestrator {
             ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
 
             match classify_batch_action(
-                ctx.errors.len() - errors_before_batch,
+                ctx.errors.total() - errors_before_batch,
                 batch_result.failed_count,
             ) {
                 BatchAction::Stop => {

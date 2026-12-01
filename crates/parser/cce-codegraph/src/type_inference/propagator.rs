@@ -111,6 +111,55 @@ impl CrossFilePropagator {
         self.truncated_candidates.load(Ordering::Relaxed)
     }
 
+    /// Resident entry estimate summed over every cache and index.
+    ///
+    /// Pure metering for capacity reports: the count never feeds an
+    /// eviction or truncation decision.
+    pub fn entry_count(&self) -> u64 {
+        let outer = self.return_type_cache.len() as u64
+            + self.file_return_index.len() as u64
+            + self.name_index.len() as u64
+            + self.id_to_name.len() as u64
+            + self.name_to_ids.len() as u64
+            + self.name_arities.len() as u64
+            + self.overload_cache.len() as u64
+            + self.param_type_cache.len() as u64
+            + self.file_param_index.len() as u64
+            + self.param_name_index.len() as u64
+            + self.param_id_to_name.len() as u64
+            + self.param_arity_cache.len() as u64
+            + self.field_type_cache.len() as u64
+            + self.file_field_index.len() as u64
+            + self.field_name_index.len() as u64
+            + self.field_id_to_name.len() as u64;
+        let inner: u64 = self
+            .file_return_index
+            .iter()
+            .map(|entry| entry.value().len() as u64)
+            .sum::<u64>()
+            + self
+                .name_to_ids
+                .iter()
+                .map(|entry| entry.value().len() as u64)
+                .sum::<u64>()
+            + self
+                .name_arities
+                .iter()
+                .map(|entry| entry.value().len() as u64)
+                .sum::<u64>()
+            + self
+                .file_param_index
+                .iter()
+                .map(|entry| entry.value().len() as u64)
+                .sum::<u64>()
+            + self
+                .file_field_index
+                .iter()
+                .map(|entry| entry.value().len() as u64)
+                .sum::<u64>();
+        outer + inner
+    }
+
     pub fn lookup_member_type(&self, type_name: &str, member: &str) -> Option<TypeBinding> {
         let key = format!("{}::{}", type_name, member);
         if let Some(binding) = self.get_field_type_by_name(&key) {

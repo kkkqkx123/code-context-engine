@@ -1091,29 +1091,43 @@ impl ProjectSymbolTable {
         global.clear();
         self.file_type_contrib.clear();
         // Collect per-module type indexes for placeholder completion. The
-        // disk-backed path streams records one at a time; the in-memory path
-        // reads the module tables directly.
+        // disk-backed path streams the narrow type column in one scan; the
+        // in-memory path reads the module tables directly.
         let mut module_indexes: Vec<TypeMemberIndex> = Vec::new();
         let mut total_dups: u64 = 0;
-        let view = self.build_view();
-        for package in self.packages.iter() {
-            for file_path in package.module_file_paths() {
-                let idx = match &view {
-                    Some(view) => view.module_type_index(&file_path),
-                    None => package
+        if let Some(view) = self.build_view() {
+            view.for_each_module_type_index(|file_path, idx| {
+                if idx.is_empty() {
+                    return;
+                }
+                let mut set = HashSet::new();
+                for key in idx.type_keys() {
+                    set.insert(key.qualified.clone());
+                }
+                self.file_type_contrib.insert(file_path.to_string(), set);
+                let dups = global.merge_from(&idx);
+                total_dups += dups.len() as u64;
+                module_indexes.push(idx);
+            });
+        } else {
+            for package in self.packages.iter() {
+                for file_path in package.module_file_paths() {
+                    let Some(idx) = package
                         .get_module(&file_path)
-                        .map(|module| module.type_index().clone()),
-                };
-                let Some(idx) = idx else { continue };
-                if !idx.is_empty() {
-                    let mut set = HashSet::new();
-                    for key in idx.type_keys() {
-                        set.insert(key.qualified.clone());
+                        .map(|module| module.type_index().clone())
+                    else {
+                        continue;
+                    };
+                    if !idx.is_empty() {
+                        let mut set = HashSet::new();
+                        for key in idx.type_keys() {
+                            set.insert(key.qualified.clone());
+                        }
+                        self.file_type_contrib.insert(file_path, set);
+                        module_indexes.push(idx.clone());
+                        let dups = global.merge_from(&idx);
+                        total_dups += dups.len() as u64;
                     }
-                    self.file_type_contrib.insert(file_path, set);
-                    module_indexes.push(idx.clone());
-                    let dups = global.merge_from(&idx);
-                    total_dups += dups.len() as u64;
                 }
             }
         }
@@ -1355,6 +1369,11 @@ pub struct ProjectStats {
 /// Separates what the process holds from what the operation-local store
 /// persists: only the former is a memory cost, so a disk-backed build must not
 /// be measured by its total key count.
+///
+/// The detailed counters are pure metering: every container that grows with
+/// the entity or file count reports its resident entry count so a bound can
+/// be chosen from measured data. No counter feeds any eviction or truncation
+/// decision.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SymbolCapacity {
     /// Resident entry estimate (packages, name buckets, working sets).
@@ -1363,6 +1382,40 @@ pub struct SymbolCapacity {
     pub resident_bytes: u64,
     /// Qualified keys persisted in the operation-local store.
     pub persisted_entries: u64,
+    /// Simple-name buckets (one per distinct bare name).
+    pub simple_name_buckets: u64,
+    /// Candidate entries summed over all simple-name buckets.
+    pub simple_name_entries: u64,
+    /// Stable entity-id cache entries.
+    pub entity_id_entries: u64,
+    /// Files tracked in the file-symbol contribution map.
+    pub file_symbol_files: u64,
+    /// Files tracked in the file-type contribution map.
+    pub file_type_files: u64,
+    /// Distinct types in the merged global type index.
+    pub global_type_types: u64,
+    /// Member, field and constructor entries in the global type index.
+    pub global_type_members: u64,
+    /// Derived overload sets keyed by owner and method.
+    pub overload_sets: u64,
+    /// Overload sets reachable by bare name.
+    pub overload_by_name_entries: u64,
+    /// Cross-file propagator entries summed over all its caches.
+    pub cross_file_entries: u64,
+    /// Call-frequency counters.
+    pub call_frequency_entries: u64,
+    /// Cached wildcard import expansions.
+    pub wildcard_entries: u64,
+    /// Cached per-file inference contexts.
+    pub inference_cache_entries: u64,
+    /// Resident per-file type inference contexts.
+    pub type_context_files: u64,
+    /// Negative resolution cache entries.
+    pub negative_cache_entries: u64,
+    /// Positive resolution cache entries.
+    pub resolution_cache_entries: u64,
+    /// File path to package routing entries.
+    pub file_to_package_entries: u64,
 }
 
 mod enhanced_resolution;
