@@ -73,6 +73,12 @@ pub struct QueryWorkflowTest<F: FixtureAccess> {
     enable_rerank: Option<bool>,
     /// File extensions to index (defaults to the orchestrator defaults)
     extensions: Option<Vec<String>>,
+    /// Build the relation index (default true preserves historical behavior)
+    build_relations: bool,
+    /// Store BM25 documents (default true preserves historical behavior)
+    store_bm25: bool,
+    /// Batch config override (None preserves the orchestrator default)
+    batch_config: Option<cce_config::BatchConfig>,
     /// BM25 index temp directory, dropped after test completes
     _bm25_temp_dir: Option<TempDir>,
     /// Local vector data directory, dropped after test completes. Per-run so
@@ -110,6 +116,9 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
             rerank_handler: None,
             enable_rerank: None,
             extensions: None,
+            build_relations: true,
+            store_bm25: true,
+            batch_config: None,
             _bm25_temp_dir: None,
             _vector_temp_dir: None,
             project_group_id: None,
@@ -176,6 +185,27 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
     #[allow(dead_code)]
     pub fn with_extensions(mut self, extensions: Vec<String>) -> Self {
         self.extensions = Some(extensions);
+        self
+    }
+
+    /// Toggle relation index construction (default true)
+    #[allow(dead_code)]
+    pub fn with_build_relations(mut self, enabled: bool) -> Self {
+        self.build_relations = enabled;
+        self
+    }
+
+    /// Toggle BM25 document storage (default true)
+    #[allow(dead_code)]
+    pub fn with_bm25_store(mut self, enabled: bool) -> Self {
+        self.store_bm25 = enabled;
+        self
+    }
+
+    /// Override the batch config (default preserves orchestrator default)
+    #[allow(dead_code)]
+    pub fn with_batch_config(mut self, config: cce_config::BatchConfig) -> Self {
+        self.batch_config = Some(config);
         self
     }
 
@@ -273,8 +303,13 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
         use cce_orchestrator::index::in_memory_metadata_store;
         use cce_storage_common::MetadataStorage;
 
-        let mut orchestrator =
-            IndexOrchestrator::new(self.project_id).expect("failed to create IndexOrchestrator");
+        let mut orchestrator = match self.batch_config.clone() {
+            Some(config) => IndexOrchestrator::with_batch_config(self.project_id, config)
+                .expect("failed to create IndexOrchestrator"),
+            None => {
+                IndexOrchestrator::new(self.project_id).expect("failed to create IndexOrchestrator")
+            }
+        };
 
         // The project group id must be shared by the index and query sides so
         // stored payloads and the query scope reference the same partition,
@@ -386,9 +421,9 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
                 .extensions
                 .clone()
                 .unwrap_or_else(|| IndexOptions::default().extensions),
-            build_relations: true,
-            // Always enable BM25 so search_bm25() queries return results
-            store_bm25: true,
+            build_relations: self.build_relations,
+            // BM25 stays on by default so search_bm25() queries return results
+            store_bm25: self.store_bm25,
             store_vectors: self.search_sources.vector,
             ..Default::default()
         };

@@ -9,6 +9,7 @@
 | `performance_hotspots.md` | 开销较大环节清单，按索引构建、热更新、代码解析、中断恢复、本地检索五类整理，标注关键位置与风险特征 |
 | `benchmark_gaps.md` | 需要补充的性能基准测试清单，每个基准说明目的、输入规模、度量指标与通过标准，区分微基准与端到端基准 |
 | `performance_benchmark_supplement.md` | 本轮补充方案：完整索引流水线、服务检索矩阵与进程资源指标的落地范围和结果说明 |
+| `rss_attribution_plan.md` | RSS 归因与内存上界测试方案：阶段缺口数据、三层归因方法、差分实验矩阵、真实语料选择与通过标准 |
 | `hot_update_recovery_workflow.md` | 已有文档，覆盖热更新与断点恢复的功能正确性与回归用例，不含性能断言 |
 
 ## 范围说明

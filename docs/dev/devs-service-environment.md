@@ -81,3 +81,19 @@ cargo bench -p cce-server --bench highlight_overhead
 - PostgreSQL 远端 metadata 已放开配置，但远端 fulltext 同开仍需
   `database.allow_nonstandard_backends = true` 的高级开关。
 - devs 缺少桌面端链接库，桌面端不参与本轮验证。
+
+## 跨项目共享资源备案（simvec vec-bench）
+
+simvec 仓（`~/code/simvec`，devs 上 `/data/kkkqkx/simvec/`）的向量基准
+需要 pgvector，但 devs 无外网且系统 PG 为 10.23，已改走宿主源码编译：
+PG 14.25 + pgvector 0.8.1，前缀 `/data/kkkqkx/simvec/pg14`，数据目录
+`/data/kkkqkx/simvec/pgdata-bench`，socket 落 `/tmp`，端口 `5544`，用户
+`bench`。该实例只在跑基准时启动，闲时停服但保留数据目录；
+与 CCE 的三个服务（16333/19200/15432）无端口与目录重叠。
+vec-bench 的 qdrant 服务端冒烟曾起过一次性 scratch 实例（独立端口与
+数据目录，跑后已按 PID 停止并删除），未动用共享的 16333 服务。
+
+devs 上另有预置 docker 镜像库（`postgres:14`、`rust:1-bookworm`、
+`node:22`、`python:3.14` 等，均无 vector 扩展）与宿主构建工具链
+（gcc 7.5/make/flex/bison），有 PG 相关需求时可复用此源码编译路径；
+docker daemon 本身未做任何修改。

@@ -9,6 +9,12 @@
 //! Run with `cargo run --release -p cce-e2e-tests --example full_pipeline_perf`.
 //! `CCE_PERF_SIZE=medium` switches from the 500-file default to 5,000 files;
 //! `CCE_PERF_SIZE=large` uses 50,000 files.
+//!
+//! Differential runs keep the default behavior unless opted in via env:
+//! `CCE_PERF_PROJECT_ROOT` indexes an existing directory instead of generating
+//! a synthetic project, `CCE_PERF_TIER` overrides the tier label,
+//! `CCE_PERF_RELATIONS` / `CCE_PERF_VECTORS` / `CCE_PERF_BM25` accept 0/1
+//! (default 1), and `CCE_PERF_BATCH_SIZE` overrides the scan batch size.
 //! Overall trends are appended to `outputs/benchmark/full_pipeline_perf.tsv`;
 //! per-stage timings are appended to `outputs/benchmark/full_pipeline_stages.tsv`.
 
@@ -64,6 +70,48 @@ impl FixtureAccess for SyntheticFixture {
     fn delete_file<P: AsRef<Path>>(&self, relative_path: P) -> io::Result<()> {
         fs::remove_file(self.file(relative_path))
     }
+}
+
+fn env_flag(name: &str, default: bool) -> bool {
+    match std::env::var(name).as_deref() {
+        Ok("0") | Ok("false") | Ok("no") => false,
+        Ok("1") | Ok("true") | Ok("yes") => true,
+        _ => default,
+    }
+}
+
+/// Count files with indexable extensions under an existing directory.
+/// Hidden directories (e.g. `.git`) are skipped defensively.
+fn count_indexable_files(root: &Path) -> usize {
+    const EXTENSIONS: &[&str] = &["rs", "py", "go", "ts"];
+    let mut count = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let hidden = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().starts_with('.'))
+                    .unwrap_or(true);
+                if !hidden {
+                    stack.push(path);
+                }
+            } else if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| EXTENSIONS.contains(&ext))
+                .unwrap_or(false)
+            {
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 fn size_from_env() -> ProjectSize {
@@ -230,14 +278,31 @@ const STAGE_COLUMNS: &[&str] = &[
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size = size_from_env();
-    let root = tempfile::TempDir::new()?;
-    let project = SyntheticProject::generate(size, DEFAULT_LANG_DIST);
-    let file_count = project.files.len();
-    project.materialize(root.path())?;
-    println!(
-        "full pipeline perf: {file_count} files at {:?}",
-        root.path()
-    );
+    // The temp dir is always created so the synthetic path keeps its owner;
+    // a custom project root leaves it empty and it is removed on drop.
+    let temp_root = tempfile::TempDir::new()?;
+    let (root_path, file_count, tier) = match std::env::var("CCE_PERF_PROJECT_ROOT")
+        .ok()
+        .map(|raw| raw.trim().to_string())
+    {
+        Some(custom) if !custom.is_empty() => {
+            let path = PathBuf::from(custom);
+            let count = count_indexable_files(&path);
+            let tier = std::env::var("CCE_PERF_TIER").unwrap_or_else(|_| "custom".to_string());
+            (path, count, tier)
+        }
+        _ => {
+            let project = SyntheticProject::generate(size, DEFAULT_LANG_DIST);
+            let file_count = project.files.len();
+            project.materialize(temp_root.path())?;
+            (
+                temp_root.path().to_path_buf(),
+                file_count,
+                size.label().to_string(),
+            )
+        }
+    };
+    println!("full pipeline perf: tier={tier} {file_count} files at {root_path:?}");
 
     // A loopback mock server keeps the index path on the same embedder as
     // the service benchmarks; without it the fixture silently degrades to
@@ -250,17 +315,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let fixture = SyntheticFixture {
-        root: root.path().to_path_buf(),
+        root: root_path.clone(),
     };
+    let store_bm25 = env_flag("CCE_PERF_BM25", true);
+    let mut sources = SearchSources::none();
+    if env_flag("CCE_PERF_VECTORS", true) {
+        sources = sources.with_vector();
+    }
+    if store_bm25 {
+        sources = sources.with_bm25();
+    }
     let mut workflow = QueryWorkflowTest::new(fixture, EmbeddingConfig::mock())
         .with_embedder(embedder)
-        .with_sources(SearchSources::none().with_vector().with_bm25())
+        .with_sources(sources)
+        .with_build_relations(env_flag("CCE_PERF_RELATIONS", true))
+        .with_bm25_store(store_bm25)
         .with_extensions(vec![
             "rs".to_string(),
             "py".to_string(),
             "go".to_string(),
             "ts".to_string(),
         ]);
+    if let Ok(raw) = std::env::var("CCE_PERF_BATCH_SIZE")
+        && let Ok(scan_batch_size) = raw.parse::<usize>()
+        && scan_batch_size > 0
+    {
+        workflow = workflow.with_batch_config(cce_config::BatchConfig {
+            scan_batch_size,
+            ..Default::default()
+        });
+    }
 
     let before = resource_snapshot();
     let started = Instant::now();
@@ -282,7 +366,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = output_dir.join("full_pipeline_perf.tsv");
     let mut report = cce_bench_kit::TsvReport::open_at(&output, PERF_COLUMNS);
     report.write_row(&[
-        size.label().to_string(),
+        tier.clone(),
         file_count.to_string(),
         indexed_files.to_string(),
         failed_files.to_string(),
@@ -304,7 +388,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         STAGE_COLUMNS,
     );
     stage_report.write_row(&[
-        size.label().to_string(),
+        tier.clone(),
         file_count.to_string(),
         format!("{wall_ms:.1}"),
         stages.scan_ms.to_string(),

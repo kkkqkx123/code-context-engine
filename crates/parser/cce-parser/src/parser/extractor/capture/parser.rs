@@ -646,8 +646,31 @@ fn parse_single_param(
     let mut depth: i32 = 0;
     let mut colon_pos = None;
     let mut eq_pos = None;
+    // Delimiters inside string/char literals are data, not syntax: a default
+    // like `sep: &str = ": "` must not see the literal's colon. A Rust
+    // lifetime (`&'a str`) is not a literal, so `'` only opens literal state
+    // for `'X'`/`'\..'` shapes; anything else leaves the quote untouched.
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
     for (i, ch) in text.char_indices() {
+        if quote.is_some() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if (ch == '\'' && quote == Some(b'\'')) || (ch == '"' && quote == Some(b'"')) {
+                quote = None;
+            }
+            continue;
+        }
         match ch {
+            '"' => quote = Some(b'"'),
+            '\'' => {
+                let rest = &bytes[i + 1..];
+                if matches!(rest, [_, b'\'', ..]) || matches!(rest, [b'\\', ..]) {
+                    quote = Some(b'\'');
+                }
+            }
             '(' | '[' | '{' | '<' => depth += 1,
             // Clamp at zero for the same reason as the parameter
             // splitter: `->` and friends carry an unpaired `>`.
@@ -682,6 +705,14 @@ fn parse_single_param(
     let default_value: Option<String> = eq_pos
         .map(|epos| text[epos + 1..].trim().to_string())
         .filter(|s| !s.is_empty());
+    // A depth-0 colon after `=` belongs to the default value (C ternary
+    // `c ? a : b`, unquoted leftovers), not to the name/type split. Only a
+    // colon that precedes `=` (or no `=` at all) separates name from type;
+    // otherwise the end slice below inverts and panics.
+    let colon_pos = match (colon_pos, eq_pos) {
+        (Some(cpos), Some(epos)) if cpos > epos => None,
+        (cpos, _) => cpos,
+    };
     match colon_pos {
         Some(cpos) => {
             let name = text[..cpos].trim().to_string();
@@ -1495,6 +1526,42 @@ mod tests {
         );
         assert_eq!(name, "items");
         assert_eq!(typ, Some("const std::vector<int>&".to_string()));
+    }
+
+    #[test]
+    fn test_parse_single_param_string_default_with_colon() {
+        use cce_types::language::Language::{Python, Rust};
+        // The colon inside the string default is data, not the separator.
+        let (name, typ, default) = parse_single_param("sep: &str = \": \"", &Rust);
+        assert_eq!(name, "sep");
+        assert_eq!(typ.as_deref(), Some("&str"));
+        assert_eq!(default.as_deref(), Some("\": \""));
+        // Untyped default (no colon before `=`): the literal's colon used to
+        // invert the end slice and panic.
+        let (name, typ, default) = parse_single_param("sep = \": \"", &Python);
+        assert_eq!(name, "sep");
+        assert_eq!(typ, None);
+        assert_eq!(default.as_deref(), Some("\": \""));
+    }
+
+    #[test]
+    fn test_parse_single_param_c_ternary_default() {
+        use cce_types::language::Language::C;
+        // The ternary colon belongs to the default value.
+        let (name, typ, default) = parse_single_param("int x = c ? a : b", &C);
+        assert_eq!(name, "x");
+        assert_eq!(typ.as_deref(), Some("int"));
+        assert_eq!(default.as_deref(), Some("c ? a : b"));
+    }
+
+    #[test]
+    fn test_parse_single_param_rust_lifetime_type() {
+        use cce_types::language::Language::Rust;
+        // `&'a str`: the lifetime quote must not swallow the parameter.
+        let (name, typ, default) = parse_single_param("x: &'a str = \"d\"", &Rust);
+        assert_eq!(name, "x");
+        assert_eq!(typ.as_deref(), Some("&'a str"));
+        assert_eq!(default.as_deref(), Some("\"d\""));
     }
 
     #[test]
