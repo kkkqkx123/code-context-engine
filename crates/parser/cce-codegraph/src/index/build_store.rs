@@ -56,6 +56,7 @@ impl BuildRelationStore {
             .execute_batch(
                 "PRAGMA journal_mode=MEMORY;\
                  PRAGMA synchronous=OFF;\
+                 PRAGMA busy_timeout=60000;\
                  CREATE TABLE entities (\
                     id INTEGER PRIMARY KEY, file TEXT NOT NULL, name TEXT NOT NULL,\
                     seq INTEGER NOT NULL, entity_json TEXT NOT NULL);\
@@ -159,6 +160,37 @@ impl BuildRelationStore {
         Arc::clone(&self.local_symbols)
     }
 
+    /// Begin one write batch over the build database.
+    ///
+    /// Registration replay issues thousands of small writes; batching them in
+    /// one transaction removes the per-statement commit cost. Callers commit
+    /// in chunks so the in-memory rollback journal stays bounded, and pair
+    /// every begin with either `commit_write_batch` or `rollback_write_batch`.
+    pub fn begin_write_batch(&self) -> Result<(), String> {
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        guard
+            .execute_batch("BEGIN")
+            .map_err(|error| error.to_string())
+    }
+
+    /// Commit the current write batch, rolling back on commit failure.
+    pub fn commit_write_batch(&self) -> Result<(), String> {
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        if let Err(error) = guard.execute_batch("COMMIT") {
+            let _ = guard.execute_batch("ROLLBACK");
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
+    /// Discard the current write batch.
+    pub fn rollback_write_batch(&self) -> Result<(), String> {
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        guard
+            .execute_batch("ROLLBACK")
+            .map_err(|error| error.to_string())
+    }
+
     /// Persist one module record and its indexed lookup columns.
     pub fn write_module_record(
         &self,
@@ -180,17 +212,18 @@ impl BuildRelationStore {
             .unwrap_or_default();
         let guard = self.connection.lock().map_err(|error| error.to_string())?;
         guard
-            .execute(
+            .prepare_cached(
                 "INSERT OR REPLACE INTO modules(path, package_id, module_path, namespace, record_json) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    record.file_path,
-                    package_id,
-                    record.module_path,
-                    namespace,
-                    json
-                ],
             )
+            .map_err(|error| error.to_string())?
+            .execute(params![
+                record.file_path,
+                package_id,
+                record.module_path,
+                namespace,
+                json
+            ])
             .map_err(|error| error.to_string())?;
         for table in [
             "module_exports",
@@ -205,66 +238,74 @@ impl BuildRelationStore {
                 )
                 .map_err(|error| error.to_string())?;
         }
+        let mut insert_export = guard
+            .prepare_cached(
+                "INSERT INTO module_exports(name, path, visibility, symbol_key) \
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .map_err(|error| error.to_string())?;
         for (name, _metadata, visibility) in record.export_entries() {
-            guard
-                .execute(
-                    "INSERT INTO module_exports(name, path, visibility, symbol_key) \
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        name,
-                        record.file_path,
-                        format!("{visibility:?}"),
-                        format!("{}::{}::{}", record.file_path, record.module_path, name)
-                    ],
-                )
+            insert_export
+                .execute(params![
+                    name,
+                    record.file_path,
+                    format!("{visibility:?}"),
+                    format!("{}::{}::{}", record.file_path, record.module_path, name)
+                ])
                 .map_err(|error| error.to_string())?;
         }
+        let mut insert_import = guard
+            .prepare_cached(
+                "INSERT INTO module_imports(local_name, path, source, symbol_name, chain_depth) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|error| error.to_string())?;
         for (local_name, binding) in &record.imports {
-            guard
-                .execute(
-                    "INSERT INTO module_imports(local_name, path, source, symbol_name, chain_depth) \
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        local_name,
-                        record.file_path,
-                        binding.source_path,
-                        binding.symbol_name,
-                        0i64
-                    ],
-                )
+            insert_import
+                .execute(params![
+                    local_name,
+                    record.file_path,
+                    binding.source_path,
+                    binding.symbol_name,
+                    0i64
+                ])
                 .map_err(|error| error.to_string())?;
         }
+        let mut insert_reexport = guard
+            .prepare_cached(
+                "INSERT INTO module_reexports(local_name, path, source, symbol_name, chain_depth) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|error| error.to_string())?;
         for (local_name, binding) in &record.reexports {
-            guard
-                .execute(
-                    "INSERT INTO module_reexports(local_name, path, source, symbol_name, chain_depth) \
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        local_name,
-                        record.file_path,
-                        binding.original_module,
-                        binding.original_name,
-                        binding.chain_depth as i64
-                    ],
-                )
+            insert_reexport
+                .execute(params![
+                    local_name,
+                    record.file_path,
+                    binding.original_module,
+                    binding.original_name,
+                    binding.chain_depth as i64
+                ])
                 .map_err(|error| error.to_string())?;
         }
+        let mut insert_type = guard
+            .prepare_cached(
+                "INSERT INTO module_types(qualified_name, simple_name, member_name, path, entity_id, arity_key) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .map_err(|error| error.to_string())?;
         for entry in record.type_index.all_types() {
             for (member_name, members) in &entry.members {
                 for member in members {
-                    guard
-                        .execute(
-                            "INSERT INTO module_types(qualified_name, simple_name, member_name, path, entity_id, arity_key) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                            params![
-                                entry.key.qualified,
-                                entry.key.simple,
-                                member_name,
-                                record.file_path,
-                                member.entity_id.0 as i64,
-                                ""
-                            ],
-                        )
+                    insert_type
+                        .execute(params![
+                            entry.key.qualified,
+                            entry.key.simple,
+                            member_name,
+                            record.file_path,
+                            member.entity_id.0 as i64,
+                            ""
+                        ])
                         .map_err(|error| error.to_string())?;
                 }
             }
@@ -319,26 +360,15 @@ impl BuildRelationStore {
             .map_err(|error| error.to_string())?
             .get(&bucket_key)
             .unwrap_or(&0);
-        let existing: Option<String> = guard
-            .query_row(
-                "SELECT candidate_json FROM name_candidates \
-                 WHERE name = ?1 AND arity_key = ?2 AND candidate_json = ?3",
-                params![candidate.name, arity_key, json],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| error.to_string())?;
-        if existing.is_some() {
-            return Ok(true);
-        }
         if count >= limit {
-            let worst: Option<String> = guard
-                .query_row(
+            let mut worst_lookup = guard
+                .prepare_cached(
                     "SELECT candidate_json FROM name_candidates \
                      WHERE name = ?1 AND arity_key = ?2 ORDER BY sort_key DESC LIMIT 1",
-                    params![candidate.name, arity_key],
-                    |row| row.get(0),
                 )
+                .map_err(|error| error.to_string())?;
+            let worst: Option<String> = worst_lookup
+                .query_row(params![candidate.name, arity_key], |row| row.get(0))
                 .optional()
                 .map_err(|error| error.to_string())?;
             let Some(worst_json) = worst else {
@@ -350,11 +380,12 @@ impl BuildRelationStore {
                 return Ok(false);
             }
             guard
-                .execute(
+                .prepare_cached(
                     "DELETE FROM name_candidates \
                      WHERE name = ?1 AND arity_key = ?2 AND candidate_json = ?3",
-                    params![candidate.name, arity_key, worst_json],
                 )
+                .map_err(|error| error.to_string())?
+                .execute(params![candidate.name, arity_key, worst_json])
                 .map_err(|error| error.to_string())?;
             let mut counts = self
                 .name_candidate_counts
@@ -364,13 +395,20 @@ impl BuildRelationStore {
                 *current = current.saturating_sub(1);
             }
         }
-        guard
-            .execute(
+        // The primary key already deduplicates identical candidates, so the
+        // affected-row count reports whether this insert added a new row.
+        let mut insert = guard
+            .prepare_cached(
                 "INSERT OR IGNORE INTO name_candidates(name, arity_key, sort_key, candidate_json) \
                  VALUES (?1, ?2, ?3, ?4)",
-                params![candidate.name, arity_key, candidate.sort_key, json],
             )
             .map_err(|error| error.to_string())?;
+        let changed = insert
+            .execute(params![candidate.name, arity_key, candidate.sort_key, json])
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Ok(true);
+        }
         let mut counts = self
             .name_candidate_counts
             .lock()
@@ -609,10 +647,9 @@ impl BuildRelationStore {
     pub fn write_global_symbol(&self, key: &str, entity_id: EntityId) -> Result<(), String> {
         let guard = self.connection.lock().map_err(|error| error.to_string())?;
         guard
-            .execute(
-                "INSERT OR REPLACE INTO global_symbols(key, entity_id) VALUES (?1, ?2)",
-                params![key, entity_id.0 as i64],
-            )
+            .prepare_cached("INSERT OR REPLACE INTO global_symbols(key, entity_id) VALUES (?1, ?2)")
+            .map_err(|error| error.to_string())?
+            .execute(params![key, entity_id.0 as i64])
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -656,10 +693,11 @@ impl BuildRelationStore {
     pub fn write_namespace_symbol(&self, key: &str, entity_id: EntityId) -> Result<(), String> {
         let guard = self.connection.lock().map_err(|error| error.to_string())?;
         guard
-            .execute(
+            .prepare_cached(
                 "INSERT OR REPLACE INTO namespace_symbols(key, entity_id) VALUES (?1, ?2)",
-                params![key, entity_id.0 as i64],
             )
+            .map_err(|error| error.to_string())?
+            .execute(params![key, entity_id.0 as i64])
             .map_err(|error| error.to_string())?;
         Ok(())
     }

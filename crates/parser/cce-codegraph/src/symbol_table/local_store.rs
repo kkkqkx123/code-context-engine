@@ -38,7 +38,9 @@ impl LocalSymbolStore {
     pub fn new(path: &Path) -> Result<Self, String> {
         let connection = Connection::open(path).map_err(|error| error.to_string())?;
         connection
-            .execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")
+            .execute_batch(
+                "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA busy_timeout=60000;",
+            )
             .map_err(|error| error.to_string())?;
         connection
             .execute(

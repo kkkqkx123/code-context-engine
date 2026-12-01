@@ -157,6 +157,21 @@ impl BuildSymbolView {
         &self.store
     }
 
+    /// Begin one write batch over the build database.
+    pub fn begin_write_batch(&self) -> Result<(), String> {
+        self.store.begin_write_batch()
+    }
+
+    /// Commit the current write batch.
+    pub fn commit_write_batch(&self) -> Result<(), String> {
+        self.store.commit_write_batch()
+    }
+
+    /// Discard the current write batch.
+    pub fn rollback_write_batch(&self) -> Result<(), String> {
+        self.store.rollback_write_batch()
+    }
+
     /// Persist one module record. Repeated registration of the same path is
     /// idempotent and refreshes the stored record.
     pub fn install_module(

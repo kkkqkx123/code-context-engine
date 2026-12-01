@@ -115,9 +115,32 @@ medium 尚未触发该路径的高成本；large 一旦进入关系解析阶段�
 7. 为无界缓存增加总条目预算并纳入 `capacity_counts()`；至少覆盖 `entity_id_cache`、`simple_name_index` 桶内条目、传播器全局缓存、`overload_sets` 与 `global_type_index`。
 8. 增加按结构的 RSS 与条目数采样，并在 large 冒烟中设置明确超时和阶段进度输出，避免再次出现只能靠长跑观察的情况。
 
+## 已实施的改进
+
+以下改动均已在 devs 上通过质量门禁（check、clippy 无警告、fmt、cli/server 构建、lib 测试 258 通过），并完成 medium 与 large 复测：
+
+- 去掉最终化阶段的重复跨文件插入。符号注册重放已经把返回类型、参数类型、字段类型写入跨文件传播器，最终化阶段不再重新插入，只保留基于已安装上下文的当前文件变量传播。
+- 新文件插入不再触发全量索引重建。`insert_file` 仅在该文件已有传播器贡献时才执行移除重建；全新文件的插入直接追加，不再重扫其余所有文件的条目。
+- 名称候选桶计数改为内存维护。构造时一次性按 `(name, arity_key)` 预聚合现有行数，后续插入与上限淘汰只更新缓存计数，不再每次执行全桶 `COUNT(*)` 扫描。
+- 导出按文件查询补上 `(path, seq)` 索引，`imports` 与 `exports` 的查询语句在 artifact 构造中一次准备、逐文件复用，不再每文件重新准备。
+- 符号键查询改为批量预加载。artifact 构造开始时一次性读出全部 `symbol_keys` 行，实体遍历时直接按标识查内存映射；实体行查询顺带取出所属文件与实体内容，能派生键的直接派生，不再逐实体回查数据库。
+- 符号注册收尾改为流式落库。磁盘构建视图存在时，每文件结束即把该文件的扁平符号排空并批量写入，不再累积到 `finish` 时一次性写入。
+- 导出 spool 增加按路径哈希索引，`load_chunks` 与 `load_summary` 改为常数时间查找，导出回放不再做线性路径比较。
+
+如实记录未改动的部分：`insert_file` 内的 `overload_cache.clear()` 仍是每次插入清空；候选读取仍按整个兼容桶加载并排序；传播器全局缓存与各无界容器仍无总容量上限。这些是后续优化的候选，不是本次复测的结论前提。
+
+## 复测结果
+
+- medium（5,000 文件）：墙钟由 154,535.8 ms 降至 87,304.3 ms；关系阶段由 117,769 ms 降至 49,498 ms，其中符号注册约 30,507 ms、跨文件传播由 38,863 ms 降至 421 ms、artifact 约 1,172 ms、发布落库约 4,543 ms。峰值 RSS 为 470,700 KiB，持久符号条目 134,987，两类候选裁剪均为 0，关系节点 72,484，与文件数比例保持一致。
+- large（50,000 文件）：完整跑完，50,000/50,000 文件，674,984 实体，50,000 向量，724,984 关系节点，178 分片，500 批次。墙钟约 37.9 分钟，其中关系阶段约 1,908,553 ms（符号注册约 1,703,317 ms、传播约 4,023 ms、artifact 约 12,071 ms、发布落库约 54,679 ms）。峰值 RSS 为 2,343,540 KiB（约 2.23 GiB），持久符号条目 1,349,987，两类候选裁剪均为 0。
+- relation query matrix（medium，优化后）：`caller_out` 冷查询 p50 约 94 ms、p95 约 98 ms，热查询均为 0 ms；`both_2` 冷查询 p50 约 83 ms、p95 约 84 ms，热查询均为 0 ms；两组错误数均为 0。
+- 对比历史 large 档约 10 GB 峰值：本次峰值约 2.23 GiB，内存收敛保持；传播阶段已不再是瓶颈，符号注册成为剩余主要耗时（约占 large 墙钟的四分之三），下一步应优先处理注册阶段的逐条写入与重复 JSON 编解码。
+- 符号注册优化后（按文件事务、语句缓存、去重查询消除，见 `docs/plan/relation-index-symbol-register-write-amplification.md`）：medium 墙钟进一步降至 70,200.2 ms（注册 17,414 ms，约 -43%）；large 墙钟降至约 33.7 分钟（注册 1,457,893 ms，约 -14.4%），峰值 RSS 约 2.26 GiB，全部一致性计数不变，query 矩阵无回退。注册仍是最大单项，但已从写入放大转向必要写入本身。后续方向见 `docs/plan/relation-index-symbol-register-remaining-design.md`。
+
 ## 数据出处
 
-- medium 与 query 结果：`.bench_logs/gapfix-5ccad76f-full_pipeline_stages.tsv`、`.bench_logs/gapfix-5ccad76f-relation_query_matrix.tsv`
-- large 中止状态：`.bench_logs/bench-gapfix-5ccad76f-large-partial.txt`
-- 基准总日志：`.bench_logs/bench-gapfix-5ccad76f.log`
-- 远端日志位于 devs 的 `/data/kkkqkx/cce/bench-gapfix-5ccad76f-*.log`。
+- 优化前 medium 与 query 结果：`.bench_logs/gapfix-5ccad76f-full_pipeline_stages.tsv`、`.bench_logs/gapfix-5ccad76f-relation_query_matrix.tsv`
+- 优化前 large 中止状态：`.bench_logs/bench-gapfix-5ccad76f-large-partial.txt`
+- 优化后 medium 与 large 结果：`.bench_logs/gapfix-opt4-5ccad76f-full_pipeline_perf.tsv`、`.bench_logs/gapfix-opt4-5ccad76f-full_pipeline_stages.tsv`
+- 优化后 query 结果：devs `/data/kkkqkx/cce/bench-gapfix-opt4-5ccad76f-query-medium.log`
+- 远端日志位于 devs 的 `/data/kkkqkx/cce/bench-gapfix-opt4-5ccad76f*.log` 与 `/data/kkkqkx/cce/verify-gapfix-opt4-5ccad76f.log`。

@@ -191,8 +191,14 @@ impl<'a> SymbolBuildSession<'a> {
             .map(|entity| (entity.id, type_ctx.param_arity(entity.id)))
             .collect();
 
+        // The build transaction starts after the local-table write above and
+        // commits before this function returns, so it never spans a local
+        // write on the sibling connection (see `begin_symbol_write_batch`).
+        self.owner.begin_symbol_write_batch()?;
         let path_collision = if self.owner.build_view.is_some() {
-            package.install_disk_module(module_table)?
+            package.install_disk_module(module_table).inspect_err(|_| {
+                self.owner.rollback_symbol_write_batch();
+            })?
         } else {
             package.add_module(module_table)
         };
@@ -239,6 +245,7 @@ impl<'a> SymbolBuildSession<'a> {
         if self.owner.build_view.is_some() {
             project_symbols.insert_symbols_bulk_with_arity(self.flat_symbols.drain(..));
         }
+        self.owner.commit_symbol_write_batch()?;
         self.flat_elapsed += flat_started.elapsed();
         self.modules_elapsed += file_started.elapsed();
         Ok(())
@@ -336,6 +343,34 @@ impl SymbolTableBuilder {
     pub fn with_build_view(&mut self, view: Option<Arc<BuildSymbolView>>) -> &mut Self {
         self.build_view = view;
         self
+    }
+
+    /// Open the per-file build transaction. Local-table writes always happen
+    /// before this point: both stores share one SQLite file on separate
+    /// connections, so a local write inside an open build transaction would
+    /// wait on the committing thread itself.
+    fn begin_symbol_write_batch(&self) -> Result<(), String> {
+        if let Some(view) = &self.build_view {
+            view.begin_write_batch()
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Commit the per-file build transaction.
+    fn commit_symbol_write_batch(&self) -> Result<(), String> {
+        if let Some(view) = &self.build_view {
+            view.commit_write_batch()
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Discard the per-file build transaction after a failed file.
+    fn rollback_symbol_write_batch(&self) {
+        if let Some(view) = &self.build_view {
+            let _ = view.rollback_write_batch();
+        }
     }
 
     fn record_module_path_conflict(&self) {
