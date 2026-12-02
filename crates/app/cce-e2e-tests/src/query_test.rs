@@ -325,8 +325,21 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
         self.project_group_id = Some(project_group_id.clone());
         orchestrator = orchestrator.with_project_fingerprint(project_group_id);
 
-        // Set up checkpoint manager for operation progress tracking
+        // Set up checkpoint manager for operation progress tracking.
+        // A file-backed metadata store (production-shaped) can be opted in
+        // via env; the resulting database file lets table bytes be measured
+        // exactly with dbstat after the run.
         let metadata_store = in_memory_metadata_store()?;
+        let metadata_store = match std::env::var("CCE_PERF_METADB_FILE")
+            .ok()
+            .map(|raw| raw.trim().to_string())
+        {
+            Some(path) if !path.is_empty() => {
+                let client = Arc::new(cce_storage_metadb_sqlite::SqliteClient::with_path(path)?);
+                cce_storage_common::metadb::MetadataBackendStore::Local(client)
+            }
+            _ => metadata_store,
+        };
         // Register the project row before any metadata write so FK-scoped
         // file/entity/chunk inserts resolve, and so query-time source reads
         // locate the real fixture root. Inserted first so the publisher's
