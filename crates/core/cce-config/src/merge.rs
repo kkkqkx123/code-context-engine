@@ -145,6 +145,12 @@ impl Mergeable for BatchConfig {
         if let Some(value) = patch.embedding_stage_timeout_secs {
             self.embedding_stage_timeout_secs = value;
         }
+        if let Some(value) = patch.arena_trim_rss_threshold_kb {
+            self.arena_trim_rss_threshold_kb = value;
+        }
+        if let Some(value) = patch.metadata_size_warn_bytes_per_file {
+            self.metadata_size_warn_bytes_per_file = value;
+        }
     }
 }
 
@@ -465,6 +471,9 @@ impl Mergeable for SymbolResolutionConfig {
         }
         if let Some(value) = patch.name_bucket_workset_bytes {
             self.name_bucket_workset_bytes = value;
+        }
+        if let Some(value) = patch.linear_growth_warn_entries {
+            self.linear_growth_warn_entries = value;
         }
     }
 }

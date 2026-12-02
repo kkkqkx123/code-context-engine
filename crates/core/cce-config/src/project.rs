@@ -325,6 +325,8 @@ pub struct ProjectBatchPatch {
     pub embedding_batch_size: Option<usize>,
     pub embedding_batch_delay_ms: Option<u64>,
     pub embedding_stage_timeout_secs: Option<u64>,
+    pub arena_trim_rss_threshold_kb: Option<u64>,
+    pub metadata_size_warn_bytes_per_file: Option<u64>,
 }
 
 /// Project-level debounce patch.
@@ -470,6 +472,7 @@ pub struct ProjectSymbolResolutionPatch {
     pub max_name_candidates_per_bucket: Option<usize>,
     pub module_workset_bytes: Option<u64>,
     pub name_bucket_workset_bytes: Option<u64>,
+    pub linear_growth_warn_entries: Option<usize>,
 }
 
 /// Project-level BM25 generator patch.

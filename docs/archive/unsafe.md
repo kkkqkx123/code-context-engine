@@ -68,6 +68,23 @@ kernel against the naive baseline within `1e-4`.
 **Status:** Necessary — direct SIMD intrinsics and inline asm for vector
 distance evaluation (low-level operation).
 
+## 7. Batch-Gap Arena Trim (`malloc_trim`)
+
+**Files:**
+- `crates/core/cce-utils/src/process.rs` (`trim_allocator_pages`)
+
+Optional batch-gap reclamation issued only when
+`BatchConfig::arena_trim_rss_threshold_kb` is set (0 disables, default).
+On Linux the helper calls `libc::malloc_trim(0)`, which advises glibc to
+return freed pages at the top of the heap to the OS. The call never moves
+live allocations, touches no data structures, and runs between batches —
+never concurrently with allocation-heavy phases. On non-glibc targets the
+helper is a no-op returning false, so behavior is unchanged there.
+
+**Status:** Necessary — the only way to return glibc arena pages is the
+libc call (low-level allocator operation); gated behind an opt-in knob with
+zero default behavior change.
+
 ## 5. Memory-Mapped Files and Byte Reinterpretation (simvec)
 
 **Files:**

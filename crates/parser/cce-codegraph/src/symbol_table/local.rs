@@ -611,4 +611,31 @@ mod tests {
         assert_eq!(func_a.len(), 1);
         assert_eq!(func_a[0].id, EntityId(100));
     }
+
+    #[test]
+    fn test_scope_chain_stops_at_configured_depth() {
+        // Audit pin: deep scope nesting must truncate at the configured
+        // depth instead of walking an unbounded parent chain. This is the
+        // companion bound to the AST depth cap: both turn pathological
+        // nesting into counted truncation rather than stack exhaustion.
+        let mut table = LocalSymbolTable::new("src/lib.rs".to_string(), Language::Rust);
+        let depth = 500usize;
+        for i in 0..depth {
+            let mut entity = create_test_entity(i as u32, "nested", EntityKind::Function);
+            entity.parent = if i == 0 {
+                None
+            } else {
+                Some(EntityId((i - 1) as u64))
+            };
+            table.add_entity(entity);
+        }
+        let capped = table.build_scope_chain(EntityId((depth - 1) as u64));
+        assert!(
+            capped.len() <= DEFAULT_MAX_SCOPE_CHAIN_DEPTH + 1,
+            "scope chain must stop at the depth cap"
+        );
+        let full =
+            table.build_scope_chain_with_limit(EntityId((depth - 1) as u64), depth + 16);
+        assert_eq!(full.len(), depth);
+    }
 }

@@ -118,6 +118,14 @@ pub struct SymbolResolutionConfig {
     /// Estimated byte budget for resident `(name, arity)` candidate buckets.
     #[serde(default = "default_name_bucket_workset_bytes")]
     pub name_bucket_workset_bytes: u64,
+    /// Entry count that arms the linear-growth warning for the two
+    /// file-scaled symbol containers (per-file contribution table,
+    /// file-to-package routing). Zero disables the warning (default).
+    ///
+    /// The counts themselves are the manifest record; the warning only
+    /// logs and tallies, never evicts: these containers feed correctness.
+    #[serde(default)]
+    pub linear_growth_warn_entries: usize,
 }
 
 impl Default for SymbolResolutionConfig {
@@ -134,6 +142,7 @@ impl Default for SymbolResolutionConfig {
             max_name_candidates_per_bucket: default_name_candidates_per_bucket(),
             module_workset_bytes: default_module_workset_bytes(),
             name_bucket_workset_bytes: default_name_bucket_workset_bytes(),
+            linear_growth_warn_entries: 0,
         }
     }
 }

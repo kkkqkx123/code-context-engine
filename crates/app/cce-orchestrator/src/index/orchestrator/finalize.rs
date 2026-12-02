@@ -421,23 +421,39 @@ impl IndexOrchestrator {
         }
         let t1 = Instant::now();
         let mut resolution_files = 0usize;
+        // Sub-phase split of the resolve pass: per-file type-context
+        // install, local table build, relation matching, and teardown are
+        // timed separately so the next optimization cut can aim at the
+        // dominating segment. The four parts sum to `relation_resolve_ms`.
+        let mut resolve_infer = std::time::Duration::ZERO;
+        let mut resolve_local = std::time::Duration::ZERO;
+        let mut resolve_match = std::time::Duration::ZERO;
+        let mut resolve_cleanup = std::time::Duration::ZERO;
         let resolved_files = spool
             .for_each(|parsed| {
                 resolution_files += 1;
                 if rss_trace && resolution_files.is_multiple_of(10000) {
                     eprintln!("[relation-rss] pass=relation_resolution files={resolution_files}");
                 }
+                let infer_started = Instant::now();
                 install_type_context(parsed, project_symbols);
+                resolve_infer += infer_started.elapsed();
+                let local_started = Instant::now();
                 project_symbols.set_current_local_table(
                     &parsed.path,
                     cce_codegraph::symbol_table::LocalSymbolTable::from_parsed_file(parsed),
                 );
+                resolve_local += local_started.elapsed();
+                let match_started = Instant::now();
                 builder.resolve_file_relations(parsed, project_symbols);
                 if plugin_enabled {
                     builder.inject_plugin_relations(parsed, project_symbols);
                 }
+                resolve_match += match_started.elapsed();
+                let cleanup_started = Instant::now();
                 project_symbols.clear_current_local_table();
                 project_symbols.forget_type_inference_context(&parsed.path);
+                resolve_cleanup += cleanup_started.elapsed();
             })
             .map_err(|error| {
                 OrchestratorError::index(
@@ -446,6 +462,10 @@ impl IndexOrchestrator {
                 )
             })?;
         ctx.stages.relation_resolve_ms = t1.elapsed().as_millis() as u64;
+        ctx.stages.relation_resolve_infer_ms = resolve_infer.as_millis() as u64;
+        ctx.stages.relation_resolve_local_ms = resolve_local.as_millis() as u64;
+        ctx.stages.relation_resolve_match_ms = resolve_match.as_millis() as u64;
+        ctx.stages.relation_resolve_cleanup_ms = resolve_cleanup.as_millis() as u64;
         record_pass(t1.elapsed(), total_bytes);
         trace_rss("relation_resolution_done");
 
@@ -470,6 +490,36 @@ impl IndexOrchestrator {
         ctx.stages.symbol_negative_cache_entries = symbol_capacity.negative_cache_entries;
         ctx.stages.symbol_resolution_cache_entries = symbol_capacity.resolution_cache_entries;
         ctx.stages.symbol_file_to_package_entries = symbol_capacity.file_to_package_entries;
+        // Growth alarm for the two containers that scale with the file
+        // count (per-file contribution table, file-to-package routing).
+        // The counts themselves are the manifest record; the alarm only
+        // warns and counts, never evicts: these containers feed correctness.
+        // Zero threshold disables the alarm (default).
+        {
+            let warn_at = project_symbols
+                .symbol_resolution_config()
+                .linear_growth_warn_entries as u64;
+            if warn_at > 0 {
+                let mut warnings = 0u64;
+                if symbol_capacity.file_symbol_files > warn_at {
+                    warnings += 1;
+                    tracing::warn!(
+                        entries = symbol_capacity.file_symbol_files,
+                        threshold = warn_at,
+                        "file-symbol container over the growth warning threshold"
+                    );
+                }
+                if symbol_capacity.file_to_package_entries > warn_at {
+                    warnings += 1;
+                    tracing::warn!(
+                        entries = symbol_capacity.file_to_package_entries,
+                        threshold = warn_at,
+                        "file-to-package container over the growth warning threshold"
+                    );
+                }
+                ctx.stages.symbol_growth_warnings = warnings;
+            }
+        }
         tracing::debug!(
             resident = symbol_capacity.resident_entries,
             persisted = symbol_capacity.persisted_entries,

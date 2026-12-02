@@ -14,6 +14,7 @@ use cce_types::language::Language;
 
 // Re-export AstNode from cce_parser_core to avoid duplication
 pub use cce_parser_core::AstNode;
+pub use cce_parser_core::{DEFAULT_MAX_AST_DEPTH, ast_truncated_subtrees};
 
 /// AST parser using tree-sitter
 ///
@@ -51,6 +52,17 @@ impl AstParser {
     /// Check if a language is supported for AST parsing
     pub fn is_supported(language: &Language) -> bool {
         cce_parser_core::AstParser::is_supported(language)
+    }
+
+    /// Override the accepted AST depth (test and benchmark knob).
+    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+        self.inner = self.inner.with_max_depth(max_depth);
+        self
+    }
+
+    /// Subtrees skipped by this parser instance via the depth cap.
+    pub fn truncated_subtrees(&self) -> u64 {
+        self.inner.truncated_subtrees()
     }
 }
 

@@ -161,6 +161,23 @@ pub struct BatchConfig {
     /// 0 means auto-derive: microbatch count x per-microbatch retry budget.
     #[serde(default = "default_embedding_stage_timeout_secs")]
     pub embedding_stage_timeout_secs: u64,
+    /// Resident-set threshold in KiB that arms conditional `malloc_trim`
+    /// at batch gaps (0 disables, default).
+    ///
+    /// The batch phase leaves transient high-water allocations parked in
+    /// the allocator; when sampled RSS stays above this threshold the
+    /// orchestrator asks the allocator to return freed pages to the OS
+    /// between batches. Pure reclamation timing: no data structure or
+    /// counting changes, and the default keeps the previous behavior.
+    #[serde(default)]
+    pub arena_trim_rss_threshold_kb: u64,
+    /// Per-file metadata growth warning threshold in bytes (0 disables).
+    ///
+    /// When set, the run warns if the metadata database size per indexed
+    /// file exceeds the threshold. The bound lives on this disk growth and
+    /// its page cache, never on heap eviction of correct data.
+    #[serde(default)]
+    pub metadata_size_warn_bytes_per_file: u64,
 }
 
 impl Default for BatchConfig {
@@ -173,6 +190,8 @@ impl Default for BatchConfig {
             embedding_batch_size: 32,
             embedding_batch_delay_ms: 100,
             embedding_stage_timeout_secs: 0,
+            arena_trim_rss_threshold_kb: 0,
+            metadata_size_warn_bytes_per_file: 0,
         }
     }
 }
@@ -245,6 +264,8 @@ impl BatchConfig {
             embedding_batch_size: 32,
             embedding_batch_delay_ms: 50,
             embedding_stage_timeout_secs: 0,
+            arena_trim_rss_threshold_kb: 0,
+            metadata_size_warn_bytes_per_file: 0,
         }
     }
 
@@ -258,6 +279,8 @@ impl BatchConfig {
             embedding_batch_size: 64,
             embedding_batch_delay_ms: 200,
             embedding_stage_timeout_secs: 0,
+            arena_trim_rss_threshold_kb: 0,
+            metadata_size_warn_bytes_per_file: 0,
         }
     }
 
@@ -271,6 +294,8 @@ impl BatchConfig {
             embedding_batch_size: 16,
             embedding_batch_delay_ms: 150,
             embedding_stage_timeout_secs: 0,
+            arena_trim_rss_threshold_kb: 0,
+            metadata_size_warn_bytes_per_file: 0,
         }
     }
 

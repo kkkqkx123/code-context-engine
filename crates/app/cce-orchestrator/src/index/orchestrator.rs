@@ -610,6 +610,11 @@ impl IndexOrchestrator {
     ) -> Result<IndexResult, OrchestratorError> {
         let run_started = Instant::now();
         let mut stages = IndexStageTimings::default();
+        // Baseline for the run-scoped AST truncation delta: conversion runs
+        // on short-lived per-worker parsers, so the process-wide counter is
+        // sampled here and the delta is recorded into the manifest at the
+        // end of the run.
+        let ast_truncated_before = cce_parser::parser::ast_parser::ast_truncated_subtrees();
 
         // Initialize relation builder if needed (offloaded to blocking pool)
         if options.build_relations {
@@ -890,6 +895,41 @@ impl IndexOrchestrator {
         self.state_tracker.end_deferred_persistence().await;
         ctx.stages.rss_final_kb = cce_utils::rss_kb().unwrap_or(0);
 
+        // Bound metering for the manifest: the new fields stay zero unless
+        // the corresponding backend ran, so default runs keep their shape
+        // and only gain counters.
+        // AST depth-cap truncations during the run (batch parsing plus the
+        // relation fallback path share the process-wide counter).
+        ctx.stages.ast_truncated_subtrees = cce_parser::parser::ast_parser::ast_truncated_subtrees()
+            .saturating_sub(ast_truncated_before);
+        // BM25 writer heap budget: recorded so the bound choice is visible;
+        // the writer itself flushes segments against this budget.
+        if let Some(store) = self.storage.fulltext_store()
+            && let Some(local) = store.as_local()
+        {
+            ctx.stages.bm25_writer_memory_budget_bytes = local.writer_memory_budget_bytes();
+        }
+        // Metadata disk size: the bound lives on this growth and its page
+        // cache, not on heap eviction. Remote backends report zero.
+        let metadata_bytes = match self.storage.metadata_store() {
+            Some(cce_storage_common::metadb::MetadataBackendStore::Local(client)) => {
+                client.db_file_bytes()
+            }
+            _ => 0,
+        };
+        ctx.stages.metadata_db_bytes = metadata_bytes;
+        let warn_per_file = self.batch_config.metadata_size_warn_bytes_per_file;
+        if warn_per_file > 0 && ctx.total_indexed > 0 {
+            let per_file = metadata_bytes / ctx.total_indexed as u64;
+            if per_file > warn_per_file {
+                tracing::warn!(
+                    metadata_bytes,
+                    per_file,
+                    threshold = warn_per_file,
+                    "metadata database growth over the per-file warning threshold"
+                );
+            }
+        }
         // Create result with accumulated values
         // Any collected error (scanner skips, file failures, storage faults,
         // finalize issues) makes the run Incomplete: `errors` is only exposed

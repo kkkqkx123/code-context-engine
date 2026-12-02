@@ -895,6 +895,19 @@ impl IndexOrchestrator {
             }
             ctx.stages.checkpoint_ms += checkpoint_started.elapsed().as_millis() as u64;
 
+            // Conditional allocator trim at the batch gap: when the
+            // configured RSS threshold is exceeded, ask the allocator to
+            // return freed transient pages to the OS before the next
+            // batch. Zero threshold disables the trim (default); the
+            // counter records how many trims fired for the manifest.
+            if self.batch_config.arena_trim_rss_threshold_kb > 0
+                && let Some(rss) = cce_utils::rss_kb()
+                && rss >= self.batch_config.arena_trim_rss_threshold_kb
+                && cce_utils::trim_allocator_pages()
+            {
+                ctx.stages.arena_trim_count += 1;
+            }
+
             ctx.stages.rss_peak_batch_kb = ctx
                 .stages
                 .rss_peak_batch_kb

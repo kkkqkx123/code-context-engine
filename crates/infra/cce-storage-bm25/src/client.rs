@@ -169,6 +169,15 @@ impl Bm25Client {
         &self.config
     }
 
+    /// Configured writer heap budget in bytes (manifest metering).
+    ///
+    /// The embedded writer flushes segments against this budget as content
+    /// grows; recording the value keeps the bound choice visible without
+    /// changing write behavior.
+    pub fn writer_memory_budget_bytes(&self) -> u64 {
+        self.config.index_manager.writer_memory_budget as u64
+    }
+
     /// Get the index manager for retrieval operations
     pub fn index_manager(&self) -> Option<&Arc<RwLock<IndexManager>>> {
         self.index_manager.as_ref()

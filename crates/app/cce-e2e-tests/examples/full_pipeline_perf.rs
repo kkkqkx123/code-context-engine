@@ -15,6 +15,10 @@
 //! a synthetic project, `CCE_PERF_TIER` overrides the tier label,
 //! `CCE_PERF_RELATIONS` / `CCE_PERF_VECTORS` / `CCE_PERF_BM25` accept 0/1
 //! (default 1), and `CCE_PERF_BATCH_SIZE` overrides the scan batch size.
+//! `CCE_PERF_EMBEDDING_BATCH_SIZE` overrides the vector microbatch size and
+//! `CCE_PERF_EMBEDDING_DELAY_MS` overrides the pacing delay between
+//! microbatches (0 disables pacing; useful for Mock loopback runs where the
+//! delay would otherwise dominate the vector stage).
 //! Overall trends are appended to `outputs/benchmark/full_pipeline_perf.tsv`;
 //! per-stage timings are appended to `outputs/benchmark/full_pipeline_stages.tsv`.
 
@@ -273,6 +277,15 @@ const STAGE_COLUMNS: &[&str] = &[
     "symbol_resolution_cache_entries",
     "symbol_file_to_package_entries",
     "error_detail_truncated",
+    "relation_resolve_infer_ms",
+    "relation_resolve_local_ms",
+    "relation_resolve_match_ms",
+    "relation_resolve_cleanup_ms",
+    "bm25_writer_memory_budget_bytes",
+    "metadata_db_bytes",
+    "arena_trim_count",
+    "ast_truncated_subtrees",
+    "symbol_growth_warnings",
 ];
 
 #[tokio::main]
@@ -336,13 +349,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "go".to_string(),
             "ts".to_string(),
         ]);
-    if let Ok(raw) = std::env::var("CCE_PERF_BATCH_SIZE")
-        && let Ok(scan_batch_size) = raw.parse::<usize>()
-        && scan_batch_size > 0
-    {
+    // Microbatch knob: scan batch size, vector microbatch size, and pacing
+    // interval are independently configurable; a zero pacing delay is
+    // honored (no sleep) so Mock loopback runs do not pay the production
+    // API pacing cost. Unset variables keep production defaults.
+    let scan_override = std::env::var("CCE_PERF_BATCH_SIZE")
+        .ok()
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .filter(|size| *size > 0);
+    let microbatch_override = std::env::var("CCE_PERF_EMBEDDING_BATCH_SIZE")
+        .ok()
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .filter(|size| *size > 0);
+    let pacing_override = std::env::var("CCE_PERF_EMBEDDING_DELAY_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok());
+    if scan_override.is_some() || microbatch_override.is_some() || pacing_override.is_some() {
+        let defaults = cce_config::BatchConfig::default();
         workflow = workflow.with_batch_config(cce_config::BatchConfig {
-            scan_batch_size,
-            ..Default::default()
+            scan_batch_size: scan_override.unwrap_or(defaults.scan_batch_size),
+            embedding_batch_size: microbatch_override.unwrap_or(defaults.embedding_batch_size),
+            embedding_batch_delay_ms: pacing_override.unwrap_or(defaults.embedding_batch_delay_ms),
+            ..defaults
         });
     }
 
@@ -520,6 +548,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.symbol_resolution_cache_entries.to_string(),
         stages.symbol_file_to_package_entries.to_string(),
         stages.error_detail_truncated.to_string(),
+        stages.relation_resolve_infer_ms.to_string(),
+        stages.relation_resolve_local_ms.to_string(),
+        stages.relation_resolve_match_ms.to_string(),
+        stages.relation_resolve_cleanup_ms.to_string(),
+        stages.bm25_writer_memory_budget_bytes.to_string(),
+        stages.metadata_db_bytes.to_string(),
+        stages.arena_trim_count.to_string(),
+        stages.ast_truncated_subtrees.to_string(),
+        stages.symbol_growth_warnings.to_string(),
     ])?;
 
     println!(

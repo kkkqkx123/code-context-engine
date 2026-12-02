@@ -63,6 +63,19 @@ pub struct IndexStageTimings {
     pub symbol_propagation_ms: u64,
     pub relation_register_ms: u64,
     pub relation_resolve_ms: u64,
+    /// Type-context installation per file inside the resolve pass
+    /// (rebuilding one file's scoped bindings while it is processed).
+    /// Together with the three fields below this sums to
+    /// `relation_resolve_ms`; the split exists so a future optimization
+    /// can aim at the dominating sub-phase instead of the whole block.
+    pub relation_resolve_infer_ms: u64,
+    /// Per-file local symbol table construction inside the resolve pass.
+    pub relation_resolve_local_ms: u64,
+    /// Relation matching per file (resolver plus plugin injection).
+    pub relation_resolve_match_ms: u64,
+    /// Per-file teardown inside the resolve pass
+    /// (clearing the local table and forgetting the type context).
+    pub relation_resolve_cleanup_ms: u64,
     pub relation_artifact_ms: u64,
     pub relation_publish_ms: u64,
     pub relation_publish_store_ms: u64,
@@ -171,6 +184,23 @@ pub struct IndexStageTimings {
     pub symbol_view_namespace_index_entries: u64,
     pub symbol_view_queries: u64,
     pub symbol_view_candidate_truncated: u64,
+    /// Configured BM25 writer heap budget in bytes (writer-side knob).
+    /// Recorded so the memory bound choice stays visible in the manifest;
+    /// the writer itself flushes segments against this budget.
+    pub bm25_writer_memory_budget_bytes: u64,
+    /// On-disk size in bytes of the metadata database after the run
+    /// (0 for the remote backend or when the file is unavailable).
+    /// The bound lives on this disk growth, not on the heap.
+    pub metadata_db_bytes: u64,
+    /// Conditional `malloc_trim` calls issued at batch gaps
+    /// (only when the arena-trim threshold is configured).
+    pub arena_trim_count: u64,
+    /// AST subtrees skipped by the parser depth cap during the run
+    /// (delta of the process-wide truncation counter).
+    pub ast_truncated_subtrees: u64,
+    /// Linear-growth symbol containers over their warning threshold
+    /// (0-2: file-symbol table, file-to-package routing).
+    pub symbol_growth_warnings: u64,
     pub error_detail_truncated: u64,
     pub cross_file_candidate_truncated: u64,
     pub relation_nodes: u64,

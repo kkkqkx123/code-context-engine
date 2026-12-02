@@ -135,6 +135,26 @@ impl SqliteClient {
         self
     }
 
+    /// On-disk size in bytes of the metadata database file.
+    ///
+    /// Sums the main file plus WAL and shared-memory sidecars when
+    /// present; 0 for `:memory:` or when the size cannot be determined.
+    /// Used for the disk-growth bound reporting (the bound lives on this
+    /// growth, not on heap eviction).
+    pub fn db_file_bytes(&self) -> u64 {
+        if self.config.path == ":memory:" {
+            return 0;
+        }
+        let path = std::path::Path::new(&self.config.path);
+        let mut total = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        // Sidecars share the stem: `<path>-wal`, not `<path>.ext-wal`.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+            total += std::fs::metadata(&sidecar).map(|m| m.len()).unwrap_or(0);
+        }
+        total
+    }
+
     pub fn metrics(&self) -> Option<&Arc<SqliteMetrics>> {
         self.metrics.as_ref()
     }
