@@ -14,7 +14,7 @@ use cce_types::language::Language;
 
 // Re-export AstNode from cce_parser_core to avoid duplication
 pub use cce_parser_core::AstNode;
-pub use cce_parser_core::{DEFAULT_MAX_AST_DEPTH, ast_truncated_subtrees};
+pub use cce_parser_core::{DEFAULT_MAX_AST_DEPTH, DEFAULT_MAX_AST_NODES, ast_truncated_subtrees};
 
 /// AST parser using tree-sitter
 ///
@@ -58,6 +58,28 @@ impl AstParser {
     pub fn with_max_depth(mut self, max_depth: usize) -> Self {
         self.inner = self.inner.with_max_depth(max_depth);
         self
+    }
+
+    /// Replace the accepted AST depth on a live parser.
+    ///
+    /// Keeps the installed language resolver, unlike rebuilding the
+    /// parser; used to apply file-level configuration after construction.
+    pub fn set_max_depth(&mut self, max_depth: usize) {
+        self.inner.set_max_depth(max_depth);
+    }
+
+    /// Override the accepted converted-node count (test and benchmark knob).
+    pub fn with_max_nodes(mut self, max_nodes: usize) -> Self {
+        self.inner = self.inner.with_max_nodes(max_nodes);
+        self
+    }
+
+    /// Replace the accepted converted-node count on a live parser.
+    ///
+    /// Keeps the installed language resolver, unlike rebuilding the
+    /// parser; used to apply file-level configuration after construction.
+    pub fn set_max_nodes(&mut self, max_nodes: usize) {
+        self.inner.set_max_nodes(max_nodes);
     }
 
     /// Subtrees skipped by this parser instance via the depth cap.

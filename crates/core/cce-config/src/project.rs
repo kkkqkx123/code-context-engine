@@ -327,6 +327,11 @@ pub struct ProjectBatchPatch {
     pub embedding_stage_timeout_secs: Option<u64>,
     pub arena_trim_rss_threshold_kb: Option<u64>,
     pub metadata_size_warn_bytes_per_file: Option<u64>,
+    pub ast_max_depth: Option<usize>,
+    pub ast_max_nodes: Option<usize>,
+    pub scan_batch_bytes: Option<u64>,
+    pub bm25_commit_documents: Option<usize>,
+    pub rss_ceiling_kb: Option<u64>,
 }
 
 /// Project-level debounce patch.

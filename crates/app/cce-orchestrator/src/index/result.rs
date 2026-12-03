@@ -124,6 +124,33 @@ pub struct IndexStageTimings {
     pub rss_after_relation_kb: u64,
     pub rss_final_kb: u64,
     pub rss_peak_batch_kb: u64,
+    /// File-backed resident pages at the same four water marks.
+    ///
+    /// The page-cache component of the RSS waters above; the heap
+    /// component is the difference. Unsampled platforms record zero.
+    pub rss_file_after_scan_kb: u64,
+    pub rss_file_after_batches_kb: u64,
+    pub rss_file_after_relation_kb: u64,
+    pub rss_file_final_kb: u64,
+    /// Total source bytes fed into processing across all batches.
+    ///
+    /// Sum of scanned file sizes; the denominator for per-stage
+    /// expansion factors (peak bytes per input byte).
+    pub input_source_bytes: u64,
+    /// Processing waves executed (byte-bounded sub-batches).
+    ///
+    /// Equals the manifest batch count when the byte budget is
+    /// disabled; larger when waves split oversized batches.
+    pub process_waves: u64,
+    /// High-water mark of staged BM25 document bytes.
+    pub bm25_staged_bytes_max: u64,
+    /// Hits of the canned BM25 probe query after indexing.
+    ///
+    /// Same probe term on every run; guards the writer/commit changes
+    /// against silent collection drift beyond the document count.
+    pub bm25_probe_hits: u64,
+    /// Batch-gap governor actions (reclaim plus warn) taken.
+    pub rss_governor_actions: u64,
     pub vector_pending_points_max: u64,
     pub bm25_pending_documents_max: u64,
     pub vector_embed_ms: u64,

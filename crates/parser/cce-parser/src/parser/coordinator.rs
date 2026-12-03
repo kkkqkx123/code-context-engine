@@ -33,6 +33,15 @@ use std::sync::Arc;
 /// registry and executes the parse pipeline.
 pub struct ParseCoordinator {
     components: Components,
+    /// Accepted AST depth, applied to the shared tree parser.
+    ///
+    /// Stored alongside the components so clones keep the configured
+    /// value instead of silently falling back to the parser default.
+    ast_max_depth: usize,
+    /// Accepted converted-node count, applied to the shared tree parser.
+    ///
+    /// Stored for the same reason as the depth value above.
+    ast_max_nodes: usize,
     /// Monitoring metrics (optional)
     metrics: Option<Arc<ParserMetrics>>,
     /// Plugin registry for `SymbolExtract` import and re-export extraction.
@@ -43,12 +52,16 @@ impl Clone for ParseCoordinator {
     fn clone(&self) -> Self {
         // Preserve the plugin registry so cloned coordinators keep the same
         // symbol extraction behavior; components are rebuilt with it.
-        let components = match &self.plugin_registry {
+        let mut components = match &self.plugin_registry {
             Some(registry) => Components::with_plugin_registry(Arc::clone(registry)),
             None => Components::new(),
         };
+        components.set_ast_max_depth(self.ast_max_depth);
+        components.set_ast_max_nodes(self.ast_max_nodes);
         Self {
             components,
+            ast_max_depth: self.ast_max_depth,
+            ast_max_nodes: self.ast_max_nodes,
             metrics: self.metrics.clone(),
             plugin_registry: self.plugin_registry.clone(),
         }
@@ -58,8 +71,13 @@ impl Clone for ParseCoordinator {
 impl ParseCoordinator {
     /// Create a new parse coordinator
     pub fn new() -> Self {
+        let mut components = Components::new();
+        components.set_ast_max_depth(cce_parser_core::DEFAULT_MAX_AST_DEPTH);
+        components.set_ast_max_nodes(cce_parser_core::DEFAULT_MAX_AST_NODES);
         Self {
-            components: Components::new(),
+            components,
+            ast_max_depth: cce_parser_core::DEFAULT_MAX_AST_DEPTH,
+            ast_max_nodes: cce_parser_core::DEFAULT_MAX_AST_NODES,
             metrics: None,
             plugin_registry: None,
         }
@@ -68,8 +86,13 @@ impl ParseCoordinator {
     /// Create a new parse coordinator wired with the plugin registry for the
     /// `LangHeuristics` entity-kind hook.
     pub fn with_plugin_registry(registry: Arc<cce_plugin::PluginRegistry>) -> Self {
+        let mut components = Components::with_plugin_registry(Arc::clone(&registry));
+        components.set_ast_max_depth(cce_parser_core::DEFAULT_MAX_AST_DEPTH);
+        components.set_ast_max_nodes(cce_parser_core::DEFAULT_MAX_AST_NODES);
         Self {
-            components: Components::with_plugin_registry(Arc::clone(&registry)),
+            components,
+            ast_max_depth: cce_parser_core::DEFAULT_MAX_AST_DEPTH,
+            ast_max_nodes: cce_parser_core::DEFAULT_MAX_AST_NODES,
             metrics: None,
             plugin_registry: Some(registry),
         }
@@ -77,8 +100,13 @@ impl ParseCoordinator {
 
     /// Create a new parse coordinator with custom embedded parse config
     pub fn with_embedded_config(config: EmbeddedParseConfig) -> Self {
+        let mut components = Components::with_embedded_config(config);
+        components.set_ast_max_depth(cce_parser_core::DEFAULT_MAX_AST_DEPTH);
+        components.set_ast_max_nodes(cce_parser_core::DEFAULT_MAX_AST_NODES);
         Self {
-            components: Components::with_embedded_config(config),
+            components,
+            ast_max_depth: cce_parser_core::DEFAULT_MAX_AST_DEPTH,
+            ast_max_nodes: cce_parser_core::DEFAULT_MAX_AST_NODES,
             metrics: None,
             plugin_registry: None,
         }
@@ -90,8 +118,13 @@ impl ParseCoordinator {
     /// indexed epoch, so the counter is seeded one above the existing maximum
     /// to avoid collisions between freshly parsed and unchanged entities.
     pub fn with_entity_id_seed(seed: u64) -> Self {
+        let mut components = Components::with_entity_id_seed(seed);
+        components.set_ast_max_depth(cce_parser_core::DEFAULT_MAX_AST_DEPTH);
+        components.set_ast_max_nodes(cce_parser_core::DEFAULT_MAX_AST_NODES);
         Self {
-            components: Components::with_entity_id_seed(seed),
+            components,
+            ast_max_depth: cce_parser_core::DEFAULT_MAX_AST_DEPTH,
+            ast_max_nodes: cce_parser_core::DEFAULT_MAX_AST_NODES,
             metrics: None,
             plugin_registry: None,
         }
@@ -113,6 +146,36 @@ impl ParseCoordinator {
     /// Replace the license header filtering configuration after construction.
     pub fn set_license_config(&mut self, config: cce_config::LicenseHeaderConfig) {
         self.components.set_license_config(config);
+    }
+
+    /// Replace the accepted AST depth on the shared tree parser.
+    ///
+    /// The value is stored on the coordinator so clones keep it; a lower
+    /// value only routes deeper subtrees into the counted truncation path.
+    pub fn set_ast_max_depth(&mut self, max_depth: usize) {
+        self.ast_max_depth = max_depth;
+        self.components.set_ast_max_depth(max_depth);
+    }
+
+    /// Replace the accepted AST depth and return the coordinator.
+    pub fn with_ast_max_depth(mut self, max_depth: usize) -> Self {
+        self.set_ast_max_depth(max_depth);
+        self
+    }
+
+    /// Replace the accepted converted-node count on the shared tree parser.
+    ///
+    /// The value is stored on the coordinator so clones keep it; over-limit
+    /// subtrees route into the counted truncation path.
+    pub fn set_ast_max_nodes(&mut self, max_nodes: usize) {
+        self.ast_max_nodes = max_nodes;
+        self.components.set_ast_max_nodes(max_nodes);
+    }
+
+    /// Replace the accepted converted-node count and return the coordinator.
+    pub fn with_ast_max_nodes(mut self, max_nodes: usize) -> Self {
+        self.set_ast_max_nodes(max_nodes);
+        self
     }
 
     /// Set monitoring metrics after construction

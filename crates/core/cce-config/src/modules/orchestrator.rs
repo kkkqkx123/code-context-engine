@@ -105,6 +105,21 @@ fn default_embedding_stage_timeout_secs() -> u64 {
     0
 }
 
+fn default_ast_max_depth() -> usize {
+    // Mirrors the parser's compiled-in depth cap; `cce-config` must not
+    // depend on the parser crate, so the value is repeated here.
+    2048
+}
+
+fn default_ast_max_nodes() -> usize {
+    // Mirrors the parser's compiled-in per-file node cap; see above.
+    2_000_000
+}
+
+fn default_bm25_commit_documents() -> usize {
+    2048
+}
+
 impl Default for OrchestratorConfig {
     fn default() -> Self {
         Self {
@@ -178,6 +193,51 @@ pub struct BatchConfig {
     /// its page cache, never on heap eviction of correct data.
     #[serde(default)]
     pub metadata_size_warn_bytes_per_file: u64,
+    /// Maximum tree depth accepted by AST conversion (0 keeps only roots).
+    ///
+    /// The default mirrors the parser's compiled-in cap; ordinary sources
+    /// never approach it. Lowering it only routes deeper subtrees into the
+    /// counted truncation path, never into an abort. A zero value keeps
+    /// only root nodes and is accepted as an explicit opt-in.
+    #[serde(default = "default_ast_max_depth")]
+    pub ast_max_depth: usize,
+    /// Maximum AST nodes converted per file (0 truncates all non-root output).
+    ///
+    /// Width counterpart of the depth cap: wide inputs (giant generated
+    /// files, huge flat expressions) carry unbounded node counts with
+    /// nested owned text per node. Over-limit subtrees are skipped and
+    /// counted, reusing the truncation accounting. The default is high
+    /// enough to leave ordinary and pathological-but-indexable inputs
+    /// untouched; only synthetic extremes trip it.
+    #[serde(default = "default_ast_max_nodes")]
+    pub ast_max_nodes: usize,
+    /// Source-byte budget per processing wave (0 disables, default).
+    ///
+    /// A manifest batch is processed in waves cut by accumulated source
+    /// bytes so the in-flight expansion (parse trees plus owned text per
+    /// node) stays bounded no matter how uneven file sizes are. A single
+    /// oversized file always forms its own wave and is never split.
+    /// Checkpoint granularity stays at the manifest batch, so recovery
+    /// cost is unchanged.
+    #[serde(default)]
+    pub scan_batch_bytes: u64,
+    /// BM25 staged-document threshold that forces a deferred commit.
+    ///
+    /// Matches the historical cadence by default. Lowering it flushes
+    /// segments more often (smaller writer peak, more merge work);
+    /// raising it does the opposite. Documented collection is identical
+    /// either way; merge time records the tradeoff.
+    #[serde(default = "default_bm25_commit_documents")]
+    pub bm25_commit_documents: usize,
+    /// Resident-set ceiling in KiB that arms the batch-gap governor
+    /// (0 disables, default).
+    ///
+    /// When sampled RSS stays above this threshold the orchestrator
+    /// reclaims allocator pages, warns, and counts the action. Only
+    /// correctness-preserving actions run here: reclamation timing and
+    /// accounting, never data eviction.
+    #[serde(default)]
+    pub rss_ceiling_kb: u64,
 }
 
 impl Default for BatchConfig {
@@ -192,6 +252,11 @@ impl Default for BatchConfig {
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
             metadata_size_warn_bytes_per_file: 0,
+            ast_max_depth: default_ast_max_depth(),
+            ast_max_nodes: default_ast_max_nodes(),
+            scan_batch_bytes: 0,
+            bm25_commit_documents: default_bm25_commit_documents(),
+            rss_ceiling_kb: 0,
         }
     }
 }
@@ -266,6 +331,11 @@ impl BatchConfig {
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
             metadata_size_warn_bytes_per_file: 0,
+            ast_max_depth: default_ast_max_depth(),
+            ast_max_nodes: default_ast_max_nodes(),
+            scan_batch_bytes: 0,
+            bm25_commit_documents: default_bm25_commit_documents(),
+            rss_ceiling_kb: 0,
         }
     }
 
@@ -281,6 +351,11 @@ impl BatchConfig {
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
             metadata_size_warn_bytes_per_file: 0,
+            ast_max_depth: default_ast_max_depth(),
+            ast_max_nodes: default_ast_max_nodes(),
+            scan_batch_bytes: 0,
+            bm25_commit_documents: default_bm25_commit_documents(),
+            rss_ceiling_kb: 0,
         }
     }
 
@@ -296,6 +371,11 @@ impl BatchConfig {
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
             metadata_size_warn_bytes_per_file: 0,
+            ast_max_depth: default_ast_max_depth(),
+            ast_max_nodes: default_ast_max_nodes(),
+            scan_batch_bytes: 0,
+            bm25_commit_documents: default_bm25_commit_documents(),
+            rss_ceiling_kb: 0,
         }
     }
 

@@ -11,7 +11,8 @@ pub mod extraction;
 pub mod local_call_resolver;
 
 pub use ast::{
-    AstNode, AstParser, DEFAULT_MAX_AST_DEPTH, ast_truncated_subtrees, set_language_resolver,
+    AstNode, AstParser, DEFAULT_MAX_AST_DEPTH, DEFAULT_MAX_AST_NODES, ast_truncated_subtrees,
+    set_language_resolver,
 };
 pub use capture_rules::{
     CaptureRule, CapturedItem, LanguageRules, apply_capture_rule, find_capture_by_suffix,

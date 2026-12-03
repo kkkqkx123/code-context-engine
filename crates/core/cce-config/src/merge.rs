@@ -151,6 +151,21 @@ impl Mergeable for BatchConfig {
         if let Some(value) = patch.metadata_size_warn_bytes_per_file {
             self.metadata_size_warn_bytes_per_file = value;
         }
+        if let Some(value) = patch.ast_max_depth {
+            self.ast_max_depth = value;
+        }
+        if let Some(value) = patch.ast_max_nodes {
+            self.ast_max_nodes = value;
+        }
+        if let Some(value) = patch.scan_batch_bytes {
+            self.scan_batch_bytes = value;
+        }
+        if let Some(value) = patch.bm25_commit_documents {
+            self.bm25_commit_documents = value;
+        }
+        if let Some(value) = patch.rss_ceiling_kb {
+            self.rss_ceiling_kb = value;
+        }
     }
 }
 

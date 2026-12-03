@@ -615,6 +615,14 @@ impl IndexOrchestrator {
         // sampled here and the delta is recorded into the manifest at the
         // end of the run.
         let ast_truncated_before = cce_parser::parser::ast_parser::ast_truncated_subtrees();
+        // Apply the configured tree limits to the batch parse path.
+        // Done once per run so builder call order cannot drop them; the
+        // coordinator stores the values and later clones keep them.
+        self.file_processor = self
+            .file_processor
+            .clone()
+            .with_ast_max_depth(self.batch_config.ast_max_depth)
+            .with_ast_max_nodes(self.batch_config.ast_max_nodes);
 
         // Initialize relation builder if needed (offloaded to blocking pool)
         if options.build_relations {
@@ -708,6 +716,7 @@ impl IndexOrchestrator {
             .await?;
         stages.scan_ms = scan_started.elapsed().as_millis() as u64;
         stages.rss_after_scan_kb = cce_utils::rss_kb().unwrap_or(0);
+        stages.rss_file_after_scan_kb = cce_utils::rss_file_kb().unwrap_or(0);
 
         let total_files = file_indexer.file_count()?;
         let total_batches = file_indexer.total_batches()?;
@@ -854,6 +863,7 @@ impl IndexOrchestrator {
         ctx.stages
             .record_vector_stage_metrics(self.storage.vector_stage_metrics());
         ctx.stages.rss_after_batches_kb = cce_utils::rss_kb().unwrap_or(0);
+        ctx.stages.rss_file_after_batches_kb = cce_utils::rss_file_kb().unwrap_or(0);
 
         // Rebuild against one complete symbol snapshot. Parsed relation inputs
         // are replayed from the operation-local spool so peak memory remains
@@ -870,6 +880,7 @@ impl IndexOrchestrator {
         ctx.stages.finalize_index_ms = finalize_started.elapsed().as_millis() as u64;
         ctx.stages.relation_ms = relation_started.elapsed().as_millis() as u64;
         ctx.stages.rss_after_relation_kb = cce_utils::rss_kb().unwrap_or(0);
+        ctx.stages.rss_file_after_relation_kb = cce_utils::rss_file_kb().unwrap_or(0);
 
         // Export NL documents after the relation index is finalized so
         // relation enhancement is active. Only runs when every batch succeeded
@@ -894,14 +905,16 @@ impl IndexOrchestrator {
         ctx.stages.manifest_ms = manifest_started.elapsed().as_millis() as u64;
         self.state_tracker.end_deferred_persistence().await;
         ctx.stages.rss_final_kb = cce_utils::rss_kb().unwrap_or(0);
+        ctx.stages.rss_file_final_kb = cce_utils::rss_file_kb().unwrap_or(0);
 
         // Bound metering for the manifest: the new fields stay zero unless
         // the corresponding backend ran, so default runs keep their shape
         // and only gain counters.
         // AST depth-cap truncations during the run (batch parsing plus the
         // relation fallback path share the process-wide counter).
-        ctx.stages.ast_truncated_subtrees = cce_parser::parser::ast_parser::ast_truncated_subtrees()
-            .saturating_sub(ast_truncated_before);
+        ctx.stages.ast_truncated_subtrees =
+            cce_parser::parser::ast_parser::ast_truncated_subtrees()
+                .saturating_sub(ast_truncated_before);
         // BM25 writer heap budget: recorded so the bound choice is visible;
         // the writer itself flushes segments against this budget.
         if let Some(store) = self.storage.fulltext_store()

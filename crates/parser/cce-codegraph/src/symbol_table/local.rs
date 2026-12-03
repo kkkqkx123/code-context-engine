@@ -634,8 +634,7 @@ mod tests {
             capped.len() <= DEFAULT_MAX_SCOPE_CHAIN_DEPTH + 1,
             "scope chain must stop at the depth cap"
         );
-        let full =
-            table.build_scope_chain_with_limit(EntityId((depth - 1) as u64), depth + 16);
+        let full = table.build_scope_chain_with_limit(EntityId((depth - 1) as u64), depth + 16);
         assert_eq!(full.len(), depth);
     }
 }

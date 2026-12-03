@@ -88,89 +88,120 @@ impl<'a> AstAccessor<'a> for Node<'a> {
 /// - `field_access` / `member_expression` -> `a.b.c`
 /// - `scoped_identifier` (Rust `Type::method`) -> `Type::method`
 /// - `call_expression` -> recurse into callee
+/// Build the dotted callee name by walking down the call/member chain.
+///
+/// The walk is an explicit loop over a heap-allocated segment stack:
+/// each level descends one child link and pushes the consumed field
+/// segment, so stack usage stays constant no matter how deeply member
+/// access or call expressions nest. Output matches the former recursive
+/// shape exactly, including the `::` join for scoped paths.
 pub fn build_callee_name(node: Node, source: &[u8]) -> Option<String> {
-    match node.kind() {
-        "identifier"
-        | "property_identifier"
-        | "shorthand_property_identifier"
-        | "field_identifier"
-        | "type_identifier"
-        | "builtin_type" => node.utf8_text(source).ok().map(|s| s.to_string()),
-        "field_access" | "field_expression" | "member_expression" | "property_access"
-        | "member_access" => {
-            let object = node
-                .child_by_field_name("object")
-                .or_else(|| node.child_by_field_name("value"))
-                .or_else(|| node.child_by_field_name("receiver"))
-                .or_else(|| {
-                    let mut cursor = node.walk();
-                    let children: Vec<Node> = node
-                        .children(&mut cursor)
-                        .filter(|c| c.is_named())
-                        .collect();
-                    children.first().copied()
-                })?;
-            let field = node
-                .child_by_field_name("field")
-                .or_else(|| node.child_by_field_name("property"))
-                .or_else(|| node.child_by_field_name("name"))
-                .or_else(|| {
-                    let mut cursor = node.walk();
-                    let children: Vec<Node> = node
-                        .children(&mut cursor)
-                        .filter(|c| c.is_named())
-                        .collect();
-                    children.get(1).copied()
-                })?;
-            let obj_name = build_callee_name(object, source)?;
-            let field_name = field.utf8_text(source).ok()?;
-            Some(format!("{}.{}", obj_name, field_name))
-        }
-        "scoped_identifier" | "scoped_type_identifier" => {
-            let path = node.child_by_field_name("path")?;
-            let name = node.child_by_field_name("name")?;
-            let path_text = path.utf8_text(source).ok()?;
-            let name_text = name.utf8_text(source).ok()?;
-            Some(format!("{}::{}", path_text, name_text))
-        }
-        "call_expression" => {
-            let func = node.child_by_field_name("function")?;
-            build_callee_name(func, source)
-        }
-        "generic_type" | "type_identifier_with_generics" => {
-            if let Some(inner) = node.child_by_field_name("type") {
-                return build_callee_name(inner, source);
+    let mut current = node;
+    // Field segments collected outermost-first while descending; the
+    // base name found at the bottom joins them in reverse on return.
+    let mut suffixes: Vec<String> = Vec::new();
+    loop {
+        match current.kind() {
+            "identifier"
+            | "property_identifier"
+            | "shorthand_property_identifier"
+            | "field_identifier"
+            | "type_identifier"
+            | "builtin_type" => {
+                let mut name = current.utf8_text(source).ok()?.to_string();
+                append_suffixes(&mut name, &suffixes);
+                return Some(name);
             }
-            node.utf8_text(source).ok().map(|s| {
-                // Strip generics deterministically without split('<') heuristic on raw text
-                // by returning the base identifier before '<'
-                if let Some(pos) = s.find('<') {
-                    s[..pos].trim().to_string()
-                } else {
-                    s.trim().to_string()
+            "field_access" | "field_expression" | "member_expression" | "property_access"
+            | "member_access" => {
+                let object = current
+                    .child_by_field_name("object")
+                    .or_else(|| current.child_by_field_name("value"))
+                    .or_else(|| current.child_by_field_name("receiver"))
+                    .or_else(|| {
+                        let mut cursor = current.walk();
+                        let children: Vec<Node> = current
+                            .children(&mut cursor)
+                            .filter(|c| c.is_named())
+                            .collect();
+                        children.first().copied()
+                    })?;
+                let field = current
+                    .child_by_field_name("field")
+                    .or_else(|| current.child_by_field_name("property"))
+                    .or_else(|| current.child_by_field_name("name"))
+                    .or_else(|| {
+                        let mut cursor = current.walk();
+                        let children: Vec<Node> = current
+                            .children(&mut cursor)
+                            .filter(|c| c.is_named())
+                            .collect();
+                        children.get(1).copied()
+                    })?;
+                suffixes.push(field.utf8_text(source).ok()?.to_string());
+                current = object;
+            }
+            "scoped_identifier" | "scoped_type_identifier" => {
+                let path = current.child_by_field_name("path")?;
+                let name = current.child_by_field_name("name")?;
+                let path_text = path.utf8_text(source).ok()?;
+                let name_text = name.utf8_text(source).ok()?;
+                let mut full = format!("{}::{}", path_text, name_text);
+                append_suffixes(&mut full, &suffixes);
+                return Some(full);
+            }
+            "call_expression" => {
+                current = current.child_by_field_name("function")?;
+            }
+            "generic_type" | "type_identifier_with_generics" => {
+                if let Some(inner) = current.child_by_field_name("type") {
+                    current = inner;
+                    continue;
                 }
-            })
+                let mut text = current.utf8_text(source).ok().map(|s| {
+                    // Strip generics deterministically without split('<') heuristic on raw text
+                    // by returning the base identifier before '<'
+                    if let Some(pos) = s.find('<') {
+                        s[..pos].trim().to_string()
+                    } else {
+                        s.trim().to_string()
+                    }
+                })?;
+                append_suffixes(&mut text, &suffixes);
+                return Some(text);
+            }
+            _ => {
+                // Fallback: try to extract identifier text directly if node is leaf-like,
+                // but avoid string heuristics like split('(')
+                if current.child_count() == 0 {
+                    let mut text = current.utf8_text(source).ok()?.trim().to_string();
+                    append_suffixes(&mut text, &suffixes);
+                    return Some(text);
+                }
+                // For compound nodes without specific handling, attempt field-based
+                // reconstruction
+                if let Some(func) = current.child_by_field_name("function") {
+                    current = func;
+                    continue;
+                }
+                if let Some(obj) = current.child_by_field_name("object")
+                    && let Some(field) = current.child_by_field_name("field")
+                {
+                    suffixes.push(field.utf8_text(source).ok()?.to_string());
+                    current = obj;
+                    continue;
+                }
+                return None;
+            }
         }
-        _ => {
-            // Fallback: try to extract identifier text directly if node is leaf-like,
-            // but avoid string heuristics like split('(')
-            if node.child_count() == 0 {
-                return node.utf8_text(source).ok().map(|s| s.trim().to_string());
-            }
-            // For compound nodes without specific handling, attempt field-based
-            // reconstruction
-            if let Some(func) = node.child_by_field_name("function") {
-                return build_callee_name(func, source);
-            }
-            if let Some(obj) = node.child_by_field_name("object")
-                && let Some(field) = node.child_by_field_name("field")
-            {
-                let obj_name = build_callee_name(obj, source)?;
-                let field_name = field.utf8_text(source).ok()?;
-                return Some(format!("{}.{}", obj_name, field_name));
-            }
-            None
-        }
+    }
+}
+
+/// Join outermost-first field segments onto a base callee name.
+fn append_suffixes(base: &mut String, suffixes: &[String]) {
+    for suffix in suffixes.iter().rev() {
+        base.push('.');
+        base.push_str(suffix);
     }
 }
 
@@ -597,5 +628,60 @@ mod tests {
         }
         let call = call.expect("foo call");
         assert_eq!(count_arguments(call), Some(3));
+    }
+
+    /// Find the first node of a given kind with an iterative walk.
+    fn find_kind<'a>(root: Node<'a>, kind: &str) -> Option<Node<'a>> {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if node.kind() == kind {
+                return Some(node);
+            }
+            let mut cursor = node.walk();
+            let children: Vec<Node> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        None
+    }
+
+    #[test]
+    fn test_build_callee_deep_member_chain_without_recursion() {
+        // A 3,000-level member chain: the former recursive walk aborts
+        // the worker on this shape, the loop must return the full name.
+        let depth = 3000;
+        let chain = (0..depth)
+            .map(|i| format!("m{i}"))
+            .collect::<Vec<_>>()
+            .join(".");
+        let code = format!("fn f() {{ {}.call(); }}", chain);
+        let mut parser = AstParser::with_resolver(resolver);
+        let (tree, _) = parser
+            .parse_with_tree(&code, &Language::Rust)
+            .expect("parse");
+        let call = find_kind(tree.root_node(), "call_expression").expect("call");
+        let func = call.child_by_field_name("function").expect("func");
+        let expected = format!("{}.call", chain);
+        assert_eq!(
+            build_callee_name(func, code.as_bytes()).expect("name"),
+            expected
+        );
+    }
+
+    #[test]
+    fn test_build_callee_deep_call_chain_without_recursion() {
+        // Nested calls 3,000 deep: each level descends one link, so the
+        // loop must terminate with the innermost callee.
+        let depth = 3000;
+        let code = format!(
+            "fn f() {{ f({}0{}); }}",
+            "f(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let mut parser = AstParser::with_resolver(resolver);
+        let (tree, _) = parser
+            .parse_with_tree(&code, &Language::Rust)
+            .expect("parse");
+        let call = find_kind(tree.root_node(), "call_expression").expect("call");
+        assert_eq!(build_callee_name(call, code.as_bytes()).expect("name"), "f");
     }
 }

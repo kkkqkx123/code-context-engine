@@ -39,6 +39,34 @@ impl FileProcessor {
         self
     }
 
+    /// Apply the accepted AST depth to the parser components.
+    ///
+    /// The coordinator stores the value, so later clones of this
+    /// processor keep it without reapplying.
+    pub fn with_ast_max_depth(self, max_depth: usize) -> Self {
+        let mut coordinator = self.coordinator.lock().unwrap_or_else(|poison| {
+            tracing::warn!("Parser coordinator mutex was poisoned; recovering guard");
+            poison.into_inner()
+        });
+        coordinator.set_ast_max_depth(max_depth);
+        drop(coordinator);
+        self
+    }
+
+    /// Apply the accepted converted-node count to the parser components.
+    ///
+    /// The coordinator stores the value, so later clones of this
+    /// processor keep it without reapplying.
+    pub fn with_ast_max_nodes(self, max_nodes: usize) -> Self {
+        let mut coordinator = self.coordinator.lock().unwrap_or_else(|poison| {
+            tracing::warn!("Parser coordinator mutex was poisoned; recovering guard");
+            poison.into_inner()
+        });
+        coordinator.set_ast_max_nodes(max_nodes);
+        drop(coordinator);
+        self
+    }
+
     /// Create with custom configuration
     pub fn with_config(config: &AstToNlConfig) -> Self {
         let cache_size = NonZeroUsize::new(Self::DEFAULT_CACHE_SIZE)

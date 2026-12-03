@@ -424,7 +424,9 @@ impl IndexOrchestrator {
         // Sub-phase split of the resolve pass: per-file type-context
         // install, local table build, relation matching, and teardown are
         // timed separately so the next optimization cut can aim at the
-        // dominating segment. The four parts sum to `relation_resolve_ms`.
+        // dominating segment. The four parts cover the per-file work; the
+        // pass total additionally spans the spool replay scaffolding
+        // between files, so a small gap is expected and reported below.
         let mut resolve_infer = std::time::Duration::ZERO;
         let mut resolve_local = std::time::Duration::ZERO;
         let mut resolve_match = std::time::Duration::ZERO;
@@ -466,6 +468,27 @@ impl IndexOrchestrator {
         ctx.stages.relation_resolve_local_ms = resolve_local.as_millis() as u64;
         ctx.stages.relation_resolve_match_ms = resolve_match.as_millis() as u64;
         ctx.stages.relation_resolve_cleanup_ms = resolve_cleanup.as_millis() as u64;
+        // Replay scaffolding between the measured spans (spool iteration,
+        // counters) lands in the gap; warn only when it dominates, which
+        // would mean a fifth unmeasured segment worth splitting out.
+        let resolve_parts_ms = ctx.stages.relation_resolve_infer_ms
+            + ctx.stages.relation_resolve_local_ms
+            + ctx.stages.relation_resolve_match_ms
+            + ctx.stages.relation_resolve_cleanup_ms;
+        let resolve_gap_ms = ctx
+            .stages
+            .relation_resolve_ms
+            .saturating_sub(resolve_parts_ms);
+        if ctx.stages.relation_resolve_ms > 100
+            && resolve_gap_ms * 10 > ctx.stages.relation_resolve_ms
+        {
+            tracing::warn!(
+                total_ms = ctx.stages.relation_resolve_ms,
+                parts_ms = resolve_parts_ms,
+                gap_ms = resolve_gap_ms,
+                "resolve sub-phases leave an unexpectedly large unmeasured gap"
+            );
+        }
         record_pass(t1.elapsed(), total_bytes);
         trace_rss("relation_resolution_done");
 

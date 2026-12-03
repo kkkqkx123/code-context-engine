@@ -79,6 +79,21 @@ pub struct QueryWorkflowTest<F: FixtureAccess> {
     store_bm25: bool,
     /// Batch config override (None preserves the orchestrator default)
     batch_config: Option<cce_config::BatchConfig>,
+    /// BM25 writer heap budget override in bytes (None keeps the default).
+    ///
+    /// Test-scaffolding knob for the writer-budget validation run; the
+    /// production default is untouched unless this is set.
+    bm25_writer_memory_budget: Option<usize>,
+    /// File-backed metadata page-cache bound in KiB (None keeps default).
+    ///
+    /// Test-scaffolding knob for the page-cache validation run; takes
+    /// effect only with a file-backed metadata store.
+    metadb_cache_size_kb: Option<i32>,
+    /// File-backed metadata mmap cap in bytes (None keeps default).
+    ///
+    /// Test-scaffolding knob for the page-cache validation run; takes
+    /// effect only with a file-backed metadata store.
+    metadb_mmap_size_bytes: Option<u64>,
     /// BM25 index temp directory, dropped after test completes
     _bm25_temp_dir: Option<TempDir>,
     /// Local vector data directory, dropped after test completes. Per-run so
@@ -119,6 +134,9 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
             build_relations: true,
             store_bm25: true,
             batch_config: None,
+            bm25_writer_memory_budget: None,
+            metadb_cache_size_kb: None,
+            metadb_mmap_size_bytes: None,
             _bm25_temp_dir: None,
             _vector_temp_dir: None,
             project_group_id: None,
@@ -206,6 +224,36 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
     #[allow(dead_code)]
     pub fn with_batch_config(mut self, config: cce_config::BatchConfig) -> Self {
         self.batch_config = Some(config);
+        self
+    }
+
+    /// Override the BM25 writer heap budget in bytes (default keeps 50MB).
+    ///
+    /// Test-scaffolding knob for the writer-budget validation run; the
+    /// writer flushes segments against this budget as content grows.
+    #[allow(dead_code)]
+    pub fn with_bm25_writer_memory_budget(mut self, budget_bytes: usize) -> Self {
+        self.bm25_writer_memory_budget = Some(budget_bytes);
+        self
+    }
+
+    /// Override the file-backed metadata page-cache bound in KiB.
+    ///
+    /// Test-scaffolding knob for the page-cache validation run; takes
+    /// effect only with a file-backed metadata store.
+    #[allow(dead_code)]
+    pub fn with_metadb_cache_size_kb(mut self, kib: i32) -> Self {
+        self.metadb_cache_size_kb = Some(kib);
+        self
+    }
+
+    /// Override the file-backed metadata mmap cap in bytes.
+    ///
+    /// Test-scaffolding knob for the page-cache validation run; takes
+    /// effect only with a file-backed metadata store.
+    #[allow(dead_code)]
+    pub fn with_metadb_mmap_size_bytes(mut self, bytes: u64) -> Self {
+        self.metadb_mmap_size_bytes = Some(bytes);
         self
     }
 
@@ -335,7 +383,14 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
             .map(|raw| raw.trim().to_string())
         {
             Some(path) if !path.is_empty() => {
-                let client = Arc::new(cce_storage_metadb_sqlite::SqliteClient::with_path(path)?);
+                let mut sqlite_config = cce_storage_metadb_sqlite::SqliteConfig::new(path);
+                if let Some(kib) = self.metadb_cache_size_kb {
+                    sqlite_config = sqlite_config.cache_size(-kib);
+                }
+                if let Some(bytes) = self.metadb_mmap_size_bytes {
+                    sqlite_config = sqlite_config.mmap_size(bytes);
+                }
+                let client = Arc::new(cce_storage_metadb_sqlite::SqliteClient::new(sqlite_config)?);
                 cce_storage_common::metadb::MetadataBackendStore::Local(client)
             }
             _ => metadata_store,
@@ -368,10 +423,13 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
         let bm25_temp_dir = TempDir::new()?;
         let bm25_path = bm25_temp_dir.path().to_string_lossy().to_string();
         let index_name = "default";
-        let bm25_config = Bm25Config::default()
+        let mut bm25_config = Bm25Config::default()
             .enabled()
             .with_index_name(index_name)
             .with_index_path(&bm25_path);
+        if let Some(budget) = self.bm25_writer_memory_budget {
+            bm25_config.index_manager.writer_memory_budget = budget;
+        }
         let mut bm25 = cce_storage_bm25::Bm25Client::new(bm25_config);
         bm25.connect().await?;
         let bm25 = Arc::new(bm25);
@@ -684,10 +742,13 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
             // Fallback: create standalone BM25 (no index data)
             let bm25_temp_dir = TempDir::new().expect("bm25 temp dir");
             let bm25_path = bm25_temp_dir.path().to_string_lossy().to_string();
-            let bm25_config = Bm25Config::default()
+            let mut bm25_config = Bm25Config::default()
                 .enabled()
                 .with_index_name("default")
                 .with_index_path(&bm25_path);
+            if let Some(budget) = self.bm25_writer_memory_budget {
+                bm25_config.index_manager.writer_memory_budget = budget;
+            }
             let mut bm25 = cce_storage_bm25::Bm25Client::new(bm25_config);
             bm25.connect().await.expect("Failed to connect BM25 client");
             self._bm25_temp_dir = Some(bm25_temp_dir);

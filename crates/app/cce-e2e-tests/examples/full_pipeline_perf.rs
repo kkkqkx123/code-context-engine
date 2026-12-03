@@ -19,6 +19,20 @@
 //! `CCE_PERF_EMBEDDING_DELAY_MS` overrides the pacing delay between
 //! microbatches (0 disables pacing; useful for Mock loopback runs where the
 //! delay would otherwise dominate the vector stage).
+//! `CCE_PERF_ARENA_TRIM_KB` arms the conditional batch-gap allocator trim
+//! above the given sampled RSS (KiB, 0 keeps it disabled),
+//! `CCE_PERF_AST_MAX_DEPTH` overrides the accepted AST depth,
+//! `CCE_PERF_METADB_WARN_PER_FILE` warns when metadata bytes per indexed
+//! file exceed the threshold, and `CCE_PERF_BM25_BUDGET_BYTES` overrides the
+//! BM25 writer heap budget (default 50MB).
+//! `CCE_PERF_SCAN_BATCH_BYTES` bounds source bytes per processing wave
+//! (0 keeps a single wave per manifest batch),
+//! `CCE_PERF_AST_MAX_NODES` overrides the accepted converted-node count,
+//! `CCE_PERF_BM25_COMMIT_DOCS` overrides the staged-document commit cadence,
+//! `CCE_PERF_RSS_CEILING_KB` arms the batch-gap governor,
+//! `CCE_PERF_METADB_CACHE_KB` / `CCE_PERF_METADB_MMAP_BYTES` bound the
+//! file-backed metadata page cache (take effect only with
+//! `CCE_PERF_METADB_FILE`).
 //! Overall trends are appended to `outputs/benchmark/full_pipeline_perf.tsv`;
 //! per-stage timings are appended to `outputs/benchmark/full_pipeline_stages.tsv`.
 
@@ -208,6 +222,10 @@ const STAGE_COLUMNS: &[&str] = &[
     "rss_after_relation_kb",
     "rss_final_kb",
     "rss_peak_batch_kb",
+    "rss_file_after_scan_kb",
+    "rss_file_after_batches_kb",
+    "rss_file_after_relation_kb",
+    "rss_file_final_kb",
     "vector_pending_points_max",
     "bm25_pending_documents_max",
     "vector_embed_ms",
@@ -286,6 +304,11 @@ const STAGE_COLUMNS: &[&str] = &[
     "arena_trim_count",
     "ast_truncated_subtrees",
     "symbol_growth_warnings",
+    "input_source_bytes",
+    "process_waves",
+    "bm25_staged_bytes_max",
+    "bm25_probe_hits",
+    "rss_governor_actions",
 ];
 
 #[tokio::main]
@@ -364,12 +387,70 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pacing_override = std::env::var("CCE_PERF_EMBEDDING_DELAY_MS")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok());
-    if scan_override.is_some() || microbatch_override.is_some() || pacing_override.is_some() {
+    let trim_override = std::env::var("CCE_PERF_ARENA_TRIM_KB")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok());
+    let ast_depth_override = std::env::var("CCE_PERF_AST_MAX_DEPTH")
+        .ok()
+        .and_then(|raw| raw.parse::<usize>().ok());
+    let metadb_warn_override = std::env::var("CCE_PERF_METADB_WARN_PER_FILE")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok());
+    let scan_bytes_override = std::env::var("CCE_PERF_SCAN_BATCH_BYTES")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok());
+    let ast_nodes_override = std::env::var("CCE_PERF_AST_MAX_NODES")
+        .ok()
+        .and_then(|raw| raw.parse::<usize>().ok());
+    let bm25_commit_override = std::env::var("CCE_PERF_BM25_COMMIT_DOCS")
+        .ok()
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .filter(|docs| *docs > 0);
+    let rss_ceiling_override = std::env::var("CCE_PERF_RSS_CEILING_KB")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok());
+    if let Ok(raw) = std::env::var("CCE_PERF_METADB_CACHE_KB")
+        && let Ok(kib) = raw.parse::<i32>()
+        && kib > 0
+    {
+        workflow = workflow.with_metadb_cache_size_kb(kib);
+    }
+    if let Ok(raw) = std::env::var("CCE_PERF_METADB_MMAP_BYTES")
+        && let Ok(bytes) = raw.parse::<u64>()
+    {
+        workflow = workflow.with_metadb_mmap_size_bytes(bytes);
+    }
+    if let Ok(raw) = std::env::var("CCE_PERF_BM25_BUDGET_BYTES")
+        && let Ok(budget) = raw.parse::<usize>()
+        && budget > 0
+    {
+        workflow = workflow.with_bm25_writer_memory_budget(budget);
+    }
+    if scan_override.is_some()
+        || microbatch_override.is_some()
+        || pacing_override.is_some()
+        || trim_override.is_some()
+        || ast_depth_override.is_some()
+        || metadb_warn_override.is_some()
+        || scan_bytes_override.is_some()
+        || ast_nodes_override.is_some()
+        || bm25_commit_override.is_some()
+        || rss_ceiling_override.is_some()
+    {
         let defaults = cce_config::BatchConfig::default();
         workflow = workflow.with_batch_config(cce_config::BatchConfig {
             scan_batch_size: scan_override.unwrap_or(defaults.scan_batch_size),
             embedding_batch_size: microbatch_override.unwrap_or(defaults.embedding_batch_size),
             embedding_batch_delay_ms: pacing_override.unwrap_or(defaults.embedding_batch_delay_ms),
+            arena_trim_rss_threshold_kb: trim_override
+                .unwrap_or(defaults.arena_trim_rss_threshold_kb),
+            ast_max_depth: ast_depth_override.unwrap_or(defaults.ast_max_depth),
+            metadata_size_warn_bytes_per_file: metadb_warn_override
+                .unwrap_or(defaults.metadata_size_warn_bytes_per_file),
+            ast_max_nodes: ast_nodes_override.unwrap_or(defaults.ast_max_nodes),
+            scan_batch_bytes: scan_bytes_override.unwrap_or(defaults.scan_batch_bytes),
+            bm25_commit_documents: bm25_commit_override.unwrap_or(defaults.bm25_commit_documents),
+            rss_ceiling_kb: rss_ceiling_override.unwrap_or(defaults.rss_ceiling_kb),
             ..defaults
         });
     }
@@ -387,7 +468,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let relations = index_result.total_relations;
     let vectors = index_result.total_vectors;
     let reported_ms = index_result.elapsed_ms;
-    let stages = &index_result.stages;
+    // Clone the stage counters out so the later query probe can borrow
+    // the workflow mutably; the result only carries plain counters.
+    let stages = index_result.stages.clone();
+
+    // Canned BM25 probe: the same term on every run guards writer and
+    // commit-cadence changes against silent collection drift beyond the
+    // document count. Skipped when the BM25 store is disabled.
+    let mut bm25_probe_hits = 0u64;
+    if store_bm25 {
+        let probe = workflow.search_bm25("String", 10).await?;
+        bm25_probe_hits = probe.total as u64;
+    }
 
     let output_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("outputs/benchmark");
     fs::create_dir_all(&output_dir)?;
@@ -479,6 +571,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.rss_after_relation_kb.to_string(),
         stages.rss_final_kb.to_string(),
         stages.rss_peak_batch_kb.to_string(),
+        stages.rss_file_after_scan_kb.to_string(),
+        stages.rss_file_after_batches_kb.to_string(),
+        stages.rss_file_after_relation_kb.to_string(),
+        stages.rss_file_final_kb.to_string(),
         stages.vector_pending_points_max.to_string(),
         stages.bm25_pending_documents_max.to_string(),
         stages.vector_embed_ms.to_string(),
@@ -557,6 +653,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.arena_trim_count.to_string(),
         stages.ast_truncated_subtrees.to_string(),
         stages.symbol_growth_warnings.to_string(),
+        stages.input_source_bytes.to_string(),
+        stages.process_waves.to_string(),
+        stages.bm25_staged_bytes_max.to_string(),
+        bm25_probe_hits.to_string(),
+        stages.rss_governor_actions.to_string(),
     ])?;
 
     println!(

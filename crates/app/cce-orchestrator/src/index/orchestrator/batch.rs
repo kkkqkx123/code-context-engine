@@ -26,8 +26,33 @@ use crate::error::OrchestratorError;
 use crate::index::options::IndexOptions;
 use crate::index_state::{IndexPhase, ModuleType, ModuleUpdateState, TrackerFailure};
 
-/// Documents accumulated before the next Tantivy commit.
-const BM25_COMMIT_DOCUMENTS: usize = 2_048;
+/// Split one manifest batch into processing waves bounded by source bytes.
+///
+/// A single oversized file always forms its own wave and is never split;
+/// a zero budget disables splitting (one wave). Order is preserved so
+/// downstream accumulation stays deterministic across waves.
+fn split_byte_waves(batch: &[FileEntry], budget: u64) -> Vec<(usize, usize)> {
+    if budget == 0 || batch.is_empty() {
+        return if batch.is_empty() {
+            Vec::new()
+        } else {
+            vec![(0, batch.len())]
+        };
+    }
+    let mut waves = Vec::new();
+    let mut start = 0;
+    let mut bytes = 0u64;
+    for (index, entry) in batch.iter().enumerate() {
+        if index > start && bytes.saturating_add(entry.size) > budget {
+            waves.push((start, index));
+            start = index;
+            bytes = 0;
+        }
+        bytes = bytes.saturating_add(entry.size);
+    }
+    waves.push((start, batch.len()));
+    waves
+}
 
 impl IndexOrchestrator {
     /// Publish all writes staged across orchestration batches.
@@ -231,19 +256,31 @@ impl IndexOrchestrator {
             ctx.stages.checkpoint_ms += checkpoint_started.elapsed().as_millis() as u64;
             ctx.stages.batch_setup_ms += setup_started.elapsed().as_millis() as u64;
 
-            let stage_started = Instant::now();
-            let batch_result = self
-                .process_batch_with_mode(
-                    &batch,
-                    batch_idx,
-                    options,
-                    output_mode,
-                    &recovered_parsed,
-                    checkpoint_manager.clone(),
-                    &operation_id,
-                )
-                .await;
-            ctx.stages.batch_process_ms += stage_started.elapsed().as_millis() as u64;
+            // Byte-bounded processing waves: the manifest batch stays the
+            // checkpoint and storage unit, but its files are processed in
+            // waves cut by accumulated source bytes so the in-flight parse
+            // expansion stays bounded no matter how uneven file sizes are.
+            // The default zero budget keeps one wave (today's behavior).
+            ctx.stages.input_source_bytes += batch.iter().map(|f| f.size).sum::<u64>();
+            let waves = split_byte_waves(&batch, self.batch_config.scan_batch_bytes);
+            ctx.stages.process_waves += waves.len() as u64;
+            let mut batch_result = BatchResult::default();
+            for (start, end) in waves {
+                let wave_started = Instant::now();
+                let wave_result = self
+                    .process_batch_with_mode(
+                        &batch[start..end],
+                        batch_idx,
+                        options,
+                        output_mode,
+                        &recovered_parsed,
+                        checkpoint_manager.clone(),
+                        &operation_id,
+                    )
+                    .await;
+                ctx.stages.batch_process_ms += wave_started.elapsed().as_millis() as u64;
+                batch_result.merge(wave_result);
+            }
             ctx.errors.extend(batch_result.errors);
             ctx.total_skipped_permanent += batch_result.skipped_permanent.len();
             // Baseline for batch-level (infrastructure) errors: per-file
@@ -550,7 +587,14 @@ impl IndexOrchestrator {
                         .stages
                         .bm25_pending_documents_max
                         .max(staged_bm25.documents as u64);
-                    if staged_bm25.documents >= BM25_COMMIT_DOCUMENTS
+                    let staged_bytes = staged_bm25
+                        .chunk_records
+                        .iter()
+                        .map(|record| record.content.len() as u64)
+                        .sum::<u64>();
+                    ctx.stages.bm25_staged_bytes_max =
+                        ctx.stages.bm25_staged_bytes_max.max(staged_bytes);
+                    if staged_bm25.documents >= self.batch_config.bm25_commit_documents
                         && let Err(e) = self
                             .commit_deferred_writes(
                                 ctx,
@@ -900,12 +944,30 @@ impl IndexOrchestrator {
             // return freed transient pages to the OS before the next
             // batch. Zero threshold disables the trim (default); the
             // counter records how many trims fired for the manifest.
+            let rss_now = cce_utils::rss_kb();
             if self.batch_config.arena_trim_rss_threshold_kb > 0
-                && let Some(rss) = cce_utils::rss_kb()
+                && let Some(rss) = rss_now
                 && rss >= self.batch_config.arena_trim_rss_threshold_kb
                 && cce_utils::trim_allocator_pages()
             {
                 ctx.stages.arena_trim_count += 1;
+            }
+            // Batch-gap governor: when the configured ceiling is exceeded,
+            // reclaim allocator pages, warn, and count the action. Only
+            // correctness-preserving actions run here: reclamation timing
+            // and accounting, never data eviction. Zero ceiling disables
+            // the governor (default).
+            if self.batch_config.rss_ceiling_kb > 0
+                && let Some(rss) = rss_now
+                && rss >= self.batch_config.rss_ceiling_kb
+            {
+                cce_utils::trim_allocator_pages();
+                tracing::warn!(
+                    rss_kb = rss,
+                    ceiling_kb = self.batch_config.rss_ceiling_kb,
+                    "RSS above governor ceiling at batch gap; reclaimed and continuing"
+                );
+                ctx.stages.rss_governor_actions += 1;
             }
 
             ctx.stages.rss_peak_batch_kb = ctx
@@ -1232,6 +1294,26 @@ struct BatchResult {
     entity_count: usize,
 }
 
+impl BatchResult {
+    /// Fold one processing wave into the manifest-batch accumulator.
+    ///
+    /// Waves share the manifest batch index and checkpoint scope, so
+    /// their results merge commutatively; file order across waves is
+    /// preserved because waves are processed in order.
+    fn merge(&mut self, other: BatchResult) {
+        self.parsed_files.extend(other.parsed_files);
+        self.processing_results.extend(other.processing_results);
+        self.chunks.extend(other.chunks);
+        self.failed_files.extend(other.failed_files);
+        self.errors.extend(other.errors);
+        self.skipped_permanent.extend(other.skipped_permanent);
+        self.failed_count += other.failed_count;
+        self.success_count += other.success_count;
+        self.degraded_files += other.degraded_files;
+        self.entity_count += other.entity_count;
+    }
+}
+
 /// How the batch loop should react after finishing one batch.
 ///
 /// Batch-level infrastructure errors (a nonzero `new_errors` pushed by entity/
@@ -1260,6 +1342,37 @@ fn classify_batch_action(new_errors: usize, failed_count: usize) -> BatchAction 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wave_entry(size: u64) -> FileEntry {
+        FileEntry {
+            path: std::path::PathBuf::from("a.rs"),
+            relative_path: std::path::PathBuf::from("a.rs"),
+            size,
+            modified: chrono::Utc::now(),
+            content_hash: None,
+            language_info: None,
+        }
+    }
+
+    #[test]
+    fn byte_waves_cut_on_accumulated_size() {
+        let batch = [10, 20, 70, 5].map(wave_entry);
+        assert_eq!(split_byte_waves(&batch, 100), vec![(0, 3), (3, 4)]);
+    }
+
+    #[test]
+    fn byte_waves_keep_oversized_file_whole() {
+        let batch = [10, 500, 10].map(wave_entry);
+        assert_eq!(split_byte_waves(&batch, 100), vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[test]
+    fn byte_waves_disabled_by_zero_budget() {
+        let batch = [10, 20, 70].map(wave_entry);
+        assert_eq!(split_byte_waves(&batch, 0), vec![(0, 3)]);
+        let empty: Vec<FileEntry> = Vec::new();
+        assert!(split_byte_waves(&empty, 100).is_empty());
+    }
 
     #[test]
     fn batch_level_error_stops_loop_even_with_file_failures() {

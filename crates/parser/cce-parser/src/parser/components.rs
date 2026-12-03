@@ -125,6 +125,22 @@ impl Components {
         self.comment_processor.set_license_config(config.clone());
         self.entity_extractor.set_license_config(config);
     }
+
+    /// Replace the accepted AST depth on the shared tree parser.
+    ///
+    /// Updates the live parser in place so the installed language
+    /// resolver and all other component configuration are kept.
+    pub fn set_ast_max_depth(&mut self, max_depth: usize) {
+        self.ast_parser.set_max_depth(max_depth);
+    }
+
+    /// Replace the accepted converted-node count on the shared tree parser.
+    ///
+    /// Updates the live parser in place so the installed language
+    /// resolver and all other component configuration are kept.
+    pub fn set_ast_max_nodes(&mut self, max_nodes: usize) {
+        self.ast_parser.set_max_nodes(max_nodes);
+    }
 }
 
 impl Default for Components {
