@@ -71,3 +71,15 @@
 - 本次三项代码改动合入后，工作区检查与受影响包的单测在编译服务器通过。
 - 其余验证依赖基准重跑，按优先级排序：求解四段复跑（解锁后续剪枝与并行二选一）、修剪开关开启跑（计数一致为前提）、全文预算压制跑、两件超限文件真跑、三个线性阈值按三点外推定值。
 - 基准跑沿用既有约定：固定机器与输入档位，记录负载，计数为第一验收项。
+
+## 内存治理五项落地复测（devs，2026-12-04）
+
+- 字节预算波形与输入字节账：library 档 waves=51（默认 1），input=42MB，全部计数与基线一致；触发档 input=8.3MB 与文件大小吻合。
+- 宽上限：ast_max_nodes 透传生效（1000→13、100→34，基线 11），输出一致。
+- 查询探针：bm25_probe_hits 落 TSV，library 档 10，触发档 0（输入词表所致）。
+- 暂存字节高水位：bm25_staged_bytes_max 落 TSV，用于后续分离 writer 堆与暂存。
+- 提交频率旋钮：bm25_commit_documents 默认 2048（原常量等价），transient 计数点已就位；512 档长跑未执行。
+- 全局 governor：rss_ceiling_kb 默认关闭，超限只做回收加告警计数；上限档长跑未执行。
+- 元数据配额：SqliteConfig 覆写透传（cache/mmap）在 workflow 就位；文件库 8MB 缓存档已跑，metadata_db_bytes=715MB，计数一致。
+- 向量暂存 bound（新增 `vector_commit_points`，默认 0 关闭；触发时走与全文同源的强制提交并计 `vector_forced_commits`）：触发档快验 forced=1、计数一致，library 档默认关闭。
+- 队列有界化结论：清单批（文件数 bound）、处理扇出（字节 bound，默认单波形）、全文暂存（件数 bound）、向量暂存（点数 bound）各有 bound 加强制提交溢出策略；`vector_pending_points_max`/`bm25_staged_bytes_max` 记录排空前高水位。

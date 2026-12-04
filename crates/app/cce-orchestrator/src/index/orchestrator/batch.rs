@@ -486,6 +486,39 @@ impl IndexOrchestrator {
                             .vector_pending_points_max
                             .max(staged.pending_points() as u64);
                     }
+                    // Bounded staged-vector queue: when the configured
+                    // point bound is reached, force the same deferred
+                    // commit the BM25 cadence triggers so a vector-dense
+                    // batch cannot grow the queue for the whole manifest
+                    // batch. Zero bound disables the trigger (default).
+                    let vector_commit_due = self.batch_config.vector_commit_points > 0
+                        && vector_staged.as_ref().is_some_and(|staged| {
+                            staged.pending_points() as u64 >= self.batch_config.vector_commit_points
+                        });
+                    if vector_commit_due
+                        && let Err(e) = self
+                            .commit_deferred_writes(
+                                ctx,
+                                &checkpoint_manager,
+                                &operation_id,
+                                vector_staged.as_mut(),
+                                &mut staged_bm25,
+                                &mut pending_batches,
+                                &mut pending_vector_paths,
+                                &mut pending_bm25_paths,
+                                &mut pending_completed_paths,
+                                Some(batch_idx),
+                            )
+                            .await
+                    {
+                        ctx.errors
+                            .push(format!("Deferred vector commit failed: {e}"));
+                        ctx.all_batches_completed = false;
+                        break;
+                    }
+                    if vector_commit_due {
+                        ctx.stages.vector_forced_commits += 1;
+                    }
                 } else {
                     // Vector storage disabled for this run: chunk rows and
                     // entity mappings are still persisted (metadata only) so

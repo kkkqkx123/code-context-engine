@@ -151,6 +151,11 @@ pub struct IndexStageTimings {
     pub bm25_probe_hits: u64,
     /// Batch-gap governor actions (reclaim plus warn) taken.
     pub rss_governor_actions: u64,
+    /// Deferred commits forced by the staged-vector point bound.
+    ///
+    /// Zero unless `vector_commit_points` is set; proves the bound
+    /// fires on vector-dense input.
+    pub vector_forced_commits: u64,
     pub vector_pending_points_max: u64,
     pub bm25_pending_documents_max: u64,
     pub vector_embed_ms: u64,

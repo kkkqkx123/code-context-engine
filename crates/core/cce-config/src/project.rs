@@ -332,6 +332,7 @@ pub struct ProjectBatchPatch {
     pub scan_batch_bytes: Option<u64>,
     pub bm25_commit_documents: Option<usize>,
     pub rss_ceiling_kb: Option<u64>,
+    pub vector_commit_points: Option<u64>,
 }
 
 /// Project-level debounce patch.

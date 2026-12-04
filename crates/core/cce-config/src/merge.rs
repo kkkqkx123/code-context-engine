@@ -166,6 +166,9 @@ impl Mergeable for BatchConfig {
         if let Some(value) = patch.rss_ceiling_kb {
             self.rss_ceiling_kb = value;
         }
+        if let Some(value) = patch.vector_commit_points {
+            self.vector_commit_points = value;
+        }
     }
 }
 

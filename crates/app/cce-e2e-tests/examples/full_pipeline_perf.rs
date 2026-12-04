@@ -30,6 +30,8 @@
 //! `CCE_PERF_AST_MAX_NODES` overrides the accepted converted-node count,
 //! `CCE_PERF_BM25_COMMIT_DOCS` overrides the staged-document commit cadence,
 //! `CCE_PERF_RSS_CEILING_KB` arms the batch-gap governor,
+//! `CCE_PERF_VECTOR_COMMIT_POINTS` forces a deferred commit once staged
+//! vector points reach the bound (0 keeps the BM25-driven cadence),
 //! `CCE_PERF_METADB_CACHE_KB` / `CCE_PERF_METADB_MMAP_BYTES` bound the
 //! file-backed metadata page cache (take effect only with
 //! `CCE_PERF_METADB_FILE`).
@@ -227,6 +229,7 @@ const STAGE_COLUMNS: &[&str] = &[
     "rss_file_after_relation_kb",
     "rss_file_final_kb",
     "vector_pending_points_max",
+    "vector_forced_commits",
     "bm25_pending_documents_max",
     "vector_embed_ms",
     "vector_point_build_ms",
@@ -409,6 +412,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rss_ceiling_override = std::env::var("CCE_PERF_RSS_CEILING_KB")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok());
+    let vector_commit_override = std::env::var("CCE_PERF_VECTOR_COMMIT_POINTS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok());
     if let Ok(raw) = std::env::var("CCE_PERF_METADB_CACHE_KB")
         && let Ok(kib) = raw.parse::<i32>()
         && kib > 0
@@ -436,6 +442,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         || ast_nodes_override.is_some()
         || bm25_commit_override.is_some()
         || rss_ceiling_override.is_some()
+        || vector_commit_override.is_some()
     {
         let defaults = cce_config::BatchConfig::default();
         workflow = workflow.with_batch_config(cce_config::BatchConfig {
@@ -451,6 +458,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             scan_batch_bytes: scan_bytes_override.unwrap_or(defaults.scan_batch_bytes),
             bm25_commit_documents: bm25_commit_override.unwrap_or(defaults.bm25_commit_documents),
             rss_ceiling_kb: rss_ceiling_override.unwrap_or(defaults.rss_ceiling_kb),
+            vector_commit_points: vector_commit_override.unwrap_or(defaults.vector_commit_points),
             ..defaults
         });
     }
@@ -576,6 +584,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.rss_file_after_relation_kb.to_string(),
         stages.rss_file_final_kb.to_string(),
         stages.vector_pending_points_max.to_string(),
+        stages.vector_forced_commits.to_string(),
         stages.bm25_pending_documents_max.to_string(),
         stages.vector_embed_ms.to_string(),
         stages.vector_point_build_ms.to_string(),

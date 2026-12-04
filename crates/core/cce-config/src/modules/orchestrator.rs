@@ -238,6 +238,17 @@ pub struct BatchConfig {
     /// accounting, never data eviction.
     #[serde(default)]
     pub rss_ceiling_kb: u64,
+    /// Staged-vector bound in points that forces a deferred commit
+    /// (0 disables, default).
+    ///
+    /// The deferred queues drain when the BM25 document cadence fires;
+    /// a vector-dense batch with sparse BM25 content would otherwise
+    /// grow the staged-vector queue for the whole manifest batch. When
+    /// this bound is set, reaching it forces the same deferred commit
+    /// the BM25 cadence triggers, so every in-memory queue has a bound
+    /// with a force-commit overflow policy.
+    #[serde(default)]
+    pub vector_commit_points: u64,
 }
 
 impl Default for BatchConfig {
@@ -257,6 +268,7 @@ impl Default for BatchConfig {
             scan_batch_bytes: 0,
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
+            vector_commit_points: 0,
         }
     }
 }
@@ -336,6 +348,7 @@ impl BatchConfig {
             scan_batch_bytes: 0,
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
+            vector_commit_points: 0,
         }
     }
 
@@ -356,6 +369,7 @@ impl BatchConfig {
             scan_batch_bytes: 0,
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
+            vector_commit_points: 0,
         }
     }
 
@@ -376,6 +390,7 @@ impl BatchConfig {
             scan_batch_bytes: 0,
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
+            vector_commit_points: 0,
         }
     }
 
