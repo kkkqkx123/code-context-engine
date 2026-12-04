@@ -16,15 +16,50 @@ fn test_import_alias_redirect_finds_aliased_import() {
     let resolver = RelationResolver::new();
     // The alias `bar` redirects to the original symbol `foo`.
     assert_eq!(
-        resolver.import_alias_redirect("bar", &caller),
+        resolver.import_alias_redirect("bar", &caller, None),
         Some("foo".to_string())
     );
     // Non-aliased names never redirect.
-    assert_eq!(resolver.import_alias_redirect("foo", &caller), None);
-    assert_eq!(resolver.import_alias_redirect("baz", &caller), None);
+    assert_eq!(resolver.import_alias_redirect("foo", &caller, None), None);
+    assert_eq!(resolver.import_alias_redirect("baz", &caller, None), None);
     // Candidate list tries the literal name first, then the redirect.
-    assert_eq!(resolver.resolution_names("bar", &caller), ["bar", "foo"]);
-    assert_eq!(resolver.resolution_names("foo", &caller), ["foo"]);
+    assert_eq!(
+        resolver.resolution_names("bar", &caller, None),
+        ["bar", "foo"]
+    );
+    assert_eq!(resolver.resolution_names("foo", &caller, None), ["foo"]);
+}
+
+#[test]
+fn test_file_cache_matches_direct_scan() {
+    use cce_types::import::{ImportKind, ImportTarget, StandardizedImport, TargetKind};
+
+    let mut caller = ParsedFile::new(Language::JavaScript, "caller.js".to_string(), "");
+    let mut imports = cce_types::ImportTable::default();
+    imports.add_standardized_import(
+        StandardizedImport::new(ImportKind::SymbolImport, "./util")
+            .with_target(ImportTarget::new("bar", TargetKind::Function).with_original_name("foo"))
+            .with_alias("bar"),
+    );
+    caller.import_table = Some(imports);
+
+    // The file cache is built from file-level inputs only; an empty
+    // project table suffices for the alias and entity-name lookups.
+    let symbols = crate::symbol_table::ProjectSymbolTable::new(std::path::PathBuf::from("."));
+    let cache = FileResolutionCache::prepare(&caller, &symbols);
+    let resolver = RelationResolver::new();
+    assert_eq!(
+        resolver.import_alias_redirect("bar", &caller, Some(&cache)),
+        Some("foo".to_string())
+    );
+    assert_eq!(
+        resolver.import_alias_redirect("foo", &caller, Some(&cache)),
+        None
+    );
+    assert_eq!(
+        resolver.resolution_names("bar", &caller, Some(&cache)),
+        ["bar", "foo"]
+    );
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! external packages, or unknown).
 
 use super::RelationResolver;
+use super::file_cache::FileResolutionCache;
 use crate::index::build_view::BuildEntityView;
 use crate::index::core::RelationIndex;
 use crate::symbol::SymbolRef;
@@ -28,6 +29,8 @@ pub(crate) struct NameCandidateContext<'a, E: BuildEntityView> {
     /// [`RelationIndex::entity_id_remap_for`]).
     pub file_remap: Option<&'a HashMap<EntityId, EntityId>>,
     pub overload_ctx: Option<&'a OverloadContext>,
+    /// Per-file resolution snapshot; `None` keeps the per-call behavior.
+    pub cache: Option<&'a FileResolutionCache>,
 }
 
 impl RelationResolver {
@@ -100,9 +103,14 @@ impl RelationResolver {
     /// (`import { foo as bar }` → `bar()`), the import's original symbol
     /// name is appended as a fallback so the call resolves to the real
     /// entity instead of degrading to a spurious Unknown edge.
-    pub(crate) fn resolution_names(&self, callee_name: &str, parsed: &ParsedFile) -> Vec<String> {
+    pub(crate) fn resolution_names(
+        &self,
+        callee_name: &str,
+        parsed: &ParsedFile,
+        cache: Option<&FileResolutionCache>,
+    ) -> Vec<String> {
         let mut names = vec![callee_name.to_string()];
-        if let Some(redirect) = self.import_alias_redirect(callee_name, parsed)
+        if let Some(redirect) = self.import_alias_redirect(callee_name, parsed, cache)
             && redirect != callee_name
         {
             names.push(redirect);
@@ -119,7 +127,11 @@ impl RelationResolver {
         &self,
         callee_name: &str,
         parsed: &ParsedFile,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<String> {
+        if let Some(cached) = cache.and_then(|cache| cache.import_alias(callee_name)) {
+            return Some(cached.to_string());
+        }
         let imports = parsed.import_table.as_ref()?;
         for import in &imports.standardized_imports {
             let local = import.alias.as_deref().unwrap_or(&import.target.local_name);
@@ -158,6 +170,7 @@ impl RelationResolver {
             resolution_context,
             file_remap,
             overload_ctx: _,
+            cache: _,
         } = *ctx;
         // Translate a ParsedFile-local entity ID into index-global space.
         // Unmapped IDs pass through unchanged: they either already belong to
@@ -367,6 +380,7 @@ impl RelationResolver {
                         &ctx.parsed.path,
                         ctx.symbol_table,
                         ctx.parsed,
+                        ctx.cache,
                     )
                     .is_some()
         };

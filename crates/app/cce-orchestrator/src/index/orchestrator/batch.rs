@@ -264,6 +264,27 @@ impl IndexOrchestrator {
             ctx.stages.input_source_bytes += batch.iter().map(|f| f.size).sum::<u64>();
             let waves = split_byte_waves(&batch, self.batch_config.scan_batch_bytes);
             ctx.stages.process_waves += waves.len() as u64;
+            // Governor escalation: each governor action halves the
+            // effective processing concurrency for subsequent batches
+            // (floor one) so a pressured run sheds in-flight file work.
+            // The batch partition, storage cadence, and checkpoint scope
+            // are untouched; only task parallelism changes. No actions
+            // means no scaling (today's behavior).
+            let mut scaled_options;
+            let wave_options = if ctx.stages.rss_governor_actions > 0 {
+                let shifts = ctx.stages.rss_governor_actions.min(32) as u32;
+                let scaled = (options.max_concurrency >> shifts).max(1);
+                if scaled < options.max_concurrency {
+                    ctx.stages.governor_throttled_batches += 1;
+                    scaled_options = options.clone();
+                    scaled_options.max_concurrency = scaled;
+                    &scaled_options
+                } else {
+                    options
+                }
+            } else {
+                options
+            };
             let mut batch_result = BatchResult::default();
             for (start, end) in waves {
                 let wave_started = Instant::now();
@@ -271,7 +292,7 @@ impl IndexOrchestrator {
                     .process_batch_with_mode(
                         &batch[start..end],
                         batch_idx,
-                        options,
+                        wave_options,
                         output_mode,
                         &recovered_parsed,
                         checkpoint_manager.clone(),

@@ -312,6 +312,7 @@ const STAGE_COLUMNS: &[&str] = &[
     "bm25_staged_bytes_max",
     "bm25_probe_hits",
     "rss_governor_actions",
+    "governor_throttled_batches",
 ];
 
 #[tokio::main]
@@ -667,6 +668,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.bm25_staged_bytes_max.to_string(),
         bm25_probe_hits.to_string(),
         stages.rss_governor_actions.to_string(),
+        stages.governor_throttled_batches.to_string(),
     ])?;
 
     println!(

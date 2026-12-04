@@ -12,6 +12,7 @@ fn test_go_embedded_promotion_rewrites_candidate() {
         &symbols,
         &index,
         Some("*Engine"),
+        None,
     );
     assert_eq!(
         names.first().map(String::as_str),

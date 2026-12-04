@@ -6,6 +6,7 @@ use super::config::BuilderConfig;
 use super::macro_body_call_extractor::extract_macro_body_calls;
 use crate::index::build_view::{BuildEntityView, BuildIndexSink};
 use crate::index::core::ExportInfo;
+use crate::index::resolver::FileResolutionCache;
 use crate::index::resolver::RelationResolver;
 use crate::index::{LocalCallResolver, LocalCallResolverConfig};
 use crate::symbol_table::ProjectSymbolTable;
@@ -393,6 +394,11 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
     ) {
         // Retrieve the entity ID remap table built by index_file_core.
         let normalized_path = normalize_project_path(&file.path);
+        // File-level resolution inputs shared by every relation below:
+        // one alias-map build, one entity-name pass, and one inference-
+        // context fetch replace the per-relation scans and clones.
+        let file_cache = FileResolutionCache::prepare(file, project_symbols);
+        let file_cache = Some(&file_cache);
         let file_remap = BuildEntityView::entity_id_remap_for(self.index, &normalized_path);
         // Helper: map a ParsedFile-local ID to its global ID, or pass through
         // unchanged if the ID was already global (i.e. belongs to an unchanged file).
@@ -450,6 +456,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                     project_symbols,
                     self.index,
                     &entity_map,
+                    file_cache,
                 ) {
                     BuildIndexSink::add_file_relation(
                         self.index,
@@ -485,6 +492,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                 project_symbols,
                 self.index,
                 &entity_map,
+                file_cache,
             ) {
                 let extra_edges = resolver.synthesize_hof_callback_edges(
                     raw_data,
@@ -573,6 +581,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                     project_symbols,
                     self.index,
                     &entity_map,
+                    file_cache,
                 ) {
                     let resolved = remap_resolved(resolved);
                     seen.insert((

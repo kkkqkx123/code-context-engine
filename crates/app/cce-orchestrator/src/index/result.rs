@@ -156,6 +156,11 @@ pub struct IndexStageTimings {
     /// Zero unless `vector_commit_points` is set; proves the bound
     /// fires on vector-dense input.
     pub vector_forced_commits: u64,
+    /// Batches processed under governor-reduced concurrency.
+    ///
+    /// Zero unless the RSS ceiling fires; each governor action halves
+    /// subsequent effective concurrency (floor one).
+    pub governor_throttled_batches: u64,
     pub vector_pending_points_max: u64,
     pub bm25_pending_documents_max: u64,
     pub vector_embed_ms: u64,

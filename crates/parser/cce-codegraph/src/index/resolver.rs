@@ -280,6 +280,7 @@ impl RelationResolver {
         symbol_table: &ProjectSymbolTable,
         entity_index: &impl BuildEntityView,
         entity_map: &HashMap<EntityId, &Entity>,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<ResolvedRelation> {
         // Determine if this is a stdlib call.
         //
@@ -348,7 +349,7 @@ impl RelationResolver {
             .extract_promoted_receiver_type(&raw_data.dst_name, symbol_table)
             .or_else(|| {
                 if has_overload || !is_bare {
-                    self.extract_receiver_type(raw_data, parsed, symbol_table, entity_index)
+                    self.extract_receiver_type(raw_data, parsed, symbol_table, entity_index, cache)
                 } else {
                     None
                 }
@@ -370,19 +371,33 @@ impl RelationResolver {
                     None
                 }
             });
-        let arg_types_vec = self.extract_argument_types(raw_data, parsed, symbol_table);
-        let arg_count_via_parse =
-            self.extract_call_argument_count(raw_data, parsed)
-                .or_else(|| {
-                    extract_call_arguments(parsed.source.as_ref(), raw_data.span).map(|v| v.len())
-                });
-        // A recovered self-like receiver must survive even the unambiguous
-        // fast path: the single project-wide candidate may still live in
-        // another file, which a self-rooted call can never target.
+        // Fast-path gate: a bare name with no overload candidates and no
+        // self-rooted receiver ends in the all-empty overload context, so
+        // argument extraction (source-text parsing plus per-argument type
+        // inference) is pure waste on this path. The gate reuses exactly
+        // the condition the overload context branches on below; argument
+        // results feed only that context. A recovered self-like receiver
+        // blocks the fast path: the single project-wide candidate may
+        // still live in another file, which a self-rooted call can never
+        // target.
         let self_recovered = receiver_type
             .as_deref()
             .is_some_and(cce_parser_core::is_self_receiver);
-        let overload_ctx = if is_bare && !has_overload && !self_recovered {
+        let fast_path = is_bare && !has_overload && !self_recovered;
+        let arg_types_vec = if fast_path {
+            Vec::new()
+        } else {
+            self.extract_argument_types(raw_data, parsed, symbol_table, cache)
+        };
+        let arg_count_via_parse = if fast_path {
+            None
+        } else {
+            self.extract_call_argument_count(raw_data, parsed)
+                .or_else(|| {
+                    extract_call_arguments(parsed.source.as_ref(), raw_data.span).map(|v| v.len())
+                })
+        };
+        let overload_ctx = if fast_path {
             OverloadContext {
                 receiver_type: None,
                 arg_count: None,
@@ -414,6 +429,7 @@ impl RelationResolver {
             resolution_context: &resolution_context,
             file_remap: file_remap.as_ref(),
             overload_ctx: Some(&overload_ctx),
+            cache,
         };
         // Local-binding termination: a bare callee name bound as a parameter
         // (or an implicit receiver like Python's `cls`/`self`) anywhere in
@@ -444,6 +460,7 @@ impl RelationResolver {
                 symbol_table,
                 entity_index,
                 receiver_type.as_deref(),
+                cache,
             ) {
                 let (candidate_ref, candidate_id) =
                     self.resolve_name_candidate(&name, is_stdlib, &candidate_ctx);
@@ -639,7 +656,8 @@ impl RelationResolver {
             {
                 let in_set = overload.candidates.iter().any(|c| c.entity_id == callee_id);
                 if !in_set {
-                    let arg_types = self.extract_argument_types(raw_data, parsed, symbol_table);
+                    let arg_types =
+                        self.extract_argument_types(raw_data, parsed, symbol_table, cache);
                     let arg_refs: Vec<Option<&TypeShape>> =
                         arg_types.iter().map(|opt| opt.as_ref()).collect();
                     let expected_return =
@@ -727,6 +745,7 @@ impl RelationResolver {
                                     &parsed.path,
                                     symbol_table,
                                     parsed,
+                                    cache,
                                 )
                                 .or_else(|| {
                                     self.infer_receiver_via_use_site(
@@ -1114,6 +1133,7 @@ impl RelationResolver {
         symbol_table: &ProjectSymbolTable,
         entity_index: &impl BuildEntityView,
         receiver_type: Option<&str>,
+        cache: Option<&FileResolutionCache>,
     ) -> Vec<String> {
         let mut names = Vec::new();
         if let Some(promoted) = self.promoted_candidate_name(callee_name, symbol_table) {
@@ -1126,7 +1146,7 @@ impl RelationResolver {
         ) {
             names.push(embedded);
         }
-        names.extend(self.resolution_names(callee_name, parsed));
+        names.extend(self.resolution_names(callee_name, parsed, cache));
         names
     }
 
@@ -1404,9 +1424,12 @@ impl RelationResolver {
         file_path: &str,
         symbol_table: &ProjectSymbolTable,
         parsed: &ParsedFile,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<String> {
-        let ctx = symbol_table.get_type_inference_context(file_path)?;
-        if let Some(binding) = ctx.get_variable_type(receiver_name) {
+        let mut fetched = None;
+        let ctx =
+            FileResolutionCache::inference_or_fetch(cache, symbol_table, file_path, &mut fetched);
+        if let Some(binding) = ctx.and_then(|ctx| ctx.get_variable_type(receiver_name)) {
             return Some(binding.type_name.clone());
         }
         self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table)
@@ -1603,6 +1626,7 @@ impl RelationResolver {
                 symbol_table,
                 entity_index,
                 &entity_map,
+                None,
             ) {
                 out.push(resolved);
                 // Type-driven callback binding rides on the resolved edge.
@@ -1711,6 +1735,7 @@ impl RelationResolver {
             resolution_context: &resolution_context,
             file_remap: file_remap.as_ref(),
             overload_ctx: None,
+            cache: None,
         };
 
         let mut out = Vec::new();
@@ -1764,13 +1789,16 @@ impl RelationResolver {
         raw_data: &RawRelationData,
         parsed: &ParsedFile,
         symbol_table: &ProjectSymbolTable,
+        cache: Option<&FileResolutionCache>,
     ) -> Vec<Option<TypeShape>> {
         let Some(arg_texts) = extract_call_arguments(parsed.source.as_ref(), raw_data.span) else {
             return Vec::new();
         };
         arg_texts
             .iter()
-            .map(|arg| self.infer_arg_type(arg, parsed, symbol_table, raw_data.span.start_byte))
+            .map(|arg| {
+                self.infer_arg_type(arg, parsed, symbol_table, raw_data.span.start_byte, cache)
+            })
             .collect()
     }
 
@@ -1815,6 +1843,7 @@ impl RelationResolver {
         parsed: &ParsedFile,
         symbol_table: &ProjectSymbolTable,
         call_site: usize,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<TypeShape> {
         let trimmed = arg.trim();
         if trimmed.is_empty() {
@@ -1824,7 +1853,14 @@ impl RelationResolver {
             return Some(lit);
         }
         if is_identifier(trimmed) {
-            if let Some(ctx) = symbol_table.get_type_inference_context(&parsed.path) {
+            let mut fetched = None;
+            let ctx = FileResolutionCache::inference_or_fetch(
+                cache,
+                symbol_table,
+                &parsed.path,
+                &mut fetched,
+            );
+            if let Some(ctx) = ctx {
                 // Calls inside a recorded else range observe the complement
                 // binding; every miss falls through to the default lookup.
                 if let Some(shape) =
@@ -1926,12 +1962,20 @@ impl RelationResolver {
         parsed: &ParsedFile,
         symbol_table: &ProjectSymbolTable,
         entity_index: &impl BuildEntityView,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<String> {
         if !raw_data.dst_name.contains('.') {
             return None;
         }
         let receiver_name = raw_data.dst_name.split('.').next()?;
-        if let Some(ctx) = symbol_table.get_type_inference_context(&parsed.path)
+        let mut fetched = None;
+        let ctx = FileResolutionCache::inference_or_fetch(
+            cache,
+            symbol_table,
+            &parsed.path,
+            &mut fetched,
+        );
+        if let Some(ctx) = ctx
             && let Some(type_binding) = ctx.get_variable_type(receiver_name)
         {
             return Some(type_binding.type_name.clone());
@@ -1939,14 +1983,20 @@ impl RelationResolver {
         if let Some(type_binding) = symbol_table.get_cross_file_return_type_by_name(receiver_name) {
             return Some(type_binding.type_name.clone());
         }
-        for entity in &parsed.entities {
-            if entity.name == receiver_name
-                && let Some(rt) = &entity.return_type
-            {
-                return Some(rt.clone());
-            }
+        if let Some(return_type) = cache
+            .and_then(|cache| cache.entity_return_type(receiver_name))
+            .map(str::to_string)
+            .or_else(|| {
+                parsed
+                    .entities
+                    .iter()
+                    .find(|entity| entity.name == receiver_name && entity.return_type.is_some())
+                    .and_then(|entity| entity.return_type.clone())
+            })
+        {
+            return Some(return_type);
         }
-        self.lookup_inferred_receiver_type(receiver_name, &parsed.path, symbol_table, parsed)
+        self.lookup_inferred_receiver_type(receiver_name, &parsed.path, symbol_table, parsed, cache)
             .or_else(|| self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table))
             .or_else(|| {
                 // Fallback to entity_index lookup
@@ -2289,8 +2339,10 @@ impl Default for RelationResolver {
 }
 
 mod external;
+mod file_cache;
 mod name_candidates;
 
+pub use file_cache::FileResolutionCache;
 pub(crate) use name_candidates::NameCandidateContext;
 
 #[cfg(test)]
