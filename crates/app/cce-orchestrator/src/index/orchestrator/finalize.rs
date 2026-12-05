@@ -500,7 +500,9 @@ impl IndexOrchestrator {
         ctx.stages.symbol_simple_name_entries = symbol_capacity.simple_name_entries;
         ctx.stages.symbol_entity_id_entries = symbol_capacity.entity_id_entries;
         ctx.stages.symbol_file_symbol_files = symbol_capacity.file_symbol_files;
+        ctx.stages.symbol_file_symbol_names = symbol_capacity.file_symbol_names;
         ctx.stages.symbol_file_type_files = symbol_capacity.file_type_files;
+        ctx.stages.symbol_file_type_names = symbol_capacity.file_type_names;
         ctx.stages.symbol_global_type_types = symbol_capacity.global_type_types;
         ctx.stages.symbol_global_type_members = symbol_capacity.global_type_members;
         ctx.stages.symbol_overload_sets = symbol_capacity.overload_sets;

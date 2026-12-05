@@ -495,7 +495,17 @@ impl ProjectSymbolTable {
             simple_name_entries,
             entity_id_entries: self.entity_id_cache.len() as u64,
             file_symbol_files: self.file_symbol_contrib.len() as u64,
+            file_symbol_names: self
+                .file_symbol_contrib
+                .iter()
+                .map(|entry| entry.value().len() as u64)
+                .sum(),
             file_type_files: self.file_type_contrib.len() as u64,
+            file_type_names: self
+                .file_type_contrib
+                .iter()
+                .map(|entry| entry.value().len() as u64)
+                .sum(),
             global_type_types,
             global_type_members,
             overload_sets: self.overload_sets.len() as u64,

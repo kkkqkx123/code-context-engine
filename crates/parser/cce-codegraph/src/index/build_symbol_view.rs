@@ -246,6 +246,34 @@ impl BuildSymbolView {
         Ok(())
     }
 
+    /// Persist one file's candidates with shared statements. Truncation is
+    /// counted exactly like the single path.
+    pub fn install_candidates(&self, candidates: &[SymbolCandidate]) -> Result<(), String> {
+        let truncated = self
+            .store
+            .write_name_candidates_bulk(candidates, self.max_candidates_per_bucket)?;
+        if truncated > 0 {
+            self.truncated_candidates
+                .fetch_add(truncated as u64, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    /// Persist one file's global keys without touching the working set.
+    ///
+    /// Same registration-only bypass as the single path: the set is filled
+    /// by reads on miss, never by registration writes.
+    pub fn insert_global_symbols_bulk(&self, rows: &[(String, EntityId)]) -> Result<(), String> {
+        self.store.write_global_symbols_bulk(rows)
+    }
+
+    /// Persist one file's namespace keys without touching the working set.
+    ///
+    /// Same registration-only bypass as the single path.
+    pub fn insert_namespace_symbols_bulk(&self, rows: &[(String, EntityId)]) -> Result<(), String> {
+        self.store.write_namespace_symbols_bulk(rows)
+    }
+
     /// Read candidates for a simple name, restricted to arities accepting
     /// `arg_count` when the call site knows it.
     pub fn candidates(&self, name: &str, arg_count: Option<usize>) -> Vec<SymbolCandidate> {

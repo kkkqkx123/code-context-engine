@@ -966,6 +966,9 @@ impl ProjectSymbolTable {
             );
         }
 
+        let disk_backed = self.build_view().is_some();
+        let mut global_rows: Vec<(String, EntityId)> = Vec::new();
+        let mut namespace_rows: Vec<(String, EntityId)> = Vec::new();
         for ((simple_name, file_path), (qualified_name, entity_id, module_path, arity)) in deduped {
             by_name
                 .entry(simple_name.clone())
@@ -981,20 +984,42 @@ impl ProjectSymbolTable {
                 .or_default()
                 .insert(simple_name.clone());
 
-            if let Some(ns_key) =
-                crate::symbol_table::namespace_index_key(&qualified_name, &module_path)
-            {
-                self.insert_namespace_symbol(ns_key, entity_id);
+            if disk_backed {
+                if let Some(ns_key) =
+                    crate::symbol_table::namespace_index_key(&qualified_name, &module_path)
+                {
+                    namespace_rows.push((ns_key, entity_id));
+                }
+                global_rows.push((format!("{}::{}", file_path, simple_name), entity_id));
+            } else {
+                if let Some(ns_key) =
+                    crate::symbol_table::namespace_index_key(&qualified_name, &module_path)
+                {
+                    self.insert_namespace_symbol(ns_key, entity_id);
+                }
+                let file_qualified = format!("{}::{}", file_path, simple_name);
+                self.insert_global_symbol(file_qualified, entity_id);
             }
-            let file_qualified = format!("{}::{}", file_path, simple_name);
-            self.insert_global_symbol(file_qualified, entity_id);
         }
 
-        if self.build_view().is_some() {
-            for (name, entries) in by_name {
+        if let Some(view) = self.build_view() {
+            // Qualified-key failures only log, matching the single path;
+            // candidate failures abort the file.
+            if let Err(error) = view.insert_global_symbols_bulk(&global_rows) {
+                tracing::error!(%error, "Failed to persist global symbols");
+            }
+            if let Err(error) = view.insert_namespace_symbols_bulk(&namespace_rows) {
+                tracing::error!(%error, "Failed to persist namespace symbols");
+            }
+            let mut candidates = Vec::new();
+            for (name, entries) in &by_name {
                 for entry in entries {
-                    self.insert_simple_name_entry(&name, entry);
+                    let call_frequency = self.get_call_frequency(entry.entity_id());
+                    candidates.push(entry.to_candidate(name, Some(call_frequency)));
                 }
+            }
+            if let Err(error) = view.install_candidates(&candidates) {
+                tracing::error!(%error, "Failed to persist name candidates");
             }
         } else {
             for (name, mut entries) in by_name {
@@ -1390,8 +1415,12 @@ pub struct SymbolCapacity {
     pub entity_id_entries: u64,
     /// Files tracked in the file-symbol contribution map.
     pub file_symbol_files: u64,
+    /// Names summed over all file-symbol contribution sets.
+    pub file_symbol_names: u64,
     /// Files tracked in the file-type contribution map.
     pub file_type_files: u64,
+    /// Names summed over all file-type contribution sets.
+    pub file_type_names: u64,
     /// Distinct types in the merged global type index.
     pub global_type_types: u64,
     /// Member, field and constructor entries in the global type index.

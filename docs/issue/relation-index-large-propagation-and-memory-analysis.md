@@ -136,6 +136,7 @@ medium 尚未触发该路径的高成本；large 一旦进入关系解析阶段�
 - relation query matrix（medium，优化后）：`caller_out` 冷查询 p50 约 94 ms、p95 约 98 ms，热查询均为 0 ms；`both_2` 冷查询 p50 约 83 ms、p95 约 84 ms，热查询均为 0 ms；两组错误数均为 0。
 - 对比历史 large 档约 10 GB 峰值：本次峰值约 2.23 GiB，内存收敛保持；传播阶段已不再是瓶颈，符号注册成为剩余主要耗时（约占 large 墙钟的四分之三），下一步应优先处理注册阶段的逐条写入与重复 JSON 编解码。
 - 符号注册优化后（按文件事务、语句缓存、去重查询消除，见 `docs/plan/relation-index-symbol-register-write-amplification.md`）：medium 墙钟进一步降至 70,200.2 ms（注册 17,414 ms，约 -43%）；large 墙钟降至约 33.7 分钟（注册 1,457,893 ms，约 -14.4%），峰值 RSS 约 2.26 GiB，全部一致性计数不变，query 矩阵无回退。注册仍是最大单项，但已从写入放大转向必要写入本身。后续方向见 `docs/plan/relation-index-symbol-register-remaining-design.md`。
+- 按符号批量写入后（本轮）：medium 墙钟进一步降至 57,696.3 ms，其中注册 17,414 ms → 4,968 ms（约 -71%）；峰值 RSS 464,520 KiB；持久符号条目、关系节点、裁剪计数与之前完全一致；新增文件贡献值计量正常输出。query 矩阵：冷查询 p95 与之前同量级，热查询均为 0 ms，错误数 0。large 档走完关系构建全部里程碑（含 artifact 落成），注册阶段推进速度快于上一轮，但完整 TSV 行缺失：在发布后阶段出现单线程纯 CPU 空转、无块设备 IO，最终只能终止。该路径本轮未改动且 medium 同路径正常，判定为规模相关的既有问题，不是本轮回归，已记入剩余方案文档待单独排查。
 
 ## 数据出处
 

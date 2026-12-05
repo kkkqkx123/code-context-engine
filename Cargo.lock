@@ -1243,6 +1243,7 @@ dependencies = [
  "encoding_rs",
  "fastrand",
  "hex",
+ "libc",
  "llm-suite-token",
  "once_cell",
  "serde",

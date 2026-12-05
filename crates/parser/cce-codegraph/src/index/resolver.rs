@@ -1864,7 +1864,7 @@ impl RelationResolver {
                 // Calls inside a recorded else range observe the complement
                 // binding; every miss falls through to the default lookup.
                 if let Some(shape) =
-                    Self::infer_else_branch_arg_shape(parsed, &ctx, trimmed, call_site)
+                    Self::infer_else_branch_arg_shape(parsed, ctx, trimmed, call_site)
                 {
                     return Some(shape);
                 }

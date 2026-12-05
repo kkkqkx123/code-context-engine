@@ -209,10 +209,11 @@ impl BuildRelationStore {
         prefix: &str,
         columns_per_row: usize,
         rows: Vec<Vec<Value>>,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         if rows.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
+        let mut changed = 0;
         let chunk_rows = (2000 / columns_per_row).max(1);
         for chunk in rows.chunks(chunk_rows) {
             let mut sql = String::with_capacity(prefix.len() + chunk.len() * columns_per_row * 4);
@@ -234,11 +235,11 @@ impl BuildRelationStore {
                 .prepare(&sql)
                 .map_err(|error| error.to_string())?;
             let params: Vec<Value> = chunk.iter().flat_map(|row| row.iter().cloned()).collect();
-            statement
+            changed += statement
                 .execute(params_from_iter(params))
                 .map_err(|error| error.to_string())?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// Persist one module record and its indexed lookup columns.
@@ -543,6 +544,147 @@ impl BuildRelationStore {
             .map_err(|error| error.to_string())?;
         *counts.entry(bucket_key).or_insert(0) += 1;
         Ok(true)
+    }
+
+    /// Insert one file's name candidates with chunked multi-value inserts.
+    ///
+    /// Retention decisions run row by row in memory exactly like the single
+    /// path, so eviction order and the truncation outcome are identical;
+    /// only the final inserts share statements. Returns the number of
+    /// candidates dropped by the bucket limit.
+    pub fn write_name_candidates_bulk(
+        &self,
+        candidates: &[SymbolCandidate],
+        limit: usize,
+    ) -> Result<usize, String> {
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        let mut counts = self
+            .name_candidate_counts
+            .lock()
+            .map_err(|error| error.to_string())?;
+        let mut survivors: Vec<(&SymbolCandidate, String, (String, String))> = Vec::new();
+        let mut touched: Vec<(String, String)> = Vec::new();
+        let mut truncated = 0;
+        for candidate in candidates {
+            let arity_key = SymbolCandidate::bucket_id(&candidate.name, &candidate.arity);
+            let json = serde_json::to_string(candidate).map_err(|error| error.to_string())?;
+            let bucket_key = (candidate.name.clone(), arity_key.clone());
+            let count = counts.get(&bucket_key).copied().unwrap_or(0);
+            if count >= limit {
+                let mut worst_lookup = guard
+                    .prepare_cached(
+                        "SELECT candidate_json FROM name_candidates \
+                         WHERE name = ?1 AND arity_key = ?2 ORDER BY sort_key DESC LIMIT 1",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let worst: Option<String> = worst_lookup
+                    .query_row(params![candidate.name, arity_key], |row| row.get(0))
+                    .optional()
+                    .map_err(|error| error.to_string())?;
+                let Some(worst_json) = worst else {
+                    truncated += 1;
+                    continue;
+                };
+                let retained = Self::decode::<SymbolCandidate>(&worst_json)
+                    .is_ok_and(|worst| candidate.sort_key < worst.sort_key);
+                if !retained {
+                    truncated += 1;
+                    continue;
+                }
+                guard
+                    .prepare_cached(
+                        "DELETE FROM name_candidates \
+                         WHERE name = ?1 AND arity_key = ?2 AND candidate_json = ?3",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .execute(params![candidate.name, arity_key, worst_json])
+                    .map_err(|error| error.to_string())?;
+                if let Some(current) = counts.get_mut(&bucket_key) {
+                    *current = current.saturating_sub(1);
+                }
+            }
+            if !touched.contains(&bucket_key) {
+                touched.push(bucket_key.clone());
+            }
+            survivors.push((candidate, json, bucket_key));
+        }
+        let rows: Vec<Vec<Value>> = survivors
+            .iter()
+            .map(|(candidate, json, (_, arity_key))| {
+                vec![
+                    Value::Text(candidate.name.clone()),
+                    Value::Text(arity_key.clone()),
+                    Value::Text(candidate.sort_key.clone()),
+                    Value::Text(json.clone()),
+                ]
+            })
+            .collect();
+        let changed = Self::insert_aux_rows(
+            &guard,
+            "INSERT OR IGNORE INTO name_candidates(name, arity_key, sort_key, candidate_json) VALUES ",
+            4,
+            rows,
+        )?;
+        if changed == survivors.len() {
+            for (_, _, bucket_key) in &survivors {
+                *counts.entry(bucket_key.clone()).or_insert(0) += 1;
+            }
+        } else {
+            // A shortfall means duplicate rows were ignored; refresh the
+            // touched buckets so the cached counts stay exact.
+            for (name, arity_key) in &touched {
+                let count: i64 = guard
+                    .query_row(
+                        "SELECT COUNT(*) FROM name_candidates WHERE name = ?1 AND arity_key = ?2",
+                        params![name, arity_key],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| error.to_string())?;
+                counts.insert((name.clone(), arity_key.clone()), count as usize);
+            }
+        }
+        Ok(truncated)
+    }
+
+    /// Insert one file's global keys with chunked multi-value inserts.
+    pub fn write_global_symbols_bulk(&self, rows: &[(String, EntityId)]) -> Result<(), String> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        let values: Vec<Vec<Value>> = rows
+            .iter()
+            .map(|(key, id)| vec![Value::Text(key.clone()), Value::Integer(id.0 as i64)])
+            .collect();
+        Self::insert_aux_rows(
+            &guard,
+            "INSERT OR REPLACE INTO global_symbols(key, entity_id) VALUES ",
+            2,
+            values,
+        )?;
+        Ok(())
+    }
+
+    /// Insert one file's namespace keys with chunked multi-value inserts.
+    pub fn write_namespace_symbols_bulk(&self, rows: &[(String, EntityId)]) -> Result<(), String> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        let values: Vec<Vec<Value>> = rows
+            .iter()
+            .map(|(key, id)| vec![Value::Text(key.clone()), Value::Integer(id.0 as i64)])
+            .collect();
+        Self::insert_aux_rows(
+            &guard,
+            "INSERT OR REPLACE INTO namespace_symbols(key, entity_id) VALUES ",
+            2,
+            values,
+        )?;
+        Ok(())
     }
 
     pub fn name_candidates(&self, name: &str, arity_key: Option<&str>) -> Vec<SymbolCandidate> {
