@@ -429,9 +429,11 @@ impl LayeredSnapshotIndex {
     pub fn materialize_merged_index(&self) -> RelationIndex {
         let base = &self.base;
         let merged = RelationIndex::new();
+        let mut staged = Vec::new();
         base.for_each_entity(|id, entity| {
-            merged.insert_function(id, entity.clone());
+            staged.push((id, entity.clone()));
         });
+        merged.insert_functions_bulk(staged);
         base.for_each_relation_group(|caller, relations| {
             merged
                 .resolved_relation_index
@@ -451,16 +453,17 @@ impl LayeredSnapshotIndex {
         base.for_each_dependency(|source, target| {
             merged.dependency_graph.add_dependency(source, target);
         });
-        for key in base.stable_symbol_keys() {
-            if let Some(id) = base.entity_id_by_symbol_key(&key) {
-                merged.symbol_key_to_entity.write().insert(key.clone(), id);
-                merged.entity_to_symbol_key.write().insert(id, key.clone());
-                merged
-                    .stable_id_to_entity
-                    .write()
-                    .insert(key.stable_id().0, id);
-                merged.entity_file_index.insert(id, key.file_path.clone());
-            }
+        // Symbol keys arrive paired with their entity IDs in one bulk read.
+        // The previous per-key lookup loop issued one store round trip per
+        // key, which stalls large projects with no I/O or growth signal.
+        for (key, id) in base.symbol_key_entity_pairs() {
+            merged.symbol_key_to_entity.write().insert(key.clone(), id);
+            merged.entity_to_symbol_key.write().insert(id, key.clone());
+            merged
+                .stable_id_to_entity
+                .write()
+                .insert(key.stable_id().0, id);
+            merged.entity_file_index.insert(id, key.file_path.clone());
         }
         for delta in &self.deltas {
             merged.apply_delta(delta);

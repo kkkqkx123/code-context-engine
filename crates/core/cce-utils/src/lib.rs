@@ -29,7 +29,10 @@ pub mod time;
 pub use time::{current_timestamp_ms, current_timestamp_secs};
 
 pub mod process;
-pub use process::{rss_file_kb, rss_kb, trim_allocator_pages};
+pub use process::{
+    filesystem_available_bytes, mem_available_bytes, mem_total_bytes, rss_file_kb, rss_kb,
+    trim_allocator_pages,
+};
 
 pub mod token_estimation;
 pub use token_estimation::{TokenEstimator, estimate_tokens};

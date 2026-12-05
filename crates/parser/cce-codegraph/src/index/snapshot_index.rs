@@ -862,6 +862,23 @@ impl RelationSnapshotIndex {
         }
     }
 
+    /// Stable symbol keys paired with their entity IDs, without per-key
+    /// store round trips. The in-memory backing reads its resident map;
+    /// the sharded backing uses one bulk query.
+    pub(super) fn symbol_key_entity_pairs(&self) -> Vec<(SymbolKey, EntityId)> {
+        match &self.backing {
+            SnapshotBacking::InMemory(index) => index
+                .symbol_key_to_entity
+                .read()
+                .iter()
+                .map(|(key, id)| (key.clone(), *id))
+                .collect(),
+            SnapshotBacking::Sharded(_) => {
+                self.shard_read("symbol_key_entity_pairs", |s| s.symbol_key_entity_pairs())
+            }
+        }
+    }
+
     pub(super) fn stable_symbol_keys_in_files(&self, files: &HashSet<String>) -> Vec<SymbolKey> {
         match &self.backing {
             SnapshotBacking::InMemory(index) => index.symbol_keys_in_files(files),

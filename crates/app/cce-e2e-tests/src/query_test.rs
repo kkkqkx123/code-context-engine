@@ -775,10 +775,28 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
         let scope =
             ProjectScope::new(self.project_id, project_group_id).expect("valid project scope");
 
-        // Get relation index from the index orchestrator after indexing
-        let relation_index = if let Some(ref orchestrator) = self.index_orchestrator {
+        // Get relation index from the index orchestrator after indexing.
+        // Timed prints (not just traces: the bench example runs without a
+        // tracing subscriber) so a slow probe init is attributable without
+        // re-running the build.
+        // CCE_PERF_SKIP_RELATION_MATERIALIZE=1 skips the full-graph copy for
+        // probes that never touch relations (e.g. the BM25-only pipeline
+        // probe): materializing hundreds of thousands of entities just to
+        // assert BM25 hits wastes a large-run budget. Default keeps the
+        // historical behavior so relation query paths stay covered.
+        let skip_materialize = std::env::var("CCE_PERF_SKIP_RELATION_MATERIALIZE")
+            .map(|raw| matches!(raw.as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+        let materialize_started = std::time::Instant::now();
+        let relation_index = if skip_materialize {
+            eprintln!("[perf-probe] materialize_skipped");
+            None
+        } else if let Some(ref orchestrator) = self.index_orchestrator {
             if let Some(index) = orchestrator.get_relation_index() {
-                tracing::info!("Using relation index from orchestrator with relations enabled");
+                eprintln!(
+                    "[perf-probe] materialize_done_ms={}",
+                    materialize_started.elapsed().as_millis()
+                );
                 Some(index)
             } else {
                 tracing::warn!(
@@ -792,8 +810,14 @@ impl<F: FixtureAccess> QueryWorkflowTest<F> {
         };
 
         // Create relation searcher with real or empty index
+        let query_build_started = std::time::Instant::now();
         let (call_chain_query, has_relations) = if let Some(index) = &relation_index {
-            (Arc::new(CallChainQuery::from_index(index.clone())), true)
+            let query = Arc::new(CallChainQuery::from_index(index.clone()));
+            eprintln!(
+                "[perf-probe] query_build_done_ms={}",
+                query_build_started.elapsed().as_millis()
+            );
+            (query, true)
         } else {
             // Fallback to empty index
             let empty_index = RelationIndex::new();

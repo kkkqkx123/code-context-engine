@@ -603,6 +603,37 @@ impl RelationSnapshotRepository {
         Ok(keys)
     }
 
+    /// Stable symbol keys paired with their entity IDs in one scan.
+    ///
+    /// Bulk materialization uses this instead of one point lookup per key;
+    /// rows without an entity ID are skipped exactly like the single path.
+    pub fn stable_symbol_key_entities(
+        conn: &Connection,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        let mut statement = conn
+            .prepare(
+                "SELECT f.path, e.scoped_name, e.kind_json, e.overload_discriminator, e.entity_id\n                 FROM relation_snapshot_entities e\n                 JOIN relation_snapshot_files f ON f.id = e.file_id\n                 WHERE e.project_id = ?1 AND e.relation_epoch = ?2 AND e.entity_id IS NOT NULL",
+            )
+            .map_err(query_error)?;
+        let mut rows = statement
+            .query(params![project_id, epoch])
+            .map_err(query_error)?;
+        let mut pairs = Vec::new();
+        while let Some(row) = rows.next().map_err(query_error)? {
+            let key = StableSymbolKey {
+                file_path: row.get(0).map_err(query_error)?,
+                scoped_name: row.get(1).map_err(query_error)?,
+                kind: from_json(&row.get::<_, String>(2).map_err(query_error)?)?,
+                overload_discriminator: row.get(3).map_err(query_error)?,
+            };
+            let entity_id: i64 = row.get(4).map_err(query_error)?;
+            pairs.push((key, entity_id as u64));
+        }
+        Ok(pairs)
+    }
+
     pub fn dependencies_of(
         conn: &Connection,
         project_id: i64,

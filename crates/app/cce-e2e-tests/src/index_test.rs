@@ -65,25 +65,37 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         artifact: &CanonicalSnapshotArtifact,
     ) -> Result<RelationPublication, StorageError> {
         self.ensure_project(project_id).await?;
+        // Same sub-step split as the production publisher so stage timings
+        // stay comparable; validation is a no-op here (no artifact input).
+        let write_started = std::time::Instant::now();
         let relation_epoch = self
             .pipeline
             .allocate_and_write_artifact(project_id, operation_id, artifact)
             .await?;
+        let write_ms = write_started.elapsed().as_millis() as u64;
         // Activate like the production publisher does: activation promotes the
         // ready epoch and records `active_relation_epoch` in project_meta, so
         // downstream delta flows have a CAS base.
+        let activate_started = std::time::Instant::now();
         self.pipeline.activate(project_id, relation_epoch).await?;
+        let activate_ms = activate_started.elapsed().as_millis() as u64;
         // Use the same store-backed product as production so workflow tests
         // exercise the published sharded view rather than a builder copy.
+        let load_started = std::time::Instant::now();
         let base = Arc::new(cce_codegraph::index::RelationSnapshotIndex::from_store(
             Arc::new(self.store.clone()),
             project_id,
             relation_epoch,
             cce_types::ShardQueryConfig::default(),
         )?);
+        let load_ms = load_started.elapsed().as_millis() as u64;
         Ok(RelationPublication {
             relation_epoch,
             snapshot: Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(base)),
+            validate_ms: 0,
+            write_ms,
+            activate_ms,
+            load_ms,
         })
     }
 
@@ -145,6 +157,12 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         Ok(RelationPublication {
             relation_epoch: epoch,
             snapshot,
+            // Test delta publisher carries no artifact; the publish
+            // sub-step split only applies to artifact publishes.
+            validate_ms: 0,
+            write_ms: 0,
+            activate_ms: 0,
+            load_ms: 0,
         })
     }
 }

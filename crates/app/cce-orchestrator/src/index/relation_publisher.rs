@@ -28,6 +28,14 @@ pub struct RelationPublication {
     /// Sharing this product lets the exporter hold published state instead
     /// of taking a second deep copy from the builder.
     pub snapshot: Arc<LayeredSnapshotIndex>,
+    /// Artifact row validation time. Zero on paths that skip validation.
+    pub validate_ms: u64,
+    /// Artifact write-to-metadata-store time.
+    pub write_ms: u64,
+    /// Manifest activation time.
+    pub activate_ms: u64,
+    /// Snapshot load-from-store plus runtime swap time.
+    pub load_ms: u64,
 }
 
 /// Publishes a complete canonical relation snapshot.

@@ -440,3 +440,41 @@ fn streamed_artifact_matches_canonical_snapshot_fingerprint() {
     assert_eq!(counts.relations, snapshot.relations.len());
     assert_eq!(counts.dependencies, snapshot.dependencies.len());
 }
+
+#[test]
+fn bulk_insert_matches_sequential_insert_under_name_reuse() {
+    // Small-scale reproduction of the large-tier stall: every entity shares
+    // a handful of names, so each name bucket grows with the entity count
+    // and the sequential path scans the whole bucket on every insert.
+    let names = ["fn_00000", "fn_00001", "fn_00002"];
+    let staged: Vec<(EntityId, Entity)> = (0..3000u32)
+        .map(|id| {
+            (
+                EntityId(id.into()),
+                create_test_function_entity(id, names[id as usize % names.len()]),
+            )
+        })
+        .collect();
+    let sequential = RelationIndex::new();
+    for (id, entity) in staged.clone() {
+        sequential.insert_function(id, entity);
+    }
+    let bulk = RelationIndex::new();
+    bulk.insert_functions_bulk(staged);
+    for name in names {
+        let mut expected = sequential
+            .name_index
+            .get(name)
+            .map(|bucket| bucket.to_vec())
+            .unwrap_or_default();
+        let mut actual = bulk
+            .name_index
+            .get(name)
+            .map(|bucket| bucket.to_vec())
+            .unwrap_or_default();
+        expected.sort_by_key(|id| id.0);
+        actual.sort_by_key(|id| id.0);
+        assert_eq!(actual, expected, "bucket differs for {name}");
+    }
+    assert_eq!(bulk.function_index.len(), sequential.function_index.len());
+}

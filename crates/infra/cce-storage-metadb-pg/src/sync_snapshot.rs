@@ -207,6 +207,19 @@ impl RelationSnapshotStore for PostgresClient {
         })
     }
 
+    fn stable_symbol_key_entities(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        let client = self.clone();
+        block_on(async move {
+            client
+                .shard_stable_symbol_key_entities(project_id, epoch)
+                .await
+        })
+    }
+
     fn dependencies_of(
         &self,
         project_id: i64,

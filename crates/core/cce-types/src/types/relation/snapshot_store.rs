@@ -278,6 +278,25 @@ pub trait RelationSnapshotStore: Send + Sync {
             .stable_symbol_keys(files))
     }
 
+    /// Stable symbol keys paired with their entity IDs, in one round trip.
+    ///
+    /// Bulk materialization uses this instead of one lookup per key. The
+    /// default fans out to the single-key path and suits small test stores;
+    /// indexed backends override it with a single query.
+    fn stable_symbol_key_entities(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        let mut pairs = Vec::new();
+        for key in self.stable_symbol_keys(project_id, epoch, None)? {
+            if let Some(location) = self.entity_location_by_symbol(project_id, epoch, &key)? {
+                pairs.push((key, location.entity_id));
+            }
+        }
+        Ok(pairs)
+    }
+
     fn dependencies_of(
         &self,
         project_id: i64,

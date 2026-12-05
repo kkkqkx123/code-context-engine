@@ -178,6 +178,15 @@ impl RelationSnapshotStore for SqliteSnapshotStore {
         RelationSnapshotRepository::stable_symbol_keys(&conn, project_id, epoch, files)
     }
 
+    fn stable_symbol_key_entities(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        let conn = self.sqlite.read_connection()?;
+        RelationSnapshotRepository::stable_symbol_key_entities(&conn, project_id, epoch)
+    }
+
     fn dependencies_of(
         &self,
         project_id: i64,
@@ -364,6 +373,14 @@ impl RelationSnapshotStore for SqliteClient {
         files: Option<&HashSet<String>>,
     ) -> Result<Vec<StableSymbolKey>, StorageError> {
         SqliteSnapshotStore::new(self.clone()).stable_symbol_keys(project_id, epoch, files)
+    }
+
+    fn stable_symbol_key_entities(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        SqliteSnapshotStore::new(self.clone()).stable_symbol_key_entities(project_id, epoch)
     }
 
     fn dependencies_of(

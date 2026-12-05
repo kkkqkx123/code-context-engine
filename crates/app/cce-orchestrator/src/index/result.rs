@@ -79,6 +79,14 @@ pub struct IndexStageTimings {
     pub relation_artifact_ms: u64,
     pub relation_publish_ms: u64,
     pub relation_publish_store_ms: u64,
+    /// Artifact row validation inside publish.
+    pub relation_publish_validate_ms: u64,
+    /// Artifact write-to-metadata-store inside publish.
+    pub relation_publish_write_ms: u64,
+    /// Manifest activation inside publish.
+    pub relation_publish_activate_ms: u64,
+    /// Snapshot load-from-store plus runtime swap inside publish.
+    pub relation_publish_load_ms: u64,
     pub relation_state_mark_ms: u64,
     pub finalize_index_ms: u64,
     pub export_ms: u64,

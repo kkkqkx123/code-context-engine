@@ -736,6 +736,34 @@ impl RelationIndex {
         self.ensure_counter_at_least(entity_id.0 + 1);
     }
 
+    /// Insert many entities into a fresh index without per-insert scans.
+    ///
+    /// Groups ids by name first and appends each group once, so the total
+    /// work stays linear in the entity count however often names repeat.
+    /// The sequential path scans the whole name bucket on every insert,
+    /// which turns shared names (one bucket per bare name) quadratic.
+    ///
+    /// The per-name relative order matches sequential insertion. Callers
+    /// must only pass ids the index does not contain yet — both current
+    /// callers build a fresh index — so the duplicate guard cannot fire.
+    pub(super) fn insert_functions_bulk<I>(&self, entities: I)
+    where
+        I: IntoIterator<Item = (EntityId, Entity)>,
+    {
+        let mut by_name: HashMap<String, Vec<EntityId>> = HashMap::new();
+        for (entity_id, entity) in entities {
+            by_name
+                .entry(entity.name.clone())
+                .or_default()
+                .push(entity_id);
+            self.function_index.insert(entity_id, entity);
+            self.ensure_counter_at_least(entity_id.0 + 1);
+        }
+        for (name, ids) in by_name {
+            self.name_index.entry(name).or_default().extend(ids);
+        }
+    }
+
     /// Register a name -> entity and entity -> file lookup for an entity that
     /// lives outside this index (a base-project entity during a sparse hot
     /// update). The entity is NOT added to `function_index`, so it does not

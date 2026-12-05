@@ -171,9 +171,12 @@ impl CompactRelationIndex {
     /// Convert back to a `RelationIndex` (e.g., for delta application or testing).
     pub fn to_relation_index(&self) -> RelationIndex {
         let index = RelationIndex::new();
-        for (id, entity) in &self.function_index {
-            index.insert_function(*id, entity.clone());
-        }
+        let staged: Vec<(EntityId, Entity)> = self
+            .function_index
+            .iter()
+            .map(|(id, entity)| (*id, entity.clone()))
+            .collect();
+        index.insert_functions_bulk(staged);
         for (id, path) in &self.entity_file_index {
             index.entity_file_index.insert(*id, path.clone());
         }

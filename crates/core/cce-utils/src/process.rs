@@ -83,6 +83,55 @@ pub fn trim_allocator_pages() -> bool {
     }
 }
 
+/// Free bytes available to unprivileged callers on the filesystem holding
+/// `path`, via `statvfs`. Used by benchmark pre-flight checks to fail fast
+/// instead of running out of scratch space mid-run. Returns an error when
+/// the filesystem cannot be queried.
+#[cfg(target_os = "linux")]
+pub fn filesystem_available_bytes(path: &std::path::Path) -> std::io::Result<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let raw = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    // Documented in `docs/archive/unsafe.md`: libc carries no invariants
+    // the compiler can check, so the call is audited by reading.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::statvfs(raw.as_ptr(), &mut stat) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// Total physical memory in bytes from `/proc/meminfo`.
+///
+/// Returns `None` off Linux or when the rollup is unavailable; callers
+/// skip the check instead of guessing.
+#[cfg(target_os = "linux")]
+pub fn mem_total_bytes() -> Option<u64> {
+    meminfo_kib("MemTotal:").map(|kib| kib * 1024)
+}
+
+/// Memory available to new allocations in bytes from `/proc/meminfo`.
+///
+/// Same availability contract as [`mem_total_bytes`]: `None` means the
+/// check is skipped, never that memory is zero.
+#[cfg(target_os = "linux")]
+pub fn mem_available_bytes() -> Option<u64> {
+    meminfo_kib("MemAvailable:").map(|kib| kib * 1024)
+}
+
+#[cfg(target_os = "linux")]
+fn meminfo_kib(key: &str) -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in info.lines() {
+        if let Some(value) = line.strip_prefix(key) {
+            return value.split_whitespace().next()?.parse::<u64>().ok();
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

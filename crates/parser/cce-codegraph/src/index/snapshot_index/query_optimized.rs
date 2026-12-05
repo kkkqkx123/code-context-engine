@@ -260,26 +260,52 @@ impl TransitiveFileDeps {
     }
 
     fn propagate(deps: &mut HashMap<String, HashSet<String>>, max_depth: usize) {
-        for _ in 0..max_depth {
-            let mut changed = false;
-            let keys: Vec<_> = deps.keys().cloned().collect();
-            for key in keys {
-                let current = deps.get(&key).cloned().unwrap_or_default();
-                let mut new_deps = current.clone();
-                for dep in &current {
-                    if let Some(dep_deps) = deps.get(dep) {
-                        new_deps.extend(dep_deps.iter().cloned());
+        // Frontier-based bounded closure. The previous round-based version
+        // cloned every file's saturated set on every round, which is
+        // quadratic in the file count and stalls large projects; it also
+        // converged at a hash-order-dependent depth. Breadth-first expansion
+        // inserts each reachable file exactly once per source and keeps
+        // precisely the nodes within `max_depth` further hops past the
+        // direct dependencies, deterministically.
+        let direct: HashMap<String, Vec<String>> = deps
+            .iter()
+            .map(|(file, set)| {
+                let mut neighbors: Vec<String> = set.iter().cloned().collect();
+                neighbors.sort();
+                (file.clone(), neighbors)
+            })
+            .collect();
+        let files: Vec<String> = direct.keys().cloned().collect();
+        for file in &files {
+            let mut visited: HashSet<String> = HashSet::from([file.clone()]);
+            let mut closure: HashSet<String> = HashSet::new();
+            let mut frontier: Vec<String> = Vec::new();
+            if let Some(neighbors) = direct.get(file) {
+                for node in neighbors {
+                    if visited.insert(node.clone()) {
+                        closure.insert(node.clone());
+                        frontier.push(node.clone());
                     }
                 }
-                new_deps.remove(&key);
-                if new_deps.len() > current.len() {
-                    deps.insert(key, new_deps);
-                    changed = true;
+            }
+            for _ in 0..max_depth {
+                if frontier.is_empty() {
+                    break;
                 }
+                let mut next = Vec::new();
+                for node in frontier {
+                    if let Some(neighbors) = direct.get(&node) {
+                        for neighbor in neighbors {
+                            if visited.insert(neighbor.clone()) {
+                                closure.insert(neighbor.clone());
+                                next.push(neighbor.clone());
+                            }
+                        }
+                    }
+                }
+                frontier = next;
             }
-            if !changed {
-                break;
-            }
+            deps.insert(file.clone(), closure);
         }
     }
 

@@ -85,6 +85,21 @@ helper is a no-op returning false, so behavior is unchanged there.
 libc call (low-level allocator operation); gated behind an opt-in knob with
 zero default behavior change.
 
+## 8. Benchmark Pre-flight Filesystem Probe (`statvfs`)
+
+**Files:**
+- `crates/core/cce-utils/src/process.rs` (`filesystem_available_bytes`)
+
+Linux-only helper used by benchmark pre-flight checks to fail fast when
+scratch space is insufficient. The `statvfs` struct is zero-initialised
+with `mem::zeroed` and only read when the call returns 0; a failure
+surfaces as an I/O error and the caller treats it as "unknown", skipping
+the check instead of refusing to run. Same audited pattern as the
+compaction free-space probe (§5 region).
+
+**Status:** Necessary — `statvfs` is the only portable free-space query;
+no allocator or memory-model interaction.
+
 ## 5. Memory-Mapped Files and Byte Reinterpretation (simvec)
 
 **Files:**

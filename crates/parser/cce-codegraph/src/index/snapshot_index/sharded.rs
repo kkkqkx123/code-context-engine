@@ -305,6 +305,21 @@ impl ShardedSnapshotIndex {
         counts
     }
 
+    /// All stable symbol keys paired with their entity IDs.
+    ///
+    /// Bulk materialization uses this single round trip instead of one
+    /// store lookup per key.
+    pub(super) fn symbol_key_entity_pairs(
+        &self,
+    ) -> Result<Vec<(SymbolKey, EntityId)>, StorageError> {
+        Ok(self
+            .store
+            .stable_symbol_key_entities(self.project_id(), self.base_epoch)?
+            .into_iter()
+            .map(|(key, id)| (key, EntityId(id)))
+            .collect())
+    }
+
     pub(super) fn stable_symbol_keys(
         &self,
         files: Option<&HashSet<String>>,

@@ -388,6 +388,13 @@ impl ServerRelationSnapshotPublisher {
         Ok(RelationPublication {
             relation_epoch: epoch,
             snapshot: Arc::new(LayeredSnapshotIndex::new(snapshot_index)),
+            // Compaction republishes an already validated chain; the
+            // validate/write/activate/load split only applies to full
+            // artifact publishes.
+            validate_ms: 0,
+            write_ms: 0,
+            activate_ms: 0,
+            load_ms: 0,
         })
     }
 }
@@ -493,10 +500,15 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         // The artifact was produced by streaming canonical rows through the
         // external sort used for both fingerprints. Its counts and row shape
         // are the publication integrity check; no build graph is consulted.
+        // Sub-step timings are reported so a stalled publish is attributable
+        // without re-running the build.
+        let validate_started = std::time::Instant::now();
         if let Err(error) = artifact.validate_rows() {
             self.runtime.report_failure(error.to_string()).await;
             return Err(error);
         }
+        let validate_ms = validate_started.elapsed().as_millis() as u64;
+        let write_started = std::time::Instant::now();
         let epoch = match self
             .writer
             .allocate_and_write_artifact(project_id, operation_id, artifact)
@@ -508,9 +520,11 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 return Err(error);
             }
         };
+        let write_ms = write_started.elapsed().as_millis() as u64;
 
         let project_candidate = self.has_project_publication_candidate(project_id).await?;
-        let published = if !project_candidate {
+        let activate_started = std::time::Instant::now();
+        if !project_candidate {
             let data_epoch = self.active_data_epoch(project_id).await?;
             if let Err(error) = self
                 .store
@@ -521,12 +535,16 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 self.runtime.report_failure(error.to_string()).await;
                 return Err(error);
             }
-            let published = Arc::new(RelationSnapshotIndex::from_store(
-                Arc::new(self.store.clone()),
-                project_id,
-                epoch,
-                shard_config,
-            )?);
+        }
+        let activate_ms = activate_started.elapsed().as_millis() as u64;
+        let load_started = std::time::Instant::now();
+        let published = Arc::new(RelationSnapshotIndex::from_store(
+            Arc::new(self.store.clone()),
+            project_id,
+            epoch,
+            shard_config,
+        )?);
+        if !project_candidate {
             self.runtime
                 .publish_snapshot(
                     Arc::clone(&published),
@@ -535,18 +553,15 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                     Some(operation_id.to_string()),
                 )
                 .await;
-            published
-        } else {
-            Arc::new(RelationSnapshotIndex::from_store(
-                Arc::new(self.store.clone()),
-                project_id,
-                epoch,
-                shard_config,
-            )?)
-        };
+        }
+        let load_ms = load_started.elapsed().as_millis() as u64;
         Ok(RelationPublication {
             relation_epoch: epoch,
             snapshot: Arc::new(LayeredSnapshotIndex::new(published)),
+            validate_ms,
+            write_ms,
+            activate_ms,
+            load_ms,
         })
     }
 
@@ -720,6 +735,12 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         Ok(RelationPublication {
             relation_epoch: epoch,
             snapshot: layered,
+            // Delta publishes carry no artifact; the sub-step split only
+            // applies to full artifact publishes.
+            validate_ms: 0,
+            write_ms: 0,
+            activate_ms: 0,
+            load_ms: 0,
         })
     }
 

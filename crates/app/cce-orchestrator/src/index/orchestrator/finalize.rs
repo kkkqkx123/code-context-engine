@@ -652,6 +652,7 @@ impl IndexOrchestrator {
                 match &self.relation_publisher {
                     Some(publisher) => {
                         let publish_store_started = Instant::now();
+                        trace_rss("publish_start");
                         let publish_result = publisher
                             .publish(self.project_id, &ctx.operation_id, &artifact)
                             .await;
@@ -659,6 +660,11 @@ impl IndexOrchestrator {
                             publish_store_started.elapsed().as_millis() as u64;
                         match publish_result {
                             Ok(publication) => {
+                                ctx.stages.relation_publish_validate_ms = publication.validate_ms;
+                                ctx.stages.relation_publish_write_ms = publication.write_ms;
+                                ctx.stages.relation_publish_activate_ms = publication.activate_ms;
+                                ctx.stages.relation_publish_load_ms = publication.load_ms;
+                                trace_rss("publish_done");
                                 ctx.published_relation_epoch = Some(publication.relation_epoch);
                                 // Retain the shared product for read-only queries; the
                                 // round-local builder is retired here (dropped) and
@@ -682,6 +688,7 @@ impl IndexOrchestrator {
                                 // report success for an operation whose relation
                                 // phase was skipped entirely (batch failure).
                                 let state_mark_started = Instant::now();
+                                trace_rss("state_mark_start");
                                 let mut relation_paths: Vec<std::path::PathBuf> = Vec::new();
                                 if let Err(error) = spool.for_each(|parsed| {
                                     relation_paths
@@ -714,6 +721,7 @@ impl IndexOrchestrator {
                                 }
                                 ctx.stages.relation_state_mark_ms =
                                     state_mark_started.elapsed().as_millis() as u64;
+                                trace_rss("state_mark_done");
                             }
                             Err(error) => {
                                 ctx.errors.push(format!(
@@ -749,8 +757,10 @@ impl IndexOrchestrator {
             self.mark_relation_rebuild_published();
         }
         let overload_started = Instant::now();
+        trace_rss("overload_rebuild_start");
         spool.project_symbols().rebuild_overload_sets();
         ctx.stages.symbol_overload_ms += overload_started.elapsed().as_millis() as u64;
+        trace_rss("overload_rebuild_done");
         Ok(())
     }
 

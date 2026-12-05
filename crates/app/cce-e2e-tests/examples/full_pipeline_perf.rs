@@ -100,6 +100,68 @@ fn env_flag(name: &str, default: bool) -> bool {
     }
 }
 
+/// Pre-flight resource check: refuse a run the machine cannot finish.
+///
+/// Large runs need gigabytes of temp space (spool, build database, snapshot
+/// artifact) plus headroom for the metadata database; failing here saves a
+/// 40-minute burn that would otherwise die late with an I/O error.
+/// Missing probes mean "unknown", never "zero": the check is skipped
+/// instead of refusing on an unmeasurable machine.
+fn preflight_check(size: &ProjectSize, temp_root: &Path) -> Result<(), String> {
+    let tier = size.label();
+    // Floors calibrated from observed large/medium runs plus headroom.
+    let (min_disk_bytes, min_mem_bytes) = match size {
+        ProjectSize::Large => (12 * 1024 * 1024 * 1024u64, 6 * 1024 * 1024 * 1024u64),
+        ProjectSize::Medium => (4 * 1024 * 1024 * 1024u64, 2 * 1024 * 1024 * 1024u64),
+        _ => (1024 * 1024 * 1024u64, 1024 * 1024 * 1024u64),
+    };
+    let mut problems = Vec::new();
+    for dir in [temp_root, Path::new(".")] {
+        match cce_utils::filesystem_available_bytes(dir) {
+            Ok(free) if free < min_disk_bytes => problems.push(format!(
+                "{} has {:.1} GiB free, need {:.1} GiB for tier {tier}",
+                dir.display(),
+                free as f64 / 1024.0 / 1024.0 / 1024.0,
+                min_disk_bytes as f64 / 1024.0 / 1024.0 / 1024.0,
+            )),
+            Err(error) => problems.push(format!(
+                "cannot probe free space on {}: {error}",
+                dir.display()
+            )),
+            Ok(_) => {}
+        }
+    }
+    if let Some(available) = cce_utils::mem_available_bytes()
+        && available < min_mem_bytes
+    {
+        problems.push(format!(
+            "MemAvailable is {:.1} GiB, need {:.1} GiB for tier {tier}",
+            available as f64 / 1024.0 / 1024.0 / 1024.0,
+            min_mem_bytes as f64 / 1024.0 / 1024.0 / 1024.0,
+        ));
+    }
+    println!(
+        "preflight: tier={tier} min_disk_gib={:.1} min_mem_gib={:.1} temp_root={} mem_available_gib={} disk_free_gib={}",
+        min_disk_bytes as f64 / 1024.0 / 1024.0 / 1024.0,
+        min_mem_bytes as f64 / 1024.0 / 1024.0 / 1024.0,
+        temp_root.display(),
+        cce_utils::mem_available_bytes()
+            .map(|bytes| format!("{:.1}", bytes as f64 / 1024.0 / 1024.0 / 1024.0))
+            .unwrap_or_else(|| "unknown".to_string()),
+        cce_utils::filesystem_available_bytes(temp_root)
+            .map(|bytes| format!("{:.1}", bytes as f64 / 1024.0 / 1024.0 / 1024.0))
+            .unwrap_or_else(|_| "unknown".to_string()),
+    );
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "pre-flight refused tier {tier}: {}",
+            problems.join("; ")
+        ))
+    }
+}
+
 /// Count files with indexable extensions under an existing directory.
 /// Hidden directories (e.g. `.git`) are skipped defensively.
 fn count_indexable_files(root: &Path) -> usize {
@@ -134,11 +196,14 @@ fn count_indexable_files(root: &Path) -> usize {
     count
 }
 
-fn size_from_env() -> ProjectSize {
+fn size_from_env() -> Result<ProjectSize, String> {
     match std::env::var("CCE_PERF_SIZE").as_deref() {
-        Ok("medium") => ProjectSize::Medium,
-        Ok("large") => ProjectSize::Large,
-        _ => ProjectSize::Small,
+        Err(_) | Ok("") | Ok("small") => Ok(ProjectSize::Small),
+        Ok("medium") => Ok(ProjectSize::Medium),
+        Ok("large") => Ok(ProjectSize::Large),
+        Ok(other) => Err(format!(
+            "unknown CCE_PERF_SIZE={other:?}: expected small, medium, or large"
+        )),
     }
 }
 
@@ -179,6 +244,10 @@ const STAGE_COLUMNS: &[&str] = &[
     "relation_artifact_ms",
     "relation_publish_ms",
     "relation_publish_store_ms",
+    "relation_publish_validate_ms",
+    "relation_publish_write_ms",
+    "relation_publish_activate_ms",
+    "relation_publish_load_ms",
     "relation_state_mark_ms",
     "finalize_index_ms",
     "relation_spool_ms",
@@ -319,10 +388,14 @@ const STAGE_COLUMNS: &[&str] = &[
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let size = size_from_env();
+    // Fail fast on a misspelled tier instead of silently running small.
+    let size = size_from_env().map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
     // The temp dir is always created so the synthetic path keeps its owner;
     // a custom project root leaves it empty and it is removed on drop.
     let temp_root = tempfile::TempDir::new()?;
+    // Pre-flight: refuse a run the machine cannot finish instead of burning
+    // server time on a guaranteed out-of-disk or OOM failure.
+    preflight_check(&size, temp_root.path())?;
     let (root_path, file_count, tier) = match std::env::var("CCE_PERF_PROJECT_ROOT")
         .ok()
         .map(|raw| raw.trim().to_string())
@@ -468,7 +541,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let before = resource_snapshot();
     let started = Instant::now();
-    let index_result = workflow.index().await?;
+    // Optional wall-clock watchdog for shared-machine runs: abort with a
+    // clear message instead of burning server time on a silent hang. Unset
+    // (the default) leaves production behavior untouched.
+    let index_result = match std::env::var("CCE_PERF_WALL_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+    {
+        Some(secs) => {
+            match tokio::time::timeout(std::time::Duration::from_secs(secs), workflow.index()).await
+            {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(format!(
+                        "wall watchdog fired: tier={tier} exceeded {secs}s after {:.1}s; \
+                         see stage timings above for the last completed phase",
+                        started.elapsed().as_secs_f64(),
+                    )
+                    .into());
+                }
+            }
+        }
+        None => workflow.index().await?,
+    };
     let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
     let after = resource_snapshot();
     let resources = resource_delta(before, after);
@@ -485,11 +581,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Canned BM25 probe: the same term on every run guards writer and
     // commit-cadence changes against silent collection drift beyond the
-    // document count. Skipped when the BM25 store is disabled.
+    // document count. Skipped when the BM25 store is disabled, or with
+    // CCE_PERF_SKIP_BM25_PROBE=1 for relation-only iteration.
     let mut bm25_probe_hits = 0u64;
-    if store_bm25 {
+    if store_bm25 && !env_flag("CCE_PERF_SKIP_BM25_PROBE", false) {
+        eprintln!("[perf-probe] bm25_probe_start");
         let probe = workflow.search_bm25("String", 10).await?;
         bm25_probe_hits = probe.total as u64;
+        eprintln!("[perf-probe] bm25_probe_done hits={bm25_probe_hits}");
     }
 
     let output_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("outputs/benchmark");
@@ -537,6 +636,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.relation_artifact_ms.to_string(),
         stages.relation_publish_ms.to_string(),
         stages.relation_publish_store_ms.to_string(),
+        stages.relation_publish_validate_ms.to_string(),
+        stages.relation_publish_write_ms.to_string(),
+        stages.relation_publish_activate_ms.to_string(),
+        stages.relation_publish_load_ms.to_string(),
         stages.relation_state_mark_ms.to_string(),
         stages.finalize_index_ms.to_string(),
         stages.relation_spool_ms.to_string(),

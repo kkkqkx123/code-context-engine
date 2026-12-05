@@ -250,6 +250,17 @@ where
         }
     }
 
+    fn stable_symbol_key_entities(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        match self {
+            Self::Local(store) => store.stable_symbol_key_entities(project_id, epoch),
+            Self::Remote(store) => store.stable_symbol_key_entities(project_id, epoch),
+        }
+    }
+
     fn dependencies_of(
         &self,
         project_id: i64,

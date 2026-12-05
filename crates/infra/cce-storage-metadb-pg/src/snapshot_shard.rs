@@ -652,6 +652,40 @@ impl PostgresClient {
         .await
     }
 
+    pub(crate) async fn shard_stable_symbol_key_entities(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<(StableSymbolKey, u64)>, StorageError> {
+        let client = self.clone();
+        self.run(async move {
+            let client = client.pooled().await?;
+            let rows = client
+                .query(
+                    "SELECT f.path, e.scoped_name, e.kind_json, e.overload_discriminator, e.entity_id
+                     FROM relation_snapshot_entities e
+                     JOIN relation_snapshot_files f ON f.id = e.file_id
+                     WHERE e.project_id = $1 AND e.relation_epoch = $2 AND e.entity_id IS NOT NULL",
+                    &[&project_id, &epoch],
+                )
+                .await
+                .map_err(classify_pg)?;
+            let mut pairs = Vec::new();
+            for row in &rows {
+                let key = StableSymbolKey {
+                    file_path: row.try_get(0).map_err(classify_pg)?,
+                    scoped_name: row.try_get(1).map_err(classify_pg)?,
+                    kind: from_json(&row.get::<_, String>(2))?,
+                    overload_discriminator: row.try_get(3).map_err(classify_pg)?,
+                };
+                let entity_id: i64 = row.try_get(4).map_err(classify_pg)?;
+                pairs.push((key, entity_id as u64));
+            }
+            Ok(pairs)
+        })
+        .await
+    }
+
     pub(crate) async fn shard_dependencies_of(
         &self,
         project_id: i64,
