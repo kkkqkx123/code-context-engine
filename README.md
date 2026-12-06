@@ -239,4 +239,4 @@ Detailed guides live in `docs/`:
 
 ## License
 
-GPL-3.0. See `LICENSE` for details.
+Apache-2.0. See `LICENSE` for details.

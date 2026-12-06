@@ -230,4 +230,4 @@ transport = "stdio"
 
 ## 许可证
 
-GPL-3.0，详见 `LICENSE`。
+Apache-2.0，详见 `LICENSE`。
