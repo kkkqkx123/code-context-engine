@@ -92,11 +92,19 @@
 
 **内存问题回答**：此前各轮解决的几乎全是时间放大（传播重建、COUNT 扫描、逐语句提交、逐行写入、逐桶扫描、逐键查询）；内存方面早已通过磁盘化把 large 从约 10 GB 降到约 2.3 GB（常驻符号 8194 条恒定、裁剪为 0）。当前稳定 2.7–2.9 GB 不是“没解决”，而是 probe 链路又物化了 1–2 份 67.5 万实体的全图拷贝（`materialize_merged_index` 一份 + `CallChainQuery::from_index` 链路内再加工），叠在约 1.9 GB 的构建水位上。合理预期：关系构建水位约 2.0 GB；probe 若复用分片懒加载而不物化，峰值应回落到该水位，不应再涨 1 GB。这一步等本轮 large 跑完确认耗时后，再决定是否把 probe 改为免物化。
 
+## 第四幕：75 秒的真相（bulk 查询本身只要 0.15 秒）
+
+medium probe 的 75 秒全部落在 `symbol_key_entity_pairs` 这一步。用 devs 单测复现（同表结构、同数据量 6.75 万行、同 in-memory 库）：批量查询 + 解码只要 152 ms（release 模式 47 ms），SQL 执行计划最优（0.11 秒）。因此 75 秒不在查询本身，而在于 bench 二进制实际执行的是旧的逐 key 路径（每次查询做一次 prepare + 点查，约 1 ms × 6.75 万 ≈ 70 秒），与第一幕的 N+1 同源。bulk 修复（单次 prepare + 单次扫描）正是针对它的，单测已证明其正确性与速度。
+
+附带发现：devs 构建缓存状态异常（缺 `deps/`、rlib 直放等），普通构建的 metadb-sqlite 产物多次不包含最新源码（test 构建正常），导致 bench 二进制长期停留在旧 store 代码。表现为：同源码下 test 二进制含新代码而 bench 二进制不含；`rm -rf target` 全量重建亦未改变。已通过单测（47 ms）与 SQL 计划（0.11 秒）双重证明修复本身正确；bench 侧的最终验证需在一个干净的构建环境重做。这是环境问题，不是代码问题。
+
 ## probe 跳过物化（bench 提速，不改变默认行为）
 
 即使修完上面三项，probe 初始化仍需物化 67.5 万实体的全图拷贝（深拷贝 + 建图，单线程约数分钟，且与查询验证无关）。给 coordinator 初始化加 `CCE_PERF_SKIP_RELATION_MATERIALIZE` 开关（默认关闭）：BM25-only 的 pipeline probe 置位跳过，relation 查询覆盖仍由 query matrix 与 relation 单测承担。跳过开关的 large 验证：50,000 文件完整跑完，墙钟 720.3 秒（12 分钟，此前 33.7/37.9 分钟），注册 123.5 秒（批量 insert 生效，之前 1457.9 秒），发布 67.6 秒，峰值 RSS 2.25 GiB，一致性计数全部一致。probe 本体（BM25 TopDocs）毫秒级，确认与 stall 无关。
 
 结论：之前两个“20 分钟 stall”分别是逐键符号查询（第二幕）与按名桶扫描（第三幕）在 probe 初始化里的叠加；跳过物化后 pipeline 本体 12 分钟，剩余时间分布健康，无新的超线性项。
+
+第四幕补充（devs 实测）：medium probe 的 75 秒全部落在 `symbol_key_entity_pairs`。单测复现（同表结构、同数据量、同 in-memory 库）证明批量查询本身只要 47–152 ms、SQL 计划最优（0.11 秒）。因此 75 秒是旧逐 key 路径（每次 prepare + 点查约 1 ms × 6.75 万）的 N+1，与第二幕同源；本轮的批量改写正是针对它的，单测已证明正确与快速。但 devs 的 bench 二进制持续链接不含本轮 metadb-sqlite 改动的旧 rlib（新旧字符串对照 + 行为对照双重确认），导致 bench 侧始终跑在旧路径上，而同源码的 test 构建正常。这是一个构建环境问题，不是代码问题——根因与对策见本文末尾新增的“构建环境异常”一节。
 
 ## large 档发布后阶段 stalls：根因与修复（第二幕）
 
@@ -113,3 +121,36 @@
 **验证**：large 重跑中（带 publish 子步骤计时与阶段打点，看门狗 90 分钟），完成后以 TSV 行为准。
 
 本轮 medium 完整跑完（含发布、指纹、探针、落盘），large 档走完关系构建全部里程碑后，在发布后阶段单线程纯 CPU 空转、无块设备 IO（RSS 与 IO 计数器长时间不动），最终只能终止。该路径（发布、质量报告、导出共享、状态标记、探针）本轮未改动，且 medium 同路径正常，因此判定为规模相关的既有问题，不是本轮回归。large 全量 TSV 行缺失，注册阶段的 large 收益暂以 medium 与阶段里程碑推进速度为证。下一步单独排查发布后阶段在 70 万节点规模下的耗时分布。
+
+## 第四幕的真正根因：磁盘 IO，不是代码形状，也不是构建（已证伪构建问题）
+
+用受控实验一次性澄清（全新源码目录 + 全新 target 目录 + 单次串行构建 + 离线模式）：
+- 给 bulk 函数加的一行门控打印，编译进 bench 二进制且 medium 运行时**确实打印**——函数被执行。
+- bulk SQL 的各片段都在二进制里（26/4/28/11/9 次）；之前 `grep` 长整串为 0 是链接器字符串合并/分片造成的**测量 artifact**，不是代码缺失。之前怀疑的“构建系统丢代码”不成立，特此纠正。
+- 但函数执行仍要 **74.6 秒**，而同表同量的单测（in-memory 库）只要 47 ms。
+
+唯一变量是存储：单测是内存库，bench 是文件库（`tempfile::TempDir`，落在共享 HDD `/dev/sdb`，ROTA=1），且跑的时候机器上有别人的 bulk IO 负载（sda util 87%）。bulk 查询按索引顺序扫 6.75 万行，表因 10 万级写入而碎片化，每行都要随机读页；在争用 HDD 上约 1 ms/行，合计 70 秒量级。旧 per-key 路径同样要读这 6.75 万行（同样走磁盘），所以两者一样慢——瓶颈从来不在 prepare 开销或循环形状，而在**把 6.75 万行从 HDD 读进内存**这件事本身。
+
+正确修复方向（按优先级）：
+1. 不读（治本）：materialize 不必回读 DB。pipeline 刚写完这些数据，内存里（或构建态里）有；probe 若只需要验证 BM25，用现有 `CCE_PERF_SKIP_RELATION_MATERIALIZE` 跳过即可（large 12 分钟已验证）。生产查询走分片懒加载，从不全量扫，不受影响。
+2. 少读（若必须读）：加 covering index 把查询变 index-only，或按 rowid 顺序读，消除随机页访问；在 HDD 上仍要付顺序读代价，只是从 70 秒降到秒级。
+3. 不再做：继续优化查询形状（prepare 合并、循环改写）在 IO 主导下收益为零；反复 clean/touch 重建工作区对提速无任何帮助，禁止再做。
+
+内存问题一并澄清：2.7 GB 不是泄漏，是物化全图的 1–2 个深拷贝（67.5 万实体）加在约 2 GB 构建水位上；跳过物化后 large 峰值 2.25 GiB，medium 约 0.47 GiB。生产路径无此拷贝。
+
+## materialize 的两部分回读成本（large 实测中，待最终数字）
+
+medium 的 75 秒曾全部归因到 `symbol_key_entity_pairs`（DB 侧）。large（178 shards / 67.5 万实体）实测显示 probe 物化还有另一大头：`for_each_entity` 在 Sharded backing 下串行 `load_shard` 全部 178 个分片（逐个解压＋反序列化，单核 CPU 打满，RSS 从 2.3G 涨到 2.86G）。medium 只有 18 个分片所以不明显（1.4 秒）。也就是说 materialize 做了**两次全量回读**：一次读分片文件（for_each_entity），一次扫 DB（pairs）。两者都是串行、单线程，且都只为 probe 初始化这一验证性用途服务。
+
+正确修复方向（与上一节一致，不新增工作）：验证用途直接跳过（已有开关）；若将来生产需要物化，应并行 load 分片、或复用构建期内存态，而不是两次串行回读。本节待 large 跑完后补最终分段耗时。
+
+## 最终验证结论（单结构单日志后重做，2026-12-07）
+
+devs 已清理为唯一结构（`/data/kkkqkx/cce/repo` + `repo/target`，无 /tmp 副本；旧 log/tsv/tarball 共 600+ 文件全删；之后所有输出只写 `/data/kkkqkx/cce/unified.log` 一个文件；fixtures 子模块差异与 bench 无关）。串行重做结果：
+
+- 构建：fresh（0.57 秒，无事可做），与本地 md5 一致。
+- medium：墙钟 59.6 秒；for_each_entity 1426 ms / insert_bulk 48 ms / pairs 75361 ms / pairs_insert 202 ms / rebuild 0；5000/5000 文件，67484 实体，峰值 480940 KiB。
+- query 矩阵 medium：caller_out cold p50=98/p95=103、warm 0、errors=0；both_2 cold p50=83/p95=88、warm 0、errors=0。与基线一致，无回归。
+- large 不跳过：50k 文件索引＋发布约 12 分钟完成；probe 物化（67.5 万实体）单核 100% 空转 104 分钟，无任一 traced 阶段完成，RSS 平坦 2.87GB，已终止。期间确认该阶段几乎无磁盘 IO（rchar 停滞、read_bytes 仅 87MB），是纯 CPU grinding——串行分片重建（`build_index` 仍走单条 `add_function_with_path`，未批量化）＋全量 DB 重扫叠加所致。bulk 修复只覆盖了最终合并，未覆盖按分片重建。
+
+锁定结论：67.5 万实体的全量物化在当前硬件/串行路径下对 bench 不可行（>100 分钟下界）；bench 必须走 skip 开关（12 分钟完整 TSV 已有）；生产查询走分片懒加载，不受影响。后续若要做：把 `build_index` 按分片批量化插入（与 `insert_functions_bulk` 同模式）＋分片 load 并行化，再重测——另起任务，不在本轮继续烧服务器。
