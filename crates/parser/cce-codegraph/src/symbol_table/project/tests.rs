@@ -229,6 +229,9 @@ fn context_for(file_path: &str) -> ResolutionContext {
         module_path: Vec::new(),
         scope_chain: Vec::new(),
         entity_remap: None,
+        caller_scope: None,
+        cached_package: None,
+        cached_module: None,
     }
 }
 

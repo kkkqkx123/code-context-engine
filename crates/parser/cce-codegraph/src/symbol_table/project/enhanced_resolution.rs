@@ -71,8 +71,18 @@ impl ProjectSymbolTable {
         allow_last_segment_fallback: bool,
     ) -> Option<SymbolRef> {
         // Caller scope for visibility enforcement; `None` when the caller
-        // file is not indexed (resolution stays permissive).
-        let from_scope = self.caller_scope(&context.file_path);
+        // file is not indexed (resolution stays permissive). The
+        // resolver prefetches one scope per file into the context so
+        // every candidate shares it; without a cache this is the
+        // current per-call lookup.
+        let computed_scope;
+        let from_scope = match context.caller_scope.as_ref() {
+            Some(cached) => Some(cached),
+            None => {
+                computed_scope = self.caller_scope(&context.file_path);
+                computed_scope.as_ref()
+            }
+        };
 
         // Relative-require precedence: a bare name bound by a relative
         // import (`var View = require('./view')`) names the target module's
@@ -82,8 +92,7 @@ impl ProjectSymbolTable {
         // pathological and stays unsupported.
         if !name.contains(':')
             && !name.contains('.')
-            && let Some(symbol) =
-                self.resolve_relative_import_binding(name, context, from_scope.as_ref())
+            && let Some(symbol) = self.resolve_relative_import_binding(name, context, from_scope)
         {
             return Some(symbol);
         }
@@ -103,7 +112,7 @@ impl ProjectSymbolTable {
         // or `.`) are never import local names and skip this step.
         if !name.contains(':')
             && !name.contains('.')
-            && let Some(symbol) = self.resolve_via_module_import(name, context, from_scope.as_ref())
+            && let Some(symbol) = self.resolve_via_module_import(name, context, from_scope)
         {
             return Some(symbol);
         }
@@ -115,7 +124,7 @@ impl ProjectSymbolTable {
         // can match an unrelated bare name.
         let qualified = name.contains('.') || name.contains("::");
         if qualified {
-            if let Some(symbol) = self.resolve_via_type_member(name, context, from_scope.as_ref()) {
+            if let Some(symbol) = self.resolve_via_type_member(name, context, from_scope) {
                 return Some(symbol);
             }
             // Variable receiver with a known declared type (`handler.Handle`
@@ -123,7 +132,7 @@ impl ProjectSymbolTable {
             // value, not a type, so retry member lookup against the inferred
             // type instead of degrading to a bare-name search.
             if let Some(symbol) =
-                self.resolve_via_inferred_receiver_member(name, context, from_scope.as_ref())
+                self.resolve_via_inferred_receiver_member(name, context, from_scope)
             {
                 return Some(symbol);
             }
@@ -132,23 +141,22 @@ impl ProjectSymbolTable {
             name,
             Some(&context.file_path),
             allow_last_segment_fallback,
-            from_scope.as_ref(),
+            from_scope,
         ) {
             return Some(symbol);
         }
-        if !qualified
-            && let Some(symbol) = self.resolve_via_type_member(name, context, from_scope.as_ref())
+        if !qualified && let Some(symbol) = self.resolve_via_type_member(name, context, from_scope)
         {
             return Some(symbol);
         }
 
         // Level 2: Import resolution via module tables
-        if let Some(symbol) = self.resolve_via_module_import(name, context, from_scope.as_ref()) {
+        if let Some(symbol) = self.resolve_via_module_import(name, context, from_scope) {
             return Some(symbol);
         }
 
         // Level 3: Re-export resolution via module tables
-        if let Some(symbol) = self.resolve_via_module_reexport(name, context, from_scope.as_ref()) {
+        if let Some(symbol) = self.resolve_via_module_reexport(name, context, from_scope) {
             return Some(symbol);
         }
 
@@ -199,8 +207,14 @@ impl ProjectSymbolTable {
         context: &ResolutionContext,
         from_scope: Option<&ScopeContext>,
     ) -> Option<SymbolRef> {
-        let package = self.get_package_for_file(&context.file_path)?;
-        let module = package.get_module(&context.file_path)?;
+        let (package, module) = match context.cached_module_pair() {
+            Some((package, module)) => (Arc::clone(package), Arc::clone(module)),
+            None => {
+                let package = self.get_package_for_file(&context.file_path)?;
+                let module = package.get_module(&context.file_path)?;
+                (package, module)
+            }
+        };
         let binding = module.get_import(name)?;
         if !(binding.source_path.starts_with("./") || binding.source_path.starts_with("../")) {
             return None;
@@ -215,7 +229,14 @@ impl ProjectSymbolTable {
         allow_last_segment_fallback: bool,
         overload_ctx: Option<&OverloadContext>,
     ) -> Option<SymbolRef> {
-        let from_scope = self.caller_scope(&context.file_path);
+        let computed_scope;
+        let from_scope = match context.caller_scope.as_ref() {
+            Some(cached) => Some(cached),
+            None => {
+                computed_scope = self.caller_scope(&context.file_path);
+                computed_scope.as_ref()
+            }
+        };
         // A self-rooted receiver (`this.get` with `this` recovered from the
         // source text, or inferred by the caller) names the caller's own
         // object graph. Module- and package-level guesses (import,
@@ -231,8 +252,7 @@ impl ProjectSymbolTable {
         // module's export before local scope is consulted.
         if !name.contains(':')
             && !name.contains('.')
-            && let Some(symbol) =
-                self.resolve_relative_import_binding(name, context, from_scope.as_ref())
+            && let Some(symbol) = self.resolve_relative_import_binding(name, context, from_scope)
         {
             return Some(symbol);
         }
@@ -244,20 +264,20 @@ impl ProjectSymbolTable {
         if cross_file_guess_allowed
             && !name.contains(':')
             && !name.contains('.')
-            && let Some(symbol) = self.resolve_via_module_import(name, context, from_scope.as_ref())
+            && let Some(symbol) = self.resolve_via_module_import(name, context, from_scope)
         {
             return Some(symbol);
         }
         let qualified = name.contains('.') || name.contains("::");
         if qualified {
-            if let Some(symbol) = self.resolve_via_type_member(name, context, from_scope.as_ref()) {
+            if let Some(symbol) = self.resolve_via_type_member(name, context, from_scope) {
                 return Some(symbol);
             }
             // Variable receiver with a known declared type: retry member
             // lookup against the inferred type (mirrors
             // `resolve_enhanced_inner`).
             if let Some(symbol) =
-                self.resolve_via_inferred_receiver_member(name, context, from_scope.as_ref())
+                self.resolve_via_inferred_receiver_member(name, context, from_scope)
             {
                 return Some(symbol);
             }
@@ -266,24 +286,20 @@ impl ProjectSymbolTable {
             name,
             Some(&context.file_path),
             allow_last_segment_fallback,
-            from_scope.as_ref(),
+            from_scope,
             overload_ctx,
         ) {
             return Some(symbol);
         }
-        if !qualified
-            && let Some(symbol) = self.resolve_via_type_member(name, context, from_scope.as_ref())
+        if !qualified && let Some(symbol) = self.resolve_via_type_member(name, context, from_scope)
         {
             return Some(symbol);
         }
         if cross_file_guess_allowed {
-            if let Some(symbol) = self.resolve_via_module_import(name, context, from_scope.as_ref())
-            {
+            if let Some(symbol) = self.resolve_via_module_import(name, context, from_scope) {
                 return Some(symbol);
             }
-            if let Some(symbol) =
-                self.resolve_via_module_reexport(name, context, from_scope.as_ref())
-            {
+            if let Some(symbol) = self.resolve_via_module_reexport(name, context, from_scope) {
                 return Some(symbol);
             }
             if let Some(symbol) = self.resolve_via_cross_package(name, context) {
@@ -318,6 +334,13 @@ impl ProjectSymbolTable {
                 .unwrap_or(symbol.symbol_id);
             SymbolRef::new(global, symbol.metadata)
         };
+        // Prefetched handles short-circuit the per-candidate
+        // file-to-package-to-module positioning.
+        if let Some((_, module)) = context.cached_module_pair() {
+            return self
+                .resolve_local_scope_in_module(module, name, context)
+                .map(translate);
+        }
         if let Some(package) = self.get_package_for_file(&context.file_path)
             && let Some(module) = package.get_module(&context.file_path)
         {
@@ -402,6 +425,17 @@ impl ProjectSymbolTable {
         context: &ResolutionContext,
         from_scope: Option<&ScopeContext>,
     ) -> Option<SymbolRef> {
+        // Prefetched handles short-circuit the per-candidate
+        // file-to-package-to-module positioning.
+        if let Some((package, module)) = context.cached_module_pair() {
+            if let Some(symbol) = self.resolve_import_binding(module, package, name, from_scope) {
+                return Some(symbol);
+            }
+            if let Some(symbol) = self.resolve_wildcard_binding(module, package, name, from_scope) {
+                return Some(symbol);
+            }
+            return None;
+        }
         if let Some(package) = self.get_package_for_file(&context.file_path)
             && let Some(module) = package.get_module(&context.file_path)
         {
@@ -589,6 +623,19 @@ impl ProjectSymbolTable {
         context: &ResolutionContext,
         from_scope: Option<&ScopeContext>,
     ) -> Option<SymbolRef> {
+        // Prefetched handles short-circuit the per-candidate
+        // file-to-package-to-module positioning.
+        if let Some((package, module)) = context.cached_module_pair() {
+            if let Some(binding) = module.get_reexport(name) {
+                if let Some(symbol) = binding.resolved_symbol {
+                    return Some(symbol);
+                }
+                let symbol = self.resolve_reexport_target(&binding, package, 1, from_scope)?;
+                module.resolve_reexport(name, symbol.clone());
+                return Some(symbol);
+            }
+            return None;
+        }
         if let Some(package) = self.get_package_for_file(&context.file_path)
             && let Some(module) = package.get_module(&context.file_path)
         {

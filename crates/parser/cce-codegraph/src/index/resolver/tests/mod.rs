@@ -332,6 +332,7 @@ fn cce_codegraph_symbol_table(
 }
 
 mod alias;
+mod cache_equivalence;
 mod constructor;
 mod dispatch;
 mod embedded;

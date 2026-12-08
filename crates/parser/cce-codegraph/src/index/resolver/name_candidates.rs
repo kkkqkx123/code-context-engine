@@ -17,6 +17,7 @@ use cce_types::entity::EntityId;
 use cce_types::entity::EntityKind;
 use cce_types::{ParsedFile, language::Language};
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 /// File-scoped inputs shared by every name-candidate resolution within one
 /// parsed file.
@@ -224,35 +225,49 @@ impl RelationResolver {
                                 symbol_ref.metadata.location.file_path.as_ref(),
                                 &parsed.path,
                             );
-                        (!Self::is_relative_import_alias(parsed, name))
-                            .then(|| Self::local_definition_id(parsed, name))
-                            .flatten()
-                            .map(to_global_id)
-                            .or_else(|| {
-                                // Qualified names (`obj.method`, `Foo::new`) do
-                                // not exist as local-symbol keys; retry with the
-                                // last segment. Skipped for stdlib targets so
-                                // `Vec::new` can never hit a local `new`.
-                                // For Rust, suppress fallback when the receiver is a
-                                // generic local variable (e.g., `value.clone` where
-                                // `value: T: Clone`) to avoid spurious self-loops.
-                                if symbol_remote_target
-                                    || self.should_block_last_segment_fallback(name, is_stdlib, ctx)
-                                {
-                                    return None;
-                                }
-                                self.last_segment_for_resolution(name, is_stdlib)
-                                    .and_then(|last| {
-                                        Self::local_definition_id(parsed, last).map(to_global_id)
-                                    })
-                            })
-                            .or_else(|| {
-                                if RelationIndex::is_synthetic_id(symbol_ref.symbol_id) {
-                                    self.resolve_symbol_to_entity_id(symbol_ref, entity_index)
-                                } else {
-                                    Some(symbol_ref.symbol_id)
-                                }
-                            })
+                        (!ctx
+                            .cache
+                            .map(|cache| cache.is_relative_alias(name))
+                            .unwrap_or_else(|| Self::is_relative_import_alias(parsed, name)))
+                        .then(|| {
+                            Self::local_definition_id(
+                                parsed,
+                                name,
+                                ctx.cache.map(|cache| cache.import_entity_ids()),
+                            )
+                        })
+                        .flatten()
+                        .map(to_global_id)
+                        .or_else(|| {
+                            // Qualified names (`obj.method`, `Foo::new`) do
+                            // not exist as local-symbol keys; retry with the
+                            // last segment. Skipped for stdlib targets so
+                            // `Vec::new` can never hit a local `new`.
+                            // For Rust, suppress fallback when the receiver is a
+                            // generic local variable (e.g., `value.clone` where
+                            // `value: T: Clone`) to avoid spurious self-loops.
+                            if symbol_remote_target
+                                || self.should_block_last_segment_fallback(name, is_stdlib, ctx)
+                            {
+                                return None;
+                            }
+                            self.last_segment_for_resolution(name, is_stdlib)
+                                .and_then(|last| {
+                                    Self::local_definition_id(
+                                        parsed,
+                                        last,
+                                        ctx.cache.map(|cache| cache.import_entity_ids()),
+                                    )
+                                    .map(to_global_id)
+                                })
+                        })
+                        .or_else(|| {
+                            if RelationIndex::is_synthetic_id(symbol_ref.symbol_id) {
+                                self.resolve_symbol_to_entity_id(symbol_ref, entity_index)
+                            } else {
+                                Some(symbol_ref.symbol_id)
+                            }
+                        })
                     })
                     .or_else(|| {
                         // Fallback: the enhanced resolver did not produce a symbol
@@ -408,6 +423,14 @@ impl RelationResolver {
         name: &str,
         ctx: &NameCandidateContext<'_, E>,
     ) -> Option<EntityId> {
+        // Files without any mixin/assign call skip the per-candidate
+        // scan of the whole file relation list. Without a prepared
+        // cache this gate is open and the scan runs as before.
+        if let Some(cache) = ctx.cache
+            && !cache.has_mixin_call()
+        {
+            return None;
+        }
         let (receiver, member) = name.rsplit_once(['.', ':'])?;
         if receiver.is_empty()
             || member.is_empty()
@@ -506,14 +529,23 @@ impl RelationResolver {
         })
     }
 
-    fn local_definition_id(parsed: &ParsedFile, name: &str) -> Option<EntityId> {
+    fn local_definition_id(
+        parsed: &ParsedFile,
+        name: &str,
+        import_ids: Option<&HashSet<EntityId>>,
+    ) -> Option<EntityId> {
         let ids = parsed.local_symbols.get(name)?;
         for id in ids {
-            let is_import = parsed
-                .entities
-                .iter()
-                .find(|entity| entity.id == *id)
-                .is_some_and(|entity| entity.kind == EntityKind::Import);
+            // The file cache prefetches the import-declaration set once;
+            // without it the entity array is scanned per candidate.
+            let is_import = match import_ids {
+                Some(set) => set.contains(id),
+                None => parsed
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == *id)
+                    .is_some_and(|entity| entity.kind == EntityKind::Import),
+            };
             if !is_import {
                 return Some(*id);
             }

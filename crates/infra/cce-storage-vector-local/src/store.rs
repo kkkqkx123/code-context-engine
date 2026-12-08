@@ -667,7 +667,7 @@ impl VectorStorage for LocalVectorStore {
             .map_err(|e| StorageError::query(format!("local scroll join failed: {e}")))??;
             for sim in points {
                 let id = sim.id.to_string();
-                let vector = sim.vector.clone();
+                let vector = sim.vector().to_vec();
                 match from_simvec_point(id, vector, sim.payload.clone()) {
                     Ok(point) => out.push(point),
                     Err(e) => {

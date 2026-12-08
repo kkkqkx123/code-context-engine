@@ -427,13 +427,28 @@ impl LayeredSnapshotIndex {
     /// `stable_id_to_entity`, which `apply_delta`'s export-diff resolution
     /// reads) into a fresh `RelationIndex` and replays the delta chain.
     pub fn materialize_merged_index(&self) -> RelationIndex {
+        // Stage timings for large-project diagnosis. This path is
+        // verification-only, so a flat env-gated trace is acceptable.
+        let trace = std::env::var("CCE_MATERIALIZE_TRACE").is_ok();
+        let mut stage_started = std::time::Instant::now();
+        let mut trace_stage = |name: &str| {
+            if trace {
+                eprintln!(
+                    "[perf-probe] materialize_stage={name} ms={}",
+                    stage_started.elapsed().as_millis()
+                );
+                stage_started = std::time::Instant::now();
+            }
+        };
         let base = &self.base;
         let merged = RelationIndex::new();
         let mut staged = Vec::new();
         base.for_each_entity(|id, entity| {
             staged.push((id, entity.clone()));
         });
+        trace_stage("for_each_entity");
         merged.insert_functions_bulk(staged);
+        trace_stage("insert_functions_bulk");
         base.for_each_relation_group(|caller, relations| {
             merged
                 .resolved_relation_index
@@ -456,7 +471,9 @@ impl LayeredSnapshotIndex {
         // Symbol keys arrive paired with their entity IDs in one bulk read.
         // The previous per-key lookup loop issued one store round trip per
         // key, which stalls large projects with no I/O or growth signal.
-        for (key, id) in base.symbol_key_entity_pairs() {
+        let pairs = base.symbol_key_entity_pairs();
+        trace_stage("symbol_key_entity_pairs");
+        for (key, id) in pairs {
             merged.symbol_key_to_entity.write().insert(key.clone(), id);
             merged.entity_to_symbol_key.write().insert(id, key.clone());
             merged
@@ -465,6 +482,7 @@ impl LayeredSnapshotIndex {
                 .insert(key.stable_id().0, id);
             merged.entity_file_index.insert(id, key.file_path.clone());
         }
+        trace_stage("symbol_key_pairs_insert");
         for delta in &self.deltas {
             merged.apply_delta(delta);
         }
@@ -475,6 +493,7 @@ impl LayeredSnapshotIndex {
         // file relation sets so file-level referrers survive materialization.
         merged.rebuild_reverse_callee_index();
         merged.rebuild_file_caller_index();
+        trace_stage("rebuild_reverse_indexes");
         merged
     }
 

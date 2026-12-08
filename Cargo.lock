@@ -3660,16 +3660,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "269bca4c2591a28585d6bf10d9ed0332b7d76900a1b02bec41bdc3a2cdcda107"
 
 [[package]]
-name = "onpair"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34272d1ea63266148a9a5b2b96db80a45245d034862302735f2f93413a6f9172"
-dependencies = [
- "hashbrown 0.16.1",
- "rand 0.9.5",
-]
-
-[[package]]
 name = "oorandom"
 version = "11.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5146,7 +5136,6 @@ dependencies = [
  "downcast-rs",
  "fastdivide",
  "itertools 0.14.0",
- "onpair",
  "rand 0.9.5",
  "serde",
  "tantivy-bitpacker",

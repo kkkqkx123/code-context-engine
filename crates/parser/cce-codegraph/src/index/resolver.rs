@@ -319,11 +319,26 @@ impl RelationResolver {
         // symbol-table space.
         let file_remap =
             entity_index.entity_id_remap_for(&cce_types::normalize_project_path(&parsed.path));
+        // File-invariant resolution inputs ride the context so every
+        // candidate of every relation in the file shares one fetch.
+        // Without a prepared cache the context carries `None` and each
+        // layer keeps its current per-call lookup.
+        let (caller_scope, cached_package, cached_module) = match cache {
+            Some(cache) => (
+                cache.caller_scope().cloned(),
+                cache.module_pair().map(|(package, _)| Arc::clone(package)),
+                cache.module_pair().map(|(_, module)| Arc::clone(module)),
+            ),
+            None => (None, None, None),
+        };
         let resolution_context = ResolutionContext {
             file_path: parsed.path.clone(),
             module_path: Vec::new(),
             scope_chain,
             entity_remap: file_remap.clone(),
+            caller_scope,
+            cached_package,
+            cached_module,
         };
 
         // Import-alias redirect: a callee written under a local alias
@@ -462,8 +477,36 @@ impl RelationResolver {
                 receiver_type.as_deref(),
                 cache,
             ) {
-                let (candidate_ref, candidate_id) =
-                    self.resolve_name_candidate(&name, is_stdlib, &candidate_ctx);
+                // Repeat misses replay the recorded best-effort symbol
+                // instead of walking all layers again. The memo key
+                // covers every input the walk may depend on (caller,
+                // stdlib switch, overload inputs), so an arity-filtered
+                // miss can never shadow a later hit. Without a cache
+                // every candidate evaluates.
+                let memo_key = cache.map(|_| {
+                    FileResolutionCache::miss_memo_key(
+                        raw_data.src,
+                        &name,
+                        is_stdlib,
+                        candidate_ctx.overload_ctx,
+                    )
+                });
+                let memoized = memo_key
+                    .as_ref()
+                    .and_then(|key| cache.and_then(|cache| cache.miss_memo_get(key)));
+                let (candidate_ref, candidate_id) = match memoized {
+                    Some(stored_ref) => (stored_ref, None),
+                    None => {
+                        let (candidate_ref, candidate_id) =
+                            self.resolve_name_candidate(&name, is_stdlib, &candidate_ctx);
+                        if candidate_id.is_none()
+                            && let (Some(cache), Some(key)) = (cache, memo_key)
+                        {
+                            cache.miss_memo_insert(key, candidate_ref.clone());
+                        }
+                        (candidate_ref, candidate_id)
+                    }
+                };
                 // Calls never land on accessors: a descriptor `get` shares
                 // its name with real callables elsewhere, so taking it
                 // would misattribute the call. Skip the candidate and keep
@@ -752,6 +795,7 @@ impl RelationResolver {
                                         method_name,
                                         symbol_table,
                                         parsed.language,
+                                        cache,
                                     )
                                 });
                             let receiver_type = inferred.unwrap_or(receiver);
@@ -1504,6 +1548,24 @@ impl RelationResolver {
         method_name: &str,
         symbol_table: &ProjectSymbolTable,
         _language: cce_types::language::Language,
+        cache: Option<&FileResolutionCache>,
+    ) -> Option<String> {
+        // The guess depends only on the method name and the global type
+        // index, which is frozen while a file resolves. Without a cache
+        // every unknown-receiver call rescans all types.
+        if let Some(cached) = cache.and_then(|cache| cache.receiver_owner(method_name)) {
+            return cached;
+        }
+        let owner = Self::infer_receiver_owner(method_name, symbol_table);
+        if let Some(cache) = cache {
+            cache.set_receiver_owner(method_name, owner.clone());
+        }
+        owner
+    }
+
+    fn infer_receiver_owner(
+        method_name: &str,
+        symbol_table: &ProjectSymbolTable,
     ) -> Option<String> {
         let global = symbol_table.global_type_index();
         let mut candidates: Vec<String> = Vec::new();
@@ -1727,6 +1789,9 @@ impl RelationResolver {
             module_path: Vec::new(),
             scope_chain,
             entity_remap: file_remap.clone(),
+            caller_scope: None,
+            cached_package: None,
+            cached_module: None,
         };
         let candidate_ctx = NameCandidateContext {
             parsed,

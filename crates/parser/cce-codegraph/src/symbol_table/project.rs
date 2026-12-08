@@ -10,8 +10,10 @@
 //! - External package symbols
 //! - Visibility rules
 
+use super::module::ModuleSymbolTable;
+use super::package::PackageSymbolTable;
 use crate::index::build_symbol_view::BuildSymbolView;
-use crate::symbol::{SymbolMetadata, SymbolRef};
+use crate::symbol::{ScopeContext, SymbolMetadata, SymbolRef};
 use crate::symbol_table::candidate::{SymbolCandidate, SymbolCandidateKind};
 use crate::symbol_table::local::LocalSymbolTable;
 use crate::symbol_table::type_index::TypeMemberIndex;
@@ -1374,6 +1376,28 @@ pub struct ResolutionContext {
     /// scope hit must be translated before leaving symbol-table space,
     /// otherwise the local ID is mistaken for a global entity ID.
     pub entity_remap: Option<HashMap<EntityId, EntityId>>,
+    /// Caller scope prefetched once per file.
+    ///
+    /// `None` keeps the per-call lookup; the resolver fills this from
+    /// the file cache so every candidate of every relation in the file
+    /// shares one fetch.
+    pub caller_scope: Option<ScopeContext>,
+    /// Owning package and module handles prefetched once per file.
+    ///
+    /// `None` keeps the per-call positioning including the stale-mapping
+    /// fallback scan.
+    pub cached_package: Option<Arc<PackageSymbolTable>>,
+    pub cached_module: Option<Arc<ModuleSymbolTable>>,
+}
+
+impl ResolutionContext {
+    /// Prefetched owning package and module handles, if the file cache
+    /// positioned the file successfully.
+    pub fn cached_module_pair(
+        &self,
+    ) -> Option<(&Arc<PackageSymbolTable>, &Arc<ModuleSymbolTable>)> {
+        Some((self.cached_package.as_ref()?, self.cached_module.as_ref()?))
+    }
 }
 
 /// Project statistics

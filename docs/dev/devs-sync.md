@@ -112,6 +112,21 @@ scp devs:/data/kkkqkx/cce/check-<sha>.log .bench_logs/
 - submodule（tantivy、simvec、llm-suite、gpui-kit、encoding-guess、
   各 tree-sitter 语法包、cce-e2e-tests）以包内 checkout 为准：
   升级 submodule 后必须走压缩包全量同步。
+- submodule 目录同步前先删远端旧目录再解压：上游发生文件改名/删除时
+  （如 `persist.rs` 重组为 `persist/mod.rs`），覆盖解压会留下新旧混杂的
+  残留文件，编译报模块歧义（E0761）等与源码对不上的错误。
+  先 `rm -rf <远端子目录>` 再解压对应分包。
+- 同步后 touch 相关源文件：tar 包保留归档时的旧 mtime，若远端已有更新的
+  构建缓存，cargo 指纹会误判源码未变更而跳过重建，链接到旧 rlib，
+  报出与当前源码矛盾的缺字段/缺方法错误。对同步过的目录执行
+  `find <目录> -name '*.rs' -exec touch {} +`，或 `cargo clean -p <包>`
+  精确重建。
+- 两端 submodule 副本不一致是怪异编译错误的首要嫌疑：本地能编过而 devs
+  报缺字段/缺方法（或反之）时，先 `md5sum` 抽查关键文件确认两端内容一致，
+  再查代码本身。
+- 用 `git archive` 搭基线树时 archive 不含 submodule 内容，需从工作树复制
+  对应目录；`git worktree add` 不初始化 submodule，需另行
+  `git submodule update --init`。
 - `cce-desktop`、`llm-suite`、`gpui-kit` 是独立 workspace（根 `Cargo.toml` 已 exclude），
   根级 check/build 不覆盖它们；需要验证桌面端时进入对应目录单独构建。devs 当前缺少
   `libxkbcommon-x11` 与 `libxcb-xkb`，桌面端链接前需将这两个库放到

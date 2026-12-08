@@ -369,6 +369,7 @@ fn compat_from_config(
         supports_strict_mode: config.supports_strict_mode,
         supports_mid_convo_system_messages: config.supports_mid_convo_system_messages,
         supports_long_cache_retention: config.supports_long_cache_retention,
+        supports_cache_control_on_tools: None,
         max_tokens_field: config.max_tokens_field.map(|field| match field {
             cce_config::modules::MaxTokenField::MaxCompletionTokens => {
                 llm_suite_types::llm::LlmMaxTokenField::MaxCompletionTokens
@@ -495,6 +496,7 @@ pub fn chat_profile(
         identity: None,
         transport: None,
         env: None,
+        token_estimation: None,
     }
 }
 
@@ -785,6 +787,7 @@ impl LlmClient for SuiteChatClient {
             timeout_ms: config.timeout_ms,
             prompt_caching: None,
             cached_content: None,
+            token_estimation: None,
             max_retries: config.max_retries,
             retry_delay_ms: config.retry_delay_ms,
             extra_headers: metadata_from_headers(&config.extra_headers),
