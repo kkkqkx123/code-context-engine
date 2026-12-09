@@ -41,16 +41,22 @@ toml = "1.1"
 
 [dependencies]
 # Local sources only (see [workspace] above for why).
-gpui-kit = { path = "../../gpui-kit/crates/kit", default-features = false, features = ["component", "assets"] }
-gpui-tray = { path = "../../gpui-kit/crates/tray", default-features = false, features = ["gpui-kit"] }
+# Backend selection is explicit: default-features off drops the `gpui-pre`
+# engine everywhere (kit, component, base, assets all default to it but
+# every workspace edge sets default-features = false), so select it here to
+# match the `gpui-pre =0.3.15` snapshot compograph pins. `x11` keeps X11
+# sessions working alongside Wayland; `web-threads` stays off (wasm only).
+gpui-kit = { path = "../../gpui-kit/crates/kit", default-features = false, features = ["component", "assets", "gpui-pre", "x11"] }
+tray-host-gpui = { path = "../../gpui-kit/crates/tray/crates/host-gpui", default-features = false, features = ["gpui-kit"] }
 # compograph lives in a third workspace (crates/gpui-kit/crates/compograph) whose
-# manifest pins the same `gpui-pre =0.3.10` snapshot this workspace resolves, so
+# manifest pins the same `gpui-pre =0.3.15` snapshot gpui-kit resolves, so
 # the GPUI types unify and no duplicate snapshot enters the graph.
 compograph-graph = { path = "../../gpui-kit/crates/compograph/crates/cg-graph" }
 compograph-interact = { path = "../../gpui-kit/crates/compograph/crates/cg-interact" }
 compograph-layout = { path = "../../gpui-kit/crates/compograph/crates/cg-layout" }
 compograph-render = { path = "../../gpui-kit/crates/compograph/crates/cg-render" }
 compograph-types = { path = "../../gpui-kit/crates/compograph/crates/cg-types" }
+compograph-host-gpui = { path = "../../gpui-kit/crates/compograph/crates/host-gpui" }
 cce-client = { path = "../cce-client" }
 cce-api = { path = "../cce-api" }
 anyhow.workspace = true
@@ -71,9 +77,16 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsA
 # usable in debug builds: these crates are unusably slow unoptimized.
 [profile.dev.package]
 resvg = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 smol = { opt-level = 3 }
 gpui-pre = { opt-level = 3 }
 ropey = { opt-level = 3 }
+
+# compograph resolves `gpui-component` from the registry while this workspace
+# uses the local checkout; without a patch both copies enter the graph and
+# their `links = "gpui-kit-default-icons"` collide. Patch the registry copy
+# onto the local checkout so all hosts share one component/assets pair.
+# The path crate carries the same version the compograph manifest requires.
+[patch.crates-io]
+gpui-component = { path = "../../gpui-kit/crates/component" }

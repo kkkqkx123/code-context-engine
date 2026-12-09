@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Global, Subscription, Window};
-use gpui_tray::{LeftClick, Tray, TrayMenu, TrayOptions, tray_menu};
+use tray_host_gpui::{LeftClick, Tray, TrayMenu, TrayOptions, tray_menu};
 
 use crate::app::{Quit, ShowWindow, ToggleCloseToTray};
 use crate::i18n::t;

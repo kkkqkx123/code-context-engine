@@ -36,13 +36,16 @@ const INDEX_TABS: [&str; 5] = [
     "index.tab.stats",
 ];
 
+// Responses cross thread/task boundaries boxed: the largest one exceeds the
+// 200-byte `large_enum_variant` budget by far, and boxing every variant keeps
+// the enum uniformly small instead of chasing the lint one variant at a time.
 #[derive(Debug)]
 enum IndexAnswer {
-    Full(IndexResponse),
-    Incremental(IncrementalIndexResponse),
-    Parse(ParseResponse),
-    Summary(SummaryResponse),
-    Stats(IndexStatsResponse),
+    Full(Box<IndexResponse>),
+    Incremental(Box<IncrementalIndexResponse>),
+    Parse(Box<ParseResponse>),
+    Summary(Box<SummaryResponse>),
+    Stats(Box<IndexStatsResponse>),
 }
 
 pub struct IndexView {
@@ -169,7 +172,7 @@ impl IndexView {
                 let task = index_service::full(cx, client, project_id, overrides);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
-                        Ok(value) => Load::Ready(IndexAnswer::Full(value)),
+                        Ok(value) => Load::Ready(IndexAnswer::Full(Box::new(value))),
                         Err(error) => Load::Failed(request::Failure::from_error(&error)),
                     };
                     cx.notify();
@@ -179,7 +182,7 @@ impl IndexView {
                 let task = index_service::incremental(cx, client, project_id, add, remove, force);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
-                        Ok(value) => Load::Ready(IndexAnswer::Incremental(value)),
+                        Ok(value) => Load::Ready(IndexAnswer::Incremental(Box::new(value))),
                         Err(error) => Load::Failed(request::Failure::from_error(&error)),
                     };
                     cx.notify();
@@ -189,7 +192,7 @@ impl IndexView {
                 let task = index_service::parse(cx, client, file);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
-                        Ok(value) => Load::Ready(IndexAnswer::Parse(value)),
+                        Ok(value) => Load::Ready(IndexAnswer::Parse(Box::new(value))),
                         Err(error) => Load::Failed(request::Failure::from_error(&error)),
                     };
                     cx.notify();
@@ -200,7 +203,7 @@ impl IndexView {
                 let task = index_service::summary(cx, client, files, directories, recursive);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
-                        Ok(value) => Load::Ready(IndexAnswer::Summary(value)),
+                        Ok(value) => Load::Ready(IndexAnswer::Summary(Box::new(value))),
                         Err(error) => Load::Failed(request::Failure::from_error(&error)),
                     };
                     cx.notify();
@@ -210,7 +213,7 @@ impl IndexView {
                 let task = index_service::stats(cx, client, project_id);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
-                        Ok(value) => Load::Ready(IndexAnswer::Stats(value)),
+                        Ok(value) => Load::Ready(IndexAnswer::Stats(Box::new(value))),
                         Err(error) => Load::Failed(request::Failure::from_error(&error)),
                     };
                     cx.notify();

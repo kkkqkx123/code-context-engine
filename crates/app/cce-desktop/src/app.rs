@@ -138,7 +138,10 @@ pub(crate) fn open_main_window(cx: &mut App) {
             origin: point(px(geometry.x as f32), px(geometry.y as f32)),
             size: size(px(geometry.width as f32), px(geometry.height as f32)),
         })),
+        // No persisted geometry: center on the primary display. The kernel
+        // selects the display when the id is `None`.
         None => Some(WindowBounds::centered(
+            None,
             size(px(DEFAULT_WINDOW_SIZE.0), px(DEFAULT_WINDOW_SIZE.1)),
             cx,
         )),

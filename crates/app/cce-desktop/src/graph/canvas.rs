@@ -8,14 +8,15 @@
 use std::collections::HashMap;
 
 use compograph_graph::{NodeIndex, Positions};
+use compograph_host_gpui::graph_view;
 use compograph_interact::{PanState, wheel_zoom_factor};
 use compograph_render::WaypointStore;
 use compograph_render::{
     Camera, DEFAULT_EDGE_TINT, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgePaintOptions,
-    EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, HIGHLIGHT_EDGE_TINT, HOVER_NODE_FILL,
-    LabelStyle, NodeFill, NodeShape, NodeStyle, SELECTED_NODE_FILL, encode_png, export_pixels,
-    graph_view, paint_arrows_for_level, paint_edge_labels_for, paint_edges_for, paint_labels_for,
-    paint_nodes_for_level, world_viewport_rect,
+    EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens, HIGHLIGHT_EDGE_TINT,
+    HOVER_NODE_FILL, ImageCache, LabelStyle, NodeFill, NodeShape, NodeStyle, SELECTED_NODE_FILL,
+    encode_png, export_pixels, paint_arrows_for_level, paint_edge_labels_for, paint_edges_for,
+    paint_labels_for, paint_nodes_for_level, world_viewport_rect,
 };
 use compograph_types::{Point2, Vec2};
 use gpui_kit::{
@@ -70,6 +71,11 @@ pub struct GraphCanvas {
     degrees: Vec<usize>,
     /// Nodes removed by the panel's ceiling on the last answer.
     dropped: usize,
+    /// Decoded node-image pixels keyed by path. The code graph carries no
+    /// image nodes today, so this stays empty and every node keeps its solid
+    /// fill; the field exists so the render/export calls satisfy the kernel
+    /// contract without allocating a cache per frame.
+    images: ImageCache,
 }
 
 impl EventEmitter<CanvasEvent> for GraphCanvas {}
@@ -91,6 +97,7 @@ impl GraphCanvas {
             relations: HashMap::new(),
             degrees: Vec::new(),
             dropped: 0,
+            images: ImageCache::new(),
         }
     }
 
@@ -185,6 +192,7 @@ impl GraphCanvas {
             viewport,
             aggregate: false,
             waypoints: WaypointStore::new(),
+            images: self.images.clone(),
         };
         let request = ExportRequest {
             scope: ExportScope::FullGraph,
@@ -450,6 +458,8 @@ impl Render for GraphCanvas {
                 labels,
                 edge_labels,
                 None,
+                &self.images,
+                &GraphTokens::light(),
             ))
             .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, _window, cx| {
                 if let Some(bounds) = bounds.first().copied() {
