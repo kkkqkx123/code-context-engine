@@ -519,7 +519,7 @@ impl IndexOrchestrator {
         // count (per-file contribution table, file-to-package routing).
         // The counts themselves are the manifest record; the alarm only
         // warns and counts, never evicts: these containers feed correctness.
-        // Zero threshold disables the alarm (default).
+        // Zero threshold disables the alarm; the default arms it for huge projects.
         {
             let warn_at = project_symbols
                 .symbol_resolution_config()

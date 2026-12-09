@@ -466,6 +466,9 @@ impl Mergeable for SymbolResolutionConfig {
         if let Some(value) = patch.resolution_cache_size {
             self.resolution_cache_size = value;
         }
+        if let Some(value) = patch.wildcard_cache_size {
+            self.wildcard_cache_size = value;
+        }
         if let Some(value) = patch.max_wildcard_expansion_size {
             self.max_wildcard_expansion_size = value;
         }

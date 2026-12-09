@@ -21,6 +21,10 @@ fn default_resolution_cache_size() -> usize {
     4096
 }
 
+fn default_wildcard_cache_size() -> usize {
+    4096
+}
+
 fn default_max_wildcard_expansion_size() -> usize {
     1000
 }
@@ -53,6 +57,10 @@ fn default_name_bucket_workset_bytes() -> u64 {
     64 * 1024 * 1024
 }
 
+fn default_linear_growth_warn_entries() -> usize {
+    100_000
+}
+
 /// Configuration for the symbol resolution pipeline.
 ///
 /// All fields have deterministic defaults matching the previous hard-coded
@@ -80,6 +88,14 @@ pub struct SymbolResolutionConfig {
     /// Previous constant `RESOLUTION_CACHE_CAPACITY = 4096`.
     #[serde(default = "default_resolution_cache_size")]
     pub resolution_cache_size: usize,
+
+    /// Maximum number of entries in the wildcard expansion cache.
+    ///
+    /// Decoupled from `resolution_cache_size` so tuning the positive cache
+    /// no longer drags the wildcard cache along. Eviction drops whole files
+    /// and rebuilds on demand, so the bound only costs recomputation.
+    #[serde(default = "default_wildcard_cache_size")]
+    pub wildcard_cache_size: usize,
 
     /// Maximum number of symbols a single wildcard import may expand to.
     ///
@@ -120,11 +136,11 @@ pub struct SymbolResolutionConfig {
     pub name_bucket_workset_bytes: u64,
     /// Entry count that arms the linear-growth warning for the two
     /// file-scaled symbol containers (per-file contribution table,
-    /// file-to-package routing). Zero disables the warning (default).
+    /// file-to-package routing). Zero disables the warning.
     ///
     /// The counts themselves are the manifest record; the warning only
     /// logs and tallies, never evicts: these containers feed correctness.
-    #[serde(default)]
+    #[serde(default = "default_linear_growth_warn_entries")]
     pub linear_growth_warn_entries: usize,
 }
 
@@ -134,6 +150,7 @@ impl Default for SymbolResolutionConfig {
             max_reexport_chain_depth: default_max_reexport_chain_depth(),
             max_scope_chain_depth: default_max_scope_chain_depth(),
             resolution_cache_size: default_resolution_cache_size(),
+            wildcard_cache_size: default_wildcard_cache_size(),
             max_wildcard_expansion_size: default_max_wildcard_expansion_size(),
             disable_wildcard_expansion: default_disable_wildcard_expansion(),
             module_workset_entries: default_module_workset_entries(),
@@ -142,7 +159,7 @@ impl Default for SymbolResolutionConfig {
             max_name_candidates_per_bucket: default_name_candidates_per_bucket(),
             module_workset_bytes: default_module_workset_bytes(),
             name_bucket_workset_bytes: default_name_bucket_workset_bytes(),
-            linear_growth_warn_entries: 0,
+            linear_growth_warn_entries: default_linear_growth_warn_entries(),
         }
     }
 }
@@ -165,6 +182,12 @@ impl Validate for SymbolResolutionConfig {
         if self.resolution_cache_size == 0 {
             errors.push(ConfigValidationError::invalid_field(
                 "symbol_resolution.resolution_cache_size",
+                "must be greater than 0",
+            ));
+        }
+        if self.wildcard_cache_size == 0 {
+            errors.push(ConfigValidationError::invalid_field(
+                "symbol_resolution.wildcard_cache_size",
                 "must be greater than 0",
             ));
         }
@@ -218,6 +241,7 @@ impl SymbolResolutionConfig {
             max_reexport_chain_depth: 8,
             max_scope_chain_depth: 150,
             resolution_cache_size: 8192,
+            wildcard_cache_size: 8192,
             max_wildcard_expansion_size: 2000,
             disable_wildcard_expansion: false,
             ..Self::default()
@@ -230,6 +254,7 @@ impl SymbolResolutionConfig {
             max_reexport_chain_depth: 3,
             max_scope_chain_depth: 50,
             resolution_cache_size: 2048,
+            wildcard_cache_size: 2048,
             max_wildcard_expansion_size: 500,
             disable_wildcard_expansion: false,
             ..Self::default()
@@ -254,6 +279,7 @@ impl SymbolResolutionConfig {
             module_workset_bytes: 16 * 1024 * 1024,
             name_bucket_workset_bytes: 16 * 1024 * 1024,
             resolution_cache_size: 1024,
+            wildcard_cache_size: 1024,
             max_wildcard_expansion_size: 200,
             ..Self::default()
         }
@@ -269,6 +295,7 @@ impl SymbolResolutionConfig {
             module_workset_bytes: 192 * 1024 * 1024,
             name_bucket_workset_bytes: 128 * 1024 * 1024,
             resolution_cache_size: 2048,
+            wildcard_cache_size: 2048,
             max_wildcard_expansion_size: 500,
             ..Self::default()
         }
@@ -285,6 +312,8 @@ mod tests {
         assert_eq!(cfg.max_reexport_chain_depth, 5);
         assert_eq!(cfg.max_scope_chain_depth, 100);
         assert_eq!(cfg.resolution_cache_size, 4096);
+        assert_eq!(cfg.wildcard_cache_size, 4096);
+        assert_eq!(cfg.linear_growth_warn_entries, 100_000);
         assert_eq!(cfg.max_wildcard_expansion_size, 1000);
         assert!(!cfg.disable_wildcard_expansion);
         cfg.validate_structured().expect("defaults must validate");
@@ -304,6 +333,11 @@ mod tests {
         assert!(cfg.validate_structured().is_err());
         cfg = SymbolResolutionConfig {
             resolution_cache_size: 0,
+            ..Default::default()
+        };
+        assert!(cfg.validate_structured().is_err());
+        cfg = SymbolResolutionConfig {
+            wildcard_cache_size: 0,
             ..Default::default()
         };
         assert!(cfg.validate_structured().is_err());
@@ -328,5 +362,10 @@ mod tests {
         let de: SymbolResolutionConfig = toml::from_str(&s).expect("deserialize");
         assert_eq!(de.max_reexport_chain_depth, cfg.max_reexport_chain_depth);
         assert_eq!(de.resolution_cache_size, cfg.resolution_cache_size);
+        assert_eq!(de.wildcard_cache_size, cfg.wildcard_cache_size);
+        assert_eq!(
+            de.linear_growth_warn_entries,
+            cfg.linear_growth_warn_entries
+        );
     }
 }

@@ -136,18 +136,27 @@ impl ProjectSymbolTable {
     }
 
     /// Insert a negative (miss) result into the bounded negative cache.
+    ///
+    /// Eviction drops one file's rows at a time so a file's misses stay
+    /// all-present or all-absent, matching the per-file invalidation
+    /// granularity. Repeats rebuild on demand, so eviction only costs
+    /// recomputation, never correctness.
     fn cache_negative_resolution(&self, key: (String, String)) {
         let capacity = self.resolution_cache_capacity();
-        if self.negative_cache.len() >= capacity {
-            let mut to_remove: Vec<(String, String)> = Vec::new();
-            for entry in self.negative_cache.iter().take(capacity / 2) {
-                to_remove.push(entry.key().clone());
-            }
-            for key in to_remove {
-                self.negative_cache.remove(&key);
-            }
+        while capacity > 0 && self.negative_cache.len() >= capacity {
+            let Some(victim) = self
+                .negative_cache
+                .iter()
+                .next()
+                .map(|entry| entry.key().0.clone())
+            else {
+                break;
+            };
+            self.negative_cache.retain(|(file, _), _| file != &victim);
         }
-        self.negative_cache.insert(key, ());
+        if capacity > 0 {
+            self.negative_cache.insert(key, ());
+        }
     }
 
     /// Insert a positive result into the LRU resolution cache.

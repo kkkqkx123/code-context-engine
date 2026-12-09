@@ -470,6 +470,7 @@ pub struct ProjectSymbolResolutionPatch {
     pub max_reexport_chain_depth: Option<usize>,
     pub max_scope_chain_depth: Option<usize>,
     pub resolution_cache_size: Option<usize>,
+    pub wildcard_cache_size: Option<usize>,
     pub max_wildcard_expansion_size: Option<usize>,
     pub disable_wildcard_expansion: Option<bool>,
     pub module_workset_entries: Option<usize>,
@@ -1043,6 +1044,10 @@ impl Validate for ProjectSymbolResolutionPatch {
             (
                 "symbol_resolution.resolution_cache_size",
                 self.resolution_cache_size,
+            ),
+            (
+                "symbol_resolution.wildcard_cache_size",
+                self.wildcard_cache_size,
             ),
             (
                 "symbol_resolution.max_wildcard_expansion_size",

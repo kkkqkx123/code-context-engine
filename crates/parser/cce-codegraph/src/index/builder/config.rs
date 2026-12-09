@@ -507,6 +507,7 @@ impl BuilderConfig {
         if self.symbol_resolution.max_reexport_chain_depth != config.max_reexport_chain_depth
             || self.symbol_resolution.max_scope_chain_depth != config.max_scope_chain_depth
             || self.symbol_resolution.resolution_cache_size != config.resolution_cache_size
+            || self.symbol_resolution.wildcard_cache_size != config.wildcard_cache_size
             || self.symbol_resolution.max_wildcard_expansion_size
                 != config.max_wildcard_expansion_size
             || self.symbol_resolution.disable_wildcard_expansion

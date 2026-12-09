@@ -573,18 +573,60 @@ fn inference_cache_alias_shares_single_store() {
 }
 
 #[test]
-fn wildcard_cache_total_bound_evicts_half() {
+fn wildcard_cache_bound_uses_dedicated_capacity() {
     let config = cce_config::SymbolResolutionConfig {
-        resolution_cache_size: 4,
+        wildcard_cache_size: 4,
         ..cce_config::SymbolResolutionConfig::default()
     };
+    assert_eq!(config.resolution_cache_size, 4096);
     let table = ProjectSymbolTable::new_with_config(PathBuf::from("/project"), config);
     for index in 0..4 {
         table.wildcard_expansion_cache.insert(
-            (format!("file{index}.rs"), format!("mod{index}")),
+            ("same.rs".to_string(), format!("mod{index}")),
             Vec::new(),
         );
     }
     table.enforce_wildcard_cache_bound();
+    assert!(table.wildcard_expansion_cache.is_empty());
+}
+
+#[test]
+fn wildcard_cache_eviction_drops_whole_file() {
+    let config = cce_config::SymbolResolutionConfig {
+        wildcard_cache_size: 4,
+        ..cce_config::SymbolResolutionConfig::default()
+    };
+    let table = ProjectSymbolTable::new_with_config(PathBuf::from("/project"), config);
+    for file in ["a.rs", "b.rs"] {
+        for index in 0..2 {
+            table.wildcard_expansion_cache.insert(
+                (file.to_string(), format!("mod{index}")),
+                Vec::new(),
+            );
+        }
+    }
+    table.enforce_wildcard_cache_bound();
     assert_eq!(table.wildcard_expansion_cache.len(), 2);
+    let survivors: Vec<String> = table
+        .wildcard_expansion_cache
+        .iter()
+        .map(|entry| entry.key().0.clone())
+        .collect();
+    assert!(survivors.iter().all(|file| file == &survivors[0]));
+}
+
+#[test]
+fn negative_cache_eviction_drops_whole_file() {
+    let config = cce_config::SymbolResolutionConfig {
+        resolution_cache_size: 2,
+        ..cce_config::SymbolResolutionConfig::default()
+    };
+    let table = ProjectSymbolTable::new_with_config(PathBuf::from("/project"), config);
+    assert!(table.resolve_qualified("missing::one").is_none());
+    assert!(table.resolve_qualified("missing::two").is_none());
+    assert!(table.resolve_qualified("missing::three").is_none());
+    assert!(table.negative_cache.len() <= 2);
+    assert!(table
+        .negative_cache
+        .contains_key(&("".to_string(), "missing::three".to_string())));
 }

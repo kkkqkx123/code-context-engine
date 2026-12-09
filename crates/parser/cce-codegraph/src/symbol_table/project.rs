@@ -475,6 +475,11 @@ impl ProjectSymbolTable {
         self.symbol_resolution_config().resolution_cache_size
     }
 
+    /// Effective wildcard expansion cache capacity.
+    pub fn wildcard_cache_capacity(&self) -> usize {
+        self.symbol_resolution_config().wildcard_cache_size
+    }
+
     /// Effective wildcard expansion limit (0 = unlimited).
     pub fn max_wildcard_expansion_size(&self) -> usize {
         self.symbol_resolution_config().max_wildcard_expansion_size
@@ -540,24 +545,24 @@ impl ProjectSymbolTable {
     /// Bound the total wildcard expansion cache before inserting a new entry.
     ///
     /// Single entries are already capped by `max_wildcard_expansion_size`;
-    /// this caps the entry count by the resolution cache capacity so the
-    /// cache stays linear in configuration instead of in wildcard imports.
-    /// Eviction is an arbitrary half-drop mirroring the negative cache path:
-    /// entries are reconstructible on demand, so precision is expendable.
+    /// this caps the entry count by the dedicated wildcard cache capacity so
+    /// the cache stays linear in configuration instead of in wildcard imports.
+    /// Eviction drops one file's rows at a time, mirroring the negative cache
+    /// path and the per-file invalidation granularity: entries are
+    /// reconstructible on demand, so precision is expendable.
     pub(crate) fn enforce_wildcard_cache_bound(&self) {
-        let capacity = self.resolution_cache_capacity();
-        if capacity == 0 || self.wildcard_expansion_cache.len() < capacity {
-            return;
-        }
-        let drop_count = capacity / 2;
-        let keys: Vec<(String, String)> = self
-            .wildcard_expansion_cache
-            .iter()
-            .take(drop_count)
-            .map(|entry| entry.key().clone())
-            .collect();
-        for key in keys {
-            self.wildcard_expansion_cache.remove(&key);
+        let capacity = self.wildcard_cache_capacity();
+        while capacity > 0 && self.wildcard_expansion_cache.len() >= capacity {
+            let Some(victim) = self
+                .wildcard_expansion_cache
+                .iter()
+                .next()
+                .map(|entry| entry.key().0.clone())
+            else {
+                break;
+            };
+            self.wildcard_expansion_cache
+                .retain(|(file, _), _| file != &victim);
         }
     }
 
