@@ -5,17 +5,41 @@
 //! it can be unit tested without a window: the paint layer only reads it.
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 use cce_api::models::{GraphEdge, GraphNode};
 use compograph_graph::{AdjacencySnapshot, FixedNodes, NodeIndex, Positions};
-use compograph_layout::{ForceLayout, GridLayout, LayoutEngine, RadialLayout};
-use compograph_types::Point2;
+use compograph_layout::{ForceLayout, ForceOptions, GridLayout, LayoutEngine, RadialLayout};
+use compograph_render::{Camera, graph_bounds, world_viewport_rect};
+use compograph_types::{Point2, Vec2};
 
 /// Default node ceiling for one canvas.
 ///
 /// The graph panel's `limit` input usually stays at 200; the ceiling keeps a
 /// pasted larger limit from turning a quick look into thousands of layouts.
 pub const DEFAULT_MAX_NODES: usize = 200;
+
+/// Hard bounds for the configurable node ceiling.
+///
+/// The lower bound keeps a fitted picture readable; the upper bound lines up
+/// with the background layout driver, beyond which a synchronous first frame
+/// would block the interface thread.
+pub const MIN_GRAPH_NODES: usize = 50;
+/// Largest answer the canvas lays out synchronously.
+pub const MAX_GRAPH_NODES: usize = 2000;
+
+/// Node count above which the minimap appears even on a fitted view.
+///
+/// Fitted answers at the default ceiling stay minimap-free; larger answers
+/// gain the overview regardless of zoom.
+pub const MINIMAP_NODE_THRESHOLD: usize = 300;
+
+/// Clamps a raw ceiling into the supported range so a stray settings value
+/// or a pasted input can never collapse the picture or stall layout.
+pub fn clamp_limit(raw: usize) -> usize {
+    raw.clamp(MIN_GRAPH_NODES, MAX_GRAPH_NODES)
+}
 
 /// One drawable node, carrying the fields the inspector shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +53,7 @@ pub struct CanvasNode {
 }
 
 /// One drawable edge, indexed by canvas node position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CanvasEdge {
     pub source: usize,
     pub target: usize,
@@ -37,10 +61,11 @@ pub struct CanvasEdge {
     pub domain: String,
     pub confidence: String,
     pub is_external: bool,
+    pub weight: f32,
 }
 
 /// Node and edge set of one answer.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Topology {
     nodes: Vec<CanvasNode>,
     edges: Vec<CanvasEdge>,
@@ -95,6 +120,7 @@ impl Topology {
                 domain: edge.domain.clone(),
                 confidence: edge.confidence.clone(),
                 is_external: edge.is_external,
+                weight: edge.weight,
             });
         }
 
@@ -141,6 +167,7 @@ impl Topology {
                     domain: edge.domain.clone(),
                     confidence: edge.confidence.clone(),
                     is_external: edge.is_external,
+                    weight: edge.weight,
                 })
             })
             .collect();
@@ -221,23 +248,50 @@ impl LayoutKind {
 
     /// Runs the layout over the whole topology.
     ///
-    /// The run is synchronous: answers are capped by the panel's limit and a
-    /// background refinement would only make the first frame arrive later.
-    pub fn compute(self, topology: &Topology) -> Positions {
+    /// `previous` seeds the run so a dragged arrangement survives a layout
+    /// switch instead of snapping back; `fixed` pins the dragged nodes while
+    /// their surroundings settle. Force shortens its synchronous run on
+    /// large answers so the first frame stays responsive.
+    pub fn compute(
+        self,
+        topology: &Topology,
+        previous: &Positions,
+        fixed: &FixedNodes,
+    ) -> Positions {
         let ids = topology.ids();
         let snapshot = AdjacencySnapshot::from_parts(ids, topology.pairs());
-        let previous = Positions::new();
-        let fixed = FixedNodes::new();
         match self {
-            Self::Force => ForceLayout::new().layout(&snapshot, &previous, &fixed),
-            Self::Radial => RadialLayout::new(Point2::ZERO).layout(&snapshot, &previous, &fixed),
+            Self::Force => {
+                let count = topology.nodes.len();
+                let iterations = if count <= 300 {
+                    500
+                } else if count <= 800 {
+                    200
+                } else {
+                    80
+                };
+                ForceLayout::with_options(ForceOptions {
+                    iterations,
+                    ..ForceOptions::default()
+                })
+                .layout(&snapshot, previous, fixed)
+            }
+            Self::Radial => RadialLayout::new(Point2::ZERO).layout(&snapshot, previous, fixed),
             Self::Grid => {
                 let side = (topology.nodes.len() as f32).sqrt().ceil().max(1.0);
                 let extent = side * 120.0;
-                GridLayout::new(Point2::ZERO, extent, extent).layout(&snapshot, &previous, &fixed)
+                GridLayout::new(Point2::ZERO, extent, extent).layout(&snapshot, previous, fixed)
             }
         }
     }
+}
+
+/// True when dragged pins survive a switch to `kind`.
+///
+/// Radial and grid placements are deterministic by construction, so a pin
+/// would silently break their geometry; switching there clears the pins.
+pub fn pins_survive_layout(kind: LayoutKind) -> bool {
+    matches!(kind, LayoutKind::Force)
 }
 
 /// Half extent of a node body in world units, matching the paint plan.
@@ -287,6 +341,230 @@ pub fn fit_camera(
     };
     camera.fit_to_bounds(bounds, viewport, padding);
     true
+}
+
+/// Short category name of an entity kind, reusing the palette slot names.
+///
+/// The canvas subtitle will read this once the host entry accepts rich node
+/// content; until then the mapping stays ready without a second token set.
+pub fn kind_short_name(kind: &str) -> &'static str {
+    let kind = kind.to_ascii_lowercase();
+    if kind.contains("func") || kind.contains("method") || kind.contains("call") {
+        "callable"
+    } else if kind.contains("trait") || kind.contains("interface") || kind.contains("contract") {
+        "contract"
+    } else if kind.contains("type")
+        || kind.contains("class")
+        || kind.contains("struct")
+        || kind.contains("enum")
+        || kind.contains("union")
+    {
+        "type"
+    } else if kind.contains("const")
+        || kind.contains("field")
+        || kind.contains("var")
+        || kind.contains("value")
+        || kind.contains("property")
+    {
+        "value"
+    } else if kind.contains("module")
+        || kind.contains("file")
+        || kind.contains("package")
+        || kind.contains("namespace")
+    {
+        "container"
+    } else {
+        "node"
+    }
+}
+
+/// Weight multiplier of an edge confidence, discounting weak evidence.
+///
+/// Explicitly extracted relations count fully; inferred and external links
+/// contribute half so they cannot glue unrelated clusters together.
+pub fn confidence_discount(confidence: &str) -> f32 {
+    if confidence.eq_ignore_ascii_case("extracted") {
+        1.0
+    } else {
+        0.5
+    }
+}
+
+/// Opacity factor and line width for an edge confidence.
+///
+/// Extracted relations stay fully opaque at the regular width; inferred ones
+/// fade; anything weaker fades further and narrows. Selection dimming
+/// multiplies on top of the factor.
+pub fn confidence_style(confidence: &str) -> (f32, f32) {
+    if confidence.eq_ignore_ascii_case("extracted") {
+        (1.0, 1.2)
+    } else if confidence.eq_ignore_ascii_case("inferred") {
+        (0.6, 1.0)
+    } else {
+        (0.4, 0.8)
+    }
+}
+
+/// One detected community: its compact id, its hub node and its size.
+///
+/// The hub is the highest-degree member, so the community title stays
+/// deterministic without involving a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommunityInfo {
+    pub id: usize,
+    pub hub: usize,
+    pub size: usize,
+}
+
+impl Topology {
+    /// Content hash of the answer, keying the cached partition.
+    ///
+    /// The same answer reached through another tab reuses the cached
+    /// communities instead of re-running the propagation.
+    pub fn fingerprint(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.nodes.len().hash(&mut hasher);
+        for node in &self.nodes {
+            node.id.hash(&mut hasher);
+            node.label.hash(&mut hasher);
+            node.kind.hash(&mut hasher);
+        }
+        self.edges.len().hash(&mut hasher);
+        for edge in &self.edges {
+            edge.source.hash(&mut hasher);
+            edge.target.hash(&mut hasher);
+            edge.relation.hash(&mut hasher);
+            edge.confidence.hash(&mut hasher);
+            edge.weight.to_bits().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Community id per node from deterministic label propagation.
+    ///
+    /// Nodes start from their own index and iteratively adopt the
+    /// strongest-weighted neighbour community; ties break towards the
+    /// smallest community id and nodes are visited in index order, so the
+    /// result is fully deterministic. Edge weights multiply the stored
+    /// weight by the confidence discount, and the graph is treated as
+    /// undirected. Ids are compacted in first-appearance order.
+    pub fn communities(&self) -> Vec<usize> {
+        let count = self.nodes.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut adjacency: Vec<Vec<(usize, f32)>> = vec![Vec::new(); count];
+        for edge in &self.edges {
+            if edge.source >= count || edge.target >= count {
+                continue;
+            }
+            let weight = edge.weight.max(0.0) * confidence_discount(&edge.confidence);
+            if weight <= 0.0 {
+                continue;
+            }
+            adjacency[edge.source].push((edge.target, weight));
+            if edge.target != edge.source {
+                adjacency[edge.target].push((edge.source, weight));
+            }
+        }
+        let mut labels: Vec<usize> = (0..count).collect();
+        for _ in 0..20 {
+            let mut changed = false;
+            for node in 0..count {
+                if adjacency[node].is_empty() {
+                    continue;
+                }
+                let mut masses: HashMap<usize, f32> = HashMap::new();
+                for (neighbour, weight) in &adjacency[node] {
+                    *masses.entry(labels[*neighbour]).or_insert(0.0) += *weight;
+                }
+                let mut best_label = labels[node];
+                let mut best_mass = f32::NEG_INFINITY;
+                for (label, mass) in masses {
+                    if mass > best_mass || (mass == best_mass && label < best_label) {
+                        best_mass = mass;
+                        best_label = label;
+                    }
+                }
+                if best_label != labels[node] {
+                    labels[node] = best_label;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut compact: HashMap<usize, usize> = HashMap::with_capacity(count);
+        let mut next = 0usize;
+        labels
+            .into_iter()
+            .map(|label| {
+                *compact.entry(label).or_insert_with(|| {
+                    let id = next;
+                    next += 1;
+                    id
+                })
+            })
+            .collect()
+    }
+
+    /// One entry per community holding its hub and size, in id order.
+    ///
+    /// The hub is the highest-degree member with index order breaking ties,
+    /// so the container title derived from it never wobbles between runs.
+    pub fn community_summary(&self, assignment: &[usize]) -> Vec<CommunityInfo> {
+        if assignment.len() != self.nodes.len() {
+            return Vec::new();
+        }
+        let degrees = self.degrees();
+        let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (node, community) in assignment.iter().enumerate() {
+            members.entry(*community).or_default().push(node);
+        }
+        let mut summary: Vec<CommunityInfo> = members
+            .into_iter()
+            .map(|(id, mut nodes)| {
+                nodes.sort_unstable_by(|left, right| {
+                    degrees[*right]
+                        .cmp(&degrees[*left])
+                        .then_with(|| left.cmp(right))
+                });
+                let hub = nodes[0];
+                CommunityInfo {
+                    id,
+                    hub,
+                    size: nodes.len(),
+                }
+            })
+            .collect();
+        summary.sort_unstable_by_key(|info| info.id);
+        summary
+    }
+}
+
+/// True when the minimap overview should be shown.
+///
+/// Large answers always gain the overview; smaller ones show it once the
+/// fitted bounds escape the viewport through zoom or pan. Fitted answers at
+/// the default ceiling stay minimap-free.
+pub fn minimap_visible(positions: &Positions, camera: &Camera, viewport: Vec2) -> bool {
+    if positions.len() > MINIMAP_NODE_THRESHOLD {
+        return true;
+    }
+    let Some(bounds) = graph_bounds(positions, 0.0) else {
+        return false;
+    };
+    let view = world_viewport_rect(camera, viewport);
+    let far = Point2::new(
+        bounds.origin.x + bounds.size.x,
+        bounds.origin.y + bounds.size.y,
+    );
+    let view_far = Point2::new(view.origin.x + view.size.x, view.origin.y + view.size.y);
+    bounds.origin.x < view.origin.x
+        || bounds.origin.y < view.origin.y
+        || far.x > view_far.x
+        || far.y > view_far.y
 }
 
 #[cfg(test)]
@@ -395,7 +673,7 @@ mod tests {
         let edges = [edge("a", "b", "calls"), edge("b", "c", "calls")];
         let topology = Topology::from_answer(&nodes, &edges);
         for kind in LayoutKind::ALL {
-            let positions = kind.compute(&topology);
+            let positions = kind.compute(&topology, &Positions::new(), &FixedNodes::new());
             assert_eq!(positions.len(), 3, "{:?} dropped a node", kind);
             for point in positions.values() {
                 assert!(point.x.is_finite() && point.y.is_finite());
@@ -412,8 +690,8 @@ mod tests {
         let edges = [edge("a", "b", "calls")];
         let topology = Topology::from_answer(&nodes, &edges);
         assert_eq!(
-            LayoutKind::Grid.compute(&topology),
-            LayoutKind::Grid.compute(&topology)
+            LayoutKind::Grid.compute(&topology, &Positions::new(), &FixedNodes::new()),
+            LayoutKind::Grid.compute(&topology, &Positions::new(), &FixedNodes::new())
         );
     }
 
@@ -500,5 +778,139 @@ mod tests {
         // them and the edge through the dropped `gamma` disappears.
         assert_eq!(capped.edges().len(), 1);
         assert!(capped.nodes().iter().any(|node| node.label == "alpha"));
+    }
+
+    #[test]
+    fn limit_clamp_keeps_the_ceiling_usable() {
+        assert_eq!(clamp_limit(200), 200);
+        assert_eq!(clamp_limit(0), MIN_GRAPH_NODES);
+        assert_eq!(clamp_limit(10), MIN_GRAPH_NODES);
+        assert_eq!(clamp_limit(50), 50);
+        assert_eq!(clamp_limit(2000), 2000);
+        assert_eq!(clamp_limit(9999), MAX_GRAPH_NODES);
+    }
+
+    #[test]
+    fn kind_short_names_reuse_the_palette_slots() {
+        assert_eq!(kind_short_name("function"), "callable");
+        assert_eq!(kind_short_name("instance_method"), "callable");
+        assert_eq!(kind_short_name("Trait"), "contract");
+        assert_eq!(kind_short_name("struct"), "type");
+        assert_eq!(kind_short_name("Class"), "type");
+        assert_eq!(kind_short_name("const"), "value");
+        assert_eq!(kind_short_name("module"), "container");
+        assert_eq!(kind_short_name("something_new"), "node");
+    }
+
+    #[test]
+    fn confidence_discount_halves_weak_evidence() {
+        assert_eq!(confidence_discount("extracted"), 1.0);
+        assert_eq!(confidence_discount("EXTRACTED"), 1.0);
+        assert_eq!(confidence_discount("inferred"), 0.5);
+        assert_eq!(confidence_discount("external"), 0.5);
+        assert_eq!(confidence_discount(""), 0.5);
+    }
+
+    #[test]
+    fn confidence_style_fades_with_weaker_evidence() {
+        let (strong_opacity, strong_width) = confidence_style("extracted");
+        let (mid_opacity, mid_width) = confidence_style("inferred");
+        let (weak_opacity, weak_width) = confidence_style("external");
+        assert!(strong_opacity > mid_opacity);
+        assert!(mid_opacity > weak_opacity);
+        assert!(strong_width >= mid_width);
+        assert!(mid_width >= weak_width);
+    }
+
+    #[test]
+    fn communities_separate_two_cliques() {
+        let nodes = [
+            node("a", "alpha", "function"),
+            node("b", "beta", "function"),
+            node("c", "gamma", "function"),
+            node("d", "delta", "function"),
+        ];
+        let edges = [
+            edge("a", "b", "calls"),
+            edge("a", "c", "calls"),
+            edge("b", "c", "calls"),
+            edge("a", "d", "calls"),
+        ];
+        // `delta` hangs off `alpha` by one edge while the other three form
+        // a triangle, so propagation keeps the triangle together.
+        let topology = Topology::from_answer(&nodes, &edges);
+        let assignment = topology.communities();
+        assert_eq!(assignment.len(), 4);
+        assert_eq!(assignment[0], assignment[1]);
+        assert_eq!(assignment[0], assignment[2]);
+    }
+
+    #[test]
+    fn communities_are_deterministic() {
+        let nodes = [
+            node("a", "alpha", "function"),
+            node("b", "beta", "function"),
+            node("c", "gamma", "function"),
+        ];
+        let edges = [edge("a", "b", "calls"), edge("b", "c", "calls")];
+        let topology = Topology::from_answer(&nodes, &edges);
+        assert_eq!(topology.communities(), topology.communities());
+    }
+
+    #[test]
+    fn fingerprint_matches_identical_answers() {
+        let nodes = [
+            node("a", "alpha", "function"),
+            node("b", "beta", "function"),
+        ];
+        let edges = [edge("a", "b", "calls")];
+        let first = Topology::from_answer(&nodes, &edges);
+        let second = Topology::from_answer(&nodes, &edges);
+        assert_eq!(first.fingerprint(), second.fingerprint());
+        let other = Topology::from_answer(&nodes, &[edge("b", "a", "calls")]);
+        assert_ne!(first.fingerprint(), other.fingerprint());
+    }
+
+    #[test]
+    fn community_hub_is_the_highest_degree_member() {
+        let nodes = [
+            node("a", "alpha", "function"),
+            node("b", "beta", "function"),
+            node("c", "gamma", "function"),
+        ];
+        let edges = [edge("a", "b", "calls"), edge("a", "c", "calls")];
+        let topology = Topology::from_answer(&nodes, &edges);
+        let assignment = topology.communities();
+        let summary = topology.community_summary(&assignment);
+        assert!(!summary.is_empty());
+        let total: usize = summary.iter().map(|info| info.size).sum();
+        assert_eq!(total, 3);
+        // `alpha` touches both neighbours, so it hubs its community.
+        let hub = summary
+            .iter()
+            .find(|info| info.size == 3)
+            .map(|info| info.hub);
+        assert_eq!(hub, Some(0));
+    }
+
+    #[test]
+    fn pins_survive_only_force_layout() {
+        assert!(pins_survive_layout(LayoutKind::Force));
+        assert!(!pins_survive_layout(LayoutKind::Radial));
+        assert!(!pins_survive_layout(LayoutKind::Grid));
+    }
+
+    #[test]
+    fn minimap_hides_for_fitted_default_answers() {
+        let mut positions = Positions::new();
+        positions.insert(NodeIndex::new(0), Point2::new(0.0, 0.0));
+        positions.insert(NodeIndex::new(1), Point2::new(100.0, 50.0));
+        let mut camera = compograph_render::Camera::new(Point2::new(50.0, 25.0), 1.0);
+        let viewport = compograph_types::Vec2::new(800.0, 600.0);
+        fit_camera(&mut camera, &positions, viewport, 24.0);
+        assert!(!minimap_visible(&positions, &camera, viewport));
+        let zoomed = compograph_render::Camera::new(Point2::new(50.0, 25.0), 20.0);
+        assert!(minimap_visible(&positions, &zoomed, viewport));
+        assert!(!minimap_visible(&Positions::new(), &camera, viewport));
     }
 }

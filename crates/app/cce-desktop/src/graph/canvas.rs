@@ -7,18 +7,19 @@
 
 use std::collections::HashMap;
 
-use compograph_graph::{NodeIndex, Positions};
+use compograph_graph::{FixedNodes, NodeIndex, Positions};
 use compograph_host_gpui::graph_view;
-use compograph_interact::{PanState, wheel_zoom_factor};
+use compograph_interact::{PanState, drag_position, wheel_zoom_factor};
 use compograph_render::WaypointStore;
 use compograph_render::{
-    Camera, DEFAULT_EDGE_TINT, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgePaintOptions,
-    EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens, HIGHLIGHT_EDGE_TINT,
-    HOVER_NODE_FILL, ImageCache, LabelStyle, NodeFill, NodeShape, NodeStyle, SELECTED_NODE_FILL,
-    encode_png, export_pixels, paint_arrows_for_level, paint_edge_labels_for, paint_edges_for,
-    paint_labels_for, paint_nodes_for_level, world_viewport_rect,
+    COMPOUND_PADDING, Camera, DEFAULT_EDGE_TINT, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgeDash,
+    EdgePaintOptions, EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens,
+    HIGHLIGHT_EDGE_TINT, HOVER_NODE_FILL, ImageCache, LabelStyle, NodeContent, NodeFill, NodeShape,
+    NodeStyle, PaintedContainer, SELECTED_NODE_FILL, build_minimap, encode_png, export_pixels,
+    paint_arrows_for_level, paint_edge_labels_for, paint_edges_for, paint_labels_for,
+    paint_nodes_for_level, scc_fill, world_viewport_rect,
 };
-use compograph_types::{Point2, Vec2};
+use compograph_types::{Point2, Rect, Vec2};
 use gpui_kit::{
     Bounds, Context, CursorStyle, EventEmitter, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, ScrollDelta,
@@ -37,6 +38,10 @@ const LEVEL: DetailLevel = DetailLevel::Full;
 
 /// Margin kept clear around a fitted graph, in logical pixels.
 const FIT_PADDING: f32 = 28.0;
+
+/// Minimap footprint in the bottom-right corner, in logical pixels.
+const MINIMAP_WIDTH: f32 = 140.0;
+const MINIMAP_HEIGHT: f32 = 100.0;
 
 /// Pixels per scroll line, used when the platform reports pixel deltas.
 const SCROLL_PIXELS_PER_LINE: f32 = 40.0;
@@ -67,8 +72,19 @@ pub struct GraphCanvas {
     /// Relation text per endpoint pair, indexed once per answer instead of on
     /// every frame.
     relations: HashMap<(usize, usize), String>,
+    /// Confidence text per endpoint pair, mirroring `relations` for styling.
+    edge_confidence: HashMap<(usize, usize), String>,
     /// Node degree per canvas index, driving the node size.
     degrees: Vec<usize>,
+    /// Dragged nodes, pinned while the surrounding layout settles.
+    fixed: FixedNodes,
+    /// In-progress node drag: node index plus the grab offset in model units.
+    drag: Option<(usize, Vec2)>,
+    /// Cached community id per node plus the answer hash it was computed for.
+    communities: Vec<usize>,
+    communities_fingerprint: u64,
+    /// Whether community colours and container boxes are drawn.
+    cluster_enabled: bool,
     /// Nodes removed by the panel's ceiling on the last answer.
     dropped: usize,
     /// Decoded node-image pixels keyed by path. The code graph carries no
@@ -95,7 +111,13 @@ impl GraphCanvas {
             selected: None,
             fit_pending: true,
             relations: HashMap::new(),
+            edge_confidence: HashMap::new(),
             degrees: Vec::new(),
+            fixed: FixedNodes::new(),
+            drag: None,
+            communities: Vec::new(),
+            communities_fingerprint: 0,
+            cluster_enabled: true,
             dropped: 0,
             images: ImageCache::new(),
         }
@@ -104,7 +126,8 @@ impl GraphCanvas {
     /// Replaces the drawn answer and re-runs the layout.
     ///
     /// The camera refits because a new answer is a different graph: keeping
-    /// the previous viewport would land the user on empty space.
+    /// the previous viewport would land the user on empty space. Dragged
+    /// pins belong to the old topology, so they are cleared with it.
     pub fn set_topology(&mut self, topology: Topology, dropped: usize, cx: &mut Context<Self>) {
         self.topology = topology;
         self.dropped = dropped;
@@ -114,10 +137,21 @@ impl GraphCanvas {
             .iter()
             .map(|edge| ((edge.source, edge.target), edge.relation.clone()))
             .collect();
+        self.edge_confidence = self
+            .topology
+            .edges()
+            .iter()
+            .map(|edge| ((edge.source, edge.target), edge.confidence.clone()))
+            .collect();
         self.selected = None;
         self.hovered = None;
+        self.fixed.clear();
+        self.drag = None;
         self.degrees = self.topology.degrees();
-        self.positions = self.layout_kind.compute(&self.topology);
+        self.positions =
+            self.layout_kind
+                .compute(&self.topology, &Positions::new(), &FixedNodes::new());
+        self.refresh_communities();
         self.fit_pending = true;
         self.fit();
         cx.notify();
@@ -128,12 +162,21 @@ impl GraphCanvas {
     }
 
     /// Switches the layout family and refits the camera.
+    ///
+    /// The current arrangement seeds the next run and dragged pins travel
+    /// with it; radial and grid placements are deterministic, so switching
+    /// there clears the pins instead of bending the geometry.
     pub fn set_layout(&mut self, kind: LayoutKind, cx: &mut Context<Self>) {
         if self.layout_kind == kind {
             return;
         }
         self.layout_kind = kind;
-        self.positions = kind.compute(&self.topology);
+        if !model::pins_survive_layout(kind) {
+            self.fixed.clear();
+        }
+        self.drag = None;
+        let previous = self.positions.clone();
+        self.positions = kind.compute(&self.topology, &previous, &self.fixed);
         self.fit_pending = true;
         self.fit();
         cx.notify();
@@ -144,11 +187,115 @@ impl GraphCanvas {
         self.dropped
     }
 
-    /// Rasterise the whole graph to a PNG, independent of the current camera.
+    /// Dragged pins currently held.
+    pub fn pinned_count(&self) -> usize {
+        self.fixed.len()
+    }
+
+    /// Toggles the community colouring and container layer.
+    ///
+    /// The switch never re-runs the layout: clustering is a dye over the
+    /// current arrangement, orthogonal to every layout family.
+    pub fn set_cluster_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.cluster_enabled == enabled {
+            return;
+        }
+        self.cluster_enabled = enabled;
+        cx.notify();
+    }
+
+    /// Recomputes the cached partition when the answer changed.
+    fn refresh_communities(&mut self) {
+        let fingerprint = self.topology.fingerprint();
+        if fingerprint != self.communities_fingerprint {
+            self.communities = self.topology.communities();
+            self.communities_fingerprint = fingerprint;
+        }
+    }
+
+    /// Community entries with hub labels and fills, largest first.
+    ///
+    /// The panel legend reads this; an empty answer or a single community
+    /// yields no rows so the legend stays out of the way.
+    pub fn community_legend(&self) -> Vec<(String, usize, u32)> {
+        if !self.cluster_enabled || self.communities.len() != self.topology.nodes().len() {
+            return Vec::new();
+        }
+        let mut summary = self.topology.community_summary(&self.communities);
+        if summary.len() < 2 {
+            return Vec::new();
+        }
+        summary.sort_by(|left, right| {
+            right
+                .size
+                .cmp(&left.size)
+                .then_with(|| left.hub.cmp(&right.hub))
+        });
+        summary
+            .into_iter()
+            .map(|info| {
+                let label = self.topology.nodes()[info.hub].label.clone();
+                (label, info.size, scc_fill(info.id))
+            })
+            .collect()
+    }
+
+    /// One screen-space container per community, titled by its hub.
+    ///
+    /// Bounds derive from the live member positions with the compound
+    /// padding, then project through the camera; a single community yields
+    /// no container since a box around everything explains nothing.
+    fn containers(&self) -> Vec<PaintedContainer> {
+        if !self.cluster_enabled || self.communities.len() != self.topology.nodes().len() {
+            return Vec::new();
+        }
+        let summary = self.topology.community_summary(&self.communities);
+        if summary.len() < 2 {
+            return Vec::new();
+        }
+        let pad = model::NODE_HALF_EXTENT + COMPOUND_PADDING;
+        let mut boxes = Vec::with_capacity(summary.len());
+        for info in summary {
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            let mut placed = false;
+            for (node, community) in self.communities.iter().enumerate() {
+                if *community != info.id {
+                    continue;
+                }
+                if let Some(point) = self.positions.get(&NodeIndex::new(node)) {
+                    min_x = min_x.min(point.x);
+                    min_y = min_y.min(point.y);
+                    max_x = max_x.max(point.x);
+                    max_y = max_y.max(point.y);
+                    placed = true;
+                }
+            }
+            if !placed {
+                continue;
+            }
+            let near = self
+                .camera
+                .world_to_viewport(self.viewport, Point2::new(min_x - pad, min_y - pad));
+            let far = self
+                .camera
+                .world_to_viewport(self.viewport, Point2::new(max_x + pad, max_y + pad));
+            boxes.push(PaintedContainer {
+                id: NodeIndex::new(info.hub),
+                rect: Rect::from_corners(near, far),
+                title: self.topology.nodes()[info.hub].label.clone(),
+            });
+        }
+        boxes
+    }
+
+    /// Rasterise the graph to a PNG in the requested scope.
     ///
     /// The export snapshot is plain data so the software rasteriser can run
     /// on the interface thread without touching the entity or the window.
-    pub fn export_png(&self) -> Option<Vec<u8>> {
+    pub fn export_png(&self, scope: ExportScope) -> Option<Vec<u8>> {
         if self.topology.nodes().is_empty() {
             return None;
         }
@@ -195,11 +342,11 @@ impl GraphCanvas {
             images: self.images.clone(),
         };
         let request = ExportRequest {
-            scope: ExportScope::FullGraph,
+            scope,
             scale: 2.0,
             viewport,
         };
-        let (pixels, width, height) = export_pixels(ExportScope::FullGraph, request, &snapshot)?;
+        let (pixels, width, height) = export_pixels(scope, request, &snapshot)?;
         Some(encode_png(width, height, &pixels))
     }
 
@@ -290,12 +437,24 @@ impl GraphCanvas {
         }
     }
 
-    /// Fill and border of one node, per the shared node palette.
+    /// Fill and border of one node: community colour over the kind palette.
+    ///
+    /// Clustering dyes the fill through the kernel group palette while the
+    /// border keeps the kind palette, so both channels stay readable side
+    /// by side.
     fn node_colors(&self, index: usize) -> (u32, u32) {
         let Some(node) = self.topology.nodes().get(index) else {
             return (DEFAULT_FILL, DEFAULT_STROKE);
         };
-        palette(&node.kind)
+        let (_, stroke) = palette(&node.kind);
+        let fill = if self.cluster_enabled
+            && let Some(community) = self.communities.get(index)
+        {
+            scc_fill(*community)
+        } else {
+            palette(&node.kind).0
+        };
+        (fill, stroke)
     }
 
     fn node_style(&self, node: NodeIndex) -> NodeStyle {
@@ -338,19 +497,32 @@ impl GraphCanvas {
 
     fn edge_style(&self, source: NodeIndex, target: NodeIndex) -> EdgeStyle {
         let highlighted = self.highlighted(source, target);
+        let confidence = self
+            .edge_confidence
+            .get(&(source.index(), target.index()))
+            .map(String::as_str)
+            .unwrap_or("extracted");
+        let (confidence_opacity, confidence_width) = model::confidence_style(confidence);
+        let dimmed = self.selected.is_some() && !highlighted;
+        let base_opacity = if dimmed { 0.25 } else { 0.9 };
         EdgeStyle {
             tint: if highlighted {
                 HIGHLIGHT_EDGE_TINT
             } else {
                 DEFAULT_EDGE_TINT
             },
-            width: if highlighted { 2.0 } else { 1.2 },
-            // Dim everything outside the selected neighbourhood: the point of
-            // selecting a node is to read its fan-in and fan-out.
-            opacity: if self.selected.is_some() && !highlighted {
-                0.25
+            width: if highlighted { 2.0 } else { confidence_width },
+            // Confidence fades the line under the selection wash: both read
+            // at once, and the neighbourhood highlight stays legible.
+            // Inferred and weaker links also dash the shaft while the
+            // arrowhead stays solid so direction keeps reading.
+            opacity: base_opacity * confidence_opacity,
+            dash: if confidence.eq_ignore_ascii_case("extracted") {
+                None
+            } else if confidence.eq_ignore_ascii_case("inferred") {
+                Some(EdgeDash::new(6.0, 4.0))
             } else {
-                0.9
+                Some(EdgeDash::new(2.0, 3.0))
             },
             arrow_scale: if highlighted { 1.2 } else { 1.0 },
             ..EdgeStyle::default()
@@ -362,6 +534,17 @@ impl GraphCanvas {
             .nodes()
             .get(node.index())
             .map(|node| node.label.clone())
+    }
+
+    /// Short type name drawn under the node label.
+    fn node_content(&self, node: NodeIndex) -> Option<NodeContent> {
+        let kind = &self.topology.nodes().get(node.index())?.kind;
+        Some(NodeContent {
+            icon: None,
+            subtitle: Some(model::kind_short_name(kind).to_string()),
+            badge: None,
+            badge_tone: None,
+        })
     }
 
     fn edge_label(&self, source: NodeIndex, target: NodeIndex) -> Option<String> {
@@ -437,10 +620,30 @@ impl Render for GraphCanvas {
             |source, target| self.edge_label(source, target),
             |_, _| 11.0,
         );
-        let cursor = if self.hovered.is_some() || self.pan.is_active() {
+        let cursor = if self.hovered.is_some() || self.pan.is_active() || self.drag.is_some() {
             CursorStyle::PointingHand
         } else {
             CursorStyle::Arrow
+        };
+        let containers = self.containers();
+        let minimap = if model::minimap_visible(&self.positions, &self.camera, viewport) {
+            let rect = Rect::new(
+                Point2::new(
+                    (viewport.x - MINIMAP_WIDTH - 12.0).max(0.0),
+                    (viewport.y - MINIMAP_HEIGHT - 12.0).max(0.0),
+                ),
+                Vec2::new(MINIMAP_WIDTH, MINIMAP_HEIGHT),
+            );
+            Some(build_minimap(
+                &self.positions,
+                &self.camera,
+                viewport,
+                rect,
+                model::NODE_HALF_EXTENT * 2.0,
+                4.0,
+            ))
+        } else {
+            None
         };
         // The canvas area is only known once the element has been laid out, so
         // the measurement lands here and the next frame draws with it.
@@ -451,7 +654,7 @@ impl Render for GraphCanvas {
             .size_full()
             .cursor(cursor)
             .child(graph_view(
-                Vec::new(),
+                containers,
                 nodes,
                 edges,
                 arrows,
@@ -460,6 +663,8 @@ impl Render for GraphCanvas {
                 None,
                 &self.images,
                 &GraphTokens::light(),
+                |node| self.node_content(node),
+                minimap,
             ))
             .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, _window, cx| {
                 if let Some(bounds) = bounds.first().copied() {
@@ -485,7 +690,16 @@ impl Render for GraphCanvas {
                                 });
                             }
                             this.selected = Some(index);
+                            this.hovered = Some(index);
                             this.pan.end();
+                            // Dragging a node pins it: the grab offset keeps
+                            // the node under the cursor instead of jumping
+                            // its centre to the pointer.
+                            if let Some(center) =
+                                this.positions.get(&NodeIndex::new(index)).copied()
+                            {
+                                this.drag = Some((index, world - center));
+                            }
                         }
                         None => {
                             this.selected = None;
@@ -499,6 +713,15 @@ impl Render for GraphCanvas {
                 let Some(local) = this.local(event.position) else {
                     return;
                 };
+                // An active node drag moves the node and freezes the hover
+                // highlight on it; panning and hover stay out of the way.
+                if let Some((dragged, offset)) = this.drag {
+                    let world = this.camera.viewport_to_world(this.viewport, local);
+                    this.positions
+                        .insert(NodeIndex::new(dragged), drag_position(world, offset));
+                    cx.notify();
+                    return;
+                }
                 if let Some(delta) = this.pan.advance(local) {
                     this.camera.pan_by(delta);
                     cx.notify();
@@ -514,6 +737,13 @@ impl Render for GraphCanvas {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    // Releasing a node commits its pin so later layouts keep
+                    // it where the user put it; the arrangement itself no
+                    // longer moves.
+                    if let Some((dragged, _)) = this.drag.take() {
+                        this.fixed.insert(NodeIndex::new(dragged));
+                        cx.notify();
+                    }
                     if this.pan.is_active() {
                         this.pan.end();
                         cx.notify();
@@ -543,37 +773,16 @@ const DEFAULT_STROKE: u32 = 0x94a3b8;
 
 /// Fill and border of a node kind, read from the shared node palette.
 ///
-/// Matching is by substring because the server serializes entity kinds from a
-/// wider enum than the palette names, and a kind the palette does not know
-/// must still draw.
+/// The slot comes from the shared short-name mapping so the palette and the
+/// future subtitle never disagree; an unknown kind keeps neutral fills.
 fn palette(kind: &str) -> (u32, u32) {
-    let kind = kind.to_ascii_lowercase();
-    let slot = if kind.contains("func") || kind.contains("method") || kind.contains("call") {
-        ("--node-callable-bg", "--node-callable-border")
-    } else if kind.contains("trait") || kind.contains("interface") || kind.contains("contract") {
-        ("--node-contract-bg", "--node-contract-border")
-    } else if kind.contains("type")
-        || kind.contains("class")
-        || kind.contains("struct")
-        || kind.contains("enum")
-        || kind.contains("union")
-    {
-        ("--node-type-bg", "--node-type-border")
-    } else if kind.contains("const")
-        || kind.contains("field")
-        || kind.contains("var")
-        || kind.contains("value")
-        || kind.contains("property")
-    {
-        ("--node-value-bg", "--node-value-border")
-    } else if kind.contains("module")
-        || kind.contains("file")
-        || kind.contains("package")
-        || kind.contains("namespace")
-    {
-        ("--node-container-bg", "--node-container-border")
-    } else {
-        return (DEFAULT_FILL, DEFAULT_STROKE);
+    let slot = match model::kind_short_name(kind) {
+        "callable" => ("--node-callable-bg", "--node-callable-border"),
+        "contract" => ("--node-contract-bg", "--node-contract-border"),
+        "type" => ("--node-type-bg", "--node-type-border"),
+        "value" => ("--node-value-bg", "--node-value-border"),
+        "container" => ("--node-container-bg", "--node-container-border"),
+        _ => return (DEFAULT_FILL, DEFAULT_STROKE),
     };
     (packed(slot.0, DEFAULT_FILL), packed(slot.1, DEFAULT_STROKE))
 }

@@ -75,7 +75,7 @@ pub struct WindowGeometry {
 }
 
 /// Everything the desktop client persists.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub theme_mode: ThemeModeSetting,
@@ -89,11 +89,36 @@ pub struct Settings {
     pub close_behavior: CloseBehavior,
     #[serde(default)]
     pub last_base_url: Option<String>,
+    /// Preferred graph canvas node ceiling, applied to the panel limit input.
+    ///
+    /// The panel may override it once per query; the value only persists when
+    /// edited here, so a pasted large limit never becomes the new normal.
+    #[serde(default = "default_graph_max_nodes")]
+    pub graph_max_nodes: usize,
     /// Recent inputs per panel, newest first and capped by the panel service.
     /// Only query text and paths live here; no token, response or snippet is
     /// ever written, so the file stays small and free of secrets.
     #[serde(default)]
     pub history: BTreeMap<String, Vec<String>>,
+}
+
+fn default_graph_max_nodes() -> usize {
+    crate::graph::model::DEFAULT_MAX_NODES
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme_mode: ThemeModeSetting::default(),
+            density: Density::default(),
+            locale: Locale::default(),
+            window: None,
+            close_behavior: CloseBehavior::default(),
+            last_base_url: None,
+            graph_max_nodes: default_graph_max_nodes(),
+            history: BTreeMap::new(),
+        }
+    }
 }
 
 struct SettingsGlobal(Settings);
@@ -176,6 +201,11 @@ pub fn update(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
 }
 
 impl Settings {
+    /// Node ceiling preference clamped into the supported range.
+    pub fn graph_limit(&self) -> usize {
+        crate::graph::model::clamp_limit(self.graph_max_nodes)
+    }
+
     fn save_after(&mut self, edit: impl FnOnce(&mut Self)) {
         edit(self);
         self.save();
@@ -195,6 +225,7 @@ mod tests {
         assert_eq!(settings.window, None);
         assert_eq!(settings.close_behavior, CloseBehavior::MinimizeToTray);
         assert_eq!(settings.last_base_url, None);
+        assert_eq!(settings.graph_max_nodes, 200);
         assert!(settings.history.is_empty());
     }
 
@@ -220,6 +251,7 @@ mod tests {
             }),
             close_behavior: CloseBehavior::Quit,
             last_base_url: Some("http://127.0.0.1:9000".to_string()),
+            graph_max_nodes: 320,
             history: BTreeMap::from([
                 ("search".to_string(), vec!["retry budget".to_string()]),
                 ("graph".to_string(), vec!["sym_abc".to_string()]),
@@ -228,5 +260,24 @@ mod tests {
         let raw = toml::to_string_pretty(&settings).expect("settings serialize");
         let back: Settings = toml::from_str(&raw).expect("settings parse");
         assert_eq!(settings, back);
+    }
+
+    #[test]
+    fn graph_limit_clamps_stray_values() {
+        let fitting = Settings {
+            graph_max_nodes: 320,
+            ..Settings::default()
+        };
+        assert_eq!(fitting.graph_limit(), 320);
+        let low = Settings {
+            graph_max_nodes: 0,
+            ..Settings::default()
+        };
+        assert_eq!(low.graph_limit(), 50);
+        let high = Settings {
+            graph_max_nodes: 9999,
+            ..Settings::default()
+        };
+        assert_eq!(high.graph_limit(), 2000);
     }
 }

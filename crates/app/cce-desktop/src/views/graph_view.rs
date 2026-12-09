@@ -25,7 +25,8 @@ use crate::components::{
     hint, loading_row, page_body, panel_header, stack, stale_epoch, surface, toast,
 };
 use crate::connection::ClientStore;
-use crate::graph::{CanvasEvent, DEFAULT_MAX_NODES, GraphCanvas, LayoutKind, Topology};
+use crate::graph::model::{clamp_limit, pins_survive_layout};
+use crate::graph::{CanvasEvent, GraphCanvas, LayoutKind, Topology};
 use crate::i18n::{locale, t};
 use crate::navigator::Target;
 use crate::services::export_service;
@@ -85,6 +86,8 @@ const DIRECTION_KEYS: [&str; 3] = ["graph.dir.both", "graph.dir.out", "graph.dir
 const LEVEL_KEYS: [&str; 2] = ["graph.level.entity", "graph.level.file"];
 /// Presentation modes: the tables stay the default, the canvas is opt-in.
 const PRESENTATION_KEYS: [&str; 2] = ["graph.view.table", "graph.view.canvas"];
+/// Export scopes in display order: the whole graph, then the live viewport.
+const SCOPE_KEYS: [&str; 2] = ["graph.canvas.exportFull", "graph.canvas.exportViewport"];
 const STRUCTURAL_KEYS: [&str; 8] = [
     "graph.kind.trait_bound",
     "graph.kind.child_elements",
@@ -115,6 +118,10 @@ pub struct GraphView {
     canvas: Entity<GraphCanvas>,
     /// 0 renders tables, 1 renders the canvas.
     presentation: usize,
+    /// 0 exports the whole graph, 1 exports the live viewport.
+    export_scope: usize,
+    /// Whether the canvas dyes nodes by community.
+    cluster_enabled: bool,
 }
 
 impl GraphView {
@@ -134,10 +141,11 @@ impl GraphView {
                 .placeholder(t("graph.depthPlaceholder", locale))
                 .default_value("2")
         });
+        let preferred_limit = crate::settings::global(cx).graph_limit().to_string();
         let limit = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t("graph.limitPlaceholder", locale))
-                .default_value("200")
+                .default_value(preferred_limit)
         });
         let history = history::entries(HistoryKind::Graph, cx);
         let canvas = cx.new(GraphCanvas::new);
@@ -167,6 +175,8 @@ impl GraphView {
             history,
             canvas,
             presentation: 0,
+            export_scope: 0,
+            cluster_enabled: true,
         }
     }
 
@@ -223,6 +233,13 @@ impl GraphView {
             .unwrap_or(fallback)
     }
 
+    /// Node ceiling for the next query: the input, falling back to the
+    /// stored preference on invalid text and clamped into the layout range.
+    fn limit_value(&self, cx: &Context<Self>) -> usize {
+        let preferred = crate::settings::global(cx).graph_limit();
+        clamp_limit(self.number(&self.limit, preferred, cx))
+    }
+
     fn run(&mut self, cx: &mut Context<Self>) {
         let Some(client) = ClientStore::client(cx) else {
             self.result = Load::Failed(request::Failure::disconnected());
@@ -244,7 +261,7 @@ impl GraphView {
         let ids = crate::services::split_list(&self.ids.read(cx).value());
         let file = self.file.read(cx).value().trim().to_string();
         let depth = self.number(&self.depth, 2, cx);
-        let limit = self.number(&self.limit, 200, cx);
+        let limit = self.limit_value(cx);
         let direction = EGO_DIRECTIONS[self.direction.min(EGO_DIRECTIONS.len() - 1)].to_string();
         let level = CYCLE_LEVELS[self.level.min(CYCLE_LEVELS.len() - 1)].to_string();
         let structural = STRUCTURAL_KINDS[self.structural.min(STRUCTURAL_KINDS.len() - 1)];
@@ -377,19 +394,25 @@ impl GraphView {
             }
             _ => return,
         };
-        let limit = self.number(&self.limit, DEFAULT_MAX_NODES, cx);
+        let limit = self.limit_value(cx);
         let (topology, dropped) = topology.capped(limit);
         self.canvas
             .update(cx, |canvas, cx| canvas.set_topology(topology, dropped, cx));
     }
 
-    /// Write the whole graph as a PNG into the download directory.
+    /// Write the graph as a PNG into the download directory.
     ///
-    /// Export is deliberately a plain file write: no new dependency and no
-    /// window-level dialog, and the resulting path is reported in a toast so
-    /// the caller can find it.
+    /// The scope follows the panel selector: the whole graph or the live
+    /// viewport. Export is deliberately a plain file write: no new
+    /// dependency and no window-level dialog, and the resulting path is
+    /// reported in a toast so the caller can find it.
     fn export_png(&self, cx: &mut Context<Self>) {
-        let Some(bytes) = self.canvas.read(cx).export_png() else {
+        let scope = if self.export_scope == 1 {
+            compograph_render::ExportScope::Viewport
+        } else {
+            compograph_render::ExportScope::FullGraph
+        };
+        let Some(bytes) = self.canvas.read(cx).export_png(scope) else {
             toast::push(t("graph.canvas.exportEmpty", locale(cx)), false, cx);
             return;
         };
@@ -771,6 +794,31 @@ impl GraphView {
         if self.presentation == 1 {
             row = row
                 .child(self.render_layout_buttons(cx))
+                .child(choice_row(
+                    "graph-export-scope",
+                    &SCOPE_KEYS,
+                    self.export_scope,
+                    |this: &mut Self, index| this.export_scope = index,
+                    cx,
+                ))
+                .child({
+                    let mut cluster = Button::new("graph-canvas-cluster")
+                        .small()
+                        .label(t("graph.canvas.cluster", locale))
+                        .selected(self.cluster_enabled)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.cluster_enabled = !this.cluster_enabled;
+                            let enabled = this.cluster_enabled;
+                            this.canvas
+                                .update(cx, |canvas, cx| canvas.set_cluster_enabled(enabled, cx));
+                        }));
+                    cluster = if self.cluster_enabled {
+                        cluster.primary()
+                    } else {
+                        cluster.ghost()
+                    };
+                    cluster
+                })
                 .child(
                     Button::new("graph-canvas-zoom-in")
                         .small()
@@ -816,7 +864,8 @@ impl GraphView {
     ///
     /// Built by hand instead of with `choice_row` because switching a layout
     /// has to reach the canvas entity, and that row's setter only sees the
-    /// panel.
+    /// panel. Switching to a deterministic family clears dragged pins, which
+    /// the toast calls out so the cleared arrangement does not surprise.
     fn render_layout_buttons(&self, cx: &mut Context<Self>) -> Div {
         let locale = locale(cx);
         let current = self.canvas.read(cx).layout_kind();
@@ -828,8 +877,12 @@ impl GraphView {
                 .label(t(kind.key(), locale))
                 .selected(active)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    let had_pins = this.canvas.read(cx).pinned_count() > 0;
                     this.canvas
                         .update(cx, |canvas, cx| canvas.set_layout(kind, cx));
+                    if had_pins && !pins_survive_layout(kind) {
+                        toast::push(t("graph.canvas.pinnedCleared", locale), false, cx);
+                    }
                 }));
             button = if active {
                 button.primary()
@@ -870,6 +923,7 @@ impl GraphView {
                 SharedString::from(t("graph.canvas.gestures", locale)),
                 cx,
             ))
+            .child(self.render_legend(cx))
             .child({
                 let dropped = self.canvas.read(cx).dropped_nodes();
                 if dropped == 0 {
@@ -888,6 +942,34 @@ impl GraphView {
             })
             .child(self.render_inspector(cx))
             .into_any_element()
+    }
+
+    /// Colour legend: kind channels, then community hubs when clustered.
+    fn render_legend(&self, cx: &mut Context<Self>) -> Div {
+        let locale = locale(cx);
+        let types_line = format!(
+            "{}: callable \u{b7} contract \u{b7} type \u{b7} value \u{b7} container",
+            t("graph.canvas.legendTypes", locale)
+        );
+        let mut column = v_flex()
+            .gap_1()
+            .child(hint(SharedString::from(types_line), cx));
+        let communities = self.canvas.read(cx).community_legend();
+        if !communities.is_empty() {
+            let entries = communities
+                .iter()
+                .map(|(hub, size, _)| format!("{hub} ({size})"))
+                .collect::<Vec<_>>()
+                .join(" \u{b7} ");
+            column = column.child(hint(
+                SharedString::from(format!(
+                    "{}: {entries}",
+                    t("graph.canvas.legendClusters", locale)
+                )),
+                cx,
+            ));
+        }
+        column
     }
 
     /// Selected node details, with the two links a node selection implies.
