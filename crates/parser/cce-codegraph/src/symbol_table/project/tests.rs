@@ -545,3 +545,46 @@ fn disk_backed_clear_and_rebuild_preserve_qualified_symbols() {
     assert_eq!(table.get_by_qualified_name(qualified), Some(entity_id));
     assert_eq!(view.namespace_symbol(&namespace_key), Some(entity_id));
 }
+
+#[test]
+fn inference_cache_alias_shares_single_store() {
+    use cce_types::language::Language;
+    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
+    let mut ctx = crate::type_inference::TypeInferenceContext::new(Language::Rust);
+    ctx.add_variable_type(
+        "x".to_string(),
+        crate::type_inference::TypeBinding {
+            type_name: "i32".to_string(),
+            type_entity_id: None,
+            span: Span::default(),
+            origin: None,
+            shape: None,
+        },
+    );
+    table.set_inference_cache("src/a.rs", ctx);
+    assert!(table.get_inference_cache("src/a.rs").is_some());
+    assert!(table.get_type_inference_context("src/a.rs").is_some());
+    assert_eq!(
+        table.capacity_counts().inference_cache_entries,
+        table.capacity_counts().type_context_files
+    );
+    table.invalidate_inference_cache("src/a.rs");
+    assert!(table.get_type_inference_context("src/a.rs").is_none());
+}
+
+#[test]
+fn wildcard_cache_total_bound_evicts_half() {
+    let config = cce_config::SymbolResolutionConfig {
+        resolution_cache_size: 4,
+        ..cce_config::SymbolResolutionConfig::default()
+    };
+    let table = ProjectSymbolTable::new_with_config(PathBuf::from("/project"), config);
+    for index in 0..4 {
+        table.wildcard_expansion_cache.insert(
+            (format!("file{index}.rs"), format!("mod{index}")),
+            Vec::new(),
+        );
+    }
+    table.enforce_wildcard_cache_bound();
+    assert_eq!(table.wildcard_expansion_cache.len(), 2);
+}

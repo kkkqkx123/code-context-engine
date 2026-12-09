@@ -27,6 +27,14 @@ use cce_types::entity::EntityId;
 use cce_types::entity::EntityKind;
 use cce_types::language::Language;
 
+/// Per-file memo cap for full-miss and receiver-owner tables.
+///
+/// The tables are dropped with the file, but a file at the per-file
+/// relation budget can still accumulate tens of thousands of keys.
+/// Beyond the cap new keys are skipped and callers fall back to the
+/// layered walk, so the cap only costs recomputation, never correctness.
+pub(crate) const FILE_MEMO_CAP: usize = 8192;
+
 /// File-level resolution inputs shared by every relation of one file.
 pub struct FileResolutionCache {
     /// Import alias (`local name`) to original symbol name, first wins.
@@ -234,6 +242,9 @@ impl FileResolutionCache {
 
     /// Record a fully evaluated candidate that produced no entity.
     pub(crate) fn miss_memo_insert(&self, key: MissMemoKey, best_effort: Option<SymbolRef>) {
+        if self.miss_memo.borrow().len() >= FILE_MEMO_CAP {
+            return;
+        }
         self.miss_memo.borrow_mut().insert(key, best_effort);
     }
 
@@ -244,6 +255,9 @@ impl FileResolutionCache {
 
     /// Record a receiver-owner guess for one method name.
     pub(crate) fn set_receiver_owner(&self, method: &str, owner: Option<String>) {
+        if self.receiver_owners.borrow().len() >= FILE_MEMO_CAP {
+            return;
+        }
         self.receiver_owners
             .borrow_mut()
             .insert(method.to_string(), owner);
@@ -277,5 +291,41 @@ impl FileResolutionCache {
         }
         *slot = symbol_table.get_type_inference_context(path);
         slot.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod memo_bound_tests {
+    use super::*;
+    use cce_types::language::Language;
+
+    fn test_cache() -> FileResolutionCache {
+        let table = ProjectSymbolTable::new(std::path::PathBuf::from("/project"));
+        let parsed = ParsedFile::new(Language::Rust, "file.rs".to_string(), "fn main() {}");
+        FileResolutionCache::prepare(&parsed, &table)
+    }
+
+    #[test]
+    fn miss_memo_stops_at_cap() {
+        let cache = test_cache();
+        for index in 0..FILE_MEMO_CAP + 100 {
+            let key = FileResolutionCache::miss_memo_key(
+                cce_types::EntityId(index as u64),
+                &format!("callee{index}"),
+                false,
+                None,
+            );
+            cache.miss_memo_insert(key, None);
+        }
+        assert_eq!(cache.miss_memo_len(), FILE_MEMO_CAP);
+    }
+
+    #[test]
+    fn receiver_owner_stops_at_cap() {
+        let cache = test_cache();
+        for index in 0..FILE_MEMO_CAP + 100 {
+            cache.set_receiver_owner(&format!("method{index}"), None);
+        }
+        assert_eq!(cache.receiver_owner_count(), FILE_MEMO_CAP);
     }
 }

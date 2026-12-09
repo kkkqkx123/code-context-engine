@@ -500,6 +500,9 @@ impl ProjectSymbolTable {
         name: &str,
         from_scope: Option<&ScopeContext>,
     ) -> Option<SymbolRef> {
+        if self.is_wildcard_expansion_disabled() {
+            return None;
+        }
         for wildcard in module.wildcard_imports() {
             // Check the module's pre-resolved symbols first
             if let Some(symbol) = wildcard.resolved_symbols.iter().find(|s| s.name() == name) {
@@ -522,21 +525,34 @@ impl ProjectSymbolTable {
             // Cache miss: expand the wildcard and cache all symbols
             let target = package.resolve_module_path(source_module, Some(&module.file_path));
             if let Some(target) = target {
-                // Expand all visible exports from the source module
+                // Expand visible exports capped by configuration, mirroring
+                // `expand_wildcard_import` so one barrel module cannot make
+                // a single cache entry unbounded.
+                let max_size = self.max_wildcard_expansion_size();
                 let expanded_symbols: Vec<SymbolRef> = match from_scope {
                     Some(scope) => target
                         .exports_visible_from(scope)
                         .into_iter()
+                        .take(max_size)
                         .map(|(_, metadata)| self.stable_symbol_ref(metadata))
                         .collect(),
                     None => target
                         .all_exports()
                         .into_iter()
+                        .take(max_size)
                         .map(|(_, metadata)| self.stable_symbol_ref(metadata))
                         .collect(),
                 };
+                if expanded_symbols.len() >= max_size {
+                    tracing::warn!(
+                        "Wildcard binding from {} reached limit ({}), results may be incomplete",
+                        source_module,
+                        max_size
+                    );
+                }
 
                 // Cache the expanded symbols
+                self.enforce_wildcard_cache_bound();
                 self.wildcard_expansion_cache
                     .insert(cache_key, expanded_symbols.clone());
 

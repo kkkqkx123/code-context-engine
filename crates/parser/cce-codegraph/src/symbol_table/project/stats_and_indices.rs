@@ -513,7 +513,7 @@ impl ProjectSymbolTable {
             cross_file_entries: self.cross_file_propagator.entry_count(),
             call_frequency_entries: self.call_frequency.len() as u64,
             wildcard_entries: self.wildcard_expansion_cache.len() as u64,
-            inference_cache_entries: self.inference_cache.len() as u64,
+            inference_cache_entries: self.type_inference_contexts.len() as u64,
             type_context_files: self.type_inference_contexts.len() as u64,
             negative_cache_entries: self.negative_cache.len() as u64,
             resolution_cache_entries: self.resolution_cache.lock().len() as u64,

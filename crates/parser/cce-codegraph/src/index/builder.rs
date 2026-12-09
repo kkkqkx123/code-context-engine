@@ -266,6 +266,7 @@ impl IndexBuilder {
         let load_config = crate::external::loader::ExternalLoadConfig {
             enabled: true,
             max_packages_per_language: 256,
+            max_exports_per_package: 20_000,
             verbose: tracing::enabled!(tracing::Level::INFO),
         };
 

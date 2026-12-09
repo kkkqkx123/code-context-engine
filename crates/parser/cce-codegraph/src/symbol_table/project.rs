@@ -255,9 +255,6 @@ pub struct ProjectSymbolTable {
     /// Overload sets indexed by simple name (for bare name resolution)
     overload_by_name: DashMap<String, Vec<OverloadSet>>,
 
-    /// Type inference cache: file_path -> TypeInferenceContext
-    inference_cache: DashMap<String, TypeInferenceContext>,
-
     /// Call frequency for symbols: entity_id -> count
     /// Used for ranking candidates by usage frequency
     call_frequency: DashMap<EntityId, u64>,
@@ -373,7 +370,6 @@ impl ProjectSymbolTable {
             overload_sets_dirty: Arc::new(AtomicBool::new(false)),
             overload_sets: DashMap::new(),
             overload_by_name: DashMap::new(),
-            inference_cache: DashMap::new(),
             call_frequency: DashMap::new(),
             file_to_package: DashMap::new(),
             namespace_index: DashMap::new(),
@@ -541,6 +537,30 @@ impl ProjectSymbolTable {
         None
     }
 
+    /// Bound the total wildcard expansion cache before inserting a new entry.
+    ///
+    /// Single entries are already capped by `max_wildcard_expansion_size`;
+    /// this caps the entry count by the resolution cache capacity so the
+    /// cache stays linear in configuration instead of in wildcard imports.
+    /// Eviction is an arbitrary half-drop mirroring the negative cache path:
+    /// entries are reconstructible on demand, so precision is expendable.
+    pub(crate) fn enforce_wildcard_cache_bound(&self) {
+        let capacity = self.resolution_cache_capacity();
+        if capacity == 0 || self.wildcard_expansion_cache.len() < capacity {
+            return;
+        }
+        let drop_count = capacity / 2;
+        let keys: Vec<(String, String)> = self
+            .wildcard_expansion_cache
+            .iter()
+            .take(drop_count)
+            .map(|entry| entry.key().clone())
+            .collect();
+        for key in keys {
+            self.wildcard_expansion_cache.remove(&key);
+        }
+    }
+
     /// Expand wildcard import with visibility filtering.
     pub fn expand_wildcard_import(
         &self,
@@ -590,6 +610,7 @@ impl ProjectSymbolTable {
             );
         }
 
+        self.enforce_wildcard_cache_bound();
         self.wildcard_expansion_cache
             .insert(cache_key, expanded.clone());
         let _ = source_module_table;
@@ -720,27 +741,34 @@ impl ProjectSymbolTable {
             .unwrap_or(false)
     }
 
-    /// Get cached type inference context for a file
+    /// Get cached type inference context for a file.
+    ///
+    /// Single-store alias of `get_type_inference_context`: both entry points
+    /// share `type_inference_contexts` so parallel writes can never diverge.
     pub fn get_inference_cache(&self, file_path: &str) -> Option<TypeInferenceContext> {
-        let normalized = normalize_project_path(file_path);
-        self.inference_cache.get(&normalized).map(|ctx| ctx.clone())
+        self.get_type_inference_context(file_path)
     }
 
-    /// Cache type inference context for a file
+    /// Cache type inference context for a file.
+    ///
+    /// Single-store alias of `set_type_inference_context`.
     pub fn set_inference_cache(&self, file_path: &str, ctx: TypeInferenceContext) {
-        let normalized = normalize_project_path(file_path);
-        self.inference_cache.insert(normalized, ctx);
+        self.set_type_inference_context(file_path, ctx);
     }
 
-    /// Invalidate inference cache for a file
+    /// Invalidate inference cache for a file.
+    ///
+    /// Drops the resident context but keeps the cross-file propagator entry
+    /// used by later files, matching `forget_type_inference_context`.
     pub fn invalidate_inference_cache(&self, file_path: &str) {
-        let normalized = normalize_project_path(file_path);
-        self.inference_cache.remove(&normalized);
+        self.forget_type_inference_context(file_path);
     }
 
-    /// Clear all inference cache
+    /// Clear all inference cache.
+    ///
+    /// Clears the single shared per-file context store.
     pub fn clear_inference_cache(&self) {
-        self.inference_cache.clear();
+        self.type_inference_contexts.clear();
     }
 
     /// Look up the declared parameter types of a function-like entity.

@@ -20,6 +20,12 @@ pub struct ExternalLoadConfig {
     pub enabled: bool,
     /// Maximum number of packages to load per language (0 = unlimited).
     pub max_packages_per_language: usize,
+    /// Maximum exports retained per package (0 = unlimited).
+    ///
+    /// Bounds the resident external dependency table so one oversized
+    /// package cannot make memory grow without bound. Truncation keeps the
+    /// provider order prefix and is reported via tracing.
+    pub max_exports_per_package: usize,
     /// Whether to emit tracing messages for loaded packages.
     pub verbose: bool,
 }
@@ -29,6 +35,7 @@ impl Default for ExternalLoadConfig {
         Self {
             enabled: true,
             max_packages_per_language: 256,
+            max_exports_per_package: 20_000,
             verbose: false,
         }
     }
@@ -100,6 +107,25 @@ impl ExternalSymbolLoader {
     /// Check if a package has already been loaded in this session.
     pub fn is_loaded(&self, package_name: &str) -> bool {
         self.loaded_packages.contains(package_name)
+    }
+
+    /// Truncate a module's export list to the configured per-package bound.
+    fn truncate_module_exports(
+        &self,
+        mut module_info: super::ModuleInfo,
+        package_name: &str,
+    ) -> super::ModuleInfo {
+        let cap = self.config.max_exports_per_package;
+        if cap > 0 && module_info.exports.len() > cap {
+            tracing::warn!(
+                package = package_name,
+                total = module_info.exports.len(),
+                cap,
+                "external package exports exceed per-package bound; truncated to prefix"
+            );
+            module_info.exports.truncate(cap);
+        }
+        module_info
     }
 
     /// Attempt to load external symbols for an unresolved call target.
@@ -200,6 +226,7 @@ impl ExternalSymbolLoader {
         };
 
         // Convert to ExternalSymbolTable and register
+        let module_info = self.truncate_module_exports(module_info, package_name);
         let table = module_info.into_external_table(discovery.version.clone());
         let export_count = table.all_exports().len();
         symbol_table.add_external_dep(table);
@@ -269,6 +296,7 @@ impl ExternalSymbolLoader {
                     if let Some(module_info) =
                         provider.extract_symbols(&discovery, &mut self.registry)
                     {
+                        let module_info = self.truncate_module_exports(module_info, &dep.name);
                         let table = module_info.into_external_table(discovery.version.clone());
                         let export_count = table.all_exports().len();
                         symbol_table.add_external_dep(table);
@@ -383,7 +411,28 @@ mod tests {
         let config = ExternalLoadConfig::default();
         assert!(config.enabled);
         assert_eq!(config.max_packages_per_language, 256);
+        assert_eq!(config.max_exports_per_package, 20_000);
         assert!(!config.verbose);
+    }
+
+    #[test]
+    fn truncate_module_exports_caps_oversized_package() {
+        use super::super::{ExportedSymbol, ModuleInfo, ModuleType};
+        let loader = ExternalSymbolLoader::default_loader();
+        let mut info = ModuleInfo::new(
+            "big",
+            std::path::PathBuf::from("/pkg/big"),
+            Language::Python,
+            ModuleType::Package,
+        );
+        for i in 0..25_000 {
+            info.exports.push(ExportedSymbol::new(
+                format!("sym{i}"),
+                cce_types::EntityKind::Function,
+            ));
+        }
+        let truncated = loader.truncate_module_exports(info, "big");
+        assert_eq!(truncated.exports.len(), 20_000);
     }
 
     #[test]
