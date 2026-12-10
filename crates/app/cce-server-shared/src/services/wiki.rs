@@ -6,7 +6,7 @@
 //! The service assembles the deterministic static-analysis half of RepoWiki
 //! generation from one relation snapshot plus the published metadata
 //! generation: file inventory, entity catalog, file-level dependency graph,
-//! external dependency listing, importance metrics, clusters, a reading
+//! external dependency listing, importance metrics, communities, a reading
 //! path, and optional Mermaid skeletons and source snippets. Narrative
 //! generation stays with the downstream caller; nothing here calls an LLM.
 //!
@@ -675,12 +675,12 @@ pub async fn export_context(
         hit
     } else {
         let entity_metrics = graph.compute_metrics();
-        let components = graph
-            .connected_components()
+        let communities = graph
+            .communities()
             .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
         let value = Arc::new(CachedGraphMetrics {
             entity_metrics,
-            components,
+            communities,
         });
         state
             .wiki_graph_cache
@@ -715,10 +715,10 @@ pub async fn export_context(
         .collect();
     file_metrics.sort_by(|left, right| left.path.cmp(&right.path));
 
-    // Clusters: connected components projected to files, largest first.
-    let components = &cached.components;
-    let clusters_truncated = components.len() > MAX_WCP_CLUSTERS;
-    let clusters: Vec<_> = components
+    // Communities: modular partition projected to files, largest first.
+    let communities = &cached.communities;
+    let clusters_truncated = communities.len() > MAX_WCP_CLUSTERS;
+    let clusters: Vec<_> = communities
         .iter()
         .take(MAX_WCP_CLUSTERS)
         .map(|component| {
@@ -894,7 +894,7 @@ pub async fn diff(
 
 // ========== Internals ==========
 
-/// Local alias used while building clusters before response mapping.
+/// Local alias used while building communities before response mapping.
 struct WikiClusterFiles {
     files: Vec<String>,
     entity_count: usize,

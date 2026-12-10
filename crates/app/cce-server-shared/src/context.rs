@@ -20,14 +20,14 @@ use moka::future::Cache;
 type RelationSearcherEntry = (i64, Arc<RelationSearcher>);
 type RelationSearcherCache = Arc<RwLock<HashMap<i64, RelationSearcherEntry>>>;
 
-/// Graph-derived metrics reused across WCP exports of one snapshot.
+/// Graph-derived partition reused across WCP exports of one snapshot.
 ///
 /// Keyed by `(project_id, relation_epoch)` inside [`WikiGraphCache`], so a
 /// snapshot change naturally invalidates the entry without explicit eviction.
 #[derive(Debug, Clone)]
 pub struct CachedGraphMetrics {
     pub entity_metrics: HashMap<EntityId, EntityMetrics>,
-    pub components: Vec<Vec<EntityId>>,
+    pub communities: Vec<Vec<EntityId>>,
 }
 
 /// Process-wide cache of expensive graph computations shared by the HTTP,

@@ -555,7 +555,9 @@ impl Topology {
     /// smallest community id and nodes are visited in index order, so the
     /// result is fully deterministic. Edge weights multiply the stored
     /// weight by the confidence discount, and the graph is treated as
-    /// undirected. Ids are compacted in first-appearance order.
+    /// undirected. Oversized groups are split once on their induced subgraph.
+    /// Ids are compacted largest-group-first with a member-lexical tiebreak,
+    /// matching the backend partition ordering.
     pub fn communities(&self) -> Vec<usize> {
         let count = self.nodes.len();
         if count == 0 {
@@ -567,14 +569,59 @@ impl Topology {
                 continue;
             }
             let weight = edge.weight.max(0.0) * confidence_discount(&edge.confidence);
-            if weight <= 0.0 {
+            if weight <= 0.0 || !weight.is_finite() {
+                continue;
+            }
+            if edge.source == edge.target {
                 continue;
             }
             adjacency[edge.source].push((edge.target, weight));
-            if edge.target != edge.source {
-                adjacency[edge.target].push((edge.source, weight));
+            adjacency[edge.target].push((edge.source, weight));
+        }
+        let labels = Self::propagate(&adjacency);
+        let mut grouped: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (node, label) in labels.into_iter().enumerate() {
+            grouped.entry(label).or_default().push(node);
+        }
+        let max_size = 10usize.max(((count as f64) * 0.25) as usize);
+        let mut groups: Vec<Vec<usize>> = Vec::with_capacity(grouped.len());
+        for (_, members) in grouped {
+            if members.len() > max_size {
+                let split = Self::split_members(&members, &adjacency);
+                if split.len() > 1 {
+                    groups.extend(split);
+                    continue;
+                }
+            }
+            groups.push(members);
+        }
+        for group in &mut groups {
+            group.sort_unstable();
+        }
+        groups.sort_by(|left, right| {
+            right.len().cmp(&left.len()).then_with(|| {
+                let left_key: Vec<&str> = left
+                    .iter()
+                    .map(|node| self.nodes[*node].id.as_str())
+                    .collect();
+                let right_key: Vec<&str> = right
+                    .iter()
+                    .map(|node| self.nodes[*node].id.as_str())
+                    .collect();
+                left_key.cmp(&right_key)
+            })
+        });
+        let mut assignment = vec![0usize; count];
+        for (id, members) in groups.iter().enumerate() {
+            for node in members {
+                assignment[*node] = id;
             }
         }
+        assignment
+    }
+
+    fn propagate(adjacency: &[Vec<(usize, f32)>]) -> Vec<usize> {
+        let count = adjacency.len();
         let mut labels: Vec<usize> = (0..count).collect();
         for _ in 0..20 {
             let mut changed = false;
@@ -603,18 +650,40 @@ impl Topology {
                 break;
             }
         }
-        let mut compact: HashMap<usize, usize> = HashMap::with_capacity(count);
-        let mut next = 0usize;
         labels
-            .into_iter()
-            .map(|label| {
-                *compact.entry(label).or_insert_with(|| {
-                    let id = next;
-                    next += 1;
-                    id
-                })
-            })
-            .collect()
+    }
+
+    fn split_members(members: &[usize], adjacency: &[Vec<(usize, f32)>]) -> Vec<Vec<usize>> {
+        if members.len() < 2 {
+            return vec![members.to_vec()];
+        }
+        let inside: HashMap<usize, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(next, node)| (*node, next))
+            .collect();
+        let mut sub: Vec<Vec<(usize, f32)>> = vec![Vec::new(); members.len()];
+        let mut has_edge = false;
+        for (next, node) in members.iter().enumerate() {
+            for (neighbour, weight) in &adjacency[*node] {
+                if let Some(sub_index) = inside.get(neighbour) {
+                    sub[next].push((*sub_index, *weight));
+                    has_edge = true;
+                }
+            }
+        }
+        if !has_edge {
+            return members.iter().map(|node| vec![*node]).collect();
+        }
+        let labels = Self::propagate(&sub);
+        let mut grouped: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (next, label) in labels.into_iter().enumerate() {
+            grouped.entry(label).or_default().push(members[next]);
+        }
+        if grouped.len() <= 1 {
+            return vec![members.to_vec()];
+        }
+        grouped.into_values().collect()
     }
 
     /// One entry per community holding its hub and size, in id order.

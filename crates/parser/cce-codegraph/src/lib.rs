@@ -8,6 +8,8 @@
 //! - **Build-system configuration parsing** (Cargo, pom.xml, go.mod, …)
 
 pub mod config_parser;
+
+pub mod communities;
 pub mod dependency_graph;
 pub mod entity_id;
 pub mod error;

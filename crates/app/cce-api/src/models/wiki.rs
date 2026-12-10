@@ -153,17 +153,17 @@ pub struct WikiFileMetrics {
     pub entity_count: usize,
 }
 
-/// One connected component of the relation graph, projected to files.
+/// One community of the relation graph, projected to files.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WikiCluster {
     pub files: Vec<String>,
     pub entity_count: usize,
 }
 
-/// Connected-component clusters of the relation graph.
+/// Community partition of the relation graph.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct WikiClusters {
-    /// Largest component first.
+    /// Largest community first.
     pub clusters: Vec<WikiCluster>,
     pub truncated: bool,
 }

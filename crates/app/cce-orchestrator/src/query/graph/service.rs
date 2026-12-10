@@ -251,6 +251,68 @@ impl GraphService {
         })
     }
 
+    /// Community partition with relation filtering and pagination.
+    ///
+    /// Only edges accepted by the filter contribute weight, so `domains=call`
+    /// yields the call-graph partition. Weak evidence counts half so inferred
+    /// links cannot glue unrelated clusters together. Groups arrive largest
+    /// first with a member-lexical tiebreak for stable ids.
+    pub fn communities_with_options(
+        &self,
+        filter: &GraphFilter,
+        pagination: GraphPagination,
+    ) -> Result<PagedComponents> {
+        let index = self.searcher.query().index();
+        let mut nodes: Vec<EntityId> = Vec::new();
+        index.for_each_function(|id, _| {
+            nodes.push(id);
+        });
+        nodes.sort();
+        let member_set: HashSet<EntityId> = nodes.iter().copied().collect();
+        let mut edges: Vec<(EntityId, EntityId, f32)> = Vec::new();
+        index.for_each_resolved_relation(|caller, relations| {
+            if !member_set.contains(&caller) {
+                return;
+            }
+            for relation in relations {
+                if !Self::relation_passes_filter(relation, filter) {
+                    continue;
+                }
+                let Some(callee) = relation.callee_id else {
+                    continue;
+                };
+                if callee == caller || !member_set.contains(&callee) {
+                    continue;
+                }
+                let mut weight = edge_load(&relation.relation_type, relation.call_frequency);
+                if confidence_of(relation) != Confidence::Extracted {
+                    weight *= 0.5;
+                }
+                if weight.is_finite() && weight > 0.0 {
+                    edges.push((caller, callee, weight));
+                }
+            }
+        });
+        let groups = cce_codegraph::communities::detect_communities(&nodes, &edges);
+        let total = groups.len();
+        let components = groups
+            .into_iter()
+            .skip(pagination.offset)
+            .take(pagination.limit)
+            .collect();
+        Ok(PagedComponents {
+            components,
+            total_components: total,
+        })
+    }
+
+    /// Community partition over internal edges, uncapped.
+    pub fn communities(&self) -> Result<Vec<Vec<EntityId>>> {
+        Ok(self
+            .communities_with_options(&GraphFilter::allow_all(), GraphPagination::default())?
+            .components)
+    }
+
     /// Ego neighborhood with relation filtering and pagination.
     pub fn ego_graph_with_options(
         &self,
@@ -326,7 +388,7 @@ impl GraphService {
         self.subgraph_with_options(&ids, filter, pagination)
     }
 
-    /// Compute graph centrality and clustering metrics for all entities.
+    /// Compute graph centrality metrics for all entities.
     pub fn compute_metrics(
         &self,
     ) -> std::collections::HashMap<cce_types::EntityId, cce_codegraph::graph_metrics::EntityMetrics>
@@ -1147,6 +1209,48 @@ mod tests {
         assert_eq!(location_of(&Span::unavailable()), String::new());
         let span = Span::new(0, 10, 41, 0, 41, 10);
         assert_eq!(location_of(&span), "L42");
+    }
+
+    #[test]
+    fn communities_separate_two_triangles_joined_by_bridge() {
+        use cce_codegraph::index::EntityIndexOps;
+
+        let base = cce_codegraph::RelationIndex::new();
+        for id in 1u64..=6 {
+            base.add_function_with_path(EntityId(id), entity(id, &format!("fn{id}")), "src/lib.rs".into());
+        }
+        for (from, to) in [(1, 2), (2, 3), (1, 3), (4, 5), (5, 6), (4, 6), (3, 4)] {
+            base.add_resolved_relation(cce_types::ResolvedRelation {
+                caller: EntityId(from),
+                callee_id: Some(EntityId(to)),
+                callee_name: format!("fn{to}"),
+                relation_type: RelationType::DirectCall,
+                span: Span::default(),
+                is_external: false,
+                external_type: None,
+                callee_symbol: None,
+                stdlib_category: None,
+                owner_type: None,
+                call_context: cce_types::relation::CallContext::Direct,
+                overload_signature: None,
+                call_frequency: 1,
+                cfg_condition: None,
+            });
+        }
+        let service = GraphService::new(Arc::new(RelationSearcher::new(Arc::new(
+            CallChainQuery::from_index(base),
+        ))));
+        let groups = service.communities().expect("communities");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].len(), 3);
+        assert_eq!(groups[1].len(), 3);
+    }
+
+    #[test]
+    fn test_communities_empty_is_empty() {
+        let service = empty_service();
+        let groups = service.communities().expect("communities");
+        assert!(groups.is_empty());
     }
 
     fn edge(source: &str, target: &str, relation: &str) -> GraphEdge {

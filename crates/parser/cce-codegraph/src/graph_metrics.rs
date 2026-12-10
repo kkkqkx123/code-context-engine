@@ -1,19 +1,15 @@
-//! Graph centrality and clustering metrics over the relation index.
+//! Graph centrality metrics over the relation index.
 //!
-//! Provides degree centrality, betweenness centrality (Brandes algorithm),
-//! local clustering coefficient, and PageRank over the resolved relation
+//! Provides degree centrality and PageRank over the resolved relation
 //! edges. All metrics operate on a snapshot index and return deterministic
 //! results ordered by entity id.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 
 use cce_types::EntityId;
 
 use crate::index::snapshot_index::LayeredSnapshotIndex;
 use crate::index::view::RelationIndexView;
-
-/// Maximum graph size for betweenness centrality (O(VE) complexity).
-const MAX_BETWEENNESS_NODES: usize = 5000;
 
 /// PageRank damping factor.
 const PAGERANK_DAMPING: f64 = 0.85;
@@ -29,10 +25,6 @@ const PAGERANK_MAX_ITER: usize = 100;
 pub struct EntityMetrics {
     /// Normalized degree centrality (0.0 to 1.0).
     pub degree_centrality: f64,
-    /// Normalized betweenness centrality (0.0 to 1.0), when computed.
-    pub betweenness_centrality: Option<f64>,
-    /// Local clustering coefficient (0.0 to 1.0).
-    pub clustering_coefficient: f64,
     /// PageRank score.
     pub pagerank: f64,
 }
@@ -61,9 +53,6 @@ fn build_out_edges(
 }
 
 /// Compute graph metrics for all entities in the index.
-///
-/// Betweenness centrality is only computed when the graph has at most
-/// `MAX_BETWEENNESS_NODES` nodes; otherwise it is skipped (returns `None`).
 pub fn compute_metrics(index: &LayeredSnapshotIndex) -> HashMap<EntityId, EntityMetrics> {
     let nodes: Vec<EntityId> = {
         let mut ids: Vec<EntityId> = Vec::new();
@@ -80,12 +69,6 @@ pub fn compute_metrics(index: &LayeredSnapshotIndex) -> HashMap<EntityId, Entity
     let adjacency = build_adjacency(index, &nodes);
     let out_edges = build_out_edges(index, &nodes);
     let degree = compute_degree_centrality(&nodes, &adjacency);
-    let betweenness = if n <= MAX_BETWEENNESS_NODES {
-        Some(compute_betweenness_centrality(&nodes, &adjacency))
-    } else {
-        None
-    };
-    let clustering = compute_clustering_coefficient(&nodes, &adjacency);
     let pagerank = compute_pagerank(&nodes, &out_edges);
 
     let mut result = HashMap::new();
@@ -94,8 +77,6 @@ pub fn compute_metrics(index: &LayeredSnapshotIndex) -> HashMap<EntityId, Entity
             *node,
             EntityMetrics {
                 degree_centrality: degree[node],
-                betweenness_centrality: betweenness.as_ref().map(|b| b[node]),
-                clustering_coefficient: clustering[node],
                 pagerank: pagerank[node],
             },
         );
@@ -105,11 +86,11 @@ pub fn compute_metrics(index: &LayeredSnapshotIndex) -> HashMap<EntityId, Entity
 
 /// Undirected adjacency over the resolved call edges.
 ///
-/// Every edge contributes to both endpoints. Degree centrality, betweenness
-/// and the local clustering coefficient are defined on the undirected
-/// projection of the call graph: a call from `a` to `b` raises the degree of
-/// `a` and of `b` alike. PageRank consumes the same list and is the one metric
-/// that must stay directed, so it re-reads the caller-keyed edges itself.
+/// Every edge contributes to both endpoints. Degree centrality is defined
+/// on the undirected projection of the call graph: a call from `a` to `b`
+/// raises the degree of `a` and of `b` alike. PageRank consumes the same
+/// list and is the one metric that must stay directed, so it re-reads the
+/// caller-keyed edges itself.
 fn build_adjacency(
     index: &LayeredSnapshotIndex,
     nodes: &[EntityId],
@@ -153,109 +134,6 @@ fn compute_degree_centrality(
     for node in nodes {
         let degree = adjacency.get(node).map(|v| v.len()).unwrap_or(0) as f64;
         result.insert(*node, degree / max_degree);
-    }
-    result
-}
-
-fn compute_betweenness_centrality(
-    nodes: &[EntityId],
-    adjacency: &HashMap<EntityId, Vec<EntityId>>,
-) -> HashMap<EntityId, f64> {
-    let n = nodes.len();
-    let mut cb: HashMap<EntityId, f64> = HashMap::new();
-    for node in nodes {
-        cb.insert(*node, 0.0);
-    }
-
-    for s in nodes {
-        let mut stack: Vec<EntityId> = Vec::new();
-        let mut pred: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
-        let mut sigma: HashMap<EntityId, f64> = HashMap::new();
-        let mut dist: HashMap<EntityId, i64> = HashMap::new();
-
-        for node in nodes {
-            pred.insert(*node, Vec::new());
-            sigma.insert(*node, 0.0);
-            dist.insert(*node, -1);
-        }
-        sigma.insert(*s, 1.0);
-        dist.insert(*s, 0);
-
-        let mut queue: VecDeque<EntityId> = VecDeque::from([*s]);
-        while let Some(v) = queue.pop_front() {
-            stack.push(v);
-            let d_v = dist[&v];
-            if let Some(neighbors) = adjacency.get(&v) {
-                for w in neighbors {
-                    if dist[w] < 0 {
-                        dist.insert(*w, d_v + 1);
-                        queue.push_back(*w);
-                    }
-                    if dist[w] == d_v + 1 {
-                        let sigma_v = sigma[&v];
-                        let entry = sigma.entry(*w).or_insert(0.0);
-                        *entry += sigma_v;
-                        pred.entry(*w).or_default().push(v);
-                    }
-                }
-            }
-        }
-
-        let mut delta: HashMap<EntityId, f64> = HashMap::new();
-        for node in nodes {
-            delta.insert(*node, 0.0);
-        }
-        while let Some(w) = stack.pop() {
-            for v in &pred[&w] {
-                let coeff = (sigma[v] / sigma[&w]) * (1.0 + delta[&w]);
-                *delta.entry(*v).or_insert(0.0) += coeff;
-            }
-            if w != *s {
-                *cb.entry(w).or_insert(0.0) += delta[&w];
-            }
-        }
-    }
-
-    if n > 2 {
-        let normalizer = ((n - 1) * (n - 2)) as f64;
-        for value in cb.values_mut() {
-            *value /= normalizer;
-        }
-    } else {
-        for value in cb.values_mut() {
-            *value = 0.0;
-        }
-    }
-    cb
-}
-
-fn compute_clustering_coefficient(
-    nodes: &[EntityId],
-    adjacency: &HashMap<EntityId, Vec<EntityId>>,
-) -> HashMap<EntityId, f64> {
-    let mut result = HashMap::new();
-    for node in nodes {
-        let neighbors = match adjacency.get(node) {
-            Some(n) if n.len() >= 2 => n,
-            _ => {
-                result.insert(*node, 0.0);
-                continue;
-            }
-        };
-        let neighbor_set: HashSet<EntityId> = neighbors.iter().copied().collect();
-        let k = neighbors.len();
-        let mut edges = 0usize;
-        for neighbor in neighbors {
-            if let Some(neighbor_neighbors) = adjacency.get(neighbor) {
-                for nn in neighbor_neighbors {
-                    if neighbor_set.contains(nn) {
-                        edges += 1;
-                    }
-                }
-            }
-        }
-        let possible = (k * (k - 1)) as f64;
-        result.insert(*node, edges as f64 / possible);
     }
     result
 }
@@ -390,7 +268,6 @@ mod tests {
         assert_eq!(metrics.len(), 1);
         let m = &metrics[&EntityId(1)];
         assert_eq!(m.degree_centrality, 0.0);
-        assert_eq!(m.clustering_coefficient, 0.0);
         assert!((m.pagerank - 1.0).abs() < 1e-6);
     }
 
@@ -413,32 +290,6 @@ mod tests {
         assert_eq!(metrics[&EntityId(1)].degree_centrality, 0.5);
         assert_eq!(metrics[&EntityId(2)].degree_centrality, 1.0);
         assert_eq!(metrics[&EntityId(3)].degree_centrality, 0.5);
-    }
-
-    #[test]
-    fn betweenness_centrality_of_middle_node() {
-        let mut index = RelationIndex::new();
-        for id in 1u64..=3 {
-            index.add_function_with_path(
-                EntityId(id),
-                test_entity(id, &format!("fn{id}")),
-                "lib.rs".into(),
-            );
-        }
-        index.add_resolved_relation(relation(1, 2));
-        index.add_resolved_relation(relation(2, 3));
-        let snapshot = LayeredSnapshotIndex::new(Arc::new(
-            crate::index::snapshot_index::RelationSnapshotIndex::from_index_owned(&mut index),
-        ));
-        let metrics = compute_metrics(&snapshot);
-        let b = metrics[&EntityId(2)]
-            .betweenness_centrality
-            .expect("betweenness");
-        assert!(b > 0.0);
-        let b1 = metrics[&EntityId(1)]
-            .betweenness_centrality
-            .expect("betweenness");
-        assert_eq!(b1, 0.0);
     }
 
     #[test]
