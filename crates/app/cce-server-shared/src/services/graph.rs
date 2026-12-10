@@ -204,6 +204,7 @@ impl CommunityOptionsSpec {
                 }
                 _ => None,
             },
+            ..GraphCommunityOptions::default()
         }
     }
 }

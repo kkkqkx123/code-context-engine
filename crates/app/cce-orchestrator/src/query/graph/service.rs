@@ -284,17 +284,22 @@ impl GraphService {
     ///
     /// Shares edge construction with the plain variant and additionally
     /// reports cohesion and hub per group. Hub governance stays off unless
-    /// the options enable it, keeping default exports stable.
+    /// the options enable it, keeping default exports stable. Inferred links
+    /// are scaled by the configured multiplier so weak evidence cannot glue
+    /// unrelated clusters together.
     pub fn communities_detailed_with_options(
         &self,
         filter: &GraphFilter,
         pagination: GraphPagination,
         options: GraphCommunityOptions,
     ) -> Result<PagedDetailedCommunities> {
-        let (nodes, edges) = self.community_inputs(filter);
+        let inferred_scale = options.sanitized_inferred_scale();
+        let (nodes, edges) = self.community_inputs(filter, inferred_scale);
         let codegraph_options = cce_codegraph::communities::CommunityOptions {
             resolution: options.resolution,
             hub_percentile: options.hub_percentile,
+            max_community_fraction: options.max_community_fraction,
+            cohesion_threshold: options.cohesion_threshold,
         };
         let detailed =
             cce_codegraph::communities::detect_communities_detailed(&nodes, &edges, codegraph_options);
@@ -322,6 +327,7 @@ impl GraphService {
     fn community_inputs(
         &self,
         filter: &GraphFilter,
+        inferred_scale: f32,
     ) -> (Vec<EntityId>, Vec<(EntityId, EntityId, f32)>) {
         let index = self.searcher.query().index();
         let mut nodes: Vec<EntityId> = Vec::new();
@@ -346,9 +352,7 @@ impl GraphService {
                     continue;
                 }
                 let mut weight = edge_load(&relation.relation_type, relation.call_frequency);
-                if confidence_of(relation) != Confidence::Extracted {
-                    weight *= 0.5;
-                }
+                weight *= options_scale(confidence_of(relation), inferred_scale);
                 if weight.is_finite() && weight > 0.0 {
                     edges.push((caller, callee, weight));
                 }
@@ -867,6 +871,23 @@ pub fn call_frequency_weight(call_frequency: u64) -> f32 {
 /// leaves the type weight untouched.
 pub fn edge_load(relation_type: &cce_types::RelationType, call_frequency: u64) -> f32 {
     edge_weight(relation_type) * call_frequency_weight(call_frequency)
+}
+
+/// Confidence multiplier for community weighting, sanitized to `0.0..=1.0`.
+///
+/// Extracted links keep full weight; deduced links are scaled by the
+/// configured multiplier so weak evidence cannot glue unrelated clusters.
+fn options_scale(confidence: Confidence, inferred_scale: f32) -> f32 {
+    match confidence {
+        Confidence::Extracted => 1.0,
+        Confidence::Inferred | Confidence::External => {
+            if inferred_scale.is_finite() && inferred_scale >= 0.0 {
+                inferred_scale.min(1.0)
+            } else {
+                0.5
+            }
+        }
+    }
 }
 
 #[cfg(test)]

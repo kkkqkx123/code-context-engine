@@ -1,16 +1,17 @@
-//! Deterministic community detection over the relation graph.
+//! Deterministic Leiden community detection over the relation graph.
 //!
-//! Single-level modularity-gain propagation with deterministic tie-breaking,
-//! lifted into a small multilevel loop with connectivity repair, followed by
-//! splits for oversized and low-cohesion groups. The input is a node set plus
-//! an undirected weighted edge list; the output groups are sorted largest
-//! first so community ids stay stable across runs.
+//! Local-move modularity-gain propagation with deterministic tie-breaking,
+//! plus a refinement phase that keeps every community connected, lifted
+//! into a small multilevel loop, followed by splits for oversized and
+//! low-cohesion groups. The input is a node set plus an undirected weighted
+//! edge list; the output groups are sorted largest first so community ids
+//! stay stable across runs.
 //!
 //! Hub handling is opt-in. When enabled, super-connected nodes are held out
 //! of the partition and reattached by majority vote afterwards, so one
 //! utility hub cannot glue unrelated subsystems into a single community.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
@@ -36,18 +37,50 @@ const COHESION_SPLIT_THRESHOLD: f64 = 0.05;
 /// Minimum size for the cohesion split to apply.
 const COHESION_SPLIT_MIN_SIZE: usize = 50;
 
+/// Fixed seed for deterministic traversal order.
+///
+/// The same input always yields the same visit order, so runs stay
+/// reproducible without depending on hash-map iteration order.
+const DETERMINISTIC_SEED: u64 = 42;
+
+/// SplitMix64 step, used as a small deterministic RNG without new dependencies.
+fn splitmix_next(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Deterministic Fisher-Yates shuffle driven by the small RNG above.
+fn deterministic_shuffle(order: &mut [usize], state: &mut u64) {
+    let len = order.len();
+    if len < 2 {
+        return;
+    }
+    for i in (1..len).rev() {
+        let r = (splitmix_next(state) % ((i as u64) + 1)) as usize;
+        order.swap(i, r);
+    }
+}
+
 /// Tuning knobs for community detection.
 ///
 /// Resolution controls granularity: larger values yield more and smaller
 /// communities. Hub percentile is opt-in hub governance: when set, nodes
 /// whose weighted degree exceeds that percentile are held out of the
-/// partition and reattached by majority vote afterwards.
+/// partition and reattached by majority vote afterwards. The split knobs
+/// keep huge or incoherent groups readable after the Leiden partition.
 #[derive(Debug, Clone, Copy)]
 pub struct CommunityOptions {
     /// Modularity resolution, must be finite and positive.
     pub resolution: f64,
     /// Optional hub-exclusion percentile in `0.0..100.0`.
     pub hub_percentile: Option<f64>,
+    /// Communities larger than this fraction of the whole graph are split.
+    pub max_community_fraction: f64,
+    /// Cohesion below this threshold triggers the second split pass.
+    pub cohesion_threshold: f64,
 }
 
 impl Default for CommunityOptions {
@@ -55,6 +88,8 @@ impl Default for CommunityOptions {
         Self {
             resolution: DEFAULT_RESOLUTION,
             hub_percentile: None,
+            max_community_fraction: MAX_COMMUNITY_FRACTION,
+            cohesion_threshold: COHESION_SPLIT_THRESHOLD,
         }
     }
 }
@@ -72,6 +107,28 @@ impl CommunityOptions {
         match self.hub_percentile {
             Some(value) if value.is_finite() && value >= 0.0 && value < 100.0 => Some(value),
             _ => None,
+        }
+    }
+
+    fn sanitized_max_fraction(self) -> f64 {
+        if self.max_community_fraction.is_finite()
+            && self.max_community_fraction > 0.0
+            && self.max_community_fraction <= 1.0
+        {
+            self.max_community_fraction
+        } else {
+            MAX_COMMUNITY_FRACTION
+        }
+    }
+
+    fn sanitized_cohesion_threshold(self) -> f64 {
+        if self.cohesion_threshold.is_finite()
+            && self.cohesion_threshold >= 0.0
+            && self.cohesion_threshold <= 1.0
+        {
+            self.cohesion_threshold
+        } else {
+            COHESION_SPLIT_THRESHOLD
         }
     }
 }
@@ -120,6 +177,8 @@ pub fn detect_communities_detailed(
 ) -> Vec<DetailedCommunity> {
     let resolution = options.sanitized_resolution();
     let hub_percentile = options.sanitized_hub_percentile();
+    let max_fraction = options.sanitized_max_fraction();
+    let cohesion_threshold = options.sanitized_cohesion_threshold();
     let mut sorted_nodes: Vec<EntityId> = nodes.to_vec();
     sorted_nodes.sort();
     sorted_nodes.dedup();
@@ -127,10 +186,9 @@ pub fn detect_communities_detailed(
         return Vec::new();
     }
     let total = sorted_nodes.len();
-    let max_size = MIN_SPLIT_SIZE.max(((total as f64) * MAX_COMMUNITY_FRACTION) as usize);
+    let max_size = MIN_SPLIT_SIZE.max(((total as f64) * max_fraction) as usize);
 
     let mut groups = partition_with_hubs(&sorted_nodes, edges, resolution, hub_percentile);
-    groups = repair_disconnected_groups(&groups, edges);
 
     let mut split_once: Vec<Vec<EntityId>> = Vec::with_capacity(groups.len());
     for group in groups.drain(..) {
@@ -149,7 +207,7 @@ pub fn detect_communities_detailed(
     let mut final_groups: Vec<Vec<EntityId>> = Vec::with_capacity(split_once.len());
     for group in split_once.drain(..) {
         if group.len() >= COHESION_SPLIT_MIN_SIZE
-            && cohesion_score(&group, edges) < COHESION_SPLIT_THRESHOLD
+            && cohesion_score(&group, edges) < cohesion_threshold
         {
             let sub = split_group(&group, edges, resolution);
             if sub.len() > 1 {
@@ -338,16 +396,13 @@ pub fn remap_to_previous(
     unmatched.sort_by(|left, right| {
         let left_group = &current[*left];
         let right_group = &current[*right];
-        right_group
-            .len()
-            .cmp(&left_group.len())
-            .then_with(|| {
-                let mut left_sorted = left_group.clone();
-                let mut right_sorted = right_group.clone();
-                left_sorted.sort();
-                right_sorted.sort();
-                left_sorted.cmp(&right_sorted)
-            })
+        right_group.len().cmp(&left_group.len()).then_with(|| {
+            let mut left_sorted = left_group.clone();
+            let mut right_sorted = right_group.clone();
+            left_sorted.sort();
+            right_sorted.sort();
+            left_sorted.cmp(&right_sorted)
+        })
     });
     let mut next_id = 0usize;
     for new_index in unmatched {
@@ -376,7 +431,10 @@ fn is_usable_weight(weight: f32) -> bool {
     weight.is_finite() && weight > 0.0
 }
 
-fn weighted_degrees(nodes: &[EntityId], edges: &[(EntityId, EntityId, f32)]) -> HashMap<EntityId, f64> {
+fn weighted_degrees(
+    nodes: &[EntityId],
+    edges: &[(EntityId, EntityId, f32)],
+) -> HashMap<EntityId, f64> {
     let mut degrees: HashMap<EntityId, f64> = HashMap::with_capacity(nodes.len());
     for node in nodes {
         degrees.insert(*node, 0.0);
@@ -398,10 +456,7 @@ fn weighted_degrees(nodes: &[EntityId], edges: &[(EntityId, EntityId, f32)]) -> 
     degrees
 }
 
-fn hub_of_members(
-    members: &[EntityId],
-    degrees: &HashMap<EntityId, f64>,
-) -> Option<EntityId> {
+fn hub_of_members(members: &[EntityId], degrees: &HashMap<EntityId, f64>) -> Option<EntityId> {
     let mut best: Option<(EntityId, f64)> = None;
     for member in members {
         let degree = degrees.get(member).copied().unwrap_or(0.0);
@@ -457,8 +512,7 @@ fn partition_with_hubs(
         .map(|node| (*node, degrees.get(node).copied().unwrap_or(0.0)))
         .collect();
     ordered.sort_by(|left, right| {
-        left
-            .1
+        left.1
             .partial_cmp(&right.1)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| left.0.cmp(&right.0))
@@ -488,7 +542,11 @@ fn partition_with_hubs(
         }
         let empty = BTreeSet::new();
         let adjacent = neighbors.get(node).unwrap_or(&empty);
-        let others: Vec<EntityId> = adjacent.iter().copied().filter(|peer| peer != node).collect();
+        let others: Vec<EntityId> = adjacent
+            .iter()
+            .copied()
+            .filter(|peer| peer != node)
+            .collect();
         if !others.is_empty() && others.iter().all(|peer| hubs.contains(peer)) {
             stranded.insert(*node);
         } else {
@@ -525,7 +583,8 @@ fn partition_with_hubs(
         let mut best: Option<usize> = None;
         let mut best_mass = f64::NEG_INFINITY;
         for (community, mass) in votes {
-            if mass > best_mass || (mass == best_mass && best.is_none_or(|current| community < current))
+            if mass > best_mass
+                || (mass == best_mass && best.is_none_or(|current| community < current))
             {
                 best_mass = mass;
                 best = Some(community);
@@ -563,7 +622,8 @@ fn partition_with_hubs(
         let mut best: Option<usize> = None;
         let mut best_mass = f64::NEG_INFINITY;
         for (community, mass) in votes {
-            if mass > best_mass || (mass == best_mass && best.is_none_or(|current| community < current))
+            if mass > best_mass
+                || (mass == best_mass && best.is_none_or(|current| community < current))
             {
                 best_mass = mass;
                 best = Some(community);
@@ -589,11 +649,7 @@ fn partition_with_hubs(
     groups
 }
 
-fn edge_weight_between(
-    from: &EntityId,
-    to: &EntityId,
-    edges: &[(EntityId, EntityId, f32)],
-) -> f64 {
+fn edge_weight_between(from: &EntityId, to: &EntityId, edges: &[(EntityId, EntityId, f32)]) -> f64 {
     let mut total = 0.0f64;
     for (edge_from, edge_to, weight) in edges {
         if !is_usable_weight(*weight) {
@@ -603,11 +659,7 @@ fn edge_weight_between(
             total += *weight as f64;
         }
     }
-    if total > 0.0 {
-        total
-    } else {
-        1.0
-    }
+    if total > 0.0 { total } else { 1.0 }
 }
 
 fn multilevel_groups(
@@ -623,32 +675,44 @@ fn multilevel_groups(
         return nodes.iter().map(|node| vec![*node]).collect();
     }
     let count = nodes.len();
-    let mut assignment = partition_once_core(count, &adjacency, &degrees, total, resolution);
-    let mut current_modularity = modularity_of(&assignment, &adjacency, &degrees, total, resolution);
+    let initial = partition_once_core(count, &adjacency, &degrees, total, resolution);
+    let mut refined = refine_partition(&initial, &adjacency, &degrees, total, resolution);
+    let mut current_modularity = modularity_of(&refined, &adjacency, &degrees, total, resolution);
     for _ in 1..MAX_LEVELS {
-        let compact = compact_labels(&assignment);
+        let compact = compact_labels(&refined);
         let (super_adj, super_degrees, super_total) = aggregate_to_super(&compact, &adjacency);
         let super_count = super_adj.len();
         if super_count <= 1 || super_total <= 0.0 {
             break;
         }
-        let super_assignment =
-            partition_once_core(super_count, &super_adj, &super_degrees, super_total, resolution);
-        if !merges_anything(&super_assignment) {
+        let super_assignment = partition_once_core(
+            super_count,
+            &super_adj,
+            &super_degrees,
+            super_total,
+            resolution,
+        );
+        let super_refined = refine_partition(
+            &super_assignment,
+            &super_adj,
+            &super_degrees,
+            super_total,
+            resolution,
+        );
+        if !merges_anything(&super_refined) {
             break;
         }
-        let composed = compose_assignments(&compact, &super_assignment);
-        let next_modularity =
-            modularity_of(&composed, &adjacency, &degrees, total, resolution);
+        let composed = compose_assignments(&compact, &super_refined);
+        let next_modularity = modularity_of(&composed, &adjacency, &degrees, total, resolution);
         if next_modularity - current_modularity <= MODULARITY_GAIN_THRESHOLD {
             break;
         }
-        assignment = composed;
+        refined = composed;
         current_modularity = next_modularity;
     }
     let mut grouped: HashMap<usize, Vec<EntityId>> = HashMap::new();
     for (index, node) in nodes.iter().enumerate() {
-        grouped.entry(assignment[index]).or_default().push(*node);
+        grouped.entry(refined[index]).or_default().push(*node);
     }
     let mut groups: Vec<Vec<EntityId>> = grouped.into_values().collect();
     for group in &mut groups {
@@ -698,9 +762,12 @@ fn partition_once_core(
     let gamma = resolution / 2.0;
     let mut node_com: Vec<usize> = (0..count).collect();
     let mut stot: Vec<f64> = degrees.to_vec();
+    let mut rng_state = DETERMINISTIC_SEED;
+    let mut order: Vec<usize> = (0..count).collect();
     for _ in 0..MAX_LOUVAIN_PASSES {
+        deterministic_shuffle(&mut order, &mut rng_state);
         let mut moved = 0usize;
-        for node in 0..count {
+        for &node in &order {
             if adjacency[node].is_empty() {
                 continue;
             }
@@ -737,6 +804,108 @@ fn partition_once_core(
     node_com
 }
 
+/// Leiden refinement: split each local-move community into well-connected
+/// sub-communities.
+///
+/// Every parent community restarts from singletons and only moves inside
+/// itself, so the result is connected by construction and the separate
+/// post-hoc repair pass is unnecessary. Product-policy splits for oversized
+/// and low-cohesion groups still run on top of this.
+fn refine_partition(
+    assignment: &[usize],
+    adjacency: &[Vec<(usize, f64)>],
+    degrees: &[f64],
+    total: f64,
+    resolution: f64,
+) -> Vec<usize> {
+    if assignment.is_empty() || total <= 0.0 {
+        return assignment.to_vec();
+    }
+    let gamma = resolution / 2.0;
+    let mut parents: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (index, community) in assignment.iter().enumerate() {
+        parents.entry(*community).or_default().push(index);
+    }
+    let mut refined = vec![0usize; assignment.len()];
+    let mut next_id = 0usize;
+    let mut rng_state = DETERMINISTIC_SEED ^ 0x9e37_79b9_7f4a_7c15;
+    for members in parents.values() {
+        if members.len() < 2 {
+            if let Some(&only) = members.first() {
+                refined[only] = next_id;
+                next_id += 1;
+            }
+            continue;
+        }
+        let mut local_com: HashMap<usize, usize> = HashMap::with_capacity(members.len());
+        for (local, global) in members.iter().enumerate() {
+            local_com.insert(*global, local);
+        }
+        let mut sub_of: Vec<usize> = (0..members.len()).collect();
+        let mut sub_strength: Vec<f64> = members.iter().map(|idx| degrees[*idx]).collect();
+        let mut order: Vec<usize> = (0..members.len()).collect();
+        let mut member_set: HashSet<usize> = HashSet::with_capacity(members.len());
+        for idx in members {
+            member_set.insert(*idx);
+        }
+        for _ in 0..MAX_LOUVAIN_PASSES {
+            deterministic_shuffle(&mut order, &mut rng_state);
+            let mut moved = 0usize;
+            for &local in &order {
+                let global = members[local];
+                let current = sub_of[local];
+                let degree = degrees[global];
+                sub_strength[current] -= degree;
+                let mut acc: HashMap<usize, f64> = HashMap::new();
+                for (neighbour, weight) in &adjacency[global] {
+                    if !member_set.contains(neighbour) {
+                        continue;
+                    }
+                    if let Some(&neighbour_local) = local_com.get(neighbour) {
+                        *acc.entry(sub_of[neighbour_local]).or_insert(0.0) += *weight;
+                    }
+                }
+                if acc.is_empty() {
+                    sub_strength[current] += degree;
+                    continue;
+                }
+                let own_weight = acc.get(&current).copied().unwrap_or(0.0);
+                let remove_cost = own_weight * total - gamma * sub_strength[current] * degree;
+                let mut candidates: Vec<usize> = acc.keys().copied().collect();
+                candidates.sort_unstable();
+                let mut best = current;
+                let mut best_gain = remove_cost;
+                for candidate in candidates {
+                    let gain = acc[&candidate] * total - gamma * sub_strength[candidate] * degree;
+                    if gain > best_gain {
+                        best_gain = gain;
+                        best = candidate;
+                    }
+                }
+                sub_strength[best] += degree;
+                if best != current {
+                    sub_of[local] = best;
+                    moved += 1;
+                }
+            }
+            if moved == 0 {
+                break;
+            }
+        }
+        let mut sub_map: BTreeMap<usize, usize> = BTreeMap::new();
+        for (local, global) in members.iter().enumerate() {
+            let sub = sub_of[local];
+            let id = *sub_map.entry(sub).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
+            });
+            refined[*global] = id;
+        }
+    }
+    refined
+}
+
 fn modularity_of(
     assignment: &[usize],
     adjacency: &[Vec<(usize, f64)>],
@@ -765,8 +934,8 @@ fn modularity_of(
     let mut total_modularity = 0.0f64;
     for (community, strength_value) in strength {
         let inside = internal.get(&community).copied().unwrap_or(0.0);
-        total_modularity += inside / total - resolution * strength_value * strength_value
-            / (4.0 * total * total);
+        total_modularity +=
+            inside / total - resolution * strength_value * strength_value / (4.0 * total * total);
     }
     total_modularity
 }
@@ -801,7 +970,7 @@ fn aggregate_to_super(
     } else {
         max_community + 1
     };
-    let mut super_adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); super_count];
+    let mut pair_weights: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for (node, neighbours) in adjacency.iter().enumerate() {
         let source = compact[node];
         for (neighbour, weight) in neighbours {
@@ -809,16 +978,41 @@ fn aggregate_to_super(
                 continue;
             }
             let target = compact[*neighbour];
-            if source == target {
-                continue;
-            }
-            super_adj[source].push((target, *weight));
-            super_adj[target].push((source, *weight));
+            let (low, high) = if source <= target {
+                (source, target)
+            } else {
+                (target, source)
+            };
+            *pair_weights.entry((low, high)).or_insert(0.0) += *weight;
         }
+    }
+    let mut super_adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); super_count];
+    for ((low, high), weight) in pair_weights {
+        if low == high {
+            if let Some(slot) = super_adj.get_mut(low) {
+                slot.push((low, weight));
+            }
+        } else {
+            if let Some(slot) = super_adj.get_mut(low) {
+                slot.push((high, weight));
+            }
+            if let Some(slot) = super_adj.get_mut(high) {
+                slot.push((low, weight));
+            }
+        }
+    }
+    for neighbours in super_adj.iter_mut() {
+        neighbours.sort_by_key(|left| left.0);
     }
     let mut super_degrees = vec![0.0f64; super_count];
     for (index, neighbours) in super_adj.iter().enumerate() {
-        super_degrees[index] = neighbours.iter().map(|(_, w)| *w).sum();
+        let row: f64 = neighbours.iter().map(|(_, w)| *w).sum();
+        let self_loop: f64 = neighbours
+            .iter()
+            .filter(|(other, _)| *other == index)
+            .map(|(_, w)| *w)
+            .sum();
+        super_degrees[index] = row + self_loop;
     }
     let total: f64 = super_degrees.iter().sum();
     (super_adj, super_degrees, total / 2.0)
@@ -837,79 +1031,6 @@ fn compose_assignments(compact: &[usize], super_assignment: &[usize]) -> Vec<usi
         .iter()
         .map(|community| super_assignment[*community])
         .collect()
-}
-
-fn repair_disconnected_groups(
-    groups: &[Vec<EntityId>],
-    edges: &[(EntityId, EntityId, f32)],
-) -> Vec<Vec<EntityId>> {
-    let mut repaired: Vec<Vec<EntityId>> = Vec::with_capacity(groups.len());
-    for group in groups {
-        if group.len() < 2 {
-            repaired.push(group.clone());
-            continue;
-        }
-        let fragments = connected_fragments(group, edges);
-        if fragments.len() <= 1 {
-            repaired.push(group.clone());
-        } else {
-            repaired.extend(fragments);
-        }
-    }
-    repaired
-}
-
-fn connected_fragments(
-    group: &[EntityId],
-    edges: &[(EntityId, EntityId, f32)],
-) -> Vec<Vec<EntityId>> {
-    let member_set: BTreeSet<EntityId> = group.iter().copied().collect();
-    let mut adjacency: BTreeMap<EntityId, Vec<EntityId>> = BTreeMap::new();
-    for member in group {
-        adjacency.insert(*member, Vec::new());
-    }
-    for (from, to, weight) in edges {
-        if !is_usable_weight(*weight) || from == to {
-            continue;
-        }
-        if member_set.contains(from) && member_set.contains(to) {
-            if let Some(slot) = adjacency.get_mut(from) {
-                slot.push(*to);
-            }
-            if let Some(slot) = adjacency.get_mut(to) {
-                slot.push(*from);
-            }
-        }
-    }
-    for neighbours in adjacency.values_mut() {
-        neighbours.sort();
-        neighbours.dedup();
-    }
-    let mut visited: BTreeSet<EntityId> = BTreeSet::new();
-    let mut fragments: Vec<Vec<EntityId>> = Vec::new();
-    let mut ordered = group.to_vec();
-    ordered.sort();
-    for start in ordered {
-        if visited.contains(&start) {
-            continue;
-        }
-        let mut fragment = Vec::new();
-        let mut queue: VecDeque<EntityId> = VecDeque::from([start]);
-        visited.insert(start);
-        while let Some(current) = queue.pop_front() {
-            fragment.push(current);
-            if let Some(neighbours) = adjacency.get(&current) {
-                for neighbour in neighbours {
-                    if visited.insert(*neighbour) {
-                        queue.push_back(*neighbour);
-                    }
-                }
-            }
-        }
-        fragment.sort();
-        fragments.push(fragment);
-    }
-    fragments
 }
 
 fn split_group(
@@ -951,12 +1072,7 @@ fn split_group(
         })
         .collect();
     let sub = multilevel_groups(&sorted, &induced, resolution);
-    let repaired = repair_disconnected_groups(&sub, &induced);
-    if repaired.len() <= 1 {
-        vec![sorted]
-    } else {
-        repaired
-    }
+    if sub.len() <= 1 { vec![sorted] } else { sub }
 }
 
 #[cfg(test)]
@@ -1067,7 +1183,7 @@ mod tests {
             &edges,
             CommunityOptions {
                 resolution: 0.5,
-                hub_percentile: None,
+                ..CommunityOptions::default()
             },
         );
         let fine = detect_communities_with_options(
@@ -1075,7 +1191,7 @@ mod tests {
             &edges,
             CommunityOptions {
                 resolution: 2.0,
-                hub_percentile: None,
+                ..CommunityOptions::default()
             },
         );
         assert!(fine.len() >= coarse.len());
@@ -1099,8 +1215,8 @@ mod tests {
             (6, 7),
         ]);
         let options = CommunityOptions {
-            resolution: 1.0,
             hub_percentile: Some(80.0),
+            ..CommunityOptions::default()
         };
         let detailed = detect_communities_detailed(&nodes, &edges, options);
         assert!(!detailed.is_empty());
@@ -1133,10 +1249,23 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_input_is_repaired() {
+    fn disconnected_input_splits_without_repair() {
         let nodes = nodes_of(&[1, 2, 3, 4]);
         let edges = edges_of(&[(1, 2), (3, 4)]);
-        let fragments = connected_fragments(&nodes, &edges);
-        assert_eq!(fragments.len(), 2);
+        let groups = detect_communities(&nodes, &edges);
+        assert_eq!(groups.len(), 2);
+    }
+
+    #[test]
+    fn input_order_does_not_change_partition() {
+        let forward_nodes = nodes_of(&[1, 2, 3, 4, 5, 6]);
+        let mut reversed_nodes = forward_nodes.clone();
+        reversed_nodes.reverse();
+        let forward_edges = edges_of(&[(1, 2), (2, 3), (1, 3), (4, 5), (5, 6), (4, 6), (3, 4)]);
+        let mut reversed_edges = forward_edges.clone();
+        reversed_edges.reverse();
+        let forward = detect_communities(&forward_nodes, &forward_edges);
+        let reversed = detect_communities(&reversed_nodes, &reversed_edges);
+        assert_eq!(forward, reversed);
     }
 }

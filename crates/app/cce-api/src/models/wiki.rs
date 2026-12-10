@@ -159,6 +159,9 @@ pub struct WikiFileMetrics {
 /// one of its entities. Consumers must not assume a file partition.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WikiCluster {
+    /// Stable community id within the export, largest community first.
+    #[serde(default)]
+    pub id: usize,
     pub files: Vec<String>,
     pub entity_count: usize,
     /// Intra-community edge density in `0.0..=1.0`.
@@ -167,6 +170,18 @@ pub struct WikiCluster {
     /// File holding the hub member, empty when unknown.
     #[serde(default)]
     pub hub: String,
+    /// Membership fingerprint, stable for identical membership.
+    #[serde(default)]
+    pub signature: String,
+}
+
+/// One cross-community dependency: file edges crossing two communities.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WikiCommunityEdge {
+    pub from_community: usize,
+    pub to_community: usize,
+    /// Number of file-level dependency edges crossing the pair.
+    pub weight: usize,
 }
 
 /// Community partition of the relation graph.
@@ -175,6 +190,12 @@ pub struct WikiClusters {
     /// Largest community first.
     pub clusters: Vec<WikiCluster>,
     pub truncated: bool,
+    /// Cross-community dependencies, heaviest first.
+    #[serde(default)]
+    pub edges: Vec<WikiCommunityEdge>,
+    /// Stable ids of low-cohesion communities needing attention.
+    #[serde(default)]
+    pub low_cohesion: Vec<usize>,
 }
 
 /// One reading-path recommendation.

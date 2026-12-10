@@ -276,12 +276,20 @@ pub struct PagedComponents {
 /// Resolution controls granularity: larger values yield more and smaller
 /// communities. Hub percentile enables hub governance: nodes above that
 /// degree percentile are held out and reattached by majority vote.
+/// Inferred scale down-weights deduced links so they cannot glue unrelated
+/// clusters; the split knobs keep huge or incoherent groups readable.
 #[derive(Debug, Clone, Copy)]
 pub struct GraphCommunityOptions {
     /// Modularity resolution, finite and positive.
     pub resolution: f64,
     /// Optional hub-exclusion percentile in `0.0..100.0`.
     pub hub_percentile: Option<f64>,
+    /// Weight multiplier for inferred links in `0.0..=1.0`.
+    pub inferred_scale: f32,
+    /// Communities larger than this fraction of the graph are split.
+    pub max_community_fraction: f64,
+    /// Cohesion below this threshold triggers the second split pass.
+    pub cohesion_threshold: f64,
 }
 
 impl Default for GraphCommunityOptions {
@@ -289,6 +297,28 @@ impl Default for GraphCommunityOptions {
         Self {
             resolution: 1.0,
             hub_percentile: None,
+            inferred_scale: 0.5,
+            max_community_fraction: 0.25,
+            cohesion_threshold: 0.05,
+        }
+    }
+}
+
+impl GraphCommunityOptions {
+    /// Sanitized inferred-link multiplier in `0.0..=1.0`.
+    pub fn sanitized_inferred_scale(&self) -> f32 {
+        if self.inferred_scale.is_finite() && self.inferred_scale >= 0.0 {
+            self.inferred_scale.min(1.0)
+        } else {
+            0.5
+        }
+    }
+
+    /// Weight multiplier for one edge confidence.
+    pub fn confidence_scale(&self, confidence: Confidence) -> f32 {
+        match confidence {
+            Confidence::Extracted => 1.0,
+            Confidence::Inferred | Confidence::External => self.sanitized_inferred_scale(),
         }
     }
 }

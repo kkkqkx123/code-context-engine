@@ -47,6 +47,27 @@ pub struct WikiCommunityConfig {
     pub resolution: f64,
     /// Optional hub-exclusion percentile in `0.0..100.0`; `None` disables.
     pub hub_percentile: Option<f64>,
+    /// Weight multiplier for inferred links in `0.0..=1.0`.
+    #[serde(default = "default_inferred_scale")]
+    pub inferred_scale: f32,
+    /// Communities larger than this fraction of the graph are split.
+    #[serde(default = "default_max_community_fraction")]
+    pub max_community_fraction: f64,
+    /// Cohesion below this threshold triggers the second split pass.
+    #[serde(default = "default_cohesion_threshold")]
+    pub cohesion_threshold: f64,
+}
+
+fn default_inferred_scale() -> f32 {
+    0.5
+}
+
+fn default_max_community_fraction() -> f64 {
+    0.25
+}
+
+fn default_cohesion_threshold() -> f64 {
+    0.05
 }
 
 impl Default for WikiCommunityConfig {
@@ -54,6 +75,9 @@ impl Default for WikiCommunityConfig {
         Self {
             resolution: 1.0,
             hub_percentile: None,
+            inferred_scale: default_inferred_scale(),
+            max_community_fraction: default_max_community_fraction(),
+            cohesion_threshold: default_cohesion_threshold(),
         }
     }
 }
@@ -111,6 +135,33 @@ impl Validate for WikiExportConfig {
                     "must be within 0.0..100.0",
                 ));
             }
+        }
+        if !self.community.inferred_scale.is_finite()
+            || self.community.inferred_scale < 0.0
+            || self.community.inferred_scale > 1.0
+        {
+            return Err(ConfigValidationError::invalid_field(
+                "wiki.community.inferred_scale",
+                "must be within 0.0..=1.0",
+            ));
+        }
+        if !self.community.max_community_fraction.is_finite()
+            || self.community.max_community_fraction <= 0.0
+            || self.community.max_community_fraction > 1.0
+        {
+            return Err(ConfigValidationError::invalid_field(
+                "wiki.community.max_community_fraction",
+                "must be within 0.0..1.0 exclusive of zero",
+            ));
+        }
+        if !self.community.cohesion_threshold.is_finite()
+            || self.community.cohesion_threshold < 0.0
+            || self.community.cohesion_threshold > 1.0
+        {
+            return Err(ConfigValidationError::invalid_field(
+                "wiki.community.cohesion_threshold",
+                "must be within 0.0..=1.0",
+            ));
         }
         Ok(())
     }

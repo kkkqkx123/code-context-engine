@@ -22,9 +22,9 @@ type RelationSearcherCache = Arc<RwLock<HashMap<i64, RelationSearcherEntry>>>;
 
 /// Graph-derived partition reused across WCP exports of one snapshot.
 ///
-/// Keyed by `(project_id, relation_epoch, resolution_bits, hub_bits)` inside
-/// [`WikiGraphCache`], so a snapshot or parameter change naturally invalidates
-/// the entry without explicit eviction.
+/// Cached under tuning knobs only; the stored epoch tells whether the entry
+/// still matches the current snapshot. A newer snapshot recomputes and
+/// remaps onto the stored assignment so community ids stay stable.
 #[derive(Debug, Clone)]
 pub struct CachedCommunity {
     /// Members in ascending order.
@@ -38,14 +38,17 @@ pub struct CachedCommunity {
 /// Graph-derived metrics reused across WCP exports of one snapshot.
 #[derive(Debug, Clone)]
 pub struct CachedGraphMetrics {
+    pub relation_epoch: i64,
     pub entity_metrics: HashMap<EntityId, EntityMetrics>,
     pub communities: Vec<CachedCommunity>,
 }
 
 /// Process-wide cache of expensive graph computations shared by the HTTP,
 /// MCP and CLI surfaces. Bounded and TTL-limited; correctness never depends
-/// on a hit.
-pub type WikiGraphCache = Cache<(i64, i64, u64, u64), Arc<CachedGraphMetrics>>;
+/// on a hit. The key holds tuning knobs only, so a newer snapshot can reuse
+/// the previous assignment for stable community ids.
+pub type WikiGraphCache =
+    Cache<(i64, u64, u64, u64, u64, u64), Arc<CachedGraphMetrics>>;
 
 /// Build the WCP graph cache: small, short-lived, snapshot-keyed.
 fn new_wiki_graph_cache() -> WikiGraphCache {

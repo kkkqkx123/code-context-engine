@@ -50,6 +50,8 @@ pub const MAX_WCP_DEP_EDGES: usize = 20_000;
 pub const MAX_WCP_EXTERNAL_DEPS: usize = 2_000;
 /// Maximum clusters before truncation.
 pub const MAX_WCP_CLUSTERS: usize = 1_000;
+/// Maximum cross-community edges before truncation.
+pub const MAX_WCP_COMMUNITY_EDGES: usize = 2_000;
 /// Maximum edges per Mermaid skeleton.
 pub const MAX_MERMAID_EDGES: usize = 300;
 
@@ -666,27 +668,32 @@ pub async fn export_context(
         MAX_WCP_EXTERNAL_DEPS,
     );
 
-    // Reuse graph-derived metrics across exports of the same snapshot.
-    // The cache key includes the relation epoch plus the community tuning
-    // knobs, so a newer snapshot or a parameter change computes fresh
-    // results without explicit invalidation.
+    // Reuse graph-derived metrics across exports of the same tuning knobs.
+    // The key holds parameters only; the stored epoch tells whether the
+    // entry matches the current snapshot. A newer snapshot recomputes and
+    // remaps onto the stored assignment so community ids stay stable.
     let graph = GraphService::new(access.searcher.clone());
     let community_options = cce_orchestrator::query::GraphCommunityOptions {
         resolution: config.community.resolution,
         hub_percentile: config.community.hub_percentile,
+        inferred_scale: config.community.inferred_scale,
+        max_community_fraction: config.community.max_community_fraction,
+        cohesion_threshold: config.community.cohesion_threshold,
     };
     let cache_key = (
         project_id,
-        access.snapshot.relation_epoch,
         community_options.resolution.to_bits(),
         community_options
             .hub_percentile
             .map(f64::to_bits)
             .unwrap_or(u64::MAX),
+        community_options.inferred_scale.to_bits() as u64,
+        community_options.max_community_fraction.to_bits(),
+        community_options.cohesion_threshold.to_bits(),
     );
-    let cached = if let Some(hit) = state.wiki_graph_cache.get(&cache_key).await {
-        hit
-    } else {
+    let cached = match state.wiki_graph_cache.get(&cache_key).await {
+        Some(hit) if hit.relation_epoch == access.snapshot.relation_epoch => hit,
+        previous => {
         let entity_metrics = graph.compute_metrics();
         let detailed = graph
             .communities_detailed_with_options(
@@ -695,16 +702,45 @@ pub async fn export_context(
                 community_options,
             )
             .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
-        let communities = detailed
+        let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
             .communities
-            .into_iter()
-            .map(|community| crate::context::CachedCommunity {
-                members: community.members,
-                cohesion: community.cohesion,
-                hub: community.hub,
-            })
+            .iter()
+            .map(|community| community.members.clone())
             .collect();
+        if let Some(previous) = previous.as_ref() {
+            let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
+            for (index, community) in previous.communities.iter().enumerate() {
+                for member in &community.members {
+                    previous_map.insert(*member, index);
+                }
+            }
+            groups =
+                cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
+        }
+        let signatures = cce_codegraph::communities::community_fingerprints(&groups);
+        let mut by_members: HashMap<Vec<cce_types::EntityId>, (f64, Option<cce_types::EntityId>)> =
+            HashMap::new();
+        for community in &detailed.communities {
+            let mut members = community.members.clone();
+            members.sort();
+            by_members.insert(members, (community.cohesion, community.hub));
+        }
+        let communities = groups
+            .into_iter()
+            .zip(signatures)
+            .map(|(mut members, _signature)| {
+                members.sort();
+                let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
+                crate::context::CachedCommunity {
+                    members,
+                    cohesion,
+                    hub,
+                }
+            })
+            .collect::<Vec<_>>();
+        let _ = by_members;
         let value = Arc::new(CachedGraphMetrics {
+            relation_epoch: access.snapshot.relation_epoch,
             entity_metrics,
             communities,
         });
@@ -713,6 +749,7 @@ pub async fn export_context(
             .insert(cache_key, value.clone())
             .await;
         value
+        }
     };
     let entity_metrics = &cached.entity_metrics;
 
@@ -743,13 +780,19 @@ pub async fn export_context(
 
     // Communities: modular partition projected to files, largest first.
     // The projection may overlap: one file appears in every community
-    // holding one of its entities.
+    // holding one of its entities. Ids are stable across snapshots via the
+    // cached remap above, so downstream pages can track them incrementally.
     let communities = &cached.communities;
+    let signatures =
+        cce_codegraph::communities::community_fingerprints(
+            &communities.iter().map(|community| community.members.clone()).collect::<Vec<_>>(),
+        );
     let clusters_truncated = communities.len() > MAX_WCP_CLUSTERS;
     let clusters: Vec<_> = communities
         .iter()
+        .enumerate()
         .take(MAX_WCP_CLUSTERS)
-        .map(|community| {
+        .map(|(cid, community)| {
             let mut files: BTreeSet<String> = BTreeSet::new();
             for id in &community.members {
                 if let Some(file) = index.get_file_path_by_entity(*id) {
@@ -761,12 +804,61 @@ pub async fn export_context(
                 .and_then(|id| index.get_file_path_by_entity(id))
                 .unwrap_or_default();
             WikiClusterFiles {
+                id: cid,
                 files: files.into_iter().collect(),
                 entity_count: community.members.len(),
                 cohesion: community.cohesion,
                 hub,
+                signature: signatures.get(cid).cloned().unwrap_or_default(),
             }
         })
+        .collect();
+    let mut file_communities: HashMap<String, Vec<usize>> = HashMap::new();
+    for cluster in clusters.iter() {
+        for file in cluster.files.iter() {
+            file_communities.entry(file.clone()).or_default().push(cluster.id);
+        }
+    }
+    let mut pair_weights: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for edge in dep_edges.iter() {
+        if edge.is_external || edge.from_file.is_empty() || edge.to_file.is_empty() {
+            continue;
+        }
+        let empty: Vec<usize> = Vec::new();
+        let from = file_communities.get(&edge.from_file).unwrap_or(&empty);
+        let to = file_communities.get(&edge.to_file).unwrap_or(&empty);
+        for left in from {
+            for right in to {
+                if left == right {
+                    continue;
+                }
+                let (low, high) = if left < right { (*left, *right) } else { (*right, *left) };
+                *pair_weights.entry((low, high)).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut community_edges: Vec<cce_api::models::WikiCommunityEdge> = pair_weights
+        .into_iter()
+        .map(|((from_community, to_community), weight)| {
+            cce_api::models::WikiCommunityEdge {
+                from_community,
+                to_community,
+                weight,
+            }
+        })
+        .collect();
+    community_edges.sort_by(|left, right| {
+        right
+            .weight
+            .cmp(&left.weight)
+            .then_with(|| left.from_community.cmp(&right.from_community))
+            .then_with(|| left.to_community.cmp(&right.to_community))
+    });
+    community_edges.truncate(MAX_WCP_COMMUNITY_EDGES);
+    let low_cohesion: Vec<usize> = clusters
+        .iter()
+        .filter(|cluster| cluster.cohesion < 0.1 && cluster.entity_count >= 10)
+        .map(|cluster| cluster.id)
         .collect();
 
     // Reading path over every project file, with PageRank from the metrics.
@@ -856,13 +948,17 @@ pub async fn export_context(
             clusters: clusters
                 .into_iter()
                 .map(|cluster| cce_api::models::WikiCluster {
+                    id: cluster.id,
                     files: cluster.files,
                     entity_count: cluster.entity_count,
                     cohesion: cluster.cohesion,
                     hub: cluster.hub,
+                    signature: cluster.signature,
                 })
                 .collect(),
             truncated: clusters_truncated,
+            edges: community_edges,
+            low_cohesion,
         },
         reading_path,
         mermaid,
@@ -932,10 +1028,12 @@ pub async fn diff(
 
 /// Local alias used while building communities before response mapping.
 struct WikiClusterFiles {
+    id: usize,
     files: Vec<String>,
     entity_count: usize,
     cohesion: f64,
     hub: String,
+    signature: String,
 }
 
 /// Load the effective wiki export configuration of a project.
