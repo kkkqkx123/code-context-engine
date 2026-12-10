@@ -646,6 +646,7 @@
   "graph.canvas.search": "搜索",
   "graph.canvas.searchPlaceholder": "节点名…",
   "graph.canvas.applyFilter": "应用",
+  "graph.canvas.focusMatches": "定位匹配",
   "graph.canvas.dropped": "因上限隐藏的节点",
   "search.expanded": "已扩展",
   "search.subQueries": "子查询",

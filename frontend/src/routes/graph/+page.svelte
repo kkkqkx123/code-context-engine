@@ -176,6 +176,15 @@
 				).length
 			: 0,
 	);
+	let searchMatches = $derived.by(() => {
+		if (searchNeedle.length < 2) return [];
+		return nodes
+			.filter((node) =>
+				String(node.label ?? '').toLowerCase().includes(searchNeedle),
+			)
+			.slice(0, 8)
+			.map((node) => ({ id: node.id, label: String(node.label ?? node.id) }));
+	});
 
 	let selectedNode = $derived(
 		nodes.find((node) => node.id === selectedId) ?? null,
@@ -316,6 +325,11 @@
 
 	function handleNodeSelect(nodeId: string) {
 		selectedId = nodeId;
+	}
+
+	function handleMatchPick(nodeId: string) {
+		selectedId = nodeId;
+		centerGraphOn(cy, nodeId);
 	}
 
 	async function runImpact() {
@@ -577,12 +591,14 @@
 						search={store.filters.search}
 						{showEdgeLabels}
 						{searchMatchCount}
+						searchMatches={searchMatches}
 						onToggleDomain={(domain) => {
 							graphStore.toggleDomain(domain);
 						}}
 						onSearch={(value) => graphStore.setSearch(value)}
 						onToggleEdgeLabels={() => (showEdgeLabels = !showEdgeLabels)}
 						onFocusMatches={focusSearchMatches}
+						onPickMatch={handleMatchPick}
 					/>
 				{/if}
 			</div>

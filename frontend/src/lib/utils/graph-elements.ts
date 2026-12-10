@@ -52,7 +52,13 @@ const NODE_LABEL_HEIGHT = 13;
 const NODE_MIN_SIZE = 22;
 const NODE_MAX_WIDTH = 150;
 
-/** Renderer element for a backend edge. */
+/** Nodes above this count keep labels only for hubs; the rest render as dots. */
+const LABEL_CULL_THRESHOLD = 120;
+/** How many hub labels survive culling, mirroring the small-graph readout. */
+const LABEL_CULL_KEEP = 40;
+/** Degree gain per edge, capped so a super-hub never dominates the layout. */
+const DEGREE_SCALE_STEP = 0.04;
+const DEGREE_SCALE_MAX = 16;
 export interface GraphElementEdge {
 	data: {
 		id: string;
@@ -102,9 +108,10 @@ function nodeSize(label: string): { width: number; height: number } {
 	return { width, height: height + NODE_LABEL_HEIGHT };
 }
 
-export function toElementNode(node: GraphNode): GraphElementNode {
+export function toElementNode(node: GraphNode, degree = 0): GraphElementNode {
 	const meta = NODE_KINDS[normalizeNodeKind(node.kind)];
 	const { width, height } = nodeSize(node.label);
+	const scale = 1 + Math.min(Math.max(degree, 0), DEGREE_SCALE_MAX) * DEGREE_SCALE_STEP;
 	return {
 		data: {
 			id: node.id,
@@ -115,9 +122,47 @@ export function toElementNode(node: GraphNode): GraphElementNode {
 			sourceFile: node.source_file,
 			sourceLocation: node.source_location,
 		},
-		width,
-		height,
+		width: Math.round(width * scale),
+		height: Math.round(height * scale),
 	};
+}
+
+/** Degree of every node id in the working set, counting a self loop once. */
+export function nodeDegrees(nodes: GraphNode[], edges: GraphEdge[]): Map<string, number> {
+	const degrees = new Map<string, number>();
+	for (const node of nodes) degrees.set(node.id, 0);
+	for (const edge of edges) {
+		if (!degrees.has(edge.source) || !degrees.has(edge.target)) continue;
+		degrees.set(edge.source, (degrees.get(edge.source) ?? 0) + 1);
+		if (edge.target !== edge.source) {
+			degrees.set(edge.target, (degrees.get(edge.target) ?? 0) + 1);
+		}
+	}
+	return degrees;
+}
+
+/**
+ * Working-set elements with hub sizing and large-graph label culling.
+ *
+ * Labels are blanked on the renderer elements only; the node payloads stay
+ * intact so search and the inspector keep reading full names.
+ */
+export function buildGraphElements(nodes: GraphNode[], edges: GraphEdge[]): GraphElement[] {
+	const degrees = nodeDegrees(nodes, edges);
+	let keepLabels: Set<string> | null = null;
+	if (nodes.length > LABEL_CULL_THRESHOLD) {
+		const ranked = [...nodes].sort((left, right) => {
+			const diff = (degrees.get(right.id) ?? 0) - (degrees.get(left.id) ?? 0);
+			return diff !== 0 ? diff : left.id.localeCompare(right.id);
+		});
+		keepLabels = new Set(ranked.slice(0, LABEL_CULL_KEEP).map((node) => node.id));
+	}
+	const nodeElements: GraphElement[] = nodes.map((node) => {
+		const element = toElementNode(node, degrees.get(node.id) ?? 0);
+		if (keepLabels && !keepLabels.has(node.id)) element.data.label = '';
+		return element;
+	});
+	return [...nodeElements, ...edges.map(toElementEdge)];
 }
 
 /** Weight assumed when the backend omits it. The field carries a server-side

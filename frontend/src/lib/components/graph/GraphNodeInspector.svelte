@@ -133,6 +133,7 @@
 			{#each edges.slice(0, 40) as edge (edge.source + edge.target + edge.relation)}
 				{@const outgoing = edge.source === node.id}
 				{@const confidence = edgeConfidence(edge.confidence)}
+				{@const peerId = outgoing ? edge.target : edge.source}
 				<li class="relation-item">
 					<div class="relation-head">
 						<Badge variant={outgoing ? 'active' : 'default'}>
@@ -141,9 +142,23 @@
 						<span class="relation-domain">{domainLabel(edge)}</span>
 					</div>
 					<p class="relation-name">{relationLabel(edge.relation)}</p>
-					<p class="relation-target mono">
-						{outgoing ? edge.target : edge.source}
-					</p>
+					<div class="peer-actions">
+						<Button
+							variant="ghost"
+							size="xs"
+							onclick={() => onCenter(peerId)}
+							title={peerId}
+						>
+							{peerId}
+						</Button>
+						<Button
+							variant="ghost"
+							size="xs"
+							onclick={() => onFocusEntity(peerId)}
+						>
+							Focus
+						</Button>
+					</div>
 					<p
 						class="relation-confidence"
 						title={CONFIDENCE_META[confidence].description}

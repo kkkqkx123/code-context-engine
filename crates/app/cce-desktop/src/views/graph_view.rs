@@ -950,6 +950,17 @@ impl GraphView {
                         .update(cx, |canvas, cx| canvas.set_search(needle, cx));
                 })),
         )
+        .child(
+            Button::new("graph-canvas-focus-matches")
+                .small()
+                .ghost()
+                .label(t("graph.canvas.focusMatches", locale))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.canvas.update(cx, |canvas, cx| {
+                        canvas.focus_matches(cx);
+                    });
+                })),
+        )
     }
 
     /// Layout family buttons for the canvas.
@@ -1092,10 +1103,10 @@ impl GraphView {
             (
                 canvas.selected_node().cloned(),
                 out.into_iter()
-                    .map(|node| node.label.clone())
+                    .map(|node| (node.id.clone(), node.label.clone()))
                     .collect::<Vec<_>>(),
                 inc.into_iter()
-                    .map(|node| node.label.clone())
+                    .map(|node| (node.id.clone(), node.label.clone()))
                     .collect::<Vec<_>>(),
             )
         };
@@ -1103,18 +1114,6 @@ impl GraphView {
             return hint(SharedString::from(t("graph.canvas.selectHint", locale)), cx);
         };
         let location = format!("{}:{}", node.file, node.location);
-        let outgoing_line = format!(
-            "{} {} · {}",
-            t("graph.canvas.out", locale),
-            outgoing.len(),
-            join_labels(&outgoing)
-        );
-        let incoming_line = format!(
-            "{} {} · {}",
-            t("graph.canvas.in", locale),
-            incoming.len(),
-            join_labels(&incoming)
-        );
         let title = node.label.clone();
 
         v_flex()
@@ -1161,30 +1160,75 @@ impl GraphView {
                             })),
                     ),
             )
-            .child(hint(SharedString::from(outgoing_line), cx))
-            .child(hint(SharedString::from(incoming_line), cx))
+            .child(self.neighbour_row(
+                SharedString::from(format!(
+                    "{} {}",
+                    t("graph.canvas.out", locale),
+                    outgoing.len()
+                )),
+                &outgoing,
+                cx,
+            ))
+            .child(self.neighbour_row(
+                SharedString::from(format!(
+                    "{} {}",
+                    t("graph.canvas.in", locale),
+                    incoming.len()
+                )),
+                &incoming,
+                cx,
+            ))
+    }
+
+    /// One neighbour direction row: a count plus up to eight jump buttons.
+    fn neighbour_row(
+        &self,
+        caption: SharedString,
+        neighbours: &[(String, String)],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut row = h_flex().gap_1().items_center().flex_wrap().child(hint(caption, cx));
+        if neighbours.is_empty() {
+            return row.child(hint(SharedString::from("—"), cx));
+        }
+        for (id, label) in neighbours.iter().take(8) {
+            let target = if id.is_empty() {
+                label.clone()
+            } else {
+                id.clone()
+            };
+            let expand_label = label.clone();
+            row = row
+                .child(
+                    Button::new(format!("graph-neighbour-{target}"))
+                        .small()
+                        .ghost()
+                        .label(SharedString::from(label.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.canvas.update(cx, |canvas, cx| {
+                                canvas.center_on_label(&target, cx);
+                            });
+                        })),
+                )
+                .child(
+                    Button::new(format!("graph-neighbour-expand-{target}"))
+                        .small()
+                        .ghost()
+                        .label(SharedString::from("↗"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.expand(expand_label.clone(), window, cx);
+                        })),
+                );
+        }
+        if neighbours.len() > 8 {
+            row = row.child(hint(SharedString::from("…"), cx));
+        }
+        row
     }
 }
 
 /// Height reserved for the canvas inside the panel scroll area.
 const CANVAS_HEIGHT: f32 = 520.0;
-
-/// Joins neighbour labels for the inspector, keeping the line readable.
-fn join_labels(labels: &[String]) -> String {
-    if labels.is_empty() {
-        return "—".to_string();
-    }
-    let mut text = labels
-        .iter()
-        .take(8)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if labels.len() > 8 {
-        text.push_str(" …");
-    }
-    text
-}
 
 /// One in-flight graph request, kept typed until it is wrapped into an answer.
 enum Erased {

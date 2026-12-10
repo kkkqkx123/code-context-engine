@@ -646,6 +646,7 @@
   "graph.canvas.search": "Search",
   "graph.canvas.searchPlaceholder": "Node name…",
   "graph.canvas.applyFilter": "Apply",
+  "graph.canvas.focusMatches": "Focus matches",
   "graph.canvas.dropped": "Nodes hidden by the ceiling",
   "search.expanded": "expanded",
   "search.subQueries": "sub-queries",

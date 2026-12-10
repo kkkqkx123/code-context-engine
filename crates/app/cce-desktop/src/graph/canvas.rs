@@ -15,7 +15,7 @@ use compograph_render::WaypointStore;
 use compograph_render::{
     COMPOUND_PADDING, Camera, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgeDash, EdgePaintOptions,
     EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens, HIGHLIGHT_EDGE_TINT,
-    HOVER_NODE_FILL, ImageCache, LabelStyle, NodeContent, NodeFill, NodeShape, NodeStyle,
+    HOVER_NODE_FILL, ImageCache, LabelStyle, LodParams, NodeContent, NodeFill, NodeShape, NodeStyle,
     PaintedContainer, SELECTED_NODE_FILL, build_minimap, encode_png, export_pixels,
     paint_arrows_for_level, paint_edge_labels_for, paint_edges_for, paint_labels_for,
     paint_nodes_for_level, scc_fill, world_viewport_rect,
@@ -29,13 +29,6 @@ use gpui_kit::{
 
 use crate::design_tokens::{self, Section};
 use crate::graph::model::{self, CanvasNode, LayoutKind, NODE_HALF_EXTENT, Topology};
-
-/// Detail level the canvas always asks for.
-///
-/// The desktop canvas never carries enough nodes for the lower levels to pay
-/// off, and dropping labels at low zoom would hide the only thing that makes a
-/// code graph readable.
-const LEVEL: DetailLevel = DetailLevel::Full;
 
 /// Margin kept clear around a fitted graph, in logical pixels.
 const FIT_PADDING: f32 = 28.0;
@@ -106,6 +99,10 @@ pub struct GraphCanvas {
     impact_indirect: Vec<String>,
     /// Nodes removed by the panel's ceiling on the last answer.
     dropped: usize,
+    /// Current paint detail, selected per frame from zoom and visible count.
+    level: DetailLevel,
+    /// Thresholds mapping zoom and visible count to a paint detail.
+    lod: LodParams,
     /// Decoded node-image pixels keyed by path. The code graph carries no
     /// image nodes today, so this stays empty and every node keeps its solid
     /// fill; the field exists so the render/export calls satisfy the kernel
@@ -150,6 +147,8 @@ impl GraphCanvas {
             impact_direct: Vec::new(),
             impact_indirect: Vec::new(),
             dropped: 0,
+            level: DetailLevel::Full,
+            lod: LodParams::default(),
             images: ImageCache::new(),
         }
     }
@@ -629,6 +628,48 @@ impl GraphCanvas {
         self.zoom(0.8, cx);
     }
 
+    /// Moves the viewport centre onto the node with the given id or label.
+    pub fn center_on_label(&mut self, needle: &str, cx: &mut Context<Self>) -> bool {
+        let position = self
+            .topology
+            .nodes()
+            .iter()
+            .position(|node| node.id == needle || node.label == needle)
+            .and_then(|index| self.positions.get(&NodeIndex::new(index)).copied());
+        let Some(point) = position else {
+            return false;
+        };
+        self.camera.center = point;
+        cx.notify();
+        true
+    }
+
+    /// Frames all nodes matching the current search string.
+    ///
+    /// Short needles and empty matches keep the viewport untouched so
+    /// typing never throws the picture onto empty space.
+    pub fn focus_matches(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.search.trim().len() < 2 {
+            return false;
+        }
+        let mut subset = Positions::new();
+        for (index, node) in self.topology.nodes().iter().enumerate() {
+            if model::matches_search(&node.label, &self.search)
+                && let Some(point) = self.positions.get(&NodeIndex::new(index)).copied()
+            {
+                subset.insert(NodeIndex::new(index), point);
+            }
+        }
+        if subset.is_empty() || self.viewport.x <= 1.0 || self.viewport.y <= 1.0 {
+            return false;
+        }
+        let fitted = model::fit_camera(&mut self.camera, &subset, self.viewport, FIT_PADDING);
+        if fitted {
+            cx.notify();
+        }
+        fitted
+    }
+
     fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
         let anchor = Point2::new(self.viewport.x / 2.0, self.viewport.y / 2.0);
         self.camera.zoom_at(self.viewport, anchor, factor);
@@ -879,12 +920,14 @@ impl Render for GraphCanvas {
             .collect();
         let camera = self.camera;
         let positions = &self.positions;
+        let level = self.lod.select(camera.zoom, visible.len(), self.level);
+        self.level = level;
 
-        let nodes = paint_nodes_for_level(&visible, positions, &camera, viewport, LEVEL, |node| {
+        let nodes = paint_nodes_for_level(&visible, positions, &camera, viewport, level, |node| {
             self.node_style(node)
         });
         let options = EdgePaintOptions {
-            level: LEVEL,
+            level,
             aggregate_threshold: EDGE_AGGREGATION_THRESHOLD,
             force_haystack: false,
             ortho: None,
@@ -898,11 +941,11 @@ impl Render for GraphCanvas {
             options,
             |source, target| self.edge_style(source, target),
         );
-        let arrows = paint_arrows_for_level(&edges, LEVEL);
-        let labels = paint_labels_for(&nodes, LEVEL, |node| self.node_label(node), |_| 12.0);
+        let arrows = paint_arrows_for_level(&edges, level);
+        let labels = paint_labels_for(&nodes, level, |node| self.node_label(node), |_| 12.0);
         let edge_labels = paint_edge_labels_for(
             &edges,
-            LEVEL,
+            level,
             |source, target| self.edge_label(source, target),
             |_, _| 11.0,
         );

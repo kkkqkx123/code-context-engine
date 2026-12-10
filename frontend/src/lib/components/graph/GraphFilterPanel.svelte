@@ -22,10 +22,13 @@
 		search?: string;
 		showEdgeLabels?: boolean;
 		searchMatchCount?: number;
+		/** Top matching nodes for the current search, used for quick jump. */
+		searchMatches?: Array<{ id: string; label: string }>;
 		onToggleDomain?: (domain: RelationDomain) => void;
 		onSearch?: (value: string) => void;
 		onToggleEdgeLabels?: () => void;
 		onFocusMatches?: () => void;
+		onPickMatch?: (nodeId: string) => void;
 	}
 
 	let {
@@ -34,10 +37,12 @@
 		search = $bindable(''),
 		showEdgeLabels = $bindable(false),
 		searchMatchCount = 0,
+		searchMatches = [],
 		onToggleDomain = () => {},
 		onSearch = () => {},
 		onToggleEdgeLabels = () => {},
 		onFocusMatches = () => {},
+		onPickMatch = () => {},
 	}: Props = $props();
 
 	let available = $derived(new Set(availableDomains));
@@ -74,6 +79,22 @@
 					Focus matches
 				</Button>
 			</div>
+			{#if searchMatches.length > 0}
+				<ul class="search-results" aria-label="Matching nodes">
+					{#each searchMatches as match (match.id)}
+						<li>
+							<Button
+								variant="ghost"
+								size="xs"
+								onclick={() => onPickMatch(match.id)}
+								title={match.id}
+							>
+								{match.label}
+							</Button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{/if}
 	</div>
 
@@ -182,6 +203,24 @@
 
 	.search-count {
 		color: var(--gray-500);
+	}
+
+	.search-results {
+		list-style: none;
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		margin: 0;
+		padding: 0;
+		max-height: 180px;
+		overflow-y: auto;
+	}
+
+	.search-results :global(button) {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.domain-list {

@@ -386,7 +386,16 @@ impl LayoutKind {
         fixed: &FixedNodes,
     ) -> Positions {
         let ids = topology.ids();
-        let snapshot = AdjacencySnapshot::from_parts(ids, topology.pairs());
+        let snapshot = AdjacencySnapshot::from_parts(ids.clone(), topology.pairs());
+        // A fresh answer has no history to seed from; the spiral keeps the
+        // first force frame spread instead of stacked at the origin.
+        let seeded;
+        let previous = if previous.is_empty() && !ids.is_empty() && matches!(self, Self::Force) {
+            seeded = spiral_seed(&ids);
+            &seeded
+        } else {
+            previous
+        };
         match self {
             Self::Force => {
                 let count = topology.nodes.len();
@@ -423,6 +432,21 @@ impl LayoutKind {
             }
         }
     }
+}
+
+/// Golden-angle spiral seed for a fresh force run.
+///
+/// Spreading nodes before physics keeps overlap tests from starting at
+/// near-zero distance, so the first frame never stacks all nodes at the
+/// origin. The layout still settles the same neighbourhoods afterwards.
+pub fn spiral_seed(ids: &[NodeIndex]) -> Positions {
+    let mut seeded = Positions::with_capacity(ids.len());
+    for (position, id) in ids.iter().enumerate() {
+        let radius = 30.0 * (position as f32).sqrt();
+        let angle = position as f32 * 2.4;
+        seeded.insert(*id, Point2::new(radius * angle.cos(), radius * angle.sin()));
+    }
+    seeded
 }
 
 /// True when dragged pins survive a switch to `kind`.

@@ -35,9 +35,8 @@ import {
 	type RelationDomain,
 } from '../utils/graph-domains';
 import {
+	buildGraphElements,
 	edgeElementId,
-	toElementEdge,
-	toElementNode,
 	type GraphElement,
 } from '../utils/graph-elements';
 import { projectStore } from './project.svelte';
@@ -186,7 +185,7 @@ class GraphStore {
 	): void {
 		this.nodes = nodes;
 		this.edges = edges;
-		this.elements = [...nodes.map(toElementNode), ...edges.map(toElementEdge)];
+		this.elements = buildGraphElements(nodes, edges);
 		this.meta = { ...this.meta, epoch, focusId };
 		this.error = null;
 	}
@@ -224,11 +223,7 @@ class GraphStore {
 
 		this.nodes = [...this.nodes, ...freshNodes];
 		this.edges = [...this.edges, ...freshEdges];
-		this.elements = [
-			...this.elements,
-			...freshNodes.map(toElementNode),
-			...freshEdges.map(toElementEdge),
-		];
+		this.elements = buildGraphElements(this.nodes, this.edges);
 		this.meta = {
 			...this.meta,
 			epoch,
