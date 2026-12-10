@@ -8,8 +8,8 @@
 
 use cce_codegraph::index::SnapshotEntityQueryOps;
 use cce_orchestrator::query::{
-    GraphDirection, GraphEdge, GraphFilter, GraphNode, GraphPagination, GraphService,
-    StructuralDirection, StructuralKind,
+    GraphCommunityOptions, GraphDirection, GraphEdge, GraphFilter, GraphNode, GraphPagination,
+    GraphService, StructuralDirection, StructuralKind,
 };
 
 use crate::context::SharedContext;
@@ -158,6 +158,54 @@ pub struct ComponentGroups {
     pub components: Vec<Vec<String>>,
     pub total_components: usize,
     pub stamp: RelationStamp,
+}
+
+/// One community described by stable symbol ids.
+#[derive(Debug, Clone)]
+pub struct CommunityView {
+    /// Stable ids of members in ascending order.
+    pub members: Vec<String>,
+    /// Intra-community edge density in `0.0..=1.0`.
+    pub cohesion: f64,
+    /// Stable id of the hub member, when known.
+    pub hub: Option<String>,
+}
+
+/// Detailed community partition with totals before pagination.
+#[derive(Debug, Clone)]
+pub struct CommunityGroups {
+    pub communities: Vec<CommunityView>,
+    pub total_communities: usize,
+    pub stamp: RelationStamp,
+}
+
+/// Tuning knobs for community detection described without transport types.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CommunityOptionsSpec {
+    /// Modularity resolution; larger values yield more communities.
+    pub resolution: f64,
+    /// Optional hub-exclusion percentile in `0.0..100.0`.
+    pub hub_percentile: Option<f64>,
+}
+
+impl CommunityOptionsSpec {
+    fn to_options(self) -> GraphCommunityOptions {
+        GraphCommunityOptions {
+            resolution: if self.resolution.is_finite() && self.resolution > 0.0 {
+                self.resolution
+            } else {
+                1.0
+            },
+            hub_percentile: match self.hub_percentile {
+                Some(value)
+                    if value.is_finite() && value >= 0.0 && value < 100.0 =>
+                {
+                    Some(value)
+                }
+                _ => None,
+            },
+        }
+    }
 }
 
 /// Dependency cycles described by stable symbol ids or project paths.
@@ -342,6 +390,61 @@ pub async fn components(
     Ok(ComponentGroups {
         components,
         total_components: paged.total_components,
+        stamp,
+    })
+}
+
+/// Detailed community partition of the filtered graph.
+///
+/// Only edges accepted by the filter contribute weight. Groups arrive
+/// largest first with cohesion and hub metadata for stable presentation.
+/// Hub governance stays off unless the options enable it.
+pub async fn communities(
+    state: &SharedContext,
+    project_id: i64,
+    filter: &GraphFilterSpec,
+    page: GraphPageSpec,
+    options: CommunityOptionsSpec,
+) -> Result<CommunityGroups, RelationServiceError> {
+    if page.limit == 0 || page.limit > MAX_COMPONENTS {
+        return Err(RelationServiceError::InvalidInput(format!(
+            "limit must be within 1-{MAX_COMPONENTS}"
+        )));
+    }
+    let access = relation_access(state, project_id).await?;
+    let stamp = access.stamp().await;
+    let paged = GraphService::new(access.searcher)
+        .communities_detailed_with_options(
+            &filter.to_filter(),
+            page.to_pagination(),
+            options.to_options(),
+        )
+        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+    let communities = paged
+        .communities
+        .into_iter()
+        .map(|community| {
+            let members = community
+                .members
+                .into_iter()
+                .map(|id| {
+                    stable_id(access.snapshot.index.as_ref(), id)
+                        .unwrap_or_else(|| format!("entity:{}", id.0))
+                })
+                .collect();
+            let hub = community.hub.and_then(|id| {
+                stable_id(access.snapshot.index.as_ref(), id)
+            });
+            CommunityView {
+                members,
+                cohesion: community.cohesion,
+                hub,
+            }
+        })
+        .collect();
+    Ok(CommunityGroups {
+        communities,
+        total_communities: paged.total_communities,
         stamp,
     })
 }

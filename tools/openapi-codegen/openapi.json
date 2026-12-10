@@ -3005,6 +3005,141 @@
         }
       }
     },
+    "/api/project/{project_id}/graph/communities": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Handle community partition request.",
+        "operationId": "handle_graph_communities",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "domains",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "relation_types",
+            "in": "query",
+            "description": "Exact relation types to keep (comma-separated). Empty keeps all.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_external",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "description": "Modularity resolution; larger values yield more communities.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "hub_percentile",
+            "in": "query",
+            "description": "Optional hub-exclusion percentile in `0.0..100.0`; empty disables.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphCommunitiesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Index unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/project/{project_id}/graph/components": {
       "get": {
         "tags": [
@@ -8743,6 +8878,64 @@
           }
         }
       },
+      "GraphCommunitiesResponse": {
+        "type": "object",
+        "description": "Community partition response (stable id groups with metadata).",
+        "required": [
+          "success",
+          "relation_epoch",
+          "communities"
+        ],
+        "properties": {
+          "communities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphCommunityView"
+            }
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_info": {},
+          "success": {
+            "type": "boolean"
+          },
+          "total_communities": {
+            "type": "integer",
+            "description": "Community count before pagination.",
+            "minimum": 0
+          }
+        }
+      },
+      "GraphCommunityView": {
+        "type": "object",
+        "description": "One community in a response.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "cohesion": {
+            "type": "number",
+            "format": "double",
+            "description": "Intra-community edge density in `0.0..=1.0`."
+          },
+          "hub": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable id of the highest-degree member, when known."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Stable ids of members in ascending order."
+          }
+        }
+      },
       "GraphComponentsResponse": {
         "type": "object",
         "description": "Connected components response (stable id groups).",
@@ -12794,12 +12987,17 @@
       },
       "WikiCluster": {
         "type": "object",
-        "description": "One connected component of the relation graph, projected to files.",
+        "description": "One community of the relation graph, projected to files.\n\nThe projection may overlap: one file appears in every community holding\none of its entities. Consumers must not assume a file partition.",
         "required": [
           "files",
           "entity_count"
         ],
         "properties": {
+          "cohesion": {
+            "type": "number",
+            "format": "double",
+            "description": "Intra-community edge density in `0.0..=1.0`."
+          },
           "entity_count": {
             "type": "integer",
             "minimum": 0
@@ -12809,12 +13007,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "hub": {
+            "type": "string",
+            "description": "File holding the hub member, empty when unknown."
           }
         }
       },
       "WikiClusters": {
         "type": "object",
-        "description": "Connected-component clusters of the relation graph.",
+        "description": "Community partition of the relation graph.",
         "required": [
           "clusters",
           "truncated"
@@ -12825,7 +13027,7 @@
             "items": {
               "$ref": "#/components/schemas/WikiCluster"
             },
-            "description": "Largest component first."
+            "description": "Largest community first."
           },
           "truncated": {
             "type": "boolean"

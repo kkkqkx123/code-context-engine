@@ -343,6 +343,55 @@ pub struct GraphComponentsResponse {
     pub relation_info: Option<serde_json::Value>,
 }
 
+/// Community query parameters.
+#[derive(Debug, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CommunitiesQuery {
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default = "default_graph_page_limit")]
+    pub limit: usize,
+    #[serde(default)]
+    pub domains: String,
+    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    #[serde(default)]
+    pub relation_types: String,
+    #[serde(default = "default_true")]
+    pub include_external: bool,
+    /// Modularity resolution; larger values yield more communities.
+    #[serde(default = "default_community_resolution")]
+    pub resolution: f64,
+    /// Optional hub-exclusion percentile in `0.0..100.0`; empty disables.
+    #[serde(default)]
+    pub hub_percentile: String,
+}
+
+/// One community in a response.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct GraphCommunityView {
+    /// Stable ids of members in ascending order.
+    pub members: Vec<String>,
+    /// Intra-community edge density in `0.0..=1.0`.
+    #[serde(default)]
+    pub cohesion: f64,
+    /// Stable id of the highest-degree member, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
+}
+
+/// Community partition response (stable id groups with metadata).
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct GraphCommunitiesResponse {
+    pub success: bool,
+    pub relation_epoch: i64,
+    pub communities: Vec<GraphCommunityView>,
+    /// Community count before pagination.
+    #[serde(default)]
+    pub total_communities: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation_info: Option<serde_json::Value>,
+}
+
 /// File impact response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphImpactResponse {
@@ -480,6 +529,10 @@ fn default_graph_page_limit() -> usize {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_community_resolution() -> f64 {
+    1.0
 }
 
 /// File module relation query parameters.

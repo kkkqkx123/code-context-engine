@@ -2,7 +2,7 @@
 //!
 //! Project-scoped graph traversal over the relation snapshot: ego
 //! neighborhoods, two-point paths, explicit subgraphs, connected components,
-//! full export, and file impact.
+//! community partitions, full export, and file impact.
 //!
 //! This module keeps only wire decoding and response mapping; every traversal
 //! runs in the shared graph service.
@@ -16,9 +16,10 @@ pub use analysis::{
     handle_graph_entity_impact, handle_graph_impact, handle_graph_module, handle_graph_structural,
 };
 pub use traversal::{
-    __path_handle_graph_components, __path_handle_graph_ego, __path_handle_graph_export,
-    __path_handle_graph_path, __path_handle_graph_subgraph, handle_graph_components,
-    handle_graph_ego, handle_graph_export, handle_graph_path, handle_graph_subgraph,
+    __path_handle_graph_communities, __path_handle_graph_components, __path_handle_graph_ego,
+    __path_handle_graph_export, __path_handle_graph_path, __path_handle_graph_subgraph,
+    handle_graph_communities, handle_graph_components, handle_graph_ego, handle_graph_export,
+    handle_graph_path, handle_graph_subgraph,
 };
 
 use cce_api::models::{ErrorResponse, GraphEdge, GraphNode};

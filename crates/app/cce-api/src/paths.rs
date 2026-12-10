@@ -68,6 +68,7 @@ pub const GRAPH_EGO_TEMPLATE: &str = "/api/project/{project_id}/graph/ego";
 pub const GRAPH_PATH_TEMPLATE: &str = "/api/project/{project_id}/graph/path";
 pub const GRAPH_SUBGRAPH_TEMPLATE: &str = "/api/project/{project_id}/graph/subgraph";
 pub const GRAPH_COMPONENTS_TEMPLATE: &str = "/api/project/{project_id}/graph/components";
+pub const GRAPH_COMMUNITIES_TEMPLATE: &str = "/api/project/{project_id}/graph/communities";
 pub const GRAPH_EXPORT_TEMPLATE: &str = "/api/project/{project_id}/graph/export";
 pub const GRAPH_IMPACT_TEMPLATE: &str = "/api/project/{project_id}/graph/impact";
 pub const GRAPH_ENTITY_IMPACT_TEMPLATE: &str = "/api/project/{project_id}/graph/entity-impact";

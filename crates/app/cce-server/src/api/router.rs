@@ -176,6 +176,10 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             get(handlers::graph::handle_graph_components),
         )
         .route(
+            api_paths::GRAPH_COMMUNITIES_TEMPLATE,
+            get(handlers::graph::handle_graph_communities),
+        )
+        .route(
             api_paths::GRAPH_EXPORT_TEMPLATE,
             get(handlers::graph::handle_graph_export),
         )

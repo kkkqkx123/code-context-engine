@@ -666,18 +666,44 @@ pub async fn export_context(
         MAX_WCP_EXTERNAL_DEPS,
     );
 
-    // H: reuse graph-derived metrics across exports of the same snapshot.
-    // The cache key includes the relation epoch, so a newer snapshot computes
-    // fresh results without explicit invalidation.
+    // Reuse graph-derived metrics across exports of the same snapshot.
+    // The cache key includes the relation epoch plus the community tuning
+    // knobs, so a newer snapshot or a parameter change computes fresh
+    // results without explicit invalidation.
     let graph = GraphService::new(access.searcher.clone());
-    let cache_key = (project_id, access.snapshot.relation_epoch);
+    let community_options = cce_orchestrator::query::GraphCommunityOptions {
+        resolution: config.community.resolution,
+        hub_percentile: config.community.hub_percentile,
+    };
+    let cache_key = (
+        project_id,
+        access.snapshot.relation_epoch,
+        community_options.resolution.to_bits(),
+        community_options
+            .hub_percentile
+            .map(f64::to_bits)
+            .unwrap_or(u64::MAX),
+    );
     let cached = if let Some(hit) = state.wiki_graph_cache.get(&cache_key).await {
         hit
     } else {
         let entity_metrics = graph.compute_metrics();
-        let communities = graph
-            .communities()
+        let detailed = graph
+            .communities_detailed_with_options(
+                &cce_orchestrator::query::GraphFilter::allow_all(),
+                cce_orchestrator::query::GraphPagination::default(),
+                community_options,
+            )
             .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        let communities = detailed
+            .communities
+            .into_iter()
+            .map(|community| crate::context::CachedCommunity {
+                members: community.members,
+                cohesion: community.cohesion,
+                hub: community.hub,
+            })
+            .collect();
         let value = Arc::new(CachedGraphMetrics {
             entity_metrics,
             communities,
@@ -716,21 +742,29 @@ pub async fn export_context(
     file_metrics.sort_by(|left, right| left.path.cmp(&right.path));
 
     // Communities: modular partition projected to files, largest first.
+    // The projection may overlap: one file appears in every community
+    // holding one of its entities.
     let communities = &cached.communities;
     let clusters_truncated = communities.len() > MAX_WCP_CLUSTERS;
     let clusters: Vec<_> = communities
         .iter()
         .take(MAX_WCP_CLUSTERS)
-        .map(|component| {
+        .map(|community| {
             let mut files: BTreeSet<String> = BTreeSet::new();
-            for id in component {
+            for id in &community.members {
                 if let Some(file) = index.get_file_path_by_entity(*id) {
                     files.insert(file);
                 }
             }
+            let hub = community
+                .hub
+                .and_then(|id| index.get_file_path_by_entity(id))
+                .unwrap_or_default();
             WikiClusterFiles {
                 files: files.into_iter().collect(),
-                entity_count: component.len(),
+                entity_count: community.members.len(),
+                cohesion: community.cohesion,
+                hub,
             }
         })
         .collect();
@@ -824,6 +858,8 @@ pub async fn export_context(
                 .map(|cluster| cce_api::models::WikiCluster {
                     files: cluster.files,
                     entity_count: cluster.entity_count,
+                    cohesion: cluster.cohesion,
+                    hub: cluster.hub,
                 })
                 .collect(),
             truncated: clusters_truncated,
@@ -898,6 +934,8 @@ pub async fn diff(
 struct WikiClusterFiles {
     files: Vec<String>,
     entity_count: usize,
+    cohesion: f64,
+    hub: String,
 }
 
 /// Load the effective wiki export configuration of a project.
@@ -1081,6 +1119,7 @@ mod tests {
             external_deps_mode: ExternalDepsMode::Package,
             include_snippets: true,
             include_mermaid: false,
+            community: Default::default(),
         };
         let resolved = resolve_export_options(&config, None, None, None);
         assert_eq!(resolved.external_deps_mode, ExternalDepsMode::Package);

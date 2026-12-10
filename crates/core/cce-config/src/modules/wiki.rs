@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::validation::{Validate, ValidationResult};
+use cce_types::error::config::ConfigValidationError;
 
 /// Presentation mode for external dependency symbols in the WCP export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -38,6 +39,25 @@ impl ExternalDepsMode {
     }
 }
 
+/// Community tuning for the Wiki Context Package export.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WikiCommunityConfig {
+    /// Modularity resolution; larger values yield more communities.
+    pub resolution: f64,
+    /// Optional hub-exclusion percentile in `0.0..100.0`; `None` disables.
+    pub hub_percentile: Option<f64>,
+}
+
+impl Default for WikiCommunityConfig {
+    fn default() -> Self {
+        Self {
+            resolution: 1.0,
+            hub_percentile: None,
+        }
+    }
+}
+
 /// Wiki context export configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -59,6 +79,10 @@ pub struct WikiExportConfig {
     /// Enabled by default so callers get graph skeletons without an explicit
     /// request override; disable here to shrink every export package.
     pub include_mermaid: bool,
+
+    /// Community partition tuning.
+    #[serde(default)]
+    pub community: WikiCommunityConfig,
 }
 
 impl Default for WikiExportConfig {
@@ -67,12 +91,27 @@ impl Default for WikiExportConfig {
             external_deps_mode: ExternalDepsMode::default(),
             include_snippets: false,
             include_mermaid: true,
+            community: WikiCommunityConfig::default(),
         }
     }
 }
 
 impl Validate for WikiExportConfig {
     fn validate_structured(&self) -> ValidationResult {
+        if !self.community.resolution.is_finite() || self.community.resolution <= 0.0 {
+            return Err(ConfigValidationError::invalid_field(
+                "wiki.community.resolution",
+                "must be a finite positive number",
+            ));
+        }
+        if let Some(percentile) = self.community.hub_percentile {
+            if !percentile.is_finite() || percentile < 0.0 || percentile >= 100.0 {
+                return Err(ConfigValidationError::invalid_field(
+                    "wiki.community.hub_percentile",
+                    "must be within 0.0..100.0",
+                ));
+            }
+        }
         Ok(())
     }
 }

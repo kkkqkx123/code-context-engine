@@ -18,8 +18,9 @@ use cce_codegraph::index::{
 use cce_types::{Entity, EntityId, Span};
 
 use super::model::{
-    Confidence, GraphEdge, GraphFilter, GraphNode, GraphPagination, PagedComponents, PagedSubGraph,
-    SubGraph, confidence_of, kind_label,
+    Confidence, DetailedCommunity, GraphCommunityOptions, GraphEdge, GraphFilter, GraphNode,
+    GraphPagination, PagedComponents, PagedDetailedCommunities, PagedSubGraph, SubGraph,
+    confidence_of, kind_label,
 };
 use crate::query::error::{QueryError, Result};
 use crate::query::relation_searcher::{PathQueryOptions, RelationSearcher};
@@ -256,12 +257,72 @@ impl GraphService {
     /// Only edges accepted by the filter contribute weight, so `domains=call`
     /// yields the call-graph partition. Weak evidence counts half so inferred
     /// links cannot glue unrelated clusters together. Groups arrive largest
-    /// first with a member-lexical tiebreak for stable ids.
+    /// first with a member-lexical tiebreak for stable ids. Uses default
+    /// tuning knobs; use the detailed variant to adjust resolution or hub
+    /// governance.
     pub fn communities_with_options(
         &self,
         filter: &GraphFilter,
         pagination: GraphPagination,
     ) -> Result<PagedComponents> {
+        let detailed = self.communities_detailed_with_options(
+            filter,
+            pagination,
+            GraphCommunityOptions::default(),
+        )?;
+        Ok(PagedComponents {
+            components: detailed
+                .communities
+                .into_iter()
+                .map(|community| community.members)
+                .collect(),
+            total_components: detailed.total_communities,
+        })
+    }
+
+    /// Detailed community partition with tuning knobs.
+    ///
+    /// Shares edge construction with the plain variant and additionally
+    /// reports cohesion and hub per group. Hub governance stays off unless
+    /// the options enable it, keeping default exports stable.
+    pub fn communities_detailed_with_options(
+        &self,
+        filter: &GraphFilter,
+        pagination: GraphPagination,
+        options: GraphCommunityOptions,
+    ) -> Result<PagedDetailedCommunities> {
+        let (nodes, edges) = self.community_inputs(filter);
+        let codegraph_options = cce_codegraph::communities::CommunityOptions {
+            resolution: options.resolution,
+            hub_percentile: options.hub_percentile,
+        };
+        let detailed =
+            cce_codegraph::communities::detect_communities_detailed(&nodes, &edges, codegraph_options);
+        let total = detailed.len();
+        let communities = detailed
+            .into_iter()
+            .skip(pagination.offset)
+            .take(pagination.limit)
+            .map(|community| DetailedCommunity {
+                members: community.members,
+                cohesion: community.cohesion,
+                hub: community.hub,
+            })
+            .collect();
+        Ok(PagedDetailedCommunities {
+            communities,
+            total_communities: total,
+        })
+    }
+
+    /// Edge list backing community detection for one filter.
+    ///
+    /// Centralizes node collection and weight construction so the plain and
+    /// detailed partitions never diverge in input semantics.
+    fn community_inputs(
+        &self,
+        filter: &GraphFilter,
+    ) -> (Vec<EntityId>, Vec<(EntityId, EntityId, f32)>) {
         let index = self.searcher.query().index();
         let mut nodes: Vec<EntityId> = Vec::new();
         index.for_each_function(|id, _| {
@@ -293,17 +354,7 @@ impl GraphService {
                 }
             }
         });
-        let groups = cce_codegraph::communities::detect_communities(&nodes, &edges);
-        let total = groups.len();
-        let components = groups
-            .into_iter()
-            .skip(pagination.offset)
-            .take(pagination.limit)
-            .collect();
-        Ok(PagedComponents {
-            components,
-            total_components: total,
-        })
+        (nodes, edges)
     }
 
     /// Community partition over internal edges, uncapped.

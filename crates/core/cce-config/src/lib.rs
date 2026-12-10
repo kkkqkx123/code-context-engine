@@ -30,7 +30,7 @@ pub use modules::{
     GlossaryScope, HotUpdateConfig, IndexConfig, IndexerConfig, LicenseHeaderConfig,
     LicenseHeaderRule, NestProcessorConfig, OrchestratorConfig, PreprocessorConfig, QdrantConfig,
     RelationBuilderParams, RelationConfig, RerankConfig, ScannerConfig, SummaryConfig,
-    SummaryGenerationStrategy, SymbolResolutionConfig, WikiExportConfig,
+    SummaryGenerationStrategy, SymbolResolutionConfig, WikiCommunityConfig, WikiExportConfig,
     default_embed_input_token_limit,
 };
 

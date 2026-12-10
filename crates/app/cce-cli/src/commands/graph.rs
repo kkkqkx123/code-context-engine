@@ -19,8 +19,8 @@ pub async fn execute_with_client(
     format: crate::cli::OutputFormat,
 ) -> Result<()> {
     use cce_api::models::{
-        ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery, GraphPathQuery,
-        ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
+        CommunitiesQuery, ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery,
+        GraphPathQuery, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
     };
     match cmd {
         GraphCommands::Ego {
@@ -201,6 +201,58 @@ pub async fn execute_with_client(
                     }
                 }
                 Err(e) => return Err(fail_client("Graph components query failed", &e)),
+            }
+        }
+        GraphCommands::Communities {
+            offset,
+            limit,
+            domains,
+            relation_types,
+            include_external,
+            resolution,
+            hub_percentile,
+            project_id,
+        } => {
+            if verbose {
+                println!("Fetching graph communities");
+            }
+            match client
+                .graph_communities(
+                    *project_id,
+                    &CommunitiesQuery {
+                        offset: *offset,
+                        limit: *limit,
+                        domains: domains.clone(),
+                        relation_types: relation_types.clone(),
+                        include_external: *include_external,
+                        resolution: *resolution,
+                        hub_percentile: hub_percentile.clone(),
+                    },
+                )
+                .await
+            {
+                Ok(response) => {
+                    if matches!(format, crate::cli::OutputFormat::Json) {
+                        print_output(format, &response);
+                    } else if response.success {
+                        print_success(&format!(
+                            "{} communities (total {}, epoch {})",
+                            response.communities.len(),
+                            response.total_communities,
+                            response.relation_epoch
+                        ));
+                        for (index, community) in response.communities.iter().enumerate() {
+                            println!(
+                                "  community {index}: {} entities cohesion {:.3}",
+                                community.members.len(),
+                                community.cohesion
+                            );
+                        }
+                    } else {
+                        return Err(fail("Graph communities query failed"));
+                    }
+                }
+                Err(e) => return Err(fail_client("Graph communities query failed", &e)),
             }
         }
         GraphCommands::Export {
@@ -593,6 +645,41 @@ pub enum GraphCommands {
         /// Include external edges
         #[arg(long, default_value = "true")]
         include_external: bool,
+
+        /// Project ID
+        #[arg(long)]
+        project_id: i64,
+    },
+
+    /// Community partition over internal edges with cohesion metadata
+    Communities {
+        /// Pagination offset
+        #[arg(long, default_value = "0")]
+        offset: usize,
+
+        /// Maximum communities
+        #[arg(long, default_value = "2000")]
+        limit: usize,
+
+        /// Comma-separated relation domains (call,dependency,structural,reference,template,other)
+        #[arg(long, default_value = "")]
+        domains: String,
+
+        /// Comma-separated relation types
+        #[arg(long, default_value = "")]
+        relation_types: String,
+
+        /// Include external edges
+        #[arg(long, default_value = "true")]
+        include_external: bool,
+
+        /// Modularity resolution; larger values yield more communities
+        #[arg(long, default_value = "1.0")]
+        resolution: f64,
+
+        /// Optional hub-exclusion percentile in `0.0..100.0`; empty disables
+        #[arg(long, default_value = "")]
+        hub_percentile: String,
 
         /// Project ID
         #[arg(long)]

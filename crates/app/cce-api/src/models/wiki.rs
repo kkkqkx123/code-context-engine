@@ -154,10 +154,19 @@ pub struct WikiFileMetrics {
 }
 
 /// One community of the relation graph, projected to files.
+///
+/// The projection may overlap: one file appears in every community holding
+/// one of its entities. Consumers must not assume a file partition.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WikiCluster {
     pub files: Vec<String>,
     pub entity_count: usize,
+    /// Intra-community edge density in `0.0..=1.0`.
+    #[serde(default)]
+    pub cohesion: f64,
+    /// File holding the hub member, empty when unknown.
+    #[serde(default)]
+    pub hub: String,
 }
 
 /// Community partition of the relation graph.

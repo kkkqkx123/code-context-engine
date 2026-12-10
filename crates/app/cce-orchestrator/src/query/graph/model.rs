@@ -271,6 +271,48 @@ pub struct PagedComponents {
     pub total_components: usize,
 }
 
+/// Tuning knobs for community detection.
+///
+/// Resolution controls granularity: larger values yield more and smaller
+/// communities. Hub percentile enables hub governance: nodes above that
+/// degree percentile are held out and reattached by majority vote.
+#[derive(Debug, Clone, Copy)]
+pub struct GraphCommunityOptions {
+    /// Modularity resolution, finite and positive.
+    pub resolution: f64,
+    /// Optional hub-exclusion percentile in `0.0..100.0`.
+    pub hub_percentile: Option<f64>,
+}
+
+impl Default for GraphCommunityOptions {
+    fn default() -> Self {
+        Self {
+            resolution: 1.0,
+            hub_percentile: None,
+        }
+    }
+}
+
+/// One community with explanatory metadata.
+#[derive(Debug, Clone, Default)]
+pub struct DetailedCommunity {
+    /// Members in ascending order.
+    pub members: Vec<cce_types::EntityId>,
+    /// Intra-community edge density in `0.0..=1.0`.
+    pub cohesion: f64,
+    /// Highest weighted-degree member, when the group is non-empty.
+    pub hub: Option<cce_types::EntityId>,
+}
+
+/// A page of detailed communities with the total before pagination.
+#[derive(Debug, Clone, Default)]
+pub struct PagedDetailedCommunities {
+    /// Communities after pagination.
+    pub communities: Vec<DetailedCommunity>,
+    /// Community count before pagination.
+    pub total_communities: usize,
+}
+
 impl SubGraph {
     /// Serialize the subgraph to node-link JSON bytes.
     pub fn to_node_link_json(&self) -> serde_json::Result<Vec<u8>> {

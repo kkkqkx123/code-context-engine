@@ -152,8 +152,9 @@ pub use expansion::{
 
 // Re-export graph path
 pub use graph::{
-    Confidence, GraphDirection, GraphEdge, GraphFilter, GraphNode, GraphPagination, GraphService,
-    PagedComponents, PagedSubGraph, SubGraph,
+    Confidence, DetailedCommunity, GraphCommunityOptions, GraphDirection, GraphEdge, GraphFilter,
+    GraphNode, GraphPagination, GraphService, PagedComponents, PagedDetailedCommunities,
+    PagedSubGraph, SubGraph,
 };
 
 // Re-export query coordinator

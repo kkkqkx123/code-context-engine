@@ -1,8 +1,8 @@
 //! Relation-graph traversal and analysis.
 
 use cce_api::models::{
-    ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery,
-    GraphComponentsResponse, GraphCyclesResponse, GraphEntityImpactResponse, GraphImpactResponse,
+    CommunitiesQuery, ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery,
+    GraphCommunitiesResponse, GraphComponentsResponse, GraphCyclesResponse, GraphEntityImpactResponse, GraphImpactResponse,
     GraphModuleResponse, GraphPathQuery, GraphPathResponse, GraphStructuralResponse,
     GraphSubgraphResponse, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
 };
@@ -62,6 +62,20 @@ impl Client {
     ) -> Result<GraphComponentsResponse, ClientError> {
         self.get_json_query(
             paths::project_scoped(paths::GRAPH_COMPONENTS_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Community partition of the relation graph with metadata.
+    pub async fn graph_communities(
+        &self,
+        project_id: i64,
+        query: &CommunitiesQuery,
+    ) -> Result<GraphCommunitiesResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::GRAPH_COMMUNITIES_TEMPLATE, project_id),
             query,
             INTERACTIVE_BUDGET,
         )

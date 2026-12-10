@@ -3,7 +3,8 @@
 use axum::extract::{Path, Query as QueryParams, State};
 
 use cce_api::models::{
-    ComponentsQuery, EgoQuery, ErrorResponse, ExportQuery, GraphComponentsResponse, GraphPathQuery,
+    CommunitiesQuery, ComponentsQuery, EgoQuery, ErrorResponse, ExportQuery, GraphCommunitiesResponse,
+    GraphComponentsResponse, GraphPathQuery,
     GraphPathResponse, GraphSubgraphResponse, SubgraphQuery,
 };
 use cce_server_shared::services::graph::{self, GraphDirectionSpec, GraphView};
@@ -228,6 +229,62 @@ pub async fn handle_graph_components(
         relation_epoch: paged.stamp.relation_epoch,
         components: paged.components,
         total_components: paged.total_components,
+        relation_info: paged.stamp.stale,
+    })
+}
+
+/// Handle community partition request.
+#[utoipa::path(
+    get, path = "/api/project/{project_id}/graph/communities", tag = "Graph",
+    params(CommunitiesQuery, ("project_id" = i64, Path, description = "Project id")),
+    responses(
+        (status = 200, body = GraphCommunitiesResponse, description = "Success"),
+        (status = 400, body = ErrorResponse, description = "Invalid request"),
+        (status = 404, body = ErrorResponse, description = "Resource not found"),
+        (status = 503, body = ErrorResponse, description = "Index unavailable"),
+        (status = 500, body = ErrorResponse, description = "Internal error")
+    )
+)]
+pub async fn handle_graph_communities(
+    State(state): State<cce_server_shared::context::SharedContext>,
+    Path(project_id): Path<i64>,
+    QueryParams(params): QueryParams<CommunitiesQuery>,
+) -> ApiResult<GraphCommunitiesResponse> {
+    let filter = parse_graph_filter(
+        &params.domains,
+        &params.relation_types,
+        params.include_external,
+    );
+    let page = parse_graph_pagination(params.offset, params.limit);
+    let hub_percentile = {
+        let raw = params.hub_percentile.trim();
+        if raw.is_empty() {
+            None
+        } else {
+            raw.parse::<f64>().ok()
+        }
+    };
+    let options = cce_server_shared::services::graph::CommunityOptionsSpec {
+        resolution: params.resolution,
+        hub_percentile,
+    };
+    let paged = match graph::communities(&state, project_id, &filter, page, options).await {
+        Ok(paged) => paged,
+        Err(error) => return ApiResult::Error(relation_error(error)),
+    };
+    ApiResult::Success(GraphCommunitiesResponse {
+        success: true,
+        relation_epoch: paged.stamp.relation_epoch,
+        communities: paged
+            .communities
+            .into_iter()
+            .map(|community| cce_api::models::GraphCommunityView {
+                members: community.members,
+                cohesion: community.cohesion,
+                hub: community.hub,
+            })
+            .collect(),
+        total_communities: paged.total_communities,
         relation_info: paged.stamp.stale,
     })
 }

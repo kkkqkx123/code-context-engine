@@ -9,7 +9,8 @@ pub mod model;
 pub mod service;
 
 pub use model::{
-    Confidence, GraphEdge, GraphFilter, GraphNode, GraphPagination, PagedComponents, PagedSubGraph,
-    SubGraph, confidence_of,
+    Confidence, DetailedCommunity, GraphCommunityOptions, GraphEdge, GraphFilter, GraphNode,
+    GraphPagination, PagedComponents, PagedDetailedCommunities, PagedSubGraph, SubGraph,
+    confidence_of,
 };
 pub use service::{GraphDirection, GraphService};
