@@ -50,6 +50,16 @@ export function exportGraphPng(cy: Core | null): void {
 	link.click();
 }
 
+/** Export only the live viewport as a PNG download. */
+export function exportGraphViewportPng(cy: Core | null): void {
+	if (!cy) return;
+	const png = cy.png({ full: false, scale: 2, bg: '#ffffff' });
+	const link = document.createElement('a');
+	link.href = png;
+	link.download = 'graph-viewport.png';
+	link.click();
+}
+
 /** Fit the whole graph into the viewport with padding. */
 export function fitGraphViewport(cy: Core | null): void {
 	cy?.fit(undefined, GRAPH_FIT_PADDING);

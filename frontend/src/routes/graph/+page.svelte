@@ -45,6 +45,7 @@
 		GRAPH_FIT_PADDING,
 		centerGraphOn,
 		exportGraphPng,
+		exportGraphViewportPng,
 		fitGraphViewport,
 		resetGraphViewport,
 		zoomGraphViewport,
@@ -599,6 +600,7 @@
 					onRelayout={relayout}
 					onLayoutChange={(value) => (layout = value)}
 					onExportPng={() => exportGraphPng(cy)}
+					onExportViewport={() => exportGraphViewportPng(cy)}
 				/>
 				<GraphCanvas
 					bind:cy

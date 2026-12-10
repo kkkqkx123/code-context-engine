@@ -22,6 +22,7 @@
 		onRelayout?: () => void;
 		onLayoutChange?: (layout: GraphLayoutName) => void;
 		onExportPng?: () => void;
+		onExportViewport?: () => void;
 	}
 
 	let {
@@ -36,6 +37,7 @@
 		onRelayout = () => {},
 		onLayoutChange = () => {},
 		onExportPng = () => {},
+		onExportViewport = () => {},
 	}: Props = $props();
 
 	const layouts: Array<{ value: GraphLayoutName; label: string }> = [
@@ -111,9 +113,17 @@
 			variant="ghost"
 			size="xs"
 			onclick={onExportPng}
-			title="Export the current view as PNG"
+			title="Export the whole graph as PNG"
 		>
 			Export PNG
+		</Button>
+		<Button
+			variant="ghost"
+			size="xs"
+			onclick={onExportViewport}
+			title="Export the live viewport as PNG"
+		>
+			Viewport PNG
 		</Button>
 	</div>
 

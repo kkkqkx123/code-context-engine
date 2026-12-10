@@ -10,8 +10,11 @@ use std::hash::{Hash, Hasher};
 
 use cce_api::models::{GraphEdge, GraphNode};
 use compograph_graph::{AdjacencySnapshot, FixedNodes, NodeIndex, Positions};
-use compograph_layout::{ForceLayout, ForceOptions, GridLayout, LayoutEngine, RadialLayout};
-use compograph_render::{Camera, graph_bounds, world_viewport_rect};
+use compograph_layout::{
+    BreadthFirstLayout, BreadthFirstOptions, ForceLayout, ForceOptions, GridLayout, LayoutEngine,
+    RadialLayout,
+};
+use compograph_render::{ArrowKind, Camera, NodeShape, graph_bounds, world_viewport_rect};
 use compograph_types::{Point2, Rect, Vec2};
 
 /// Default node ceiling for one canvas.
@@ -170,6 +173,7 @@ pub struct CanvasEdge {
     pub confidence: String,
     pub is_external: bool,
     pub weight: f32,
+    pub cfg_condition: Option<String>,
 }
 
 /// Node and edge set of one answer.
@@ -229,6 +233,7 @@ impl Topology {
                 confidence: edge.confidence.clone(),
                 is_external: edge.is_external,
                 weight: edge.weight,
+                cfg_condition: edge.cfg_condition.clone(),
             });
         }
 
@@ -276,6 +281,7 @@ impl Topology {
                     confidence: edge.confidence.clone(),
                     is_external: edge.is_external,
                     weight: edge.weight,
+                    cfg_condition: edge.cfg_condition.clone(),
                 })
             })
             .collect();
@@ -326,6 +332,16 @@ impl Topology {
             .map(|edge| (NodeIndex::new(edge.source), NodeIndex::new(edge.target)))
             .collect()
     }
+
+    /// First edge between two canvas nodes, if any.
+    ///
+    /// Parallel edges of different relations share a pair; the canvas
+    /// styles the pair once, so the first stored edge decides.
+    pub fn edge_between(&self, source: usize, target: usize) -> Option<&CanvasEdge> {
+        self.edges
+            .iter()
+            .find(|edge| edge.source == source && edge.target == target)
+    }
 }
 
 /// Layout families the canvas offers.
@@ -337,18 +353,21 @@ pub enum LayoutKind {
     Force,
     /// Concentric rings by degree: reads like a dependency depth chart.
     Radial,
+    /// Layered by graph distance: reads like a call chain flowing downward.
+    Hierarchy,
     /// Regular grid: the only deterministic ordering when nothing else reads.
     Grid,
 }
 
 impl LayoutKind {
     /// Every layout, in display order.
-    pub const ALL: [Self; 3] = [Self::Force, Self::Radial, Self::Grid];
+    pub const ALL: [Self; 4] = [Self::Force, Self::Hierarchy, Self::Radial, Self::Grid];
 
     /// Catalogue key for the layout name.
     pub fn key(self) -> &'static str {
         match self {
             Self::Force => "graph.layout.force",
+            Self::Hierarchy => "graph.layout.hierarchy",
             Self::Radial => "graph.layout.radial",
             Self::Grid => "graph.layout.grid",
         }
@@ -385,6 +404,18 @@ impl LayoutKind {
                 .layout(&snapshot, previous, fixed)
             }
             Self::Radial => RadialLayout::new(Point2::ZERO).layout(&snapshot, previous, fixed),
+            Self::Hierarchy => {
+                let side = (topology.nodes.len() as f32).sqrt().ceil().max(1.0);
+                let extent = side * 120.0;
+                BreadthFirstLayout::with_options(BreadthFirstOptions {
+                    center: Point2::ZERO,
+                    width: extent,
+                    height: extent,
+                    directed: true,
+                    ..BreadthFirstOptions::default()
+                })
+                .layout(&snapshot, previous, fixed)
+            }
             Self::Grid => {
                 let side = (topology.nodes.len() as f32).sqrt().ceil().max(1.0);
                 let extent = side * 120.0;
@@ -398,8 +429,9 @@ impl LayoutKind {
 ///
 /// Radial and grid placements are deterministic by construction, so a pin
 /// would silently break their geometry; switching there clears the pins.
+/// Hierarchy keeps pins: the engine holds fixed nodes at their position.
 pub fn pins_survive_layout(kind: LayoutKind) -> bool {
-    matches!(kind, LayoutKind::Force)
+    matches!(kind, LayoutKind::Force | LayoutKind::Hierarchy)
 }
 
 /// Half extent of a node body in world units, matching the paint plan.
@@ -513,6 +545,177 @@ pub fn confidence_style(confidence: &str) -> (f32, f32) {
     }
 }
 
+/// Relation domains in display order, shared with the web canvas.
+///
+/// The backend sends the authoritative domain per edge; the inference below
+/// only covers payloads that omit it.
+pub const DOMAIN_ORDER: [&str; 6] = [
+    "call",
+    "dependency",
+    "structural",
+    "reference",
+    "template",
+    "other",
+];
+
+/// Normalizes a raw domain string to the shared vocabulary.
+pub fn normalize_domain(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "call" => "call",
+        "dependency" => "dependency",
+        "structural" => "structural",
+        "reference" => "reference",
+        "template" => "template",
+        _ => "other",
+    }
+}
+
+/// Infers a domain from the relation string for payloads without one.
+fn infer_domain_from_relation(relation: &str) -> &'static str {
+    let value = relation.trim();
+    if value.starts_with("call.") {
+        return "call";
+    }
+    if value.starts_with("dependency.") {
+        return "dependency";
+    }
+    match value {
+        "inheritance"
+        | "implementation"
+        | "trait_bound"
+        | "trait_inheritance"
+        | "protocol_implementation"
+        | "contains"
+        | "impl_association"
+        | "embedding"
+        | "mixin" => "structural",
+        "contains.element" | "reference.template" | "parameter.binding" | "callback.event" => {
+            "template"
+        }
+        "type_reference" | "field_access" => "reference",
+        _ => "other",
+    }
+}
+
+/// Resolves an edge domain, trusting the backend field first.
+pub fn edge_domain(domain: &str, relation: &str) -> &'static str {
+    if !domain.trim().is_empty() && normalize_domain(domain) != "other" {
+        return normalize_domain(domain);
+    }
+    if domain.trim().eq_ignore_ascii_case("other") {
+        return "other";
+    }
+    infer_domain_from_relation(relation)
+}
+
+/// Stroke colour of a domain, shared with the web canvas palette.
+pub fn domain_tint(domain: &str, relation: &str) -> u32 {
+    match edge_domain(domain, relation) {
+        "call" => 0x2563eb,
+        "dependency" => 0x737373,
+        "structural" => 0x8b5cf6,
+        "reference" => 0x0d9488,
+        "template" => 0xd97706,
+        _ => 0xbe1234,
+    }
+}
+
+/// Dash pattern of a domain for solid-confidence edges.
+///
+/// Confidence dashing wins when the evidence is weak; this only textures
+/// fully extracted edges so dependency and reference links keep reading.
+pub fn domain_dash(domain: &str, relation: &str) -> Option<(f32, f32)> {
+    match edge_domain(domain, relation) {
+        "dependency" => Some((6.0, 4.0)),
+        "reference" => Some((2.0, 3.0)),
+        _ => None,
+    }
+}
+
+/// Arrowhead of a domain; template uses a dot, other a vee, rest a triangle.
+pub fn domain_arrow(domain: &str, relation: &str) -> ArrowKind {
+    match edge_domain(domain, relation) {
+        "template" => ArrowKind::Dot,
+        "other" => ArrowKind::Vee,
+        _ => ArrowKind::Triangle,
+    }
+}
+
+/// Line width from the structural bearing, shared with the web mapping.
+///
+/// The backend scales the relation strength by call-site fan-in; a missing
+/// or out-of-range weight clamps to the same span the web canvas uses.
+pub fn weight_width(weight: f32) -> f32 {
+    const MIN_WEIGHT: f32 = 0.3;
+    const MAX_WEIGHT: f32 = 4.0;
+    const MIN_WIDTH: f32 = 1.0;
+    const MAX_WIDTH: f32 = 4.5;
+    if !weight.is_finite() {
+        return 1.0;
+    }
+    let clamped = weight.clamp(MIN_WEIGHT, MAX_WEIGHT);
+    MIN_WIDTH + (clamped - MIN_WEIGHT) / (MAX_WEIGHT - MIN_WEIGHT) * (MAX_WIDTH - MIN_WIDTH)
+}
+
+/// Extra opacity factor for conditional and external edges.
+///
+/// A guarded edge only exists under its predicate, so it fades; an edge
+/// leaving the project fades unless its confidence already says so.
+pub fn edge_attenuation(confidence: &str, is_external: bool, has_cfg: bool) -> f32 {
+    let mut factor = 1.0;
+    if has_cfg {
+        factor *= 0.45;
+    }
+    if is_external && !confidence.eq_ignore_ascii_case("external") {
+        factor *= 0.6;
+    }
+    factor
+}
+
+/// Body shape of an entity kind, shared with the web silhouette vocabulary.
+///
+/// External entities keep the diamond; unclassified ones the pentagon so
+/// they never share a silhouette with a classified value.
+pub fn node_shape(kind: &str) -> NodeShape {
+    if kind.eq_ignore_ascii_case("external") {
+        return NodeShape::Diamond;
+    }
+    match kind_short_name(kind) {
+        "callable" => NodeShape::RoundedRect,
+        "type" => NodeShape::Square,
+        "contract" => NodeShape::Hexagon,
+        "value" => NodeShape::Ellipse,
+        "container" => NodeShape::Octagon,
+        _ => NodeShape::Pentagon,
+    }
+}
+
+/// True when a label passes the canvas search.
+///
+/// Short needles disable filtering so typing never blanks the picture.
+pub fn matches_search(label: &str, needle: &str) -> bool {
+    let needle = needle.trim();
+    if needle.len() < 2 {
+        return true;
+    }
+    label
+        .to_ascii_lowercase()
+        .contains(&needle.to_ascii_lowercase())
+}
+
+/// True when an edge domain stays visible under the active filter.
+pub fn domain_visible(domain: &str, relation: &str, visible: &[String]) -> bool {
+    let resolved = edge_domain(domain, relation);
+    visible
+        .iter()
+        .any(|entry| entry.eq_ignore_ascii_case(resolved))
+}
+
+/// True when a node id or label belongs to a highlight set.
+pub fn in_highlight_set(id: &str, label: &str, set: &[String]) -> bool {
+    set.iter().any(|entry| entry == id || entry == label)
+}
+
 /// One detected community: its compact id, its hub node and its size.
 ///
 /// The hub is the highest-degree member, so the community title stays
@@ -542,8 +745,10 @@ impl Topology {
             edge.source.hash(&mut hasher);
             edge.target.hash(&mut hasher);
             edge.relation.hash(&mut hasher);
+            edge.domain.hash(&mut hasher);
             edge.confidence.hash(&mut hasher);
             edge.weight.to_bits().hash(&mut hasher);
+            edge.cfg_condition.hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -1071,8 +1276,9 @@ mod tests {
     }
 
     #[test]
-    fn pins_survive_only_force_layout() {
+    fn pins_survive_force_and_hierarchy() {
         assert!(pins_survive_layout(LayoutKind::Force));
+        assert!(pins_survive_layout(LayoutKind::Hierarchy));
         assert!(!pins_survive_layout(LayoutKind::Radial));
         assert!(!pins_survive_layout(LayoutKind::Grid));
     }
@@ -1234,5 +1440,86 @@ mod tests {
                 start.elapsed()
             );
         }
+    }
+
+    #[test]
+    fn hierarchy_positions_every_node_and_stays_deterministic() {
+        let nodes = [
+            node("a", "alpha", "function"),
+            node("b", "beta", "function"),
+            node("c", "gamma", "function"),
+        ];
+        let edges = [edge("a", "b", "calls"), edge("b", "c", "calls")];
+        let topology = Topology::from_answer(&nodes, &edges);
+        let first = LayoutKind::Hierarchy.compute(&topology, &Positions::new(), &FixedNodes::new());
+        let second =
+            LayoutKind::Hierarchy.compute(&topology, &Positions::new(), &FixedNodes::new());
+        assert_eq!(first.len(), 3);
+        assert_eq!(first, second);
+        assert!(pins_survive_layout(LayoutKind::Hierarchy));
+        assert!(!pins_survive_layout(LayoutKind::Radial));
+        assert!(!pins_survive_layout(LayoutKind::Grid));
+    }
+
+    #[test]
+    fn domain_mapping_trusts_the_backend_field_first() {
+        assert_eq!(edge_domain("call", "whatever"), "call");
+        assert_eq!(edge_domain("", "call.direct"), "call");
+        assert_eq!(edge_domain("", "dependency.import.named"), "dependency");
+        assert_eq!(edge_domain("", "contains"), "structural");
+        assert_eq!(edge_domain("", "type_reference"), "reference");
+        assert_eq!(edge_domain("", "callback.event"), "template");
+        assert_eq!(edge_domain("", "mystery"), "other");
+        assert_eq!(domain_tint("call", ""), 0x2563eb);
+        assert_eq!(domain_tint("", "dependency.import"), 0x737373);
+        assert_eq!(domain_dash("dependency", ""), Some((6.0, 4.0)));
+        assert_eq!(domain_dash("reference", ""), Some((2.0, 3.0)));
+        assert_eq!(domain_dash("call", ""), None);
+    }
+
+    #[test]
+    fn weight_width_clamps_to_the_shared_span() {
+        assert!((weight_width(0.3) - 1.0).abs() < 1e-3);
+        assert!((weight_width(4.0) - 4.5).abs() < 1e-3);
+        assert!((weight_width(0.0) - 1.0).abs() < 1e-3);
+        assert!((weight_width(99.0) - 4.5).abs() < 1e-3);
+        assert!((weight_width(f32::NAN) - 1.0).abs() < 1e-3);
+        let mid = weight_width(1.0);
+        assert!(mid > 1.0 && mid < 4.5);
+    }
+
+    #[test]
+    fn edge_attenuation_combines_conditional_and_external() {
+        assert!((edge_attenuation("extracted", false, false) - 1.0).abs() < 1e-6);
+        assert!((edge_attenuation("extracted", false, true) - 0.45).abs() < 1e-6);
+        assert!((edge_attenuation("extracted", true, false) - 0.6).abs() < 1e-6);
+        assert!((edge_attenuation("external", true, false) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn node_shapes_follow_the_shared_vocabulary() {
+        use compograph_render::NodeShape as Shape;
+        assert_eq!(node_shape("function"), Shape::RoundedRect);
+        assert_eq!(node_shape("struct"), Shape::Square);
+        assert_eq!(node_shape("trait"), Shape::Hexagon);
+        assert_eq!(node_shape("variable"), Shape::Ellipse);
+        assert_eq!(node_shape("module"), Shape::Octagon);
+        assert_eq!(node_shape("external"), Shape::Diamond);
+        assert_eq!(node_shape("something_new"), Shape::Pentagon);
+    }
+
+    #[test]
+    fn search_and_domain_filters_behave() {
+        assert!(matches_search("AlphaBeta", ""));
+        assert!(matches_search("AlphaBeta", "a"));
+        assert!(matches_search("AlphaBeta", "alpha"));
+        assert!(matches_search("AlphaBeta", "ALPHA"));
+        assert!(!matches_search("AlphaBeta", "zeta"));
+        let visible = vec!["call".to_string(), "reference".to_string()];
+        assert!(domain_visible("call", "", &visible));
+        assert!(!domain_visible("dependency", "", &visible));
+        assert!(domain_visible("", "call.direct", &visible));
+        assert!(in_highlight_set("sym:1", "alpha", &["alpha".to_string()]));
+        assert!(!in_highlight_set("sym:1", "alpha", &["beta".to_string()]));
     }
 }

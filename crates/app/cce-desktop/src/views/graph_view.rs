@@ -106,6 +106,7 @@ pub struct GraphView {
     file: Entity<InputState>,
     depth: Entity<InputState>,
     limit: Entity<InputState>,
+    search: Entity<InputState>,
     tab: usize,
     direction: usize,
     level: usize,
@@ -147,6 +148,9 @@ impl GraphView {
                 .placeholder(t("graph.limitPlaceholder", locale))
                 .default_value(preferred_limit)
         });
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("graph.canvas.searchPlaceholder", locale))
+        });
         let history = history::entries(HistoryKind::Graph, cx);
         let canvas = cx.new(GraphCanvas::new);
         // A double click on a node re-roots the neighbourhood: the canvas only
@@ -166,6 +170,7 @@ impl GraphView {
             file,
             depth,
             limit,
+            search,
             tab: 0,
             direction: 0,
             level: 0,
@@ -383,8 +388,28 @@ impl GraphView {
     ///
     /// Only the two answers that carry nodes and edges feed the canvas; the
     /// other families keep whatever the last drawn topology was, so switching
-    /// tabs does not blank the picture the user is reading.
+    /// tabs does not blank the picture the user is reading. Impact answers
+    /// overlay their dependent sets on the retained picture instead.
     fn sync_canvas(&mut self, answer: &GraphAnswer, cx: &mut Context<Self>) {
+        match answer {
+            GraphAnswer::Impact(response) => {
+                let direct = response.direct_dependents.clone();
+                let indirect = response.indirect_dependents.clone();
+                self.canvas.update(cx, |canvas, cx| {
+                    canvas.set_impact(direct, indirect, cx)
+                });
+                return;
+            }
+            GraphAnswer::EntityImpact(response) => {
+                let direct = response.direct_dependents.clone();
+                let indirect = response.indirect_dependents.clone();
+                self.canvas.update(cx, |canvas, cx| {
+                    canvas.set_impact(direct, indirect, cx)
+                });
+                return;
+            }
+            _ => {}
+        }
         let topology = match answer {
             GraphAnswer::Subgraph(response) => {
                 Topology::from_answer(&response.nodes, &response.edges)
@@ -855,9 +880,76 @@ impl GraphView {
                         .ghost()
                         .label(t("graph.canvas.export", locale))
                         .on_click(cx.listener(|this, _, _, cx| this.export_png(cx))),
-                );
+                )
+                .child({
+                    let enabled = self.canvas.read(cx).show_edge_labels();
+                    let mut toggle = Button::new("graph-canvas-edge-labels")
+                        .small()
+                        .label(t("graph.canvas.edgeLabels", locale))
+                        .selected(enabled)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let enabled = !this.canvas.read(cx).show_edge_labels();
+                            this.canvas.update(cx, |canvas, cx| {
+                                canvas.set_show_edge_labels(enabled, cx)
+                            });
+                        }));
+                    toggle = if enabled {
+                        toggle.primary()
+                    } else {
+                        toggle.ghost()
+                    };
+                    toggle
+                });
         }
         row
+    }
+
+    /// Domain visibility toggles plus the canvas search field.
+    ///
+    /// Domain toggles only hide edges on the picture; the working set
+    /// stays complete so expansion keeps its full context. Search dims
+    /// non-matching nodes and edges once the needle reaches two chars.
+    fn render_filter_row(&self, cx: &mut Context<Self>) -> Div {
+        use crate::graph::model::DOMAIN_ORDER;
+        let locale = locale(cx);
+        let visible = self.canvas.read(cx).visible_domains().to_vec();
+        let mut row = h_flex().gap_1().items_center().flex_wrap();
+        for domain in DOMAIN_ORDER {
+            let active = visible.iter().any(|entry| entry == domain);
+            let name = domain.to_string();
+            let mut button = Button::new(format!("graph-domain-{domain}"))
+                .small()
+                .label(SharedString::from(domain))
+                .selected(active)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mut next = this.canvas.read(cx).visible_domains().to_vec();
+                    if next.iter().any(|entry| entry == &name) {
+                        next.retain(|entry| entry != &name);
+                    } else {
+                        next.push(name.clone());
+                    }
+                    this.canvas
+                        .update(cx, |canvas, cx| canvas.set_visible_domains(next, cx));
+                }));
+            button = if active { button.primary() } else { button.ghost() };
+            row = row.child(button);
+        }
+        row.child(field(
+            t("graph.canvas.search", locale),
+            Input::new(&self.search),
+            cx,
+        ))
+        .child(
+            Button::new("graph-canvas-search-apply")
+                .small()
+                .ghost()
+                .label(t("graph.canvas.applyFilter", locale))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let needle = this.search.read(cx).value().trim().to_string();
+                    this.canvas
+                        .update(cx, |canvas, cx| canvas.set_search(needle, cx));
+                })),
+        )
     }
 
     /// Layout family buttons for the canvas.
@@ -952,7 +1044,7 @@ impl GraphView {
     fn render_legend(&self, cx: &mut Context<Self>) -> Div {
         let locale = locale(cx);
         let types_line = format!(
-            "{}: callable \u{b7} contract \u{b7} type \u{b7} value \u{b7} container",
+            "{}: callable(round) \u{b7} contract(hex) \u{b7} type(square) \u{b7} value(ellipse) \u{b7} container(oct) \u{b7} external(diamond)",
             t("graph.canvas.legendTypes", locale)
         );
         let mut column = v_flex()
@@ -1207,6 +1299,11 @@ impl Render for GraphView {
                     .children(history_row)
                     .child(self.render_epoch_row(locale, cx))
                     .child(self.render_presentation_row(cx))
+                    .children(if self.presentation == 1 {
+                        Some(self.render_filter_row(cx))
+                    } else {
+                        None
+                    })
                     .child(answer),
             )
     }

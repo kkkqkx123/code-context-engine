@@ -13,10 +13,10 @@ use compograph_interact::{PanState, drag_position, wheel_zoom_factor};
 use compograph_layout::{ForceOptions, ForceSimulation};
 use compograph_render::WaypointStore;
 use compograph_render::{
-    COMPOUND_PADDING, Camera, DEFAULT_EDGE_TINT, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgeDash,
-    EdgePaintOptions, EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens,
-    HIGHLIGHT_EDGE_TINT, HOVER_NODE_FILL, ImageCache, LabelStyle, NodeContent, NodeFill, NodeShape,
-    NodeStyle, PaintedContainer, SELECTED_NODE_FILL, build_minimap, encode_png, export_pixels,
+    COMPOUND_PADDING, Camera, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgeDash, EdgePaintOptions,
+    EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens, HIGHLIGHT_EDGE_TINT,
+    HOVER_NODE_FILL, ImageCache, LabelStyle, NodeContent, NodeFill, NodeShape, NodeStyle,
+    PaintedContainer, SELECTED_NODE_FILL, build_minimap, encode_png, export_pixels,
     paint_arrows_for_level, paint_edge_labels_for, paint_edges_for, paint_labels_for,
     paint_nodes_for_level, scc_fill, world_viewport_rect,
 };
@@ -94,6 +94,16 @@ pub struct GraphCanvas {
     significant: Vec<bool>,
     /// Whether community colours and container boxes are drawn.
     cluster_enabled: bool,
+    /// Relation domains kept visible; hidden-domain edges are not drawn.
+    visible_domains: Vec<String>,
+    /// Case-insensitive substring highlighting matching nodes.
+    search: String,
+    /// Whether every edge carries its relation label.
+    show_edge_labels: bool,
+    /// Node ids or labels flagged as direct impact of a changed scope.
+    impact_direct: Vec<String>,
+    /// Node ids or labels flagged as transitive impact.
+    impact_indirect: Vec<String>,
     /// Nodes removed by the panel's ceiling on the last answer.
     dropped: usize,
     /// Decoded node-image pixels keyed by path. The code graph carries no
@@ -131,6 +141,14 @@ impl GraphCanvas {
             communities_fingerprint: 0,
             significant: Vec::new(),
             cluster_enabled: true,
+            visible_domains: model::DOMAIN_ORDER
+                .iter()
+                .map(|domain| domain.to_string())
+                .collect(),
+            search: String::new(),
+            show_edge_labels: false,
+            impact_direct: Vec::new(),
+            impact_indirect: Vec::new(),
             dropped: 0,
             images: ImageCache::new(),
         }
@@ -320,6 +338,77 @@ impl GraphCanvas {
         cx.notify();
     }
 
+    /// Visible relation domains, in display order.
+    pub fn visible_domains(&self) -> &[String] {
+        &self.visible_domains
+    }
+
+    /// Replaces the visible domain set; hidden-domain edges stay in memory.
+    pub fn set_visible_domains(&mut self, domains: Vec<String>, cx: &mut Context<Self>) {
+        self.visible_domains = domains;
+        cx.notify();
+    }
+
+    /// Whether every edge carries its relation label.
+    pub fn show_edge_labels(&self) -> bool {
+        self.show_edge_labels
+    }
+
+    /// Toggles relation labels on every edge.
+    pub fn set_show_edge_labels(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.show_edge_labels == enabled {
+            return;
+        }
+        self.show_edge_labels = enabled;
+        cx.notify();
+    }
+
+    /// Replaces the canvas search needle; short needles disable filtering.
+    pub fn set_search(&mut self, needle: String, cx: &mut Context<Self>) {
+        if self.search == needle {
+            return;
+        }
+        self.search = needle;
+        cx.notify();
+    }
+
+    /// Replaces the impact highlight sets matched by node id or label.
+    pub fn set_impact(
+        &mut self,
+        direct: Vec<String>,
+        indirect: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.impact_direct = direct;
+        self.impact_indirect = indirect;
+        cx.notify();
+    }
+
+    /// Clears both impact highlight sets.
+    /// True when the node belongs to the direct impact set.
+    fn is_direct(&self, index: usize) -> bool {
+        let Some(node) = self.topology.nodes().get(index) else {
+            return false;
+        };
+        model::in_highlight_set(&node.id, &node.label, &self.impact_direct)
+    }
+
+    /// True when the node belongs to the transitive impact set.
+    fn is_indirect(&self, index: usize) -> bool {
+        let Some(node) = self.topology.nodes().get(index) else {
+            return false;
+        };
+        model::in_highlight_set(&node.id, &node.label, &self.impact_indirect)
+    }
+
+    /// True when the pair survives the domain filter.
+    fn pair_visible(&self, source: usize, target: usize) -> bool {
+        let Some(edge) = self.topology.edge_between(source, target) else {
+            return true;
+        };
+        model::domain_visible(&edge.domain, &edge.relation, &self.visible_domains)
+    }
+
     /// Recomputes the cached partition when the answer changed.
     fn refresh_communities(&mut self) {
         let fingerprint = self.topology.fingerprint();
@@ -436,7 +525,12 @@ impl GraphCanvas {
         let node_ids: Vec<NodeIndex> = (0..self.topology.nodes().len())
             .map(NodeIndex::new)
             .collect();
-        let pairs = self.topology.pairs();
+        let pairs: Vec<(NodeIndex, NodeIndex)> = self
+            .topology
+            .pairs()
+            .into_iter()
+            .filter(|(source, target)| self.pair_visible(source.index(), target.index()))
+            .collect();
         let node_styles = node_ids
             .iter()
             .map(|node| (*node, self.node_style(*node)))
@@ -595,9 +689,18 @@ impl GraphCanvas {
 
     fn node_style(&self, node: NodeIndex) -> NodeStyle {
         let index = node.index();
-        let (fill, stroke) = self.node_colors(index);
+        let (fill, kind_stroke) = self.node_colors(index);
         let selected = self.selected == Some(index);
         let hovered = self.hovered == Some(index);
+        let direct = !selected && self.is_direct(index);
+        let indirect = !selected && !direct && self.is_indirect(index);
+        let searching = self.search.trim().len() >= 2;
+        let matched = !searching
+            || self
+                .topology
+                .nodes()
+                .get(index)
+                .is_some_and(|node| model::matches_search(&node.label, &self.search));
         NodeStyle {
             fill: NodeFill::solid(if selected {
                 SELECTED_NODE_FILL
@@ -606,9 +709,21 @@ impl GraphCanvas {
             } else {
                 fill
             }),
-            stroke,
-            stroke_width: if selected { 2.5 } else { 1.5 },
-            opacity: 1.0,
+            stroke: if direct || indirect {
+                IMPACT_STROKE
+            } else {
+                kind_stroke
+            },
+            stroke_width: if selected {
+                2.5
+            } else if direct {
+                3.0
+            } else if indirect {
+                2.0
+            } else {
+                1.5
+            },
+            opacity: if matched { 1.0 } else { 0.25 },
             label_size: if selected { 13.0 } else { 12.0 },
             // Hubs grow slightly with degree so fan-in is visible before any
             // node is selected.
@@ -619,7 +734,12 @@ impl GraphCanvas {
             } else {
                 1.0 + (self.degrees.get(index).copied().unwrap_or(0).min(8) as f32) * 0.04
             },
-            shape: NodeShape::Circle,
+            shape: self
+                .topology
+                .nodes()
+                .get(index)
+                .map(|node| model::node_shape(&node.kind))
+                .unwrap_or(NodeShape::Circle),
             image: None,
             label: LabelStyle::default(),
         }
@@ -633,33 +753,61 @@ impl GraphCanvas {
 
     fn edge_style(&self, source: NodeIndex, target: NodeIndex) -> EdgeStyle {
         let highlighted = self.highlighted(source, target);
-        let confidence = self
-            .edge_confidence
-            .get(&(source.index(), target.index()))
-            .map(String::as_str)
+        let stored = self.topology.edge_between(source.index(), target.index());
+        let confidence = stored
+            .map(|edge| edge.confidence.as_str())
+            .or_else(|| {
+                self.edge_confidence
+                    .get(&(source.index(), target.index()))
+                    .map(String::as_str)
+            })
             .unwrap_or("extracted");
-        let (confidence_opacity, confidence_width) = model::confidence_style(confidence);
+        let domain = stored.map(|edge| edge.domain.as_str()).unwrap_or("");
+        let relation = stored.map(|edge| edge.relation.as_str()).unwrap_or("");
+        let weight = stored.map(|edge| edge.weight).unwrap_or(1.0);
+        let has_cfg = stored
+            .and_then(|edge| edge.cfg_condition.as_ref())
+            .is_some_and(|guard| !guard.trim().is_empty());
+        let external = stored.is_some_and(|edge| edge.is_external);
+        let (confidence_opacity, _) = model::confidence_style(confidence);
         let dimmed = self.selected.is_some() && !highlighted;
         let base_opacity = if dimmed { 0.25 } else { 0.9 };
+        let searching = self.search.trim().len() >= 2;
+        let search_dimmed = searching
+            && [source.index(), target.index()].iter().all(|index| {
+                self.topology
+                    .nodes()
+                    .get(*index)
+                    .is_none_or(|node| !model::matches_search(&node.label, &self.search))
+            });
+        let opacity = if search_dimmed {
+            0.12
+        } else {
+            base_opacity
+                * confidence_opacity
+                * model::edge_attenuation(confidence, external, has_cfg)
+        };
+        let dash = if confidence.eq_ignore_ascii_case("extracted") {
+            model::domain_dash(domain, relation).map(|(on, off)| EdgeDash::new(on, off))
+        } else if confidence.eq_ignore_ascii_case("inferred") {
+            Some(EdgeDash::new(6.0, 4.0))
+        } else {
+            Some(EdgeDash::new(2.0, 3.0))
+        };
         EdgeStyle {
             tint: if highlighted {
                 HIGHLIGHT_EDGE_TINT
             } else {
-                DEFAULT_EDGE_TINT
+                model::domain_tint(domain, relation)
             },
-            width: if highlighted { 2.0 } else { confidence_width },
-            // Confidence fades the line under the selection wash: both read
-            // at once, and the neighbourhood highlight stays legible.
-            // Inferred and weaker links also dash the shaft while the
-            // arrowhead stays solid so direction keeps reading.
-            opacity: base_opacity * confidence_opacity,
-            dash: if confidence.eq_ignore_ascii_case("extracted") {
-                None
-            } else if confidence.eq_ignore_ascii_case("inferred") {
-                Some(EdgeDash::new(6.0, 4.0))
+            width: if highlighted {
+                2.0
             } else {
-                Some(EdgeDash::new(2.0, 3.0))
+                model::weight_width(weight)
             },
+            opacity,
+            dash,
+            arrow: model::domain_arrow(domain, relation),
             arrow_scale: if highlighted { 1.2 } else { 1.0 },
             ..EdgeStyle::default()
         }
@@ -684,7 +832,7 @@ impl GraphCanvas {
     }
 
     fn edge_label(&self, source: NodeIndex, target: NodeIndex) -> Option<String> {
-        if !self.highlighted(source, target) {
+        if !self.show_edge_labels && !self.highlighted(source, target) {
             return None;
         }
         self.relations
@@ -724,7 +872,9 @@ impl Render for GraphCanvas {
             .pairs()
             .into_iter()
             .filter(|(source, target)| {
-                self.positions.contains_key(source) && self.positions.contains_key(target)
+                self.positions.contains_key(source)
+                    && self.positions.contains_key(target)
+                    && self.pair_visible(source.index(), target.index())
             })
             .collect();
         let camera = self.camera;
@@ -927,6 +1077,7 @@ impl Render for GraphCanvas {
 /// Neutral fills used when a node kind is not in the palette.
 const DEFAULT_FILL: u32 = 0xf1f5f9;
 const DEFAULT_STROKE: u32 = 0x94a3b8;
+const IMPACT_STROKE: u32 = 0x2563eb;
 
 /// Fill and border of a node kind, read from the shared node palette.
 ///
