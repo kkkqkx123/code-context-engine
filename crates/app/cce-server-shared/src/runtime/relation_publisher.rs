@@ -308,21 +308,11 @@ impl ServerRelationSnapshotPublisher {
             Arc::new(base),
             deltas.into_iter().map(Arc::new).collect(),
         );
-        let canonical = match layered.to_canonical_snapshot(config_fingerprint) {
-            Ok(snapshot) => snapshot,
+        let artifact = match layered.build_artifact(config_fingerprint, Default::default()) {
+            Ok(artifact) => artifact,
             Err(error) => {
                 self.runtime.report_failure(error.clone()).await;
                 return Err(StorageError::Validation(error));
-            }
-        };
-        let artifact = match cce_types::CanonicalSnapshotArtifact::from_snapshot(
-            &canonical,
-            Default::default(),
-        ) {
-            Ok(artifact) => artifact,
-            Err(error) => {
-                self.runtime.report_failure(error.to_string()).await;
-                return Err(error);
             }
         };
         // The merged snapshot is a full base; `base_relation_epoch` is only

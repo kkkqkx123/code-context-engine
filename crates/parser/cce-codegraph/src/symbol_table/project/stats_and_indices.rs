@@ -494,18 +494,32 @@ impl ProjectSymbolTable {
             simple_name_buckets: self.simple_name_index.len() as u64,
             simple_name_entries,
             entity_id_entries: self.entity_id_cache.len() as u64,
-            file_symbol_files: self.file_symbol_contrib.len() as u64,
+            file_symbol_files: self
+                .build_view()
+                .map(|view| view.store().file_symbol_counts().0)
+                .unwrap_or_else(|| self.file_symbol_contrib.len() as u64),
             file_symbol_names: self
-                .file_symbol_contrib
-                .iter()
-                .map(|entry| entry.value().len() as u64)
-                .sum(),
-            file_type_files: self.file_type_contrib.len() as u64,
+                .build_view()
+                .map(|view| view.store().file_symbol_counts().1)
+                .unwrap_or_else(|| {
+                    self.file_symbol_contrib
+                        .iter()
+                        .map(|entry| entry.value().len() as u64)
+                        .sum()
+                }),
+            file_type_files: self
+                .build_view()
+                .map(|view| view.store().file_type_counts().0)
+                .unwrap_or_else(|| self.file_type_contrib.len() as u64),
             file_type_names: self
-                .file_type_contrib
-                .iter()
-                .map(|entry| entry.value().len() as u64)
-                .sum(),
+                .build_view()
+                .map(|view| view.store().file_type_counts().1)
+                .unwrap_or_else(|| {
+                    self.file_type_contrib
+                        .iter()
+                        .map(|entry| entry.value().len() as u64)
+                        .sum()
+                }),
             global_type_types,
             global_type_members,
             overload_sets: self.overload_sets.len() as u64,
@@ -517,7 +531,10 @@ impl ProjectSymbolTable {
             type_context_files: self.type_inference_contexts.len() as u64,
             negative_cache_entries: self.negative_cache.len() as u64,
             resolution_cache_entries: self.resolution_cache.lock().len() as u64,
-            file_to_package_entries: self.file_to_package.len() as u64,
+            file_to_package_entries: self
+                .build_view()
+                .map(|view| view.store().file_package_count())
+                .unwrap_or_else(|| self.file_to_package.len() as u64),
         }
     }
 

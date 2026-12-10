@@ -55,9 +55,11 @@ impl ProjectSymbolTable {
             .insert(package.package_name.clone(), Arc::clone(&package));
         self.packages
             .insert(package_id.clone(), Arc::clone(&package));
-        for file_path in package.module_file_paths() {
-            let normalized = normalize_project_path(&file_path);
-            self.file_to_package.insert(normalized, package_id.clone());
+        if self.build_view().is_none() {
+            for file_path in package.module_file_paths() {
+                let normalized = normalize_project_path(&file_path);
+                self.file_to_package.insert(normalized, package_id.clone());
+            }
         }
         // Fine-grained invalidation: only names exported by this package
         // may have changed resolution results.
@@ -151,9 +153,11 @@ impl ProjectSymbolTable {
             .insert(package.package_name.clone(), Arc::clone(&package));
         self.packages
             .insert(package_id.clone(), Arc::clone(&package));
-        for file_path in package.module_file_paths() {
-            let normalized = normalize_project_path(&file_path);
-            self.file_to_package.insert(normalized, package_id.clone());
+        if self.build_view().is_none() {
+            for file_path in package.module_file_paths() {
+                let normalized = normalize_project_path(&file_path);
+                self.file_to_package.insert(normalized, package_id.clone());
+            }
         }
         self.invalidate_cache_for_names(&affected);
         self.invalidate_sorted_packages();

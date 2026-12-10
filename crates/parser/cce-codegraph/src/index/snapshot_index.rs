@@ -16,8 +16,9 @@ use std::sync::Arc;
 
 use cce_types::relation::RelationSnapshotStore;
 use cce_types::{
-    Entity, EntityId, ExternalCallType, FileInfo, ImportTable, RelationSnapshotState,
-    ResolvedRelation, ShardQueryConfig, SnapshotBuildMetadata, StorageError,
+    CanonicalSnapshotArtifact, Entity, EntityId, ExternalCallType, FileInfo, ImportTable,
+    RelationSnapshotState, ResolvedRelation, ShardQueryConfig, SnapshotArtifactHeader,
+    SnapshotArtifactOptions, SnapshotBuildMetadata, StorageError,
 };
 use dashmap::DashMap;
 use parking_lot::RwLock;
@@ -583,21 +584,22 @@ impl RelationSnapshotIndex {
         match &self.backing {
             SnapshotBacking::InMemory(index) => index.to_canonical_snapshot(config_fingerprint),
             SnapshotBacking::Sharded(sharded) => {
-                let shards = sharded
-                    .load_shards(&sharded.all_shard_ids())
-                    .map_err(|error| error.to_string())?;
                 let mut merged =
                     cce_types::CanonicalRelationSnapshot::new(config_fingerprint.clone());
                 merged.schema_version = sharded.manifest().schema_version;
                 merged.parser_version = sharded.manifest().parser_version;
                 merged.resolver_version = sharded.manifest().resolver_version;
                 merged.path_normalization_version = sharded.manifest().path_normalization_version;
-                for shard in shards {
+                for shard_id in sharded.all_shard_ids() {
+                    let shard = sharded
+                        .load_shard(shard_id)
+                        .map_err(|error| error.to_string())?;
                     let snapshot = shard.to_canonical_snapshot(config_fingerprint.clone())?;
                     merged.files.extend(snapshot.files);
                     merged.entities.extend(snapshot.entities);
                     merged.relations.extend(snapshot.relations);
                     merged.dependencies.extend(snapshot.dependencies);
+                    drop(shard);
                 }
                 merged.normalize();
                 merged.build_metadata = SnapshotBuildMetadata {
@@ -609,6 +611,66 @@ impl RelationSnapshotIndex {
                     ..SnapshotBuildMetadata::default()
                 };
                 Ok(merged)
+            }
+        }
+    }
+
+    pub fn build_artifact(
+        &self,
+        config_fingerprint: String,
+        options: SnapshotArtifactOptions,
+    ) -> Result<CanonicalSnapshotArtifact, String> {
+        match &self.backing {
+            SnapshotBacking::InMemory(index) => {
+                let snapshot = index.to_canonical_snapshot(config_fingerprint.clone())?;
+                cce_types::CanonicalSnapshotArtifact::from_snapshot(&snapshot, options)
+                    .map_err(|error| error.to_string())
+            }
+            SnapshotBacking::Sharded(sharded) => {
+                let header = SnapshotArtifactHeader {
+                    schema_version: sharded.manifest().schema_version,
+                    parser_version: sharded.manifest().parser_version,
+                    resolver_version: sharded.manifest().resolver_version,
+                    path_normalization_version: sharded.manifest().path_normalization_version,
+                    config_fingerprint,
+                    base_relation_epoch: None,
+                    build_metadata: SnapshotBuildMetadata {
+                        symbol_key_conflict_count: sharded.manifest().symbol_key_conflict_count,
+                        symbol_key_conflict_samples: sharded
+                            .manifest()
+                            .symbol_key_conflict_samples
+                            .clone(),
+                        ..SnapshotBuildMetadata::default()
+                    },
+                };
+                let mut builder = cce_types::SnapshotArtifactBuilder::new(header, options)
+                    .map_err(|error| error.to_string())?;
+                for shard_id in sharded.all_shard_ids() {
+                    let shard = sharded
+                        .load_shard(shard_id)
+                        .map_err(|error| error.to_string())?;
+                    let snapshot = shard.to_canonical_snapshot(String::new())?;
+                    for file in snapshot.files {
+                        builder.push_file(file).map_err(|error| error.to_string())?;
+                    }
+                    for entity in snapshot.entities {
+                        builder
+                            .push_entity(entity)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    for relation in snapshot.relations {
+                        builder
+                            .push_relation(relation)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    for dependency in snapshot.dependencies {
+                        builder
+                            .push_dependency(dependency)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    drop(shard);
+                }
+                builder.finish().map_err(|error| error.to_string())
             }
         }
     }

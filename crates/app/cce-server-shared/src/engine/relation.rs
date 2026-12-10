@@ -304,11 +304,8 @@ impl super::CodeContextEngine {
             .map_err(|e| EngineError::Config(format!("cannot read manifest: {e}")))?
             .map(|manifest| manifest.config_fingerprint)
             .unwrap_or_else(|| "maintenance-republish".to_string());
-        let canonical = layered
-            .to_canonical_snapshot(config_fingerprint)
-            .map_err(EngineError::Config)?;
-        let artifact = match cce_types::CanonicalSnapshotArtifact::from_snapshot(
-            &canonical,
+        let artifact = match layered.build_artifact(
+            config_fingerprint,
             cce_types::SnapshotArtifactOptions::default()
                 .with_shard_items(shard_config.max_shard_items),
         ) {

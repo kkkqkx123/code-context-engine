@@ -834,6 +834,359 @@ impl LayeredSnapshotIndex {
         snapshot.build_metadata = self.base.build_metadata_snapshot();
         Ok(snapshot)
     }
+
+    pub fn build_artifact(
+        &self,
+        config_fingerprint: String,
+        options: SnapshotArtifactOptions,
+    ) -> Result<cce_types::CanonicalSnapshotArtifact, String> {
+        use crate::index::snapshot_query::{
+            SnapshotFileQueryOps, SnapshotRelationQueryOps, SnapshotSymbolQueryOps,
+        };
+
+        let mut removed_files_ever: HashSet<String> = HashSet::new();
+        let mut final_added_files: HashMap<String, &FileInfo> = HashMap::new();
+        for d in &self.deltas {
+            for removed in &d.removed_files {
+                removed_files_ever.insert(removed.clone());
+                final_added_files.remove(removed);
+            }
+            for added in &d.added_files {
+                final_added_files.insert(added.path.clone(), added);
+            }
+        }
+
+        let header = SnapshotArtifactHeader {
+            schema_version: RELATION_SNAPSHOT_SCHEMA_VERSION,
+            parser_version: RELATION_PARSER_VERSION,
+            resolver_version: RELATION_RESOLVER_VERSION,
+            path_normalization_version: RELATION_PATH_NORMALIZATION_VERSION,
+            config_fingerprint,
+            base_relation_epoch: None,
+            build_metadata: self.base.build_metadata_snapshot(),
+        };
+        let mut builder = cce_types::SnapshotArtifactBuilder::new(header, options)
+            .map_err(|error| error.to_string())?;
+        let mut file_paths: Vec<String> = Vec::new();
+        let mut stream_error: Option<String> = None;
+        self.base.for_each_file_record(|file_id, record| {
+            if stream_error.is_some() {
+                return;
+            }
+            if removed_files_ever.contains(file_id) {
+                return;
+            }
+            let path = normalize_project_path(&record.info.path);
+            let mut exports = Vec::new();
+            for export in record.exports.iter() {
+                match self.get_symbol_key_by_entity_id(export.function_id) {
+                    Some(symbol) => exports.push(CanonicalExport {
+                        symbol,
+                        export_type: format!("{:?}", export.export_type).to_lowercase(),
+                    }),
+                    None => {
+                        stream_error = Some(format!(
+                            "export {} in {} references an unknown symbol",
+                            export.function_name, path
+                        ));
+                        return;
+                    }
+                }
+            }
+            let file = CanonicalFile {
+                path: path.clone(),
+                language: record.info.language.clone(),
+                input_hash: record.info.file_hash.clone(),
+                file_size: record.info.file_size,
+                imports: record.imports.standardized_imports.clone(),
+                exports,
+            };
+            if let Err(error) = builder.push_file(file) {
+                stream_error = Some(error.to_string());
+                return;
+            }
+            file_paths.push(path);
+        });
+        if let Some(error) = stream_error {
+            return Err(error);
+        }
+        for file in final_added_files.values() {
+            let path = normalize_project_path(&file.path);
+            let imports = self
+                .get_import_table(&file.path)
+                .map(|table| table.standardized_imports)
+                .unwrap_or_default();
+            let mut exports = Vec::new();
+            if let Some(file_exports) = self.get_exports(&file.path) {
+                for export in file_exports.iter() {
+                    match self.get_symbol_key_by_entity_id(export.function_id) {
+                        Some(symbol) => exports.push(CanonicalExport {
+                            symbol,
+                            export_type: format!("{:?}", export.export_type).to_lowercase(),
+                        }),
+                        None => {
+                            return Err(format!(
+                                "export {} in {} references an unknown symbol",
+                                export.function_name, path
+                            ));
+                        }
+                    }
+                }
+            }
+            builder
+                .push_file(CanonicalFile {
+                    path: path.clone(),
+                    language: file.language.clone(),
+                    input_hash: file.file_hash.clone(),
+                    file_size: file.file_size,
+                    imports,
+                    exports,
+                })
+                .map_err(|error| error.to_string())?;
+            file_paths.push(path);
+        }
+
+        let removed_entities: HashSet<EntityId> = self
+            .deltas
+            .iter()
+            .flat_map(|d| d.removed_entities.iter().copied())
+            .collect();
+        let mut final_added_entities: HashMap<EntityId, &AddedEntity> = HashMap::new();
+        for d in &self.deltas {
+            for removed in &d.removed_entities {
+                final_added_entities.remove(removed);
+            }
+            for added in &d.added_entities {
+                final_added_entities.insert(added.entity.id, added);
+            }
+        }
+        let mut entity_error: Option<String> = None;
+        self.base.for_each_entity(|entity_id, entity| {
+            if entity_error.is_some() {
+                return;
+            }
+            if removed_entities.contains(&entity_id) {
+                return;
+            }
+            let key = self
+                .get_symbol_key_by_entity_id(entity_id)
+                .unwrap_or_else(|| self.base.entity_key_or_derived(entity_id));
+            let parent = entity.parent.map(|parent_id| {
+                self.get_symbol_key_by_entity_id(parent_id)
+                    .unwrap_or_else(|| self.base.entity_key_or_derived(parent_id))
+            });
+            let row = CanonicalEntity {
+                key,
+                entity_id: Some(entity_id.0),
+                name: entity.name.clone(),
+                signature: entity.signature.clone(),
+                parameters: entity.parameters.clone(),
+                return_type: entity.return_type.clone(),
+                span: entity.span,
+                depth: entity.depth,
+                parent,
+                doc_comment: entity.doc_comment.clone(),
+                modifiers: entity.modifiers.clone(),
+                attributes: entity.attributes.clone().into_iter().collect(),
+                metadata: entity.metadata.clone().into_iter().collect(),
+                is_stdlib: entity.is_stdlib,
+                stdlib_category: entity.stdlib_category,
+                subtype: entity.subtype.clone(),
+            };
+            if let Err(error) = builder.push_entity(row) {
+                entity_error = Some(error.to_string());
+            }
+        });
+        if let Some(error) = entity_error {
+            return Err(error);
+        }
+        for added in final_added_entities.values() {
+            let parent = added.entity.parent.map(|parent_id| {
+                self.get_symbol_key_by_entity_id(parent_id)
+                    .unwrap_or_else(|| self.base.entity_key_or_derived(parent_id))
+            });
+            builder
+                .push_entity(CanonicalEntity {
+                    key: added.symbol_key.clone(),
+                    entity_id: Some(added.entity.id.0),
+                    name: added.entity.name.clone(),
+                    signature: added.entity.signature.clone(),
+                    parameters: added.entity.parameters.clone(),
+                    return_type: added.entity.return_type.clone(),
+                    span: added.entity.span,
+                    depth: added.entity.depth,
+                    parent,
+                    doc_comment: added.entity.doc_comment.clone(),
+                    modifiers: added.entity.modifiers.clone(),
+                    attributes: added.entity.attributes.clone().into_iter().collect(),
+                    metadata: added.entity.metadata.clone().into_iter().collect(),
+                    is_stdlib: added.entity.is_stdlib,
+                    stdlib_category: added.entity.stdlib_category,
+                    subtype: added.entity.subtype.clone(),
+                })
+                .map_err(|error| error.to_string())?;
+        }
+
+        let mut caller_set: HashSet<EntityId> = HashSet::new();
+        self.base.for_each_relation_group(|caller, _| {
+            caller_set.insert(caller);
+        });
+        for id in &removed_entities {
+            caller_set.remove(id);
+        }
+        for id in final_added_entities.keys() {
+            caller_set.insert(*id);
+        }
+        let mut callers: Vec<EntityId> = caller_set.into_iter().collect();
+        callers.sort();
+        for caller in callers {
+            let Some(relations) = self.get_resolved_relations_by_caller(caller) else {
+                continue;
+            };
+            for relation in relations {
+                let caller_key = self
+                    .get_symbol_key_by_entity_id(caller)
+                    .unwrap_or_else(|| self.base.relation_key_or_derived(caller, ""));
+                let target = if let Some(callee_id) = relation.callee_id {
+                    let key = self
+                        .get_symbol_key_by_entity_id(callee_id)
+                        .unwrap_or_else(|| {
+                            self.base
+                                .relation_key_or_derived(callee_id, &relation.callee_name)
+                        });
+                    CanonicalRelationTarget::Internal { key }
+                } else if relation.is_external && relation.external_type.is_some() {
+                    CanonicalRelationTarget::External {
+                        classification: relation.external_type.clone(),
+                    }
+                } else {
+                    CanonicalRelationTarget::Unresolved {
+                        reason: cce_types::UnresolvedReason::SymbolNotFound,
+                    }
+                };
+                builder
+                    .push_relation(CanonicalRelation {
+                        caller: caller_key,
+                        target,
+                        raw_target: relation.callee_name.clone(),
+                        relation_type: relation.relation_type,
+                        span: relation.span,
+                        stdlib_category: relation.stdlib_category,
+                        overload_signature: relation.overload_signature.clone(),
+                        callee_symbol: relation.callee_symbol.clone(),
+                        owner_type: canonical_owner_type(&relation.owner_type),
+                        call_context: canonical_call_context(&relation.call_context),
+                        call_frequency: relation.call_frequency,
+                        cfg_condition: relation.cfg_condition.clone(),
+                    })
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+
+        let mut file_relation_diffs_by_path: FileRelationDiffs<'_> = HashMap::new();
+        for d in &self.deltas {
+            for diff in &d.file_relation_diffs {
+                file_relation_diffs_by_path
+                    .entry(&diff.file_path)
+                    .or_default()
+                    .push((&diff.removed_relations, &diff.added_relations));
+            }
+        }
+        for path in &file_paths {
+            let caller_key = SymbolKey::new(path, "<file>", EntityKind::Module, "<file>");
+            let mut edges: Vec<ResolvedRelation> = self.base.file_relations_of(path);
+            if let Some(diffs) = file_relation_diffs_by_path.get(path.as_str()) {
+                for (removed, added) in diffs {
+                    for relation in removed.iter() {
+                        edges.retain(|candidate| {
+                            crate::index::delta::relation_identity(candidate)
+                                != crate::index::delta::relation_identity(relation)
+                        });
+                    }
+                    for relation in added.iter() {
+                        let identity = crate::index::delta::relation_identity(relation);
+                        if !edges.iter().any(|candidate| {
+                            crate::index::delta::relation_identity(candidate) == identity
+                        }) {
+                            edges.push(relation.clone());
+                        }
+                    }
+                }
+            }
+            for relation in edges {
+                let target = if let Some(callee_id) = relation.callee_id {
+                    let key = self
+                        .get_symbol_key_by_entity_id(callee_id)
+                        .unwrap_or_else(|| {
+                            self.base
+                                .relation_key_or_derived(callee_id, &relation.callee_name)
+                        });
+                    CanonicalRelationTarget::Internal { key }
+                } else if relation.is_external && relation.external_type.is_some() {
+                    CanonicalRelationTarget::External {
+                        classification: relation.external_type.clone(),
+                    }
+                } else {
+                    CanonicalRelationTarget::Unresolved {
+                        reason: cce_types::UnresolvedReason::SymbolNotFound,
+                    }
+                };
+                builder
+                    .push_relation(CanonicalRelation {
+                        caller: caller_key.clone(),
+                        target,
+                        raw_target: relation.callee_name.clone(),
+                        relation_type: relation.relation_type,
+                        span: relation.span,
+                        stdlib_category: relation.stdlib_category,
+                        overload_signature: relation.overload_signature.clone(),
+                        callee_symbol: relation.callee_symbol.clone(),
+                        owner_type: canonical_owner_type(&relation.owner_type),
+                        call_context: canonical_call_context(&relation.call_context),
+                        call_frequency: relation.call_frequency,
+                        cfg_condition: relation.cfg_condition.clone(),
+                    })
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+
+        let dependency_diffs_by_delta: Vec<
+            std::collections::HashMap<&str, &cce_types::DependencyDiff>,
+        > = self
+            .deltas
+            .iter()
+            .map(|d| {
+                d.dependency_diffs
+                    .iter()
+                    .map(|diff| (diff.source_file.as_str(), diff))
+                    .collect()
+            })
+            .collect();
+        for path in &file_paths {
+            let mut targets: Vec<String> = self.base.dependencies_of(path);
+            for (d, diff_map) in self.deltas.iter().zip(&dependency_diffs_by_delta) {
+                targets.retain(|t| !d.removed_files.contains(t));
+                if let Some(diff) = diff_map.get(path.as_str()) {
+                    targets.retain(|t| !diff.removed_dependencies.contains(t));
+                    for added in &diff.added_dependencies {
+                        if !targets.contains(added) {
+                            targets.push(added.clone());
+                        }
+                    }
+                }
+            }
+            for target in targets {
+                builder
+                    .push_dependency(CanonicalDependency {
+                        source_file: path.clone(),
+                        target_file: normalize_project_path(&target),
+                        source: "resolved_or_import".to_string(),
+                    })
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        builder.finish().map_err(|error| error.to_string())
+    }
 }
 
 /// Build-time shard writer.

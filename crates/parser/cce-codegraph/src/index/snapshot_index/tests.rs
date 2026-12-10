@@ -13,7 +13,7 @@ use cce_types::{
 };
 
 use crate::index::core::RelationIndex;
-use crate::index::snapshot_index::RelationSnapshotIndex;
+use crate::index::snapshot_index::{LayeredSnapshotIndex, RelationSnapshotIndex};
 use crate::index::snapshot_query::{
     SnapshotEntityQueryOps, SnapshotFileQueryOps, SnapshotRelationQueryOps,
 };
@@ -628,4 +628,26 @@ fn streaming_artifact_matches_full_graph_artifact() {
     assert_eq!(actual.counts().entities, expected.counts().entities);
     assert_eq!(actual.counts().relations, expected.counts().relations);
     assert_eq!(actual.counts().dependencies, expected.counts().dependencies);
+}
+
+#[test]
+fn layered_build_artifact_matches_canonical_snapshot() {
+    let index = fixture();
+    let base = Arc::new(RelationSnapshotIndex::from_index_shared(&index));
+    let layered = LayeredSnapshotIndex::new(base);
+    let options = SnapshotArtifactOptions::default();
+    let snapshot = layered
+        .to_canonical_snapshot("cfg".to_string())
+        .expect("layered snapshot should build");
+    let expected = CanonicalSnapshotArtifact::from_snapshot(&snapshot, options)
+        .expect("expected artifact should build");
+    let actual = layered
+        .build_artifact("cfg".to_string(), options)
+        .expect("layered artifact should stream");
+    assert_eq!(
+        actual.snapshot_fingerprint(),
+        expected.snapshot_fingerprint()
+    );
+    assert_eq!(actual.input_fingerprint(), expected.input_fingerprint());
+    assert_eq!(actual.counts(), expected.counts());
 }

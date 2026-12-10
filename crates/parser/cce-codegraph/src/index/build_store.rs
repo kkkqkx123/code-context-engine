@@ -113,6 +113,11 @@ impl BuildRelationStore {
                     member_name TEXT NOT NULL, path TEXT NOT NULL,\
                     entity_id INTEGER NOT NULL, arity_key TEXT NOT NULL);\
                  CREATE INDEX module_types_by_member ON module_types(member_name, arity_key);\
+                 CREATE INDEX module_types_by_path ON module_types(path);\
+                 CREATE TABLE file_symbols (\
+                    file TEXT NOT NULL, name TEXT NOT NULL,\
+                    PRIMARY KEY(file, name));\
+                 CREATE INDEX file_symbols_by_file ON file_symbols(file);\
                  CREATE TABLE name_candidates (\
                     name TEXT NOT NULL, arity_key TEXT NOT NULL,\
                     sort_key TEXT NOT NULL, candidate_json TEXT NOT NULL,\
@@ -991,6 +996,195 @@ impl BuildRelationStore {
                     .ok()
             })
             .unwrap_or(0) as u64
+    }
+
+    pub fn package_id_for_path(&self, path: &str) -> Option<String> {
+        let guard = self.connection.lock().ok()?;
+        guard
+            .query_row(
+                "SELECT package_id FROM modules WHERE path = ?1",
+                params![path],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn file_package_count(&self) -> u64 {
+        let guard = self.connection.lock().ok();
+        guard
+            .and_then(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM modules", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .ok()
+            })
+            .unwrap_or(0) as u64
+    }
+
+    pub fn record_file_symbols(
+        &self,
+        file: &str,
+        names: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let guard = self.connection.lock().map_err(|error| error.to_string())?;
+        let mut insert = guard
+            .prepare_cached("INSERT OR IGNORE INTO file_symbols(file, name) VALUES (?1, ?2)")
+            .map_err(|error| error.to_string())?;
+        for name in names {
+            insert
+                .execute(params![file, name])
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_file_symbols(&self, file: &str) -> Vec<String> {
+        let names = self.file_symbol_names(file);
+        if names.is_empty() {
+            return names;
+        }
+        if let Ok(guard) = self.connection.lock() {
+            let _ = guard.execute("DELETE FROM file_symbols WHERE file = ?1", params![file]);
+            for name in &names {
+                if let Ok(mut lookup) = guard
+                    .prepare_cached("SELECT candidate_json FROM name_candidates WHERE name = ?1")
+                {
+                    let rows: Vec<String> = lookup
+                        .query_map(params![name], |row| row.get(0))
+                        .map(|rows| rows.filter_map(|row| row.ok()).collect())
+                        .unwrap_or_default();
+                    for json in rows {
+                        let belongs_to_file = serde_json::from_str::<
+                            crate::symbol_table::candidate::SymbolCandidate,
+                        >(&json)
+                        .ok()
+                        .and_then(|candidate| candidate.file_path.clone())
+                        .is_some_and(|path| path == file);
+                        if belongs_to_file {
+                            let _ = guard.execute(
+                                "DELETE FROM name_candidates WHERE name = ?1 AND candidate_json = ?2",
+                                params![name, json],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    pub fn remove_file_symbol(&self, file: &str, name: &str) {
+        if let Ok(guard) = self.connection.lock() {
+            let _ = guard.execute(
+                "DELETE FROM file_symbols WHERE file = ?1 AND name = ?2",
+                params![file, name],
+            );
+            if let Ok(mut lookup) =
+                guard.prepare_cached("SELECT candidate_json FROM name_candidates WHERE name = ?1")
+            {
+                let rows: Vec<String> = lookup
+                    .query_map(params![name], |row| row.get(0))
+                    .map(|rows| rows.filter_map(|row| row.ok()).collect())
+                    .unwrap_or_default();
+                for json in rows {
+                    let belongs_to_file = serde_json::from_str::<
+                        crate::symbol_table::candidate::SymbolCandidate,
+                    >(&json)
+                    .ok()
+                    .and_then(|candidate| candidate.file_path.clone())
+                    .is_some_and(|path| path == file);
+                    if belongs_to_file {
+                        let _ = guard.execute(
+                            "DELETE FROM name_candidates WHERE name = ?1 AND candidate_json = ?2",
+                            params![name, json],
+                        );
+                    }
+                }
+            }
+            let global_key = format!("{file}::{name}");
+            let _ = guard.execute(
+                "DELETE FROM global_symbols WHERE key = ?1",
+                params![global_key],
+            );
+        }
+    }
+
+    pub fn file_symbol_names(&self, file: &str) -> Vec<String> {
+        let Ok(guard) = self.connection.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut statement) =
+            guard.prepare("SELECT name FROM file_symbols WHERE file = ?1 ORDER BY name")
+        else {
+            return Vec::new();
+        };
+        statement
+            .query_map(params![file], |row| row.get(0))
+            .map(|rows| rows.filter_map(|row| row.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn file_symbol_counts(&self) -> (u64, u64) {
+        let guard = self.connection.lock().ok();
+        let Some(connection) = guard.as_deref() else {
+            return (0, 0);
+        };
+        let files = connection
+            .query_row("SELECT COUNT(DISTINCT file) FROM file_symbols", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as u64;
+        let names = connection
+            .query_row("SELECT COUNT(*) FROM file_symbols", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as u64;
+        (files, names)
+    }
+
+    pub fn type_names_for_file(&self, file: &str) -> Vec<String> {
+        let Ok(guard) = self.connection.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut statement) = guard.prepare(
+            "SELECT qualified_name FROM module_types WHERE path = ?1 ORDER BY qualified_name",
+        ) else {
+            return Vec::new();
+        };
+        statement
+            .query_map(params![file], |row| row.get(0))
+            .map(|rows| rows.filter_map(|row| row.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn remove_file_types(&self, file: &str) {
+        if let Ok(guard) = self.connection.lock() {
+            let _ = guard.execute("DELETE FROM module_types WHERE path = ?1", params![file]);
+        }
+    }
+
+    pub fn file_type_counts(&self) -> (u64, u64) {
+        let guard = self.connection.lock().ok();
+        let Some(connection) = guard.as_deref() else {
+            return (0, 0);
+        };
+        let files = connection
+            .query_row("SELECT COUNT(DISTINCT path) FROM module_types", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as u64;
+        let names = connection
+            .query_row("SELECT COUNT(*) FROM module_types", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as u64;
+        (files, names)
     }
 
     /// Clear both qualified indexes before a full rebuild.

@@ -624,6 +624,9 @@ impl ProjectSymbolTable {
 
     /// Register a file to package mapping for O(1) lookup.
     pub fn register_file_package(&self, file_path: &str, package_id: &str) {
+        if self.build_view().is_some() {
+            return;
+        }
         let normalized = normalize_project_path(file_path);
         self.file_to_package
             .insert(normalized, package_id.to_string());
@@ -635,14 +638,23 @@ impl ProjectSymbolTable {
         file_path: &str,
     ) -> Option<Arc<super::package::PackageSymbolTable>> {
         let normalized = normalize_project_path(file_path);
-        let package_id = self.file_to_package.get(&normalized)?;
-        self.packages
-            .get(package_id.value())
-            .map(|p| p.value().clone())
+        if let Some(package_id) = self.file_to_package.get(&normalized) {
+            return self
+                .packages
+                .get(package_id.value())
+                .map(|p| p.value().clone());
+        }
+        let view = self.build_view()?;
+        let package_id = view.store().package_id_for_path(&normalized)?;
+        self.packages.get(&package_id).map(|p| p.value().clone())
     }
 
     /// Remove stale file->package entries not present in `valid_files`.
     pub fn prune_file_package_mappings(&self, valid_files: &std::collections::HashSet<String>) {
+        if self.build_view().is_some() {
+            self.file_to_package.clear();
+            return;
+        }
         let normalized_valid: std::collections::HashSet<String> = valid_files
             .iter()
             .map(|p| normalize_project_path(p))
@@ -942,10 +954,18 @@ impl ProjectSymbolTable {
                 entity_id,
             },
         );
-        self.file_symbol_contrib
-            .entry(file_path.clone())
-            .or_default()
-            .insert(simple_name.clone());
+        if let Some(view) = self.build_view() {
+            let mut names = HashSet::new();
+            names.insert(simple_name.clone());
+            if let Err(error) = view.store().record_file_symbols(&file_path, &names) {
+                tracing::error!(%error, "Failed to persist file symbols");
+            }
+        } else {
+            self.file_symbol_contrib
+                .entry(file_path.clone())
+                .or_default()
+                .insert(simple_name.clone());
+        }
         // namespace-level index: "package::namespace::symbol"
         if let Some(ns_key) =
             crate::symbol_table::namespace_index_key(&qualified_name, &module_path)
@@ -1068,10 +1088,16 @@ impl ProjectSymbolTable {
             }
         }
         for (file_path, names) in names_by_file {
-            self.file_symbol_contrib
-                .entry(file_path.clone())
-                .or_default()
-                .extend(names.iter().cloned());
+            if let Some(view) = self.build_view() {
+                if let Err(error) = view.store().record_file_symbols(&file_path, &names) {
+                    tracing::error!(%error, "Failed to persist file symbols");
+                }
+            } else {
+                self.file_symbol_contrib
+                    .entry(file_path.clone())
+                    .or_default()
+                    .extend(names.iter().cloned());
+            }
             self.invalidate_cache_for_symbols(&names, &file_path);
         }
     }
@@ -1097,6 +1123,32 @@ impl ProjectSymbolTable {
     /// `file_symbol_contrib` consistent in O(affected) time.
     pub fn prune_file_symbols(&self, file_path: &str, new_simple_names: &HashSet<String>) {
         let normalized = normalize_project_path(file_path);
+        if let Some(view) = self.build_view() {
+            let store = view.store().clone();
+            let old_names = store.file_symbol_names(&normalized);
+            let old_set: HashSet<String> = old_names.into_iter().collect();
+            for removed in old_set.difference(new_simple_names) {
+                store.remove_file_symbol(&normalized, removed);
+            }
+            let mut added: HashSet<String> = HashSet::new();
+            for name in new_simple_names {
+                if !old_set.contains(name) {
+                    added.insert(name.clone());
+                }
+            }
+            // Old rows for retained names stay in place; only new names are inserted.
+            // Stale rows for removed names were deleted above with their candidates.
+            if !added.is_empty()
+                && let Err(error) = store.record_file_symbols(&normalized, &added)
+            {
+                tracing::error!(%error, "Failed to persist file symbols");
+            }
+            self.invalidate_cache_for_file(file_path);
+            if old_set.difference(new_simple_names).next().is_some() {
+                self.rebuild_global_indices();
+            }
+            return;
+        }
         let old_set = self
             .file_symbol_contrib
             .get(&normalized)
@@ -1156,15 +1208,10 @@ impl ProjectSymbolTable {
         let mut module_indexes: Vec<TypeMemberIndex> = Vec::new();
         let mut total_dups: u64 = 0;
         if let Some(view) = self.build_view() {
-            view.for_each_module_type_index(|file_path, idx| {
+            view.for_each_module_type_index(|_file_path, idx| {
                 if idx.is_empty() {
                     return;
                 }
-                let mut set = HashSet::new();
-                for key in idx.type_keys() {
-                    set.insert(key.qualified.clone());
-                }
-                self.file_type_contrib.insert(file_path.to_string(), set);
                 let dups = global.merge_from(&idx);
                 total_dups += dups.len() as u64;
                 module_indexes.push(idx);
@@ -1206,11 +1253,6 @@ impl ProjectSymbolTable {
 
     pub fn prune_file_types(&self, file_path: &str, new_qualified: &HashSet<String>) {
         let normalized = normalize_project_path(file_path);
-        let _old_set = self
-            .file_type_contrib
-            .get(&normalized)
-            .map(|s| s.clone())
-            .unwrap_or_default();
         // Remove stale types via global index file-based removal
         {
             let mut global = self
@@ -1218,12 +1260,11 @@ impl ProjectSymbolTable {
                 .write()
                 .expect("global_type_index lock");
             global.remove_file_contribution(&normalized);
-            // Re-merge remaining modules' type indexes that still contribute to removed qualified names?
-            // For simplicity, after removal we already cleared contributions for that file.
-            // The remaining global still has correct state because other files' contributions remain.
         }
-        self.file_type_contrib
-            .insert(normalized, new_qualified.clone());
+        if self.build_view().is_none() {
+            self.file_type_contrib
+                .insert(normalized, new_qualified.clone());
+        }
         self.overload_sets_dirty.store(true, Ordering::Release);
         // Use fine-grained cache invalidation: only invalidate entries for this file
         // since we're only removing type information for this specific file.
@@ -1256,7 +1297,9 @@ impl ProjectSymbolTable {
         for k in new_index.type_keys() {
             set.insert(k.qualified.clone());
         }
-        self.file_type_contrib.insert(normalized, set);
+        if self.build_view().is_none() {
+            self.file_type_contrib.insert(normalized, set);
+        }
         self.overload_sets_dirty.store(true, Ordering::Release);
         // Use fine-grained cache invalidation: only invalidate entries for this file
         // since we're only updating type information for this specific file.

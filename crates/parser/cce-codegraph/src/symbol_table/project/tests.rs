@@ -581,10 +581,9 @@ fn wildcard_cache_bound_uses_dedicated_capacity() {
     assert_eq!(config.resolution_cache_size, 4096);
     let table = ProjectSymbolTable::new_with_config(PathBuf::from("/project"), config);
     for index in 0..4 {
-        table.wildcard_expansion_cache.insert(
-            ("same.rs".to_string(), format!("mod{index}")),
-            Vec::new(),
-        );
+        table
+            .wildcard_expansion_cache
+            .insert(("same.rs".to_string(), format!("mod{index}")), Vec::new());
     }
     table.enforce_wildcard_cache_bound();
     assert!(table.wildcard_expansion_cache.is_empty());
@@ -599,10 +598,9 @@ fn wildcard_cache_eviction_drops_whole_file() {
     let table = ProjectSymbolTable::new_with_config(PathBuf::from("/project"), config);
     for file in ["a.rs", "b.rs"] {
         for index in 0..2 {
-            table.wildcard_expansion_cache.insert(
-                (file.to_string(), format!("mod{index}")),
-                Vec::new(),
-            );
+            table
+                .wildcard_expansion_cache
+                .insert((file.to_string(), format!("mod{index}")), Vec::new());
         }
     }
     table.enforce_wildcard_cache_bound();
@@ -626,7 +624,88 @@ fn negative_cache_eviction_drops_whole_file() {
     assert!(table.resolve_qualified("missing::two").is_none());
     assert!(table.resolve_qualified("missing::three").is_none());
     assert!(table.negative_cache.len() <= 2);
-    assert!(table
-        .negative_cache
-        .contains_key(&("".to_string(), "missing::three".to_string())));
+    assert!(
+        table
+            .negative_cache
+            .contains_key(&("".to_string(), "missing::three".to_string()))
+    );
+}
+
+#[test]
+fn disk_file_maps_stay_out_of_resident_memory() {
+    use crate::index::{BuildRelationStore, BuildSymbolView};
+    use std::collections::HashSet;
+
+    let root = tempfile::tempdir().expect("temp dir");
+    let store = Arc::new(
+        BuildRelationStore::new(root.path().join("file-maps.sqlite3"))
+            .expect("build store must open"),
+    );
+    let view = Arc::new(BuildSymbolView::new(
+        Arc::clone(&store),
+        &cce_config::SymbolResolutionConfig::default(),
+    ));
+    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
+    table.attach_build_view(Arc::clone(&view));
+
+    let mut module = crate::symbol_table::ModuleSymbolTable::new(
+        "crate-a::api".to_string(),
+        "src/api.rs".to_string(),
+        Language::Rust,
+        "crate-a".to_string(),
+    );
+    let location = SymbolLocation::new("src/api.rs".to_string(), Span::default(), Language::Rust);
+    module.add_export(
+        "run".to_string(),
+        SymbolMetadata::new("run".to_string(), EntityKind::Function, location),
+        crate::symbol::Visibility::Public,
+    );
+    view.install_module("pkg-a", &module)
+        .expect("module must persist");
+    let package = create_test_package("pkg-a", "crate-a");
+    table.add_package(package);
+    assert!(
+        table.file_to_package.is_empty(),
+        "disk mode must not grow the resident package map"
+    );
+    assert!(
+        table
+            .get_package_for_file("src/api.rs")
+            .is_some_and(|found| found.package_id == "pkg-a"),
+        "package lookup must fall back to the persisted module row"
+    );
+
+    table.insert_symbols_bulk_with_arity([
+        (
+            "src/api.rs::run".to_string(),
+            EntityId(11),
+            "src/api.rs".to_string(),
+            "crate-a::api".to_string(),
+            crate::type_inference::overload::ParamArity::unknown(),
+        ),
+        (
+            "src/other.rs::helper".to_string(),
+            EntityId(12),
+            "src/other.rs".to_string(),
+            "crate-a::other".to_string(),
+            crate::type_inference::overload::ParamArity::unknown(),
+        ),
+    ]);
+    assert!(
+        table.file_symbol_contrib.is_empty(),
+        "disk mode must not grow the resident symbol map"
+    );
+    assert_eq!(store.file_symbol_counts(), (2, 2));
+    let capacity = table.capacity_counts();
+    assert_eq!(capacity.file_symbol_files, 2);
+    assert_eq!(capacity.file_symbol_names, 2);
+    assert_eq!(capacity.file_to_package_entries, 1);
+
+    let retained: HashSet<String> = HashSet::new();
+    table.prune_file_symbols("src/other.rs", &retained);
+    assert_eq!(
+        store.file_symbol_names("src/other.rs"),
+        Vec::<String>::new()
+    );
+    assert_eq!(table.capacity_counts().file_symbol_files, 1);
 }
