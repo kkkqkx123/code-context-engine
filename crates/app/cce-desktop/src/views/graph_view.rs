@@ -16,8 +16,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, Hsla, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px, rgb,
 };
 
 use crate::components::{
@@ -25,7 +25,7 @@ use crate::components::{
     hint, loading_row, page_body, panel_header, stack, stale_epoch, surface, toast,
 };
 use crate::connection::ClientStore;
-use crate::graph::model::{clamp_limit, pins_survive_layout};
+use crate::graph::model::{LEGEND_MAX_COMMUNITIES, clamp_limit, pins_survive_layout};
 use crate::graph::{CanvasEvent, GraphCanvas, LayoutKind, Topology};
 use crate::i18n::{locale, t};
 use crate::navigator::Target;
@@ -944,7 +944,11 @@ impl GraphView {
             .into_any_element()
     }
 
-    /// Colour legend: kind channels, then community hubs when clustered.
+    /// Colour legend: kind channels, then one swatch row per community.
+    ///
+    /// Each swatch reuses the fill the canvas paints, so the legend and the
+    /// canvas speak one colour language. The rows cap at a fixed count with
+    /// a trailing remainder instead of exploding on fragmented partitions.
     fn render_legend(&self, cx: &mut Context<Self>) -> Div {
         let locale = locale(cx);
         let types_line = format!(
@@ -956,18 +960,33 @@ impl GraphView {
             .child(hint(SharedString::from(types_line), cx));
         let communities = self.canvas.read(cx).community_legend();
         if !communities.is_empty() {
-            let entries = communities
-                .iter()
-                .map(|(hub, size, _)| format!("{hub} ({size})"))
-                .collect::<Vec<_>>()
-                .join(" \u{b7} ");
             column = column.child(hint(
-                SharedString::from(format!(
-                    "{}: {entries}",
-                    t("graph.canvas.legendClusters", locale)
-                )),
+                SharedString::from(t("graph.canvas.legendClusters", locale)),
                 cx,
             ));
+            let shown = communities.len().min(LEGEND_MAX_COMMUNITIES);
+            let mut row = h_flex().gap_2().items_center().flex_wrap();
+            for (hub, size, fill) in communities.iter().take(shown) {
+                let swatch: Hsla = rgb(*fill).into();
+                row = row.child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child(div().w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(swatch))
+                        .child(hint(SharedString::from(format!("{hub} ({size})")), cx)),
+                );
+            }
+            if communities.len() > shown {
+                row = row.child(hint(
+                    SharedString::from(format!(
+                        "+{} {}",
+                        communities.len() - shown,
+                        t("graph.canvas.legendMore", locale)
+                    )),
+                    cx,
+                ));
+            }
+            column = column.child(row);
         }
         column
     }

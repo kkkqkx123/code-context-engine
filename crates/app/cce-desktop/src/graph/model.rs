@@ -12,7 +12,7 @@ use cce_api::models::{GraphEdge, GraphNode};
 use compograph_graph::{AdjacencySnapshot, FixedNodes, NodeIndex, Positions};
 use compograph_layout::{ForceLayout, ForceOptions, GridLayout, LayoutEngine, RadialLayout};
 use compograph_render::{Camera, graph_bounds, world_viewport_rect};
-use compograph_types::{Point2, Vec2};
+use compograph_types::{Point2, Rect, Vec2};
 
 /// Default node ceiling for one canvas.
 ///
@@ -34,6 +34,114 @@ pub const MAX_GRAPH_NODES: usize = 2000;
 /// Fitted answers at the default ceiling stay minimap-free; larger answers
 /// gain the overview regardless of zoom.
 pub const MINIMAP_NODE_THRESHOLD: usize = 300;
+
+/// Minimap footprint in the bottom-right corner, in logical pixels.
+pub const MINIMAP_WIDTH: f32 = 140.0;
+pub const MINIMAP_HEIGHT: f32 = 100.0;
+/// Margin between the minimap panel and the canvas edges.
+pub const MINIMAP_MARGIN: f32 = 12.0;
+/// Model-space padding around the graph bounds shared by the forward and
+/// inverse minimap mapping, matching the painter call.
+pub const MINIMAP_PAD: f32 = 4.0;
+/// Model-space extent of a node body used for minimap thumbnails.
+pub const MINIMAP_NODE_SIDE: f32 = NODE_HALF_EXTENT * 2.0;
+
+/// Node count above which force layouts refine in the background.
+///
+/// The synchronous first frame stays responsive up to this size; larger
+/// answers paint the fast tiers first and converge through write-backs.
+pub const BACKGROUND_REFINE_THRESHOLD: usize = 300;
+/// Starting temperature of a background refinement run.
+///
+/// The synchronous first frame already cooled from the default start, so a
+/// fresh background simulation restarting there would scatter the settled
+/// arrangement before converging again. Starting near-settled keeps the
+/// refinement converging instead of jumping; physics otherwise match.
+pub const BACKGROUND_INITIAL_TEMP: f32 = 16.0;
+/// Force iterations per background chunk between write-backs.
+pub const BACKGROUND_CHUNK_ITERATIONS: usize = 25;
+/// Upper bound on background chunks per answer, stopping runaway refinement.
+pub const BACKGROUND_MAX_CHUNKS: usize = 16;
+
+/// True when a force answer is large enough to refine off the UI thread.
+///
+/// Radial and grid placements are single-pass by construction, so only
+/// force-directed runs pay for background convergence.
+pub fn should_refine_background(count: usize, kind: LayoutKind) -> bool {
+    matches!(kind, LayoutKind::Force) && count > BACKGROUND_REFINE_THRESHOLD
+}
+
+/// Panel rectangle of the minimap overview inside a viewport.
+pub fn minimap_panel_rect(viewport: Vec2) -> Rect {
+    Rect::new(
+        Point2::new(
+            (viewport.x - MINIMAP_WIDTH - MINIMAP_MARGIN).max(0.0),
+            (viewport.y - MINIMAP_HEIGHT - MINIMAP_MARGIN).max(0.0),
+        ),
+        Vec2::new(MINIMAP_WIDTH, MINIMAP_HEIGHT),
+    )
+}
+
+/// Model-space point under a minimap panel point, inverting the painter map.
+///
+/// The forward map (`build_minimap`) projects model space into the panel
+/// through the graph bounds, so the inverse reuses the same scale and base.
+/// An empty position set has no mapping and yields nothing.
+pub fn minimap_world_at(
+    point: Point2,
+    panel: Rect,
+    positions: &Positions,
+    node_side: f32,
+    pad: f32,
+) -> Option<Point2> {
+    if positions.is_empty() {
+        return None;
+    }
+    let graph =
+        graph_bounds(positions, pad).unwrap_or(Rect::new(Point2::ZERO, Vec2::new(1.0, 1.0)));
+    if graph.size.x <= 0.0 || graph.size.y <= 0.0 {
+        return None;
+    }
+    let mut scale = (panel.size.x / graph.size.x).min(panel.size.y / graph.size.y);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let thumb = (node_side * scale).max(1.0);
+    let usable = Vec2::new(
+        (panel.size.x - thumb).max(1.0),
+        (panel.size.y - thumb).max(1.0),
+    );
+    scale = (usable.x / graph.size.x).min(usable.y / graph.size.y);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let used = Vec2::new(graph.size.x * scale, graph.size.y * scale);
+    let base = Point2::new(
+        panel.origin.x + (panel.size.x - used.x) * 0.5,
+        panel.origin.y + (panel.size.y - used.y) * 0.5,
+    );
+    // Panel margins map outside the graph; clamping keeps a click on the
+    // empty rim from throwing the viewport onto empty space.
+    let world = Point2::new(
+        graph.origin.x + (point.x - base.x) / scale,
+        graph.origin.y + (point.y - base.y) / scale,
+    );
+    Some(Point2::new(
+        world.x.clamp(graph.origin.x, graph.origin.x + graph.size.x),
+        world.y.clamp(graph.origin.y, graph.origin.y + graph.size.y),
+    ))
+}
+
+/// Maximum community rows shown in the panel legend; the remainder folds
+/// into a trailing count so a fragmented partition cannot explode the panel.
+pub const LEGEND_MAX_COMMUNITIES: usize = 6;
+
+/// Minimum members for a community to paint.
+///
+/// Singleton communities carry no grouping information; giving each a
+/// saturated fill turns the canvas into confetti, so they fall back to the
+/// type palette while real communities keep their colour, box and legend row.
+pub const MIN_COMMUNITY_SIZE: usize = 2;
 
 /// Clamps a raw ceiling into the supported range so a stray settings value
 /// or a pasted input can never collapse the picture or stall layout.
@@ -912,5 +1020,150 @@ mod tests {
         let zoomed = compograph_render::Camera::new(Point2::new(50.0, 25.0), 20.0);
         assert!(minimap_visible(&positions, &zoomed, viewport));
         assert!(!minimap_visible(&Positions::new(), &camera, viewport));
+    }
+
+    #[test]
+    fn background_refine_runs_only_for_large_force_answers() {
+        assert!(!should_refine_background(0, LayoutKind::Force));
+        assert!(!should_refine_background(
+            BACKGROUND_REFINE_THRESHOLD,
+            LayoutKind::Force
+        ));
+        assert!(should_refine_background(
+            BACKGROUND_REFINE_THRESHOLD + 1,
+            LayoutKind::Force
+        ));
+        assert!(!should_refine_background(2000, LayoutKind::Radial));
+        assert!(!should_refine_background(2000, LayoutKind::Grid));
+    }
+
+    #[test]
+    fn minimap_panel_sits_in_the_bottom_right() {
+        let viewport = compograph_types::Vec2::new(800.0, 600.0);
+        let panel = minimap_panel_rect(viewport);
+        assert_eq!(panel.size.x, MINIMAP_WIDTH);
+        assert_eq!(panel.size.y, MINIMAP_HEIGHT);
+        assert_eq!(
+            panel.origin,
+            Point2::new(
+                800.0 - MINIMAP_WIDTH - MINIMAP_MARGIN,
+                600.0 - MINIMAP_HEIGHT - MINIMAP_MARGIN
+            )
+        );
+    }
+
+    #[test]
+    fn minimap_inverse_recovers_the_painted_node() {
+        let mut positions = Positions::new();
+        positions.insert(NodeIndex::new(0), Point2::new(0.0, 0.0));
+        positions.insert(NodeIndex::new(1), Point2::new(100.0, 50.0));
+        let viewport = compograph_types::Vec2::new(800.0, 600.0);
+        let panel = minimap_panel_rect(viewport);
+        let camera = compograph_render::Camera::new(Point2::new(50.0, 25.0), 1.0);
+        let view = compograph_render::build_minimap(
+            &positions,
+            &camera,
+            viewport,
+            panel,
+            MINIMAP_NODE_SIDE,
+            MINIMAP_PAD,
+        );
+        assert_eq!(view.nodes.len(), 2);
+        // The thumbnail centre maps back onto the model node within half a
+        // thumbnail, so a click on the overview lands the viewport nearby.
+        for thumb in &view.nodes {
+            let centre = Point2::new(
+                thumb.origin.x + thumb.size.x / 2.0,
+                thumb.origin.y + thumb.size.y / 2.0,
+            );
+            let world = minimap_world_at(centre, panel, &positions, MINIMAP_NODE_SIDE, MINIMAP_PAD)
+                .expect("mapped node has a world point");
+            let model = positions
+                .get(&thumb.id)
+                .copied()
+                .expect("thumbnail maps to a node");
+            let tolerance = (thumb.size.x / 2.0 + 1.0).max(2.0);
+            assert!(
+                (world.x - model.x).abs() <= tolerance && (world.y - model.y).abs() <= tolerance,
+                "world {world:?} escaped model {model:?}"
+            );
+        }
+        assert!(
+            minimap_world_at(
+                Point2::new(0.0, 0.0),
+                panel,
+                &Positions::new(),
+                MINIMAP_NODE_SIDE,
+                MINIMAP_PAD
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn isolated_nodes_form_only_singletons() {
+        let nodes = [
+            node("a", "alpha", "function"),
+            node("b", "beta", "function"),
+            node("c", "gamma", "function"),
+        ];
+        // No edges at all: propagation has nothing to join, so every
+        // community is a singleton and the canvas guard hides them all.
+        let topology = Topology::from_answer(&nodes, &[]);
+        let assignment = topology.communities();
+        assert_eq!(assignment.len(), 3);
+        let summary = topology.community_summary(&assignment);
+        assert_eq!(summary.len(), 3);
+        assert!(summary.iter().all(|info| info.size == 1));
+        assert!(summary.iter().all(|info| info.size < MIN_COMMUNITY_SIZE));
+    }
+
+    #[test]
+    fn minimap_inverse_clamps_panel_rim_to_graph_bounds() {
+        let mut positions = Positions::new();
+        positions.insert(NodeIndex::new(0), Point2::new(0.0, 0.0));
+        positions.insert(NodeIndex::new(1), Point2::new(100.0, 50.0));
+        let viewport = compograph_types::Vec2::new(800.0, 600.0);
+        let panel = minimap_panel_rect(viewport);
+        // A press on the empty rim would otherwise map outside the graph
+        // and throw the viewport onto empty space.
+        let world = minimap_world_at(
+            panel.origin,
+            panel,
+            &positions,
+            MINIMAP_NODE_SIDE,
+            MINIMAP_PAD,
+        )
+        .expect("rim point still maps somewhere");
+        let graph =
+            compograph_render::graph_bounds(&positions, MINIMAP_PAD).expect("graph has bounds");
+        assert!(world.x >= graph.origin.x && world.x <= graph.origin.x + graph.size.x);
+        assert!(world.y >= graph.origin.y && world.y <= graph.origin.y + graph.size.y);
+    }
+
+    /// Manual probe for the synchronous tier budget, not a regression test.
+    ///
+    /// Wall time depends on machine and profile, so this only prints;
+    /// run explicitly on the reference machine and record the numbers.
+    #[test]
+    #[ignore]
+    fn sync_tier_wall_times() {
+        for count in [300usize, 800, 2000] {
+            let nodes: Vec<GraphNode> = (0..count)
+                .map(|i| node(&format!("n{i}"), &format!("label{i}"), "function"))
+                .collect();
+            let edges: Vec<GraphEdge> = (0..count.saturating_sub(1))
+                .map(|i| edge(&format!("n{i}"), &format!("n{}", i + 1), "calls"))
+                .collect();
+            let topology = Topology::from_answer(&nodes, &edges);
+            let start = std::time::Instant::now();
+            let positions =
+                LayoutKind::Force.compute(&topology, &Positions::new(), &FixedNodes::new());
+            eprintln!(
+                "sync force: {count} nodes -> {} positions in {:?}",
+                positions.len(),
+                start.elapsed()
+            );
+        }
     }
 }

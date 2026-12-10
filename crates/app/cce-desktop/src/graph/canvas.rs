@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 
-use compograph_graph::{FixedNodes, NodeIndex, Positions};
+use compograph_graph::{AdjacencySnapshot, FixedNodes, NodeIndex, Positions};
 use compograph_host_gpui::graph_view;
 use compograph_interact::{PanState, drag_position, wheel_zoom_factor};
+use compograph_layout::{ForceOptions, ForceSimulation};
 use compograph_render::WaypointStore;
 use compograph_render::{
     COMPOUND_PADDING, Camera, DEFAULT_EDGE_TINT, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgeDash,
@@ -23,7 +24,7 @@ use compograph_types::{Point2, Rect, Vec2};
 use gpui_kit::{
     Bounds, Context, CursorStyle, EventEmitter, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, ScrollDelta,
-    ScrollEvent, Styled as _, Window, div,
+    ScrollEvent, Styled as _, Task, Window, div,
 };
 
 use crate::design_tokens::{self, Section};
@@ -38,10 +39,6 @@ const LEVEL: DetailLevel = DetailLevel::Full;
 
 /// Margin kept clear around a fitted graph, in logical pixels.
 const FIT_PADDING: f32 = 28.0;
-
-/// Minimap footprint in the bottom-right corner, in logical pixels.
-const MINIMAP_WIDTH: f32 = 140.0;
-const MINIMAP_HEIGHT: f32 = 100.0;
 
 /// Pixels per scroll line, used when the platform reports pixel deltas.
 const SCROLL_PIXELS_PER_LINE: f32 = 40.0;
@@ -80,9 +77,21 @@ pub struct GraphCanvas {
     fixed: FixedNodes,
     /// In-progress node drag: node index plus the grab offset in model units.
     drag: Option<(usize, Vec2)>,
+    /// Monotonic run id; stale background chunks drop instead of painting.
+    generation: u64,
+    /// In-flight background refinement, held so replacing it cancels the run.
+    refine_task: Option<Task<()>>,
+    /// True while the pointer steers the minimap overview instead of the canvas.
+    minimap_drag: bool,
     /// Cached community id per node plus the answer hash it was computed for.
     communities: Vec<usize>,
     communities_fingerprint: u64,
+    /// Per community id, true when the community is big enough to dye.
+    ///
+    /// Singleton communities carry no grouping information; dyeing each a
+    /// saturated fill turns the canvas into confetti, so they fall back to
+    /// the type palette while real communities keep their colour.
+    significant: Vec<bool>,
     /// Whether community colours and container boxes are drawn.
     cluster_enabled: bool,
     /// Nodes removed by the panel's ceiling on the last answer.
@@ -115,8 +124,12 @@ impl GraphCanvas {
             degrees: Vec::new(),
             fixed: FixedNodes::new(),
             drag: None,
+            generation: 0,
+            refine_task: None,
+            minimap_drag: false,
             communities: Vec::new(),
             communities_fingerprint: 0,
+            significant: Vec::new(),
             cluster_enabled: true,
             dropped: 0,
             images: ImageCache::new(),
@@ -147,6 +160,8 @@ impl GraphCanvas {
         self.hovered = None;
         self.fixed.clear();
         self.drag = None;
+        self.minimap_drag = false;
+        self.cancel_refinement();
         self.degrees = self.topology.degrees();
         self.positions =
             self.layout_kind
@@ -154,6 +169,7 @@ impl GraphCanvas {
         self.refresh_communities();
         self.fit_pending = true;
         self.fit();
+        self.maybe_refine_background(cx);
         cx.notify();
     }
 
@@ -175,11 +191,111 @@ impl GraphCanvas {
             self.fixed.clear();
         }
         self.drag = None;
+        self.minimap_drag = false;
+        self.cancel_refinement();
         let previous = self.positions.clone();
         self.positions = kind.compute(&self.topology, &previous, &self.fixed);
         self.fit_pending = true;
         self.fit();
+        self.maybe_refine_background(cx);
         cx.notify();
+    }
+
+    /// Drops any in-flight background refinement without touching positions.
+    ///
+    /// Drags, answer swaps and layout switches all cancel first: a late
+    /// chunk must never overwrite the arrangement the user already sees.
+    fn cancel_refinement(&mut self) {
+        self.generation += 1;
+        self.refine_task = None;
+    }
+
+    /// Panel rectangle of the minimap overview in canvas-local pixels.
+    fn minimap_rect(&self) -> Rect {
+        model::minimap_panel_rect(self.viewport)
+    }
+
+    /// Moves the viewport centre to the model point under a minimap point.
+    fn focus_minimap_at(&mut self, point: Point2) {
+        let panel = self.minimap_rect();
+        if let Some(world) = model::minimap_world_at(
+            point,
+            panel,
+            &self.positions,
+            model::MINIMAP_NODE_SIDE,
+            model::MINIMAP_PAD,
+        ) {
+            self.camera.center = world;
+        }
+    }
+
+    /// Refines a large force answer in the background after the fast first frame.
+    ///
+    /// The synchronous layout already painted, so refinement only converges
+    /// the same arrangement through chunked write-backs. The generation
+    /// guard drops stale chunks after a newer answer, layout or drag.
+    fn maybe_refine_background(&mut self, cx: &mut Context<Self>) {
+        if !model::should_refine_background(self.topology.nodes().len(), self.layout_kind) {
+            return;
+        }
+        if self.positions.is_empty() {
+            return;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let snapshot = AdjacencySnapshot::from_parts(self.topology.ids(), self.topology.pairs());
+        let working = self.positions.clone();
+        let fixed = self.fixed.clone();
+        let options = ForceOptions {
+            initial_temp: model::BACKGROUND_INITIAL_TEMP,
+            ..ForceOptions::default()
+        };
+        let task = cx.spawn(async move |weak, cx| {
+            let mut simulation = ForceSimulation::new(options);
+            let mut working = working;
+            let mut snapshot = snapshot;
+            for _ in 0..model::BACKGROUND_MAX_CHUNKS {
+                let fixed_chunk = fixed.clone();
+                let outcome = cx
+                    .background_executor()
+                    .spawn(async move {
+                        simulation.advance(
+                            &snapshot,
+                            &mut working,
+                            &fixed_chunk,
+                            model::BACKGROUND_CHUNK_ITERATIONS,
+                        );
+                        let settled = simulation.is_settled();
+                        (simulation, working, snapshot, settled)
+                    })
+                    .await;
+                let (simulation_back, working_back, snapshot_back, settled) = outcome;
+                simulation = simulation_back;
+                working = working_back;
+                snapshot = snapshot_back;
+                let settled_now = settled;
+                let stale = weak
+                    .update(&mut *cx, |this: &mut Self, cx| {
+                        if this.generation != generation {
+                            return true;
+                        }
+                        this.positions = working.clone();
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(true);
+                if stale || settled_now {
+                    weak.update(&mut *cx, |this: &mut Self, _| {
+                        if this.generation == generation {
+                            this.refine_task = None;
+                        }
+                    })
+                    .ok();
+                    break;
+                }
+            }
+        });
+        self.refine_task = Some(task);
     }
 
     /// Nodes removed from the current answer by the ceiling.
@@ -210,18 +326,28 @@ impl GraphCanvas {
         if fingerprint != self.communities_fingerprint {
             self.communities = self.topology.communities();
             self.communities_fingerprint = fingerprint;
+            let summary = self.topology.community_summary(&self.communities);
+            let mut significant = vec![false; summary.len()];
+            for info in &summary {
+                if info.size >= model::MIN_COMMUNITY_SIZE {
+                    significant[info.id] = true;
+                }
+            }
+            self.significant = significant;
         }
     }
 
     /// Community entries with hub labels and fills, largest first.
     ///
-    /// The panel legend reads this; an empty answer or a single community
-    /// yields no rows so the legend stays out of the way.
+    /// Only non-trivial communities are listed: singleton entries would
+    /// explode the legend while explaining nothing. The panel legend reads
+    /// this; fewer than two listed communities yield no rows.
     pub fn community_legend(&self) -> Vec<(String, usize, u32)> {
         if !self.cluster_enabled || self.communities.len() != self.topology.nodes().len() {
             return Vec::new();
         }
         let mut summary = self.topology.community_summary(&self.communities);
+        summary.retain(|info| info.size >= model::MIN_COMMUNITY_SIZE);
         if summary.len() < 2 {
             return Vec::new();
         }
@@ -243,19 +369,27 @@ impl GraphCanvas {
     /// One screen-space container per community, titled by its hub.
     ///
     /// Bounds derive from the live member positions with the compound
-    /// padding, then project through the camera; a single community yields
-    /// no container since a box around everything explains nothing.
+    /// padding, then project through the camera; trivial communities draw
+    /// no box since a frame around one node explains nothing.
     fn containers(&self) -> Vec<PaintedContainer> {
         if !self.cluster_enabled || self.communities.len() != self.topology.nodes().len() {
             return Vec::new();
         }
         let summary = self.topology.community_summary(&self.communities);
-        if summary.len() < 2 {
+        if summary
+            .iter()
+            .filter(|info| info.size >= model::MIN_COMMUNITY_SIZE)
+            .count()
+            < 2
+        {
             return Vec::new();
         }
         let pad = model::NODE_HALF_EXTENT + COMPOUND_PADDING;
         let mut boxes = Vec::with_capacity(summary.len());
-        for info in summary {
+        for info in summary
+            .iter()
+            .filter(|info| info.size >= model::MIN_COMMUNITY_SIZE)
+        {
             let mut min_x = f32::INFINITY;
             let mut min_y = f32::INFINITY;
             let mut max_x = f32::NEG_INFINITY;
@@ -441,7 +575,8 @@ impl GraphCanvas {
     ///
     /// Clustering dyes the fill through the kernel group palette while the
     /// border keeps the kind palette, so both channels stay readable side
-    /// by side.
+    /// by side. Singleton members keep the type fill: their community dye
+    /// would be confetti, not information.
     fn node_colors(&self, index: usize) -> (u32, u32) {
         let Some(node) = self.topology.nodes().get(index) else {
             return (DEFAULT_FILL, DEFAULT_STROKE);
@@ -449,6 +584,7 @@ impl GraphCanvas {
         let (_, stroke) = palette(&node.kind);
         let fill = if self.cluster_enabled
             && let Some(community) = self.communities.get(index)
+            && self.significant.get(*community).copied().unwrap_or(false)
         {
             scc_fill(*community)
         } else {
@@ -627,20 +763,14 @@ impl Render for GraphCanvas {
         };
         let containers = self.containers();
         let minimap = if model::minimap_visible(&self.positions, &self.camera, viewport) {
-            let rect = Rect::new(
-                Point2::new(
-                    (viewport.x - MINIMAP_WIDTH - 12.0).max(0.0),
-                    (viewport.y - MINIMAP_HEIGHT - 12.0).max(0.0),
-                ),
-                Vec2::new(MINIMAP_WIDTH, MINIMAP_HEIGHT),
-            );
+            let rect = self.minimap_rect();
             Some(build_minimap(
                 &self.positions,
                 &self.camera,
                 viewport,
                 rect,
-                model::NODE_HALF_EXTENT * 2.0,
-                4.0,
+                model::MINIMAP_NODE_SIDE,
+                model::MINIMAP_PAD,
             ))
         } else {
             None
@@ -677,6 +807,16 @@ impl Render for GraphCanvas {
                     let Some(local) = this.local(event.position) else {
                         return;
                     };
+                    // The overview steers the viewport: a press inside it
+                    // recentres there instead of starting a node drag or pan.
+                    if model::minimap_visible(&this.positions, &this.camera, this.viewport)
+                        && this.minimap_rect().contains(local)
+                    {
+                        this.focus_minimap_at(local);
+                        this.minimap_drag = true;
+                        cx.notify();
+                        return;
+                    }
                     let world = this.camera.viewport_to_world(this.viewport, local);
                     match model::hit_test(&this.topology, &this.positions, world) {
                         Some(index) => {
@@ -692,6 +832,9 @@ impl Render for GraphCanvas {
                             this.selected = Some(index);
                             this.hovered = Some(index);
                             this.pan.end();
+                            // A drag owns the node: stop background chunks so
+                            // they cannot overwrite the pointer position.
+                            this.cancel_refinement();
                             // Dragging a node pins it: the grab offset keeps
                             // the node under the cursor instead of jumping
                             // its centre to the pointer.
@@ -713,6 +856,13 @@ impl Render for GraphCanvas {
                 let Some(local) = this.local(event.position) else {
                     return;
                 };
+                // Steering the overview recentres the viewport; node drags,
+                // pans and hover stay out of the way.
+                if this.minimap_drag {
+                    this.focus_minimap_at(local);
+                    cx.notify();
+                    return;
+                }
                 // An active node drag moves the node and freezes the hover
                 // highlight on it; panning and hover stay out of the way.
                 if let Some((dragged, offset)) = this.drag {
@@ -737,11 +887,18 @@ impl Render for GraphCanvas {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.minimap_drag {
+                        this.minimap_drag = false;
+                        cx.notify();
+                    }
                     // Releasing a node commits its pin so later layouts keep
                     // it where the user put it; the arrangement itself no
-                    // longer moves.
+                    // longer moves. A large force answer resumes background
+                    // refinement around the new pin instead of staying at
+                    // first-frame quality.
                     if let Some((dragged, _)) = this.drag.take() {
                         this.fixed.insert(NodeIndex::new(dragged));
+                        this.maybe_refine_background(cx);
                         cx.notify();
                     }
                     if this.pan.is_active() {

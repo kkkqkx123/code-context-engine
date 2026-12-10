@@ -637,6 +637,7 @@
   "graph.canvas.cluster": "Clusters",
   "graph.canvas.legendTypes": "Kinds",
   "graph.canvas.legendClusters": "Communities",
+  "graph.canvas.legendMore": "more",
   "graph.canvas.pinnedCleared": "Manual pins cleared: radial and grid layouts are deterministic",
   "graph.canvas.exportEmpty": "No topology to export",
   "graph.canvas.exportFailed": "Could not write the PNG file",
