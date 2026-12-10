@@ -260,7 +260,7 @@ impl IndexOrchestrator {
             // checkpoint and storage unit, but its files are processed in
             // waves cut by accumulated source bytes so the in-flight parse
             // expansion stays bounded no matter how uneven file sizes are.
-            // The default zero budget keeps one wave (today's behavior).
+            // An explicit zero budget disables splitting and keeps one wave.
             ctx.stages.input_source_bytes += batch.iter().map(|f| f.size).sum::<u64>();
             let waves = split_byte_waves(&batch, self.batch_config.scan_batch_bytes);
             ctx.stages.process_waves += waves.len() as u64;

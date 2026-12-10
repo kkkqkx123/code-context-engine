@@ -120,6 +120,18 @@ fn default_bm25_commit_documents() -> usize {
     2048
 }
 
+fn default_scan_batch_bytes() -> u64 {
+    32 * 1024 * 1024
+}
+
+fn default_vector_commit_points() -> u64 {
+    20_000
+}
+
+fn default_metadata_size_warn_bytes_per_file() -> u64 {
+    1024 * 1024
+}
+
 impl Default for OrchestratorConfig {
     fn default() -> Self {
         Self {
@@ -186,12 +198,12 @@ pub struct BatchConfig {
     /// counting changes, and the default keeps the previous behavior.
     #[serde(default)]
     pub arena_trim_rss_threshold_kb: u64,
-    /// Per-file metadata growth warning threshold in bytes (0 disables).
+    /// Per-file metadata growth warning threshold in bytes (1MiB by default).
     ///
     /// When set, the run warns if the metadata database size per indexed
     /// file exceeds the threshold. The bound lives on this disk growth and
     /// its page cache, never on heap eviction of correct data.
-    #[serde(default)]
+    #[serde(default = "default_metadata_size_warn_bytes_per_file")]
     pub metadata_size_warn_bytes_per_file: u64,
     /// Maximum tree depth accepted by AST conversion (0 keeps only roots).
     ///
@@ -211,7 +223,7 @@ pub struct BatchConfig {
     /// untouched; only synthetic extremes trip it.
     #[serde(default = "default_ast_max_nodes")]
     pub ast_max_nodes: usize,
-    /// Source-byte budget per processing wave (0 disables, default).
+    /// Source-byte budget per processing wave (32MiB by default).
     ///
     /// A manifest batch is processed in waves cut by accumulated source
     /// bytes so the in-flight expansion (parse trees plus owned text per
@@ -219,7 +231,7 @@ pub struct BatchConfig {
     /// oversized file always forms its own wave and is never split.
     /// Checkpoint granularity stays at the manifest batch, so recovery
     /// cost is unchanged.
-    #[serde(default)]
+    #[serde(default = "default_scan_batch_bytes")]
     pub scan_batch_bytes: u64,
     /// BM25 staged-document threshold that forces a deferred commit.
     ///
@@ -239,7 +251,7 @@ pub struct BatchConfig {
     #[serde(default)]
     pub rss_ceiling_kb: u64,
     /// Staged-vector bound in points that forces a deferred commit
-    /// (0 disables, default).
+    /// (20000 by default).
     ///
     /// The deferred queues drain when the BM25 document cadence fires;
     /// a vector-dense batch with sparse BM25 content would otherwise
@@ -247,7 +259,7 @@ pub struct BatchConfig {
     /// this bound is set, reaching it forces the same deferred commit
     /// the BM25 cadence triggers, so every in-memory queue has a bound
     /// with a force-commit overflow policy.
-    #[serde(default)]
+    #[serde(default = "default_vector_commit_points")]
     pub vector_commit_points: u64,
 }
 
@@ -262,13 +274,13 @@ impl Default for BatchConfig {
             embedding_batch_delay_ms: 100,
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: 0,
+            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
             ast_max_depth: default_ast_max_depth(),
             ast_max_nodes: default_ast_max_nodes(),
-            scan_batch_bytes: 0,
+            scan_batch_bytes: default_scan_batch_bytes(),
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
-            vector_commit_points: 0,
+            vector_commit_points: default_vector_commit_points(),
         }
     }
 }
@@ -342,13 +354,13 @@ impl BatchConfig {
             embedding_batch_delay_ms: 50,
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: 0,
+            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
             ast_max_depth: default_ast_max_depth(),
             ast_max_nodes: default_ast_max_nodes(),
-            scan_batch_bytes: 0,
+            scan_batch_bytes: default_scan_batch_bytes(),
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
-            vector_commit_points: 0,
+            vector_commit_points: default_vector_commit_points(),
         }
     }
 
@@ -363,13 +375,13 @@ impl BatchConfig {
             embedding_batch_delay_ms: 200,
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: 0,
+            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
             ast_max_depth: default_ast_max_depth(),
             ast_max_nodes: default_ast_max_nodes(),
-            scan_batch_bytes: 0,
+            scan_batch_bytes: default_scan_batch_bytes(),
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
-            vector_commit_points: 0,
+            vector_commit_points: default_vector_commit_points(),
         }
     }
 
@@ -384,13 +396,13 @@ impl BatchConfig {
             embedding_batch_delay_ms: 150,
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: 0,
+            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
             ast_max_depth: default_ast_max_depth(),
             ast_max_nodes: default_ast_max_nodes(),
-            scan_batch_bytes: 0,
+            scan_batch_bytes: 8 * 1024 * 1024,
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
-            vector_commit_points: 0,
+            vector_commit_points: 5_000,
         }
     }
 

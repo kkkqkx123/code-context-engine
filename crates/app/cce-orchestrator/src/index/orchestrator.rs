@@ -1160,7 +1160,9 @@ impl IndexOrchestrator {
             (false, false) => {
                 // No storage configured: generate embeddings only.
                 // This is valid for benchmark data generation, testing without storage, etc.
-                tracing::debug!(
+                // Warn so a misconfigured production run cannot silently burn embedding
+                // calls while nothing is queryable afterwards.
+                tracing::warn!(
                     "No storage backend configured. Generating embeddings only (no storage)."
                 );
                 Ok(OutputMode::Embedding)

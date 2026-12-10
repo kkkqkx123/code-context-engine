@@ -161,7 +161,7 @@ pub struct IndexStageTimings {
     pub rss_governor_actions: u64,
     /// Deferred commits forced by the staged-vector point bound.
     ///
-    /// Zero unless `vector_commit_points` is set; proves the bound
+    /// Zero when the bound never fires; proves the bound
     /// fires on vector-dense input.
     pub vector_forced_commits: u64,
     /// Batches processed under governor-reduced concurrency.

@@ -21,8 +21,45 @@ pub struct ScanFileStore {
 
 impl ScanFileStore {
     /// Create a fresh manifest under `<root>/.cce/scan-index-<operation_id>`.
+    ///
+    /// Sibling manifests from crashed runs share the `scan-index-` prefix
+    /// and are removed first: full indexes run exclusively per project, so a
+    /// fresh manifest supersedes any earlier in-flight one. Only the
+    /// current operation directory survives; missing permissions on stale
+    /// siblings are warned and ignored so one unreadable orphan cannot block
+    /// a new run.
     pub fn new(root: &Path, operation_id: &str) -> Result<Arc<Self>, String> {
-        let directory = root.join(".cce").join(format!("scan-index-{operation_id}"));
+        let parent = root.join(".cce");
+        let directory = parent.join(format!("scan-index-{operation_id}"));
+        if parent.exists() {
+            let current = format!("scan-index-{operation_id}");
+            let entries = fs::read_dir(&parent).map_err(|error| error.to_string())?;
+            for entry in entries {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        tracing::warn!(
+                            path = %parent.display(),
+                            %error,
+                            "Failed to read scan manifest sibling entry"
+                        );
+                        continue;
+                    }
+                };
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name == current || !name.starts_with("scan-index-") {
+                    continue;
+                }
+                let stale = parent.join(&name);
+                if let Err(error) = fs::remove_dir_all(&stale) {
+                    tracing::warn!(
+                        path = %stale.display(),
+                        %error,
+                        "Failed to remove orphaned scan manifest"
+                    );
+                }
+            }
+        }
         if directory.exists() {
             fs::remove_dir_all(&directory).map_err(|error| error.to_string())?;
         }
@@ -304,5 +341,18 @@ mod tests {
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].content_hash, original.content_hash);
         assert_eq!(seen[0].path, original.path);
+    }
+
+    #[test]
+    fn new_manifest_removes_orphaned_sibling_from_crashed_run() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let orphan = root.path().join(".cce").join("scan-index-op-old");
+        fs::create_dir_all(&orphan).expect("orphan dir should be created");
+        fs::write(orphan.join("scan-files.sqlite3"), b"stale")
+            .expect("orphan entry should be written");
+
+        let store = ScanFileStore::new(root.path(), "op-new").expect("manifest must open");
+        assert!(!orphan.exists(), "orphaned sibling must be cleaned up");
+        assert!(store.directory.exists());
     }
 }
