@@ -1,5 +1,10 @@
 [workspace]
-exclude = ["crates/infra/llm-suite", "crates/gpui-kit", "crates/app/cce-desktop"]
+exclude = [
+    "crates/infra/llm-suite",
+    "crates/gpui-kit",
+    "crates/app/cce-desktop",
+    "crates/simvec",
+]
 members = [
     # core
     "crates/core/cce-types",
@@ -16,6 +21,7 @@ members = [
     "crates/parser/cce-document",
     "crates/parser/cce-stdlib",
     "crates/parser/cce-codegraph",
+    "crates/parser/cce-contract",
     # infra
     "crates/infra/cce-circuit-breaker",
     "crates/infra/cce-llm-client",
@@ -28,7 +34,7 @@ members = [
     "crates/infra/cce-scanner",
     "crates/infra/cce-ingest-transfer",
     # local vector engine (git submodule: https://github.com/kkkqkx123/simvec)
-    "crates/simvec",
+    # It owns a nested workspace; keep it out of this member list.
     # encoding detection (git remote: https://github.com/kkkqkx123/encoding-guess)
     "crates/encoding-guess",
     # app

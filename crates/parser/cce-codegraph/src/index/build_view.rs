@@ -47,6 +47,9 @@ pub trait BuildIndexSink: BuildEntityView {
     fn for_each_import<F: FnMut(&str, &ImportTable)>(&self, visit: F);
     fn entities_of_file(&self, path: &str) -> Vec<Entity>;
     fn caller_entity_ids(&self, file: &ParsedFile) -> Vec<EntityId>;
+    /// Record file-scoped semantic facts. Sinks that do not materialize a
+    /// contract graph may keep the default no-op.
+    fn record_contract_facts(&self, _file: &str, _facts: Vec<cce_contract::SemanticFact>) {}
 }
 
 impl BuildEntityView for super::core::RelationIndex {
@@ -165,5 +168,9 @@ impl BuildIndexSink for super::core::RelationIndex {
         ids.sort_by_key(|id| id.0);
         ids.dedup();
         ids
+    }
+
+    fn record_contract_facts(&self, file: &str, facts: Vec<cce_contract::SemanticFact>) {
+        super::core::RelationIndex::record_contract_facts(self, file, facts);
     }
 }

@@ -126,7 +126,9 @@ impl BuildRelationStore {
                  CREATE TABLE global_symbols (
                     key TEXT PRIMARY KEY, entity_id INTEGER NOT NULL);\
                  CREATE TABLE namespace_symbols (
-                    key TEXT PRIMARY KEY, entity_id INTEGER NOT NULL);",
+                    key TEXT PRIMARY KEY, entity_id INTEGER NOT NULL);\
+                 CREATE TABLE semantic_facts (\
+                    path TEXT PRIMARY KEY, facts_json TEXT NOT NULL);",
             )
             .map_err(|error| error.to_string())?;
         let mut name_candidate_counts: HashMap<(String, String), usize> = HashMap::new();
@@ -1239,6 +1241,52 @@ impl BuildRelationStore {
             .unwrap_or(0) as usize
     }
 
+    /// Replace the semantic facts recorded for one file.
+    pub fn record_contract_facts(&self, file: &str, facts: Vec<cce_contract::SemanticFact>) {
+        let guard = self.connection.lock().expect("build store lock");
+        if facts.is_empty() {
+            let _ = guard.execute("DELETE FROM semantic_facts WHERE path = ?1", params![file]);
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&facts) else {
+            tracing::warn!(file, "failed to serialize semantic facts");
+            return;
+        };
+        let _ = guard.execute(
+            "INSERT OR REPLACE INTO semantic_facts(path, facts_json) VALUES (?1, ?2)",
+            params![file, json],
+        );
+    }
+
+    /// Load all recorded facts in file order.
+    pub fn contract_facts(&self) -> Vec<cce_contract::SemanticFact> {
+        let guard = self.connection.lock().expect("build store lock");
+        let Ok(mut statement) =
+            guard.prepare("SELECT facts_json FROM semantic_facts ORDER BY path")
+        else {
+            return Vec::new();
+        };
+        let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        let mut facts = Vec::new();
+        for row in rows.flatten() {
+            if let Ok(mut decoded) = serde_json::from_str::<Vec<cce_contract::SemanticFact>>(&row)
+            {
+                facts.append(&mut decoded);
+            }
+        }
+        facts
+    }
+
+    /// Resolve the recorded facts into a contract graph.
+    pub fn build_contract_graph(&self) -> cce_contract::ContractGraph {
+        cce_contract::resolve(
+            &self.contract_facts(),
+            &cce_contract::SemanticConfig::default(),
+        )
+    }
+
     /// Stage capacity report for the build store.
     pub fn capacity_counts(&self) -> (u64, u64, u64) {
         let guard = self.connection.lock().expect("build store lock");
@@ -1555,6 +1603,10 @@ impl BuildIndexSink for BuildRelationStore {
 
     fn allocate_entity_id(&self) -> EntityId {
         EntityId(self.next_sequence.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn record_contract_facts(&self, file: &str, facts: Vec<cce_contract::SemanticFact>) {
+        BuildRelationStore::record_contract_facts(self, file, facts);
     }
 
     fn add_entities_with_paths(&self, entities: Vec<(EntityId, Entity, String)>) {

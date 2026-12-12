@@ -6,6 +6,7 @@ pub mod chunk_refs;
 pub mod entity;
 pub mod error;
 pub mod file_meta;
+pub mod graph;
 pub mod grouper;
 pub mod import;
 pub mod language;
@@ -40,6 +41,11 @@ pub use entity::{
 pub use position::{Position, Span};
 
 pub use file_meta::{FileInfo, ImportTable};
+
+pub use graph::{
+    Confidence, EdgeKind, Evidence, GRAPH_SCHEMA_VERSION, GraphEdge, GraphModelError, GraphNode,
+    NodeId, NodeKind,
+};
 
 pub use ast_to_nl::{
     ChunkContentType, ChunkMetadata, ChunkPath, ChunkedResult, CodeSpecificMetadata,

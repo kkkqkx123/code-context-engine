@@ -1167,6 +1167,8 @@ pub const LAYERED_CHAIN_COMPACTION_THRESHOLD: usize = 20;
 pub struct LayeredSnapshotIndex {
     pub base: Arc<RelationSnapshotIndex>,
     pub deltas: Vec<Arc<cce_types::SnapshotDelta>>,
+    /// Contract graph resolved from the build's semantic facts.
+    pub contract: Option<Arc<cce_contract::ContractGraph>>,
 }
 
 impl LayeredSnapshotIndex {
@@ -1174,6 +1176,7 @@ impl LayeredSnapshotIndex {
         Self {
             base,
             deltas: Vec::new(),
+            contract: None,
         }
     }
 
@@ -1184,6 +1187,7 @@ impl LayeredSnapshotIndex {
         Self {
             base,
             deltas: vec![delta],
+            contract: None,
         }
     }
 
@@ -1198,7 +1202,22 @@ impl LayeredSnapshotIndex {
                 "layered delta chain exceeds the compaction threshold; compact into a fresh base snapshot"
             );
         }
-        Self { base, deltas }
+        Self {
+            base,
+            deltas,
+            contract: None,
+        }
+    }
+
+    /// Attach the contract graph resolved during the build.
+    pub fn with_contract(mut self, contract: Arc<cce_contract::ContractGraph>) -> Self {
+        self.contract = Some(contract);
+        self
+    }
+
+    /// Contract graph attached to this snapshot, when available.
+    pub fn contract_graph(&self) -> Option<Arc<cce_contract::ContractGraph>> {
+        self.contract.as_ref().map(Arc::clone)
     }
 
     pub fn is_disk_backed(&self) -> bool {

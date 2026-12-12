@@ -39,6 +39,7 @@ pub mod build_symbol_view;
 pub mod build_view;
 pub mod builder;
 pub mod compact;
+pub mod contract;
 pub mod core;
 pub mod delta;
 pub mod dependency_index;

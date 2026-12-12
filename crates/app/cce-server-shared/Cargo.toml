@@ -42,7 +42,7 @@ dashmap = { workspace = true }
 parking_lot = { workspace = true }
 
 [dev-dependencies]
-llm-suite-rerank = { version = "0.1.0", path = "../../infra/llm-suite/crates/llm-suite-rerank", features = ["mock"] }
+llm-suite-rerank = { version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-rerank", features = ["mock"] }
 tempfile = { workspace = true }
 
 [features]

@@ -72,6 +72,16 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
 
     /// Index file metadata, imports, exports, and function entities.
     pub fn index_file_core(&self, file: &ParsedFile) {
+        // Semantic facts are file-scoped and independent of symbol resolution,
+        // so they are recorded before any relation work. Hot updates replace
+        // the facts of the changed file and keep the rest.
+        let facts = cce_contract::extract_file(
+            &file.path,
+            &file.path,
+            &file.source,
+            &cce_contract::SemanticConfig::default(),
+        );
+        self.index.record_contract_facts(&file.path, facts);
         if file.import_table.is_none() && self.config.policy.analyze_imports {
             let is_custom_fallback = self.config.policy.symbol_extract_enabled
                 && matches!(file.language, cce_types::language::Language::Custom(_));

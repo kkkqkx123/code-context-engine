@@ -45,6 +45,7 @@ dirs = { workspace = true }
 
 # Internal workspace crates
 cce-types = { version = "0.1.0", path = "../../core/cce-types" }
+cce-contract = { version = "0.1.0", path = "../cce-contract" }
 cce-config = { version = "0.1.0", path = "../../core/cce-config" }
 cce-utils = { version = "0.1.0", path = "../../core/cce-utils" }
 cce-metrics = { version = "0.1.0", path = "../../core/cce-metrics" }

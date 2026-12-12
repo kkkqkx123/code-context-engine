@@ -420,6 +420,7 @@ impl IndexBuilder {
 
     /// Consume the builder and return the index
     pub fn build(self) -> RelationIndex {
+        self.index.rebuild_contract_graph();
         self.index
     }
 

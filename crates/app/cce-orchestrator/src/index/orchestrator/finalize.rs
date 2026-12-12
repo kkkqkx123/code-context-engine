@@ -670,9 +670,15 @@ impl IndexOrchestrator {
                                 // round-local builder is retired here (dropped) and
                                 // never touched again, so the shared maps are
                                 // effectively immutable.
-                                self.last_published_snapshot =
-                                    Some(Arc::clone(&publication.snapshot));
-                                let report = publication.snapshot.quality_report();
+                                // Resolve the contract graph once from the facts
+                                // persisted in the build store and attach it to the
+                                // published snapshot.
+                                let contract = Arc::new(builder.store().build_contract_graph());
+                                let snapshot = Arc::new(
+                                    (*publication.snapshot).clone().with_contract(contract),
+                                );
+                                self.last_published_snapshot = Some(Arc::clone(&snapshot));
+                                let report = snapshot.quality_report();
                                 ctx.stages.published_snapshot_entries = (report.file_count
                                     + report.entity_count
                                     + report.relation_count)
@@ -680,7 +686,7 @@ impl IndexOrchestrator {
                                 // Share the publisher's product with export
                                 // enhancement. The snapshot is independent of the
                                 // retired builder lifetime.
-                                self.share_published_snapshot_with_exporter(&publication.snapshot);
+                                self.share_published_snapshot_with_exporter(&snapshot);
                                 // the relation phase is only marked complete
                                 // (and files successful) AFTER the snapshot was
                                 // actually built and published. The previous

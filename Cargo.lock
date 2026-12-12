@@ -501,6 +501,7 @@ version = "0.1.0"
 dependencies = [
  "cce-bench-kit",
  "cce-config",
+ "cce-contract",
  "cce-metrics",
  "cce-parser",
  "cce-parser-core",
@@ -546,6 +547,17 @@ dependencies = [
  "thiserror",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "cce-contract"
+version = "0.1.0"
+dependencies = [
+ "cce-types",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -1525,7 +1537,6 @@ dependencies = [
  "ciborium",
  "clap",
  "criterion-plot",
- "futures",
  "is-terminal",
  "itertools 0.10.5",
  "num-traits",
@@ -1538,7 +1549,6 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "tinytemplate",
- "tokio",
  "walkdir",
 ]
 
@@ -3045,7 +3055,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "llm-suite-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3065,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3090,9 +3100,10 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "dashmap",
  "llm-suite-common",
  "llm-suite-message",
@@ -3110,9 +3121,11 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "bytes",
  "chrono",
+ "futures",
  "llm-suite-types",
  "reqwest 0.13.5",
  "serde_json",
@@ -3125,7 +3138,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dashmap",
  "llm-suite-codec",
@@ -3140,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-discovery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-auth",
  "llm-suite-codec",
@@ -3152,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-embedding"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "llm-suite-common",
@@ -3169,7 +3182,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-gateway"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dashmap",
  "llm-suite-auth",
@@ -3181,7 +3194,9 @@ dependencies = [
  "llm-suite-images",
  "llm-suite-message",
  "llm-suite-proxy",
+ "llm-suite-speech",
  "llm-suite-token",
+ "llm-suite-transcription",
  "llm-suite-types",
  "reqwest 0.13.5",
  "serde_json",
@@ -3192,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-images"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "llm-suite-common",
@@ -3208,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-message"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-types",
  "serde_json",
@@ -3216,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "reqwest 0.13.5",
  "thiserror",
@@ -3224,7 +3239,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-rerank"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "llm-suite-common",
@@ -3238,8 +3253,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "llm-suite-speech"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "eventsource-stream",
+ "futures",
+ "llm-suite-common",
+ "llm-suite-proxy",
+ "llm-suite-types",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "llm-suite-token"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-types",
  "serde",
@@ -3250,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-tool-call"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-common",
  "llm-suite-types",
@@ -3259,8 +3295,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "llm-suite-transcription"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "eventsource-stream",
+ "futures",
+ "llm-suite-common",
+ "llm-suite-proxy",
+ "llm-suite-types",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "llm-suite-types"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4115,22 +4171,11 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.8.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
-dependencies = [
- "libc",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "rand"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
 dependencies = [
- "rand_chacha 0.9.0",
+ "rand_chacha",
  "rand_core 0.9.5",
 ]
 
@@ -4147,31 +4192,12 @@ dependencies = [
 
 [[package]]
 name = "rand_chacha"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
-dependencies = [
- "ppv-lite86",
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "rand_chacha"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
 dependencies = [
  "ppv-lite86",
  "rand_core 0.9.5",
-]
-
-[[package]]
-name = "rand_core"
-version = "0.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
-dependencies = [
- "getrandom 0.2.17",
 ]
 
 [[package]]
@@ -4893,29 +4919,25 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "simvec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "async-trait",
  "bitvec",
  "chrono",
- "criterion",
  "futures",
  "libc",
  "lz4_flex",
  "memmap2",
  "parking_lot",
  "postcard",
- "rand 0.8.8",
  "rayon",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
  "tokio",
  "tracing",
  "utoipa",
- "wasm-bindgen",
 ]
 
 [[package]]

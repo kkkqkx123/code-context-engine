@@ -207,6 +207,10 @@ impl FileLevelOps for RelationIndex {
     }
 
     fn remove_file(&self, file_id: &str) {
+        // 0. Drop semantic facts so a deleted file cannot keep contributing
+        //    contract nodes to the next rebuild.
+        self.contract_facts.remove(file_id);
+
         // 1. Get all entity IDs belonging to this file
         let entities_to_remove = self.get_entity_ids_by_file(file_id);
 

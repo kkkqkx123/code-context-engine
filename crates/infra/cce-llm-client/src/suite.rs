@@ -378,6 +378,7 @@ fn compat_from_config(
                 llm_suite_types::llm::LlmMaxTokenField::MaxTokens
             }
         }),
+        tool_result_images: None,
     }
 }
 
@@ -441,6 +442,7 @@ pub fn provider_definition(
         },
         identity: connection.identity.as_ref().map(identity_from_config),
         transport: connection.transport.as_ref().map(transport_from_config),
+        ws: None,
         env: connection.env.clone(),
     }
 }
@@ -495,6 +497,7 @@ pub fn chat_profile(
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
         token_estimation: None,
     }
@@ -648,6 +651,7 @@ pub fn map_chat_error(error: llm_suite_codec::error::LlmError) -> LlmError {
         SuiteError::StreamError(message) => LlmError::InvalidResponse(message),
         SuiteError::ToolNotFound(message) => LlmError::InvalidInput(message),
         SuiteError::Cancelled => LlmError::Internal("LLM request was cancelled".to_string()),
+        other => LlmError::Internal(format!("llm-suite error: {other:?}")),
     }
 }
 
@@ -791,6 +795,7 @@ impl LlmClient for SuiteChatClient {
             max_retries: config.max_retries,
             retry_delay_ms: config.retry_delay_ms,
             extra_headers: metadata_from_headers(&config.extra_headers),
+            conversation: None,
         };
         let response = global_gateway()
             .generate(&request, None)

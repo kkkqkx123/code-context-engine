@@ -193,6 +193,13 @@ pub struct RelationIndex {
     /// In-memory derived, rebuilt via `add_function_with_path` / `remove_function`.
     /// SmallVec inline capacity of 8 covers typical 3-10 entities per file.
     pub(super) file_entities_by_start: super::FileEntitiesByStart,
+
+    /// File-scoped semantic facts used to rebuild the contract graph.
+    /// Keyed by path so hot updates only replace the facts of changed files.
+    pub(super) contract_facts: Arc<DashMap<String, Vec<cce_contract::SemanticFact>>>,
+
+    /// Resolved contract graph projected from semantic facts.
+    pub(super) contract_graph: Arc<RwLock<cce_contract::ContractGraph>>,
 }
 
 impl Clone for RelationIndex {
@@ -215,6 +222,8 @@ impl Clone for RelationIndex {
             diagnostics: Arc::clone(&self.diagnostics),
             file_symbol_keys: Arc::clone(&self.file_symbol_keys),
             file_entities_by_start: Arc::clone(&self.file_entities_by_start),
+            contract_facts: Arc::clone(&self.contract_facts),
+            contract_graph: Arc::clone(&self.contract_graph),
         }
     }
 }
@@ -250,6 +259,8 @@ impl RelationIndex {
             diagnostics: Arc::new(RelationDiagnostics::new()),
             file_symbol_keys: Arc::new(RwLock::new(HashMap::new())),
             file_entities_by_start: Arc::new(RwLock::new(HashMap::new())),
+            contract_facts: Arc::new(DashMap::new()),
+            contract_graph: Arc::new(RwLock::new(cce_contract::ContractGraph::default())),
         }
     }
 
@@ -567,6 +578,13 @@ impl RelationIndex {
             diagnostics,
             file_symbol_keys: cloned_symbols.file_symbol_keys,
             file_entities_by_start: cloned_entities.file_entities_by_start,
+            contract_facts: Arc::new(
+                self.contract_facts
+                    .iter()
+                    .map(|entry| (entry.key().clone(), entry.value().clone()))
+                    .collect(),
+            ),
+            contract_graph: Arc::new(RwLock::new(self.contract_graph.read().clone())),
         }
     }
 
@@ -605,6 +623,11 @@ impl RelationIndex {
         let file_symbol_keys = take_rwlock_map(&mut self.file_symbol_keys);
         let file_entities_by_start = take_rwlock_map(&mut self.file_entities_by_start);
         let entity_id_remaps = take_rwlock_map(&mut self.entity_id_remaps);
+        let contract_facts = take_map(&mut self.contract_facts);
+        let contract_graph = {
+            let graph = std::mem::take(&mut *self.contract_graph.write());
+            Arc::new(RwLock::new(graph))
+        };
 
         let entity_id_counter = Arc::new(AtomicU64::new(
             self.entity_id_counter.load(Ordering::Relaxed),
@@ -672,6 +695,8 @@ impl RelationIndex {
             diagnostics,
             file_symbol_keys,
             file_entities_by_start,
+            contract_facts,
+            contract_graph,
         }
     }
 
