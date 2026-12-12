@@ -133,15 +133,15 @@
 <style>
 	.entity-detail {
 		display: grid;
-		gap: 2rem;
+		gap: var(--space-xl);
 	}
 
 	.entity-header {
 		display: grid;
 		grid-template-columns: 1fr auto;
-		gap: 1rem;
+		gap: var(--space-md);
 		align-items: start;
-		padding-bottom: 1.5rem;
+		padding-bottom: var(--space-lg);
 		border-bottom: var(--border-muted);
 	}
 
@@ -150,26 +150,26 @@
 		font-size: 1.75rem;
 		font-weight: 700;
 		letter-spacing: var(--tracking-tight);
-		line-height: 1.05;
+		line-height: var(--leading-tight);
 		margin: 0;
 	}
 
 	.entity-badges {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.signature-section,
 	.description-section,
 	.relationships-section {
 		border-top: var(--border-muted);
-		padding-top: 1.5rem;
+		padding-top: var(--space-lg);
 	}
 
 	.description-text {
 		font-family: var(--font-sans);
-		font-size: 1rem;
-		line-height: 1.6;
+		font-size: var(--text-body);
+		line-height: var(--leading-relaxed);
 		color: var(--gray-600);
 	}
 
@@ -180,7 +180,7 @@
 
 	.item-location {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		color: var(--gray-400);
+		font-size: var(--text-md);
+		color: var(--gray-500);
 	}
 </style>

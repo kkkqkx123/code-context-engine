@@ -21,7 +21,7 @@
 	.tool-shell {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: var(--space-md);
 		width: 100%;
 	}
 </style>

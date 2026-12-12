@@ -103,6 +103,6 @@
 
 <style>
 	.toggle-row {
-		margin: 0.5rem 0 1rem;
+		margin: var(--space-xs) 0 var(--space-md);
 	}
 </style>

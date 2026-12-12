@@ -23,7 +23,7 @@
 </script>
 
 <div class="project-selector">
-	<label class="project-label" for={selectId}>Current Project</label>
+	<label class="project-label mono-label" for={selectId}>Current Project</label>
 
 	{#if projectStore.projects.length === 0}
 		<a class="empty-link" href={resolve('/projects')} onclick={goToProjects}>
@@ -58,37 +58,33 @@
 	.project-selector {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		min-width: 0;
 	}
 
 	.project-label {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
-		color: var(--chrome-muted, var(--gray-500));
+		font-size: var(--text-xs);
+		color: var(--chrome-muted);
 	}
 
 	.project-select {
 		width: 100%;
-		padding: 0.5rem;
-		background: var(--chrome-input-bg, var(--gray-900));
-		color: var(--chrome-input-fg, var(--white));
-		border: 1px solid var(--chrome-input-border, var(--gray-700));
+		padding: var(--space-xs);
+		background: var(--chrome-input-bg);
+		color: var(--chrome-input-fg);
+		border: 1px solid var(--chrome-input-border);
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 	}
 
 	.project-select:focus {
-		outline: none;
 		border-color: var(--accent);
 	}
 
 	.project-path {
 		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		color: var(--chrome-muted, var(--gray-500));
+		font-size: var(--text-xs);
+		color: var(--chrome-muted);
 		margin: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -97,11 +93,11 @@
 
 	.empty-link {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--accent);
 		text-decoration: none;
-		border: 1px dashed var(--chrome-input-border, var(--gray-700));
-		padding: 0.5rem;
+		border: 1px dashed var(--chrome-input-border);
+		padding: var(--space-xs);
 		text-align: center;
 	}
 

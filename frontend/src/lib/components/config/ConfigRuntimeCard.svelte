@@ -125,18 +125,17 @@
 	.config-editor {
 		width: 100%;
 		min-height: 320px;
-		padding: 1rem;
+		padding: var(--space-md);
 		background: var(--gray-50);
 		border: var(--border-soft);
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
-		line-height: 1.6;
+		font-size: var(--text-lg);
+		line-height: var(--leading-relaxed);
 		color: var(--black);
 		resize: vertical;
 	}
 
 	.config-editor:focus {
-		outline: none;
 		border-color: var(--accent);
 	}
 </style>

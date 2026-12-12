@@ -34,7 +34,7 @@
 		<span class="toggle-thumb"></span>
 	</span>
 	{#if label}
-		<span class="toggle-label">{label}</span>
+		<span class="toggle-label select-none mono-label">{label}</span>
 	{/if}
 </button>
 
@@ -49,7 +49,7 @@
 		--toggle-border-width: 1px;
 		display: inline-flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		background: none;
 		border: none;
 		padding: 0;
@@ -72,7 +72,7 @@
 		height: var(--toggle-track-height);
 		background: var(--gray-200);
 		border: var(--toggle-border-width) solid var(--black);
-		transition: background 0.3s ease;
+		transition: background-color var(--duration-base);
 	}
 
 	.toggle-switch.active .toggle-track {
@@ -87,7 +87,7 @@
 		height: var(--toggle-thumb-size);
 		background: var(--white);
 		border: var(--toggle-border-width) solid var(--black);
-		transition: transform 0.3s cubic-bezier(0.2, 0.9, 0.2, 1);
+		transition: transform var(--duration-base) var(--ease-standard);
 	}
 
 	.toggle-switch.active .toggle-thumb {
@@ -101,11 +101,7 @@
 	}
 
 	.toggle-label {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-md);
 		color: var(--gray-600);
-		user-select: none;
 	}
 </style>

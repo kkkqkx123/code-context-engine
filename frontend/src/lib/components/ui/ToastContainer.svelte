@@ -45,7 +45,7 @@
 		z-index: 10000;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		max-width: 400px;
 		width: calc(100% - 2rem);
 		pointer-events: none;
@@ -54,14 +54,13 @@
 	.toast {
 		background: var(--black);
 		color: var(--white);
-		padding: 1rem;
-		border-left: 4px solid var(--info);
+		padding: var(--space-md);
+		border-left: var(--rail-banner) solid var(--info);
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-		animation: slideIn 0.3s ease;
+		gap: var(--space-sm);
+		animation: slideIn var(--duration-base) ease;
 		pointer-events: auto;
-		box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
 		min-height: 44px;
 	}
 
@@ -82,15 +81,15 @@
 	}
 
 	.toast-icon {
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		font-weight: 700;
 		flex-shrink: 0;
 	}
 
 	.toast-message {
 		flex: 1;
-		font-size: 0.9rem;
-		line-height: 1.5;
+		font-size: var(--text-xl);
+		line-height: var(--leading-normal);
 		word-wrap: break-word;
 	}
 
@@ -106,7 +105,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		transition: opacity 0.2s;
+		transition: opacity var(--duration-fast);
 		flex-shrink: 0;
 	}
 
@@ -136,7 +135,7 @@
 		}
 
 		.toast {
-			animation: slideUp 0.3s ease;
+			animation: slideUp var(--duration-base) ease;
 		}
 
 		@keyframes slideUp {

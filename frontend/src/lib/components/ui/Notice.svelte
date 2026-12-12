@@ -45,13 +45,13 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
-		padding: 0.75rem 1rem;
-		margin-bottom: 1rem;
-		border-left: 4px solid var(--info);
+		gap: var(--space-md);
+		padding: var(--space-sm) var(--space-md);
+		margin-bottom: var(--space-md);
+		border-left: var(--rail-banner) solid var(--info);
 		background: var(--info-bg);
 		color: var(--gray-700);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 	}
 
 	.notice-warning {
@@ -68,6 +68,6 @@
 		flex-shrink: 0;
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 </style>

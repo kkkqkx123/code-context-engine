@@ -57,10 +57,10 @@
 
 <style>
 	.pagination-hint {
-		margin: 0.5rem 0 0;
+		margin: var(--space-xs) 0 0;
 		text-align: center;
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 </style>

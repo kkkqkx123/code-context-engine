@@ -25,7 +25,7 @@
 				<h3 class="card-title">{title}</h3>
 			{/if}
 			{#if subtitle}
-				<p class="card-subtitle">{subtitle}</p>
+				<p class="card-subtitle mono-label">{subtitle}</p>
 			{/if}
 		</div>
 	{/if}
@@ -46,24 +46,21 @@
 	}
 
 	.card-header {
-		margin-bottom: 1.5rem;
-		padding-bottom: 1rem;
+		margin-bottom: var(--space-lg);
+		padding-bottom: var(--space-md);
 		border-bottom: var(--border-muted);
 	}
 
 	.card-title {
 		font-family: var(--font-sans);
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		font-weight: 700;
 		letter-spacing: var(--tracking-tight);
-		margin-bottom: 0.5rem;
+		margin-bottom: var(--space-xs);
 	}
 
 	.card-subtitle {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 	}
 </style>

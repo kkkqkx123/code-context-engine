@@ -8,6 +8,8 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import LoadingState from '$lib/components/ui/LoadingState.svelte';
 	import {
 		deadLetterApi,
 		type DeadLetterFileEntry,
@@ -181,19 +183,15 @@
 		{/if}
 
 		{#if projectId === null}
-			<Card
-				><p class="empty">
-					Select a project to inspect its dead letters.
-				</p></Card
-			>
+			<Card>
+				<EmptyState message="Select a project to inspect its dead letters." />
+			</Card>
 		{:else if loading && files.length === 0}
-			<Card><p class="empty">Loading dead letters…</p></Card>
+			<Card><LoadingState message="Loading dead letters…" /></Card>
 		{:else if files.length === 0}
-			<Card
-				><p class="empty">
-					No dead letters. All index modules are healthy.
-				</p></Card
-			>
+			<Card>
+				<EmptyState message="No dead letters. All index modules are healthy." />
+			</Card>
 		{:else}
 			<Card subtitle="Full table, no paging — select rows for bulk actions">
 				<Toolbar>
@@ -331,20 +329,15 @@
 {/if}
 
 <style>
-	.empty {
-		color: var(--ops-text-muted);
-		text-align: center;
-		padding: 2rem 0;
-	}
 	.version {
 		margin-left: 0.4rem;
 		color: var(--ops-text-muted);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 	}
 	.modules {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 		max-width: 220px;
 	}
 	.guidance {
@@ -353,24 +346,24 @@
 	}
 	.actions {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		white-space: nowrap;
 	}
 	.detail-row td {
 		background: var(--ops-surface-raised);
 	}
 	.module-detail {
-		margin-bottom: 0.5rem;
+		margin-bottom: var(--space-xs);
 	}
 	.module-detail .code {
-		margin-left: 0.5rem;
+		margin-left: var(--space-xs);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--warning);
 	}
 	.module-detail .acked-flag {
-		margin-left: 0.5rem;
-		font-size: 0.75rem;
+		margin-left: var(--space-xs);
+		font-size: var(--text-md);
 		color: var(--ops-text-muted);
 	}
 	.module-detail p {

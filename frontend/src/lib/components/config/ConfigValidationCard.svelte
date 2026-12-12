@@ -89,12 +89,12 @@
 	.validate-status {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-		margin-bottom: 1.5rem;
+		gap: var(--space-sm);
+		margin-bottom: var(--space-lg);
 	}
 
 	.issue-section {
-		margin-top: 1.5rem;
+		margin-top: var(--space-lg);
 	}
 
 	.issue-list {
@@ -103,15 +103,15 @@
 		margin: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.issue-item {
-		padding: 0.75rem 1rem;
+		padding: var(--space-sm) var(--space-md);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		border: var(--border-muted);
-		line-height: 1.5;
+		line-height: var(--leading-normal);
 	}
 
 	.issue-item.error {

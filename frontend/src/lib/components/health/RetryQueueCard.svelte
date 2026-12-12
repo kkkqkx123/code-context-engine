@@ -83,20 +83,20 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.retry-stat {
 		display: flex;
 		align-items: baseline;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.retry-actions {
 		display: flex;
-		gap: 0.75rem;
-		margin-top: 1rem;
-		padding-top: 1rem;
+		gap: var(--space-sm);
+		margin-top: var(--space-md);
+		padding-top: var(--space-md);
 		border-top: var(--border-muted);
 	}
 </style>

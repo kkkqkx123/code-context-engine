@@ -373,7 +373,7 @@
 	.entity-link {
 		color: var(--black);
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		text-decoration: none;
 		border-bottom: 1px solid var(--accent);
@@ -385,7 +385,7 @@
 
 	.cell-signature {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 		max-width: 380px;
 		overflow: hidden;
@@ -395,15 +395,15 @@
 
 	.cell-mono {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 		white-space: nowrap;
 	}
 
 	.result-meta {
-		margin-top: 0.75rem;
+		margin-top: var(--space-sm);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 </style>

@@ -10,72 +10,74 @@
 
 	let { title, onClose, children, actions }: Props = $props();
 
-	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') onClose();
+	let dialog: HTMLDialogElement | undefined = $state();
+
+	$effect(() => {
+		// showModal() supplies the top layer, the focus trap, Escape handling
+		// and focus restoration on close; none of that is re-implemented here.
+		dialog?.showModal();
+	});
+
+	function handleCancel(event: Event) {
+		event.preventDefault();
+		onClose();
+	}
+
+	function handleClick(event: MouseEvent) {
+		// Clicks on the backdrop target the dialog element itself.
+		if (event.target === dialog) onClose();
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-<div class="modal-backdrop" role="presentation" onclick={() => onClose()}>
-	<div
-		class="modal"
-		role="dialog"
-		aria-modal="true"
-		aria-label={title}
-		onclick={(e) => e.stopPropagation()}
-		onkeydown={(e) => {
-			if (e.key === 'Enter' && e.target === e.currentTarget)
-				e.stopPropagation();
-		}}
-		tabindex="-1"
-	>
-		<h3 class="modal-title">{title}</h3>
-		<div class="modal-body">
-			{@render children?.()}
-		</div>
-		{#if actions}
-			<div class="modal-actions">
-				{@render actions()}
-			</div>
-		{/if}
+<dialog
+	class="modal"
+	bind:this={dialog}
+	oncancel={handleCancel}
+	onclick={handleClick}
+	aria-label={title}
+>
+	<h2 class="modal-title">{title}</h2>
+	<div class="modal-body">
+		{@render children?.()}
 	</div>
-</div>
+	{#if actions}
+		<div class="modal-actions">
+			{@render actions()}
+		</div>
+	{/if}
+</dialog>
 
 <style>
-	.modal-backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.6);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 100;
-	}
-
 	.modal {
 		background: var(--white);
+		color: var(--black);
 		border: var(--border-strong);
-		padding: 1.25rem 1.5rem;
+		padding: var(--space-card) var(--space-lg);
 		max-width: 460px;
 		width: 90%;
+		max-height: 85vh;
+		overflow-y: auto;
+	}
+
+	.modal::backdrop {
+		background: color-mix(in srgb, var(--black) 60%, transparent);
 	}
 
 	.modal-title {
-		margin: 0 0 0.5rem;
+		margin: 0 0 var(--space-xs);
 		font-size: 1.1rem;
 	}
 
 	.modal-body {
-		font-size: 0.9rem;
+		font-size: var(--text-xl);
 		color: var(--gray-600);
-		line-height: 1.6;
+		line-height: var(--leading-relaxed);
 	}
 
 	.modal-actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: 0.5rem;
-		margin-top: 1rem;
+		gap: var(--space-xs);
+		margin-top: var(--space-md);
 	}
 </style>

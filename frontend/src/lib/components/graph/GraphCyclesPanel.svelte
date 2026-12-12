@@ -38,9 +38,9 @@
 	}
 </script>
 
-<section class="panel-section" aria-label="Dependency cycles">
+<section class="panel-section surface" aria-label="Dependency cycles">
 	<div class="panel-head">
-		<h4 class="panel-title">Dependency cycles</h4>
+		<h2 class="panel-title">Dependency cycles</h2>
 		{#if query.stale}
 			<Badge
 				variant="warning"
@@ -134,23 +134,23 @@
 	.panel-controls {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex-wrap: wrap;
-		margin: 0.5rem 0 0.75rem;
+		margin: var(--space-xs) 0 var(--space-sm);
 	}
 
 	.cycle-list {
 		list-style: none;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0;
 		padding: 0;
 	}
 
 	.cycle-item {
 		border: var(--border-soft);
-		padding: 0.4rem 0.5rem;
+		padding: 0.4rem var(--space-xs);
 	}
 
 	.cycle-item .community-preview {
@@ -162,9 +162,9 @@
 	.cycle-head {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 	}
 
 	.community-index {

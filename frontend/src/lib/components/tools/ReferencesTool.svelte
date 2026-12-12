@@ -156,7 +156,7 @@
 <style>
 	.result-head {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.ref-group {
@@ -167,8 +167,8 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 1rem;
-		padding: 0.5rem 0.75rem;
+		gap: var(--space-md);
+		padding: var(--space-xs) var(--space-sm);
 		background: var(--gray-50);
 		border-bottom: var(--border-muted);
 	}
@@ -180,21 +180,21 @@
 	.ref-list {
 		list-style: none;
 		margin: 0;
-		padding: 0.35rem 0.75rem;
+		padding: 0.35rem var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.ref-item {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		font-size: 0.75rem;
+		gap: var(--space-xs);
+		font-size: var(--text-md);
 	}
 
 	.ref-caller {
 		color: var(--gray-500);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 	}
 </style>

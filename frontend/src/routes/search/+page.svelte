@@ -294,43 +294,43 @@
 <style>
 	.shortcut-hint {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
-		margin: -0.75rem 0 1.5rem;
+		margin: -0.75rem 0 var(--space-lg);
 	}
 
 	.filter-toggle {
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.results-title {
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		font-weight: 700;
 		letter-spacing: var(--tracking-tight);
 	}
 
 	.elapsed {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		font-weight: 400;
 		color: var(--gray-500);
 	}
 
 	.results-list {
 		display: grid;
-		gap: 1rem;
-		margin-bottom: 2rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-xl);
 	}
 
 	.results-list.compact {
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.results-list.compact :global(.result-card) {
-		padding: 0.75rem;
+		padding: var(--space-sm);
 	}
 
 	.results-list.compact :global(.code-preview) {
-		margin-top: 0.5rem;
+		margin-top: var(--space-xs);
 	}
 </style>

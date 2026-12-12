@@ -74,7 +74,7 @@
 		<div class="run-body">
 			<div class="run-grid">
 				<div>
-					<h3>Run snapshot</h3>
+					<h3 class="mono-label">Run snapshot</h3>
 					<ul>
 						<li>query: <code>{searchStore.query || '—'}</code></li>
 						<li>mode: <Badge variant="default">{searchStore.mode}</Badge></li>
@@ -96,7 +96,7 @@
 					</ul>
 				</div>
 				<div>
-					<h3>Active filters</h3>
+					<h3 class="mono-label">Active filters</h3>
 					{#if filterEntries.length === 0}
 						<p class="muted">None (server defaults)</p>
 					{:else}
@@ -133,7 +133,7 @@
 
 			{#if baseline && diff}
 				<div class="diff">
-					<h3>Compared with “{baseline.label}”</h3>
+					<h3 class="mono-label">Compared with “{baseline.label}”</h3>
 					<p>
 						+{diff.added.length} new · −{diff.removed.length} gone · {diff.kept
 							.length}
@@ -153,24 +153,24 @@
 
 <style>
 	.run-panel {
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.run-toggle {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.run-meta {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-500);
 	}
 
 	.run-body {
-		margin-top: 0.75rem;
-		padding: 1rem;
+		margin-top: var(--space-sm);
+		padding: var(--space-md);
 		border: var(--border-muted);
 		background: var(--gray-50);
 	}
@@ -178,15 +178,12 @@
 	.run-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-		gap: 1.5rem;
+		gap: var(--space-lg);
 	}
 
 	h3 {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
-		margin-bottom: 0.75rem;
+		font-size: var(--text-md);
+		margin-bottom: var(--space-sm);
 	}
 
 	ul {
@@ -194,13 +191,13 @@
 		padding: 0;
 		margin: 0;
 		display: grid;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	li,
 	p {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-700);
 		word-break: break-word;
 	}
@@ -219,15 +216,15 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.75rem;
-		margin-top: 1rem;
-		padding-top: 1rem;
+		gap: var(--space-sm);
+		margin-top: var(--space-md);
+		padding-top: var(--space-md);
 		border-top: var(--border-muted);
 	}
 
 	.diff {
 		display: grid;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.diff h3 {

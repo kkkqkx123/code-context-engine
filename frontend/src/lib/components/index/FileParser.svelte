@@ -84,7 +84,7 @@
 				<h3>Parse Results</h3>
 				<div class="result-meta">
 					<Badge variant="active">{parseResult.language}</Badge>
-					<span class="entity-count"
+					<span class="entity-count mono-label"
 						>{parseResult.entities.length} entities found</span
 					>
 				</div>
@@ -98,12 +98,16 @@
 			<div class="entities-list">
 				<h4>Extracted Entities</h4>
 				{#if parseResult.entities.length === 0}
-					<p class="no-entities">No entities found in this file</p>
+					<p class="empty-hint empty-hint--compact">
+						No entities found in this file
+					</p>
 				{:else}
 					{#each parseResult.entities as entity (entity.id || entity.name)}
-						<div class="entity-item">
+						<div class="entity-item surface">
 							<div class="entity-header">
-								<span class="entity-type">{entity.kind || 'Unknown'}</span>
+								<span class="entity-type mono-label"
+									>{entity.kind || 'Unknown'}</span
+								>
 								<span class="entity-name">{entity.name || 'Unnamed'}</span>
 							</div>
 							{#if entity.signature}
@@ -139,86 +143,75 @@
 
 <style>
 	.parser-section {
-		margin-bottom: 2rem;
+		margin-bottom: var(--space-xl);
 	}
 
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 	}
 
 	.form-actions {
 		display: flex;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.results-section {
 		border-top: var(--border-muted);
-		padding-top: 2rem;
+		padding-top: var(--space-xl);
 	}
 
 	.result-header {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.result-header h3 {
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		margin: 0;
 	}
 
 	.result-meta {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.entity-count {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
 	.file-info {
-		padding: 1rem;
+		padding: var(--space-md);
 		background: var(--gray-100);
 		border: var(--border-muted);
-		margin-bottom: 2rem;
+		margin-bottom: var(--space-xl);
 	}
 
 	.info-value {
 		font-family: var(--font-mono);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 	}
 
 	.entities-list {
-		margin-bottom: 2rem;
+		margin-bottom: var(--space-xl);
 	}
 
 	.entities-list h4 {
-		font-size: 1rem;
-		margin-bottom: 1rem;
+		font-size: var(--text-body);
+		margin-bottom: var(--space-md);
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-wide);
 	}
 
-	.no-entities {
-		color: var(--gray-400);
-		font-style: italic;
-		padding: 2rem 0;
-		text-align: center;
-	}
-
 	.entity-item {
-		padding: 1.25rem;
-		border: var(--border-strong);
-		margin-bottom: 1rem;
-		transition: all 0.2s;
+		padding: var(--space-card);
+		margin-bottom: var(--space-md);
+		transition: background-color var(--duration-fast);
 	}
 
 	.entity-item:hover {
@@ -227,17 +220,14 @@
 
 	.entity-header {
 		display: flex;
-		gap: 1rem;
+		gap: var(--space-md);
 		align-items: center;
-		margin-bottom: 0.75rem;
+		margin-bottom: var(--space-sm);
 	}
 
 	.entity-type {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
-		padding: 0.25rem 0.5rem;
+		font-size: var(--text-sm);
+		padding: var(--space-2xs) var(--space-xs);
 		background: var(--black);
 		color: var(--white);
 	}
@@ -249,31 +239,31 @@
 	}
 
 	.entity-description {
-		font-size: 1rem;
+		font-size: var(--text-body);
 		color: var(--gray-600);
-		line-height: 1.6;
-		margin-bottom: 0.75rem;
+		line-height: var(--leading-relaxed);
+		margin-bottom: var(--space-sm);
 	}
 
 	.entity-location {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
 	.location-label {
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-wide);
-		margin-right: 0.5rem;
+		margin-right: var(--space-xs);
 	}
 
 	.raw-data {
-		margin-top: 2rem;
+		margin-top: var(--space-xl);
 	}
 
 	.raw-data h4 {
-		font-size: 1rem;
-		margin-bottom: 1rem;
+		font-size: var(--text-body);
+		margin-bottom: var(--space-md);
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-wide);
 	}

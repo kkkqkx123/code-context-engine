@@ -22,10 +22,10 @@
 	let showClose = $derived(dismissable || onDismiss !== undefined);
 </script>
 
-<div class="error-banner">
+<div class="error-banner surface">
 	<div class="error-banner-content">
 		{#if code}
-			<span class="error-banner-code">{code}</span>
+			<span class="error-banner-code mono-label">{code}</span>
 		{/if}
 		{#if message}
 			<span>{message}</span>
@@ -50,14 +50,13 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 		background: var(--danger);
 		color: var(--white);
-		padding: 1rem;
-		margin-bottom: 1.5rem;
-		border: var(--border-strong);
+		padding: var(--space-md);
+		margin-bottom: var(--space-lg);
 		font-family: var(--font-mono);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 	}
 
 	.error-banner :global(button),
@@ -81,15 +80,12 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.error-banner-code {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		font-size: var(--text-sm);
 		border: 1px solid var(--white);
-		padding: 0 0.25rem;
+		padding: 0 var(--space-2xs);
 	}
 </style>

@@ -23,9 +23,9 @@ type Vars = HashMap<String, String>;
 /// Token catalogue sections the desktop client reads.
 ///
 /// Sections mirror the `:root` groups of `frontend/src/app.css`. Groups the
-/// desktop does not render yet (`spacing`, `borders`, `breakpoints`,
-/// `statusDark`) stay in `tokens.json` under frontend ownership and gain a
-/// variant here together with their first consumer.
+/// desktop does not render yet (`spacing`, `borders`, `motion`, `breakpoints`)
+/// stay in `tokens.json` under frontend ownership and gain a variant here
+/// together with their first consumer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Chrome,

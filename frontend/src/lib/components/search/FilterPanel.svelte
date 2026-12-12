@@ -136,7 +136,7 @@
 </script>
 
 <div class="filter-panel">
-	<p class="filter-title">Search filters — applies immediately</p>
+	<p class="filter-title mono-label">Search filters — applies immediately</p>
 	<div class="filter-section">
 		<span class="form-label" id="query-mode-label">Query Mode</span>
 		<div class="mode-tabs" role="group" aria-labelledby="query-mode-label">
@@ -191,7 +191,8 @@
 						value={sq.weight}
 						oninput={(e) => {
 							const n = parseFloat((e.target as HTMLInputElement).value);
-							if (!Number.isNaN(n) && n > 0 && n <= 1) updateSubQuery(i, { weight: n });
+							if (!Number.isNaN(n) && n > 0 && n <= 1)
+								updateSubQuery(i, { weight: n });
 						}}
 					/>
 					<Button
@@ -391,30 +392,27 @@
 <style>
 	.filter-title {
 		margin: 0;
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
 	.filter-panel {
 		border: var(--border-muted);
-		padding: 1.5rem;
-		margin-bottom: 1.5rem;
+		padding: var(--space-lg);
+		margin-bottom: var(--space-lg);
 		display: grid;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 	}
 
 	.filter-section {
 		display: grid;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 	}
 
 	.mode-tabs {
 		display: grid;
 		grid-template-columns: repeat(4, 1fr);
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		border: var(--border-soft);
 		padding: 0.35rem;
 		width: fit-content;
@@ -422,7 +420,7 @@
 	}
 
 	.agg-section {
-		padding: 1rem;
+		padding: var(--space-md);
 		background: var(--gray-100);
 		border: var(--border-muted);
 	}
@@ -430,12 +428,12 @@
 	.sub-query-row {
 		display: grid;
 		grid-template-columns: 1fr auto 5rem auto;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		align-items: center;
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		color: var(--gray-600);
 		font-style: italic;
 	}
@@ -443,7 +441,7 @@
 	.range-row {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	input[type='range'] {

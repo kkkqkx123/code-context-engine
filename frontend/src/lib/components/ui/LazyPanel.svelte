@@ -95,7 +95,7 @@
 	.lazy-fallback {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		align-items: flex-start;
 	}
 </style>

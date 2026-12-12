@@ -432,13 +432,13 @@
 	style="min-height: {minHeight}px"
 >
 	{#if loading}
-		<div class="canvas-loading" role="status" aria-live="polite">
+		<div class="canvas-loading mono-label" role="status" aria-live="polite">
 			<span>Loading graph…</span>
 		</div>
 	{/if}
 	{#if elements.length === 0 && !loading}
 		<div class="canvas-empty">
-			<p>No graph data</p>
+			<p class="mono-label">No graph data</p>
 			<span>Select an entity to explore its relationships</span>
 		</div>
 	{/if}
@@ -464,22 +464,19 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		pointer-events: none;
 	}
 
 	.canvas-empty p {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-md);
 		color: var(--gray-500);
 		margin: 0;
 	}
 
 	.canvas-empty span {
 		font-family: var(--font-sans);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 		color: var(--gray-500);
 	}
 
@@ -489,12 +486,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		background: rgba(255, 255, 255, 0.6);
+		background: color-mix(in srgb, var(--white) 60%, transparent);
 		pointer-events: none;
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 </style>

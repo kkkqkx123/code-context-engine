@@ -95,24 +95,24 @@
 	}
 </script>
 
-<aside class="inspector" aria-label="Node inspector">
+<aside class="inspector surface" aria-label="Node inspector">
 	{#if node}
-		<h4 class="inspector-title">{node.label}</h4>
+		<h2 class="inspector-title">{node.label}</h2>
 		<dl class="meta-list">
-			<dt>Kind</dt>
+			<dt class="mono-label">Kind</dt>
 			<dd>
 				{node.kind}
 				<span class="kind-note"
 					>{NODE_KINDS[normalizeNodeKind(node.kind)].description}</span
 				>
 			</dd>
-			<dt>Location</dt>
+			<dt class="mono-label">Location</dt>
 			<dd class="font-mono">
 				{node.source_file || node.source_location
 					? `${node.source_file || '—'}:${node.source_location || ''}`
 					: '—'}
 			</dd>
-			<dt>Community</dt>
+			<dt class="mono-label">Community</dt>
 			<dd>{communities[node.id] ?? '—'}</dd>
 		</dl>
 
@@ -128,7 +128,7 @@
 			</Button>
 		</div>
 
-		<h5 class="eyebrow-title">Relations ({edges.length})</h5>
+		<h3 class="eyebrow-title">Relations ({edges.length})</h3>
 		<ul class="relation-list">
 			{#each edges.slice(0, 40) as edge (edge.source + edge.target + edge.relation)}
 				{@const outgoing = edge.source === node.id}
@@ -139,7 +139,7 @@
 						<Badge variant={outgoing ? 'active' : 'default'}>
 							{outgoing ? 'OUT' : 'IN'}
 						</Badge>
-						<span class="relation-domain">{domainLabel(edge)}</span>
+						<span class="relation-domain mono-label">{domainLabel(edge)}</span>
 					</div>
 					<p class="relation-name">{relationLabel(edge.relation)}</p>
 					<div class="peer-actions">
@@ -160,7 +160,7 @@
 						</Button>
 					</div>
 					<p
-						class="relation-confidence"
+						class="relation-confidence mono-label"
 						title={CONFIDENCE_META[confidence].description}
 					>
 						{CONFIDENCE_META[confidence].label}
@@ -176,16 +176,18 @@
 				</li>
 			{/each}
 			{#if edges.length === 0}
-				<li class="relation-empty">No loaded relations for this node.</li>
+				<li class="empty-hint empty-hint--compact">
+					No loaded relations for this node.
+				</li>
 			{/if}
 		</ul>
 
-		<h5 class="eyebrow-title">
+		<h3 class="eyebrow-title">
 			Structural relations
 			{#if query.stale}
 				<Badge variant="warning" label="Stale" />
 			{/if}
-		</h5>
+		</h3>
 		<div class="structural-controls">
 			<label class="graph-inline-field">
 				<span class="graph-inline-label">Kind</span>
@@ -293,35 +295,31 @@
 
 <style>
 	.inspector {
-		border: var(--border-strong);
-		padding: 1rem;
+		padding: var(--space-md);
 		min-height: 200px;
 	}
 
 	.inspector-title {
 		font-size: 1.1rem;
-		margin: 0 0 0.75rem;
+		margin: 0 0 var(--space-sm);
 		word-break: break-word;
 	}
 
 	.meta-list {
 		display: grid;
 		grid-template-columns: auto 1fr;
-		gap: 0.25rem 0.75rem;
-		margin: 0 0 1rem;
+		gap: var(--space-2xs) var(--space-sm);
+		margin: 0 0 var(--space-md);
 	}
 
 	.meta-list dt {
-		font-family: var(--font-mono);
-		font-size: 0.6rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 
 	.meta-list dd {
 		margin: 0;
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--black);
 		word-break: break-all;
 	}
@@ -329,43 +327,40 @@
 	.inspector-actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
-		padding-bottom: 1rem;
+		gap: var(--space-xs);
+		padding-bottom: var(--space-md);
 		border-bottom: var(--border-muted);
-		margin-bottom: 0.75rem;
+		margin-bottom: var(--space-sm);
 	}
 
 	.relation-list {
 		list-style: none;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		max-height: 420px;
 		overflow-y: auto;
 	}
 
 	.relation-item {
-		border-left: 2px solid var(--gray-200);
-		padding-left: 0.5rem;
+		border-left: var(--border-muted);
+		padding-left: var(--space-xs);
 	}
 
 	.relation-head {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.relation-domain {
-		font-family: var(--font-mono);
-		font-size: 0.6rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 
 	.relation-name {
 		margin: 0.15rem 0 0;
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--black);
 	}
 
@@ -377,16 +372,13 @@
 
 	.relation-confidence {
 		margin: 0.15rem 0 0;
-		font-family: var(--font-mono);
-		font-size: 0.6rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 
 	.relation-guard {
 		margin: 0.15rem 0 0;
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 		word-break: break-all;
 	}
@@ -394,20 +386,14 @@
 	.relation-meta {
 		margin: 0.15rem 0 0;
 		font-family: var(--font-mono);
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 
 	.kind-note {
 		display: block;
 		color: var(--gray-500);
-		font-size: 0.7rem;
-	}
-
-	.relation-empty {
-		font-size: 0.75rem;
-		color: var(--gray-500);
-		font-style: italic;
+		font-size: var(--text-sm);
 	}
 
 	.structural-list {
@@ -417,26 +403,26 @@
 	.structural-controls {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		flex-wrap: wrap;
-		margin-bottom: 0.5rem;
+		margin-bottom: var(--space-xs);
 	}
 
 	.structural-controls .text-input {
 		min-width: 0;
 		height: 26px;
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 	}
 
 	.structural-hint {
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
-		margin: 0 0 0.5rem;
+		margin: 0 0 var(--space-xs);
 	}
 
 	.peer-actions {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin-top: 0.3rem;
 	}
 

@@ -34,7 +34,11 @@ const META_SECTIONS = new Set(['version', 'source', 'desktop']);
 const expected = {};
 for (const [section, entries] of Object.entries(tokens)) {
 	if (META_SECTIONS.has(section)) continue;
-	if (entries === null || typeof entries !== 'object' || Array.isArray(entries)) {
+	if (
+		entries === null ||
+		typeof entries !== 'object' ||
+		Array.isArray(entries)
+	) {
 		console.error(`design/tokens.json: section "${section}" must be an object`);
 		process.exit(1);
 	}
@@ -46,16 +50,26 @@ for (const [name, value] of Object.entries(expected)) {
 	const normalized = String(value).trim().replace(/\s+/g, ' ');
 	if (!(name in actual)) failures.push(`app.css :root is missing "${name}"`);
 	else if (actual[name] !== normalized)
-		failures.push(`"${name}" expected "${normalized}" but app.css has "${actual[name]}"`);
+		failures.push(
+			`"${name}" expected "${normalized}" but app.css has "${actual[name]}"`,
+		);
 }
 for (const name of Object.keys(actual)) {
 	if (!(name in expected))
-		failures.push(`app.css :root declares "${name}" which is absent from design/tokens.json`);
+		failures.push(
+			`app.css :root declares "${name}" which is absent from design/tokens.json`,
+		);
 }
 
-if (typeof tokens.desktop?.fontFamily !== 'string' || tokens.desktop.fontFamily.length === 0)
+if (
+	typeof tokens.desktop?.fontFamily !== 'string' ||
+	tokens.desktop.fontFamily.length === 0
+)
 	failures.push('design/tokens.json is missing desktop.fontFamily');
-if (typeof tokens.desktop?.accentActive !== 'string' || tokens.desktop.accentActive.length === 0)
+if (
+	typeof tokens.desktop?.accentActive !== 'string' ||
+	tokens.desktop.accentActive.length === 0
+)
 	failures.push('design/tokens.json is missing desktop.accentActive');
 
 if (failures.length > 0) {

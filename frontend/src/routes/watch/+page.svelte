@@ -6,6 +6,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import StatusDot from '$lib/components/ui/StatusDot.svelte';
 	import { watchStore } from '$lib/stores/watch.svelte';
 
 	let watchPath = $state('');
@@ -49,7 +50,7 @@
 		{/if}
 
 		{#if watchStore.error && watchStore.error.includes('gateway-supplied')}
-			<div class="gateway-hint">
+			<div class="gateway-hint surface">
 				<span
 					>This project is gateway-supplied; local watching is disabled. Push
 					changes with `cce-cli gateway watch` from the machine where the files
@@ -99,7 +100,7 @@
 						min="100"
 						max="5000"
 						step="100"
-						class="debounce-input"
+						class="text-input text-input--strong"
 						disabled={watchStore.isWatching}
 					/>
 				</div>
@@ -127,7 +128,11 @@
 			{#if watchStore.status}
 				<div class="status-bar">
 					<div class="status-indicator">
-						<span class="live-dot" class:active={watchStore.isWatching}></span>
+						<StatusDot
+							state={watchStore.isWatching ? 'ok' : 'idle'}
+							pulse={watchStore.isWatching}
+							title="File watch"
+						/>
 						<Badge
 							label={watchStore.isWatching ? 'Active' : 'Inactive'}
 							variant={watchStore.isWatching ? 'success' : 'inactive'}
@@ -192,43 +197,23 @@
 	.gateway-hint {
 		background: var(--gray-100);
 		color: var(--black);
-		padding: 1rem;
-		margin-bottom: 2rem;
-		border: var(--border-strong);
+		padding: var(--space-md);
+		margin-bottom: var(--space-xl);
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 	}
 
 	.control-grid {
 		display: grid;
 		grid-template-columns: repeat(2, 1fr);
-		gap: 1.5rem;
-		margin-bottom: 1.5rem;
+		gap: var(--space-lg);
+		margin-bottom: var(--space-lg);
 	}
 
 	.control-group {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
-	}
-
-	.debounce-input {
-		width: 100%;
-		padding: 0.75rem;
-		border: var(--border-strong);
-		font-family: var(--font-mono);
-		font-size: 0.9rem;
-		background: var(--white);
-	}
-
-	.debounce-input:focus {
-		outline: none;
-		border-color: var(--accent);
-	}
-
-	.debounce-input:disabled {
-		background: var(--gray-100);
-		cursor: not-allowed;
+		gap: var(--space-xs);
 	}
 
 	.control-actions {
@@ -237,60 +222,37 @@
 
 	.status-bar {
 		border-top: var(--border-muted);
-		padding-top: 1.5rem;
+		padding-top: var(--space-lg);
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.status-indicator {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-	}
-
-	.live-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--gray-400);
-		transition: background 0.3s ease;
-	}
-
-	.live-dot.active {
-		background: var(--success);
-		animation: pulse 2s infinite;
-	}
-
-	@keyframes pulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.5;
-		}
+		gap: var(--space-sm);
 	}
 
 	.status-info {
 		display: flex;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 		flex-wrap: wrap;
 	}
 
 	.info-item {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
 	.poll-progress {
 		display: flex;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 		flex-wrap: wrap;
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	@media (max-width: 1024px) {

@@ -19,10 +19,10 @@
 					domain.domain,
 				)}"
 			></span>
-			<span class="legend-label">{domain.label}</span>
+			<span class="legend-label mono-label">{domain.label}</span>
 		</div>
 	{/each}
-	<div class="legend-separator">Nodes</div>
+	<div class="legend-separator mono-label">Nodes</div>
 	{#each NODE_SHAPE_LEGEND as entry (entry.label)}
 		<div class="legend-item">
 			<span
@@ -30,7 +30,7 @@
 				data-shape={entry.shape}
 				class:external={entry.external}
 			></span>
-			<span class="legend-label">{entry.label}</span>
+			<span class="legend-label mono-label">{entry.label}</span>
 		</div>
 	{/each}
 </div>
@@ -39,16 +39,16 @@
 	.legend {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 1.5rem;
-		margin-top: 1rem;
-		padding-top: 1rem;
+		gap: var(--space-lg);
+		margin-top: var(--space-md);
+		padding-top: var(--space-md);
 		border-top: var(--border-muted);
 	}
 
 	.legend-item {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.legend-line {
@@ -61,10 +61,7 @@
 	.legend-separator {
 		width: 100%;
 		margin-top: 0.35rem;
-		font-family: var(--font-mono);
-		font-size: 0.6rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 
@@ -138,10 +135,7 @@
 	}
 
 	.legend-label {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wide);
+		font-size: var(--text-xs);
 		color: var(--gray-600);
 	}
 </style>

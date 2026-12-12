@@ -316,25 +316,22 @@
 	table {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 	}
 
 	th {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-xs);
 		color: var(--gray-600);
 		text-align: left;
-		padding: 0.6rem 0.75rem;
+		padding: 0.6rem var(--space-sm);
 		border-bottom: var(--border-muted);
 		background: var(--gray-50);
 		white-space: nowrap;
 	}
 
 	td {
-		padding: 0.55rem 0.75rem;
-		border-bottom: 1px solid var(--gray-100);
+		padding: 0.55rem var(--space-sm);
+		border-bottom: var(--border-muted);
 		white-space: nowrap;
 	}
 
@@ -343,35 +340,35 @@
 	}
 
 	.result-count {
-		margin-top: 0.75rem;
+		margin-top: var(--space-sm);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 
 	.prom-output {
 		background: var(--gray-900);
 		color: var(--gray-200);
-		padding: 1rem;
+		padding: var(--space-md);
 		overflow: auto;
 		max-height: 320px;
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		line-height: 1.5;
+		font-size: var(--text-sm);
+		line-height: var(--leading-normal);
 	}
 
 	.cleanup-warning {
 		color: var(--gray-600);
-		margin-bottom: 1rem;
-		line-height: 1.6;
+		margin-bottom: var(--space-md);
+		line-height: var(--leading-relaxed);
 	}
 
 	.inline-success {
-		margin-top: 1rem;
-		padding: 0.6rem 0.75rem;
+		margin-top: var(--space-md);
+		padding: 0.6rem var(--space-sm);
 		border: 1px solid var(--success);
 		color: var(--success);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 	}
 </style>

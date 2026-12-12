@@ -56,7 +56,7 @@
 	}
 </script>
 
-<div class="graph-toolbar">
+<div class="graph-toolbar surface">
 	<div class="toolbar-group">
 		<Button
 			variant="ghost"
@@ -90,10 +90,10 @@
 	</div>
 
 	<div class="toolbar-group">
-		<label class="tool-label" for="graph-layout">Layout</label>
+		<label class="tool-label mono-label" for="graph-layout">Layout</label>
 		<select
 			id="graph-layout"
-			class="tool-select"
+			class="select"
 			value={layout}
 			onchange={handleLayoutChange}
 		>
@@ -131,10 +131,10 @@
 
 	<div class="toolbar-stats">
 		{#if loading}
-			<span class="stat loading">Loading…</span>
+			<span class="stat loading mono-label">Loading…</span>
 		{:else}
-			<span class="stat"><strong>{nodeCount}</strong> nodes</span>
-			<span class="stat"><strong>{edgeCount}</strong> edges</span>
+			<span class="stat mono-label"><strong>{nodeCount}</strong> nodes</span>
+			<span class="stat mono-label"><strong>{edgeCount}</strong> edges</span>
 		{/if}
 	</div>
 </div>
@@ -143,10 +143,9 @@
 	.graph-toolbar {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 		flex-wrap: wrap;
-		padding: 0.5rem 0.75rem;
-		border: var(--border-strong);
+		padding: var(--space-xs) var(--space-sm);
 		border-bottom: none;
 		background: var(--white);
 	}
@@ -154,7 +153,7 @@
 	.toolbar-group {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.toolbar-spacer {
@@ -162,38 +161,17 @@
 	}
 
 	.tool-label {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-xs);
 		color: var(--gray-600);
-	}
-
-	.tool-select {
-		height: 28px;
-		padding: 0 0.4rem;
-		background: var(--white);
-		border: var(--border-soft);
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		color: var(--black);
-	}
-
-	.tool-select:focus {
-		outline: none;
-		border-color: var(--black);
 	}
 
 	.toolbar-stats {
 		display: flex;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 	}
 
 	.stat {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wide);
+		font-size: var(--text-xs);
 		color: var(--gray-500);
 	}
 

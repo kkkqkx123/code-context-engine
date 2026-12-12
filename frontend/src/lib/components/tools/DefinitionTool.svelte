@@ -70,7 +70,7 @@
 
 	{#if result}
 		{#if result.definitions.length === 0}
-			<p class="placeholder">No definition found at the given position.</p>
+			<p class="empty-hint">No definition found at the given position.</p>
 		{:else}
 			{#each result.definitions as def, i (i)}
 				<div class="def-card">
@@ -104,26 +104,26 @@
 <style>
 	.def-card {
 		border: var(--border-muted);
-		padding: 0.75rem;
+		padding: var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.def-head {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.def-name {
 		font-weight: 700;
-		font-size: 0.9rem;
+		font-size: var(--text-xl);
 	}
 
 	.def-signature {
 		margin: 0;
-		padding: 0.5rem;
+		padding: var(--space-xs);
 		background: var(--gray-50);
 		border: var(--border-muted);
 		overflow-x: auto;
@@ -135,7 +135,7 @@
 	}
 
 	.def-link {
-		margin-left: 0.75rem;
+		margin-left: var(--space-sm);
 		color: var(--accent);
 		text-decoration: none;
 		border-bottom: 1px solid var(--accent);
@@ -143,16 +143,11 @@
 
 	.def-code {
 		margin: 0;
-		padding: 0.75rem;
+		padding: var(--space-sm);
 		background: var(--gray-900);
 		color: var(--gray-200);
-		font-size: 0.7rem;
-		line-height: 1.5;
+		font-size: var(--text-sm);
+		line-height: var(--leading-normal);
 		overflow-x: auto;
-	}
-
-	.placeholder {
-		color: var(--gray-400);
-		font-style: italic;
 	}
 </style>

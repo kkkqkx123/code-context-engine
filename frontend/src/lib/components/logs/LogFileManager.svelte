@@ -94,7 +94,7 @@
 							<td>
 								<div class="row-actions">
 									<a
-										class="download-link"
+										class="download-link mono-label"
 										href={logsApi.downloadUrl(f.name)}
 										target="_blank"
 										rel="external">Download</a
@@ -133,21 +133,18 @@
 <style>
 	.count {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 	}
 
 	.row-actions {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 	}
 
 	.download-link {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wide);
+		font-size: var(--text-sm);
 		color: var(--info);
 		text-decoration: none;
 		border-bottom: 1px solid var(--info);

@@ -29,10 +29,10 @@
 	let marked = $derived(new Set(highlightLines));
 </script>
 
-<div class="code-block">
+<div class="code-block surface">
 	{#if language}
 		<div class="code-header">
-			<span class="code-language">{language}</span>
+			<span class="code-language mono-label">{language}</span>
 		</div>
 	{/if}
 	<!-- Whitespace-sensitive <pre>: prettier keeps line breaks inside tags only. -->
@@ -41,8 +41,9 @@
 					class="code-line"
 					class:marked={marked.has(startLine + i)}
 					id={lineIdPrefix ? `${lineIdPrefix}${startLine + i}` : undefined}
-					>{#if showLineNumbers}<span class="line-no" aria-hidden="true"
-							>{startLine + i}</span
+					>{#if showLineNumbers}<span
+							class="line-no select-none"
+							aria-hidden="true">{startLine + i}</span
 						>{/if}<span class="line-text"
 						>{#each tokenizeLine(line, highlightTerms) as token, j (j)}<span
 								class={token.cls}>{token.text}</span
@@ -56,26 +57,22 @@
 	.code-block {
 		background: var(--black);
 		color: var(--white);
-		border: var(--border-strong);
 		overflow: hidden;
 	}
 
 	.code-header {
-		padding: 0.75rem 1rem;
+		padding: var(--space-sm) var(--space-md);
 		background: var(--gray-800);
-		border-bottom: 1px solid var(--gray-600);
+		border-bottom: var(--border-chrome);
 	}
 
 	.code-language {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-sm);
 		color: var(--gray-400);
 	}
 
 	pre {
-		padding: 1.5rem;
+		padding: var(--space-lg);
 		margin: 0;
 		overflow-x: auto;
 		line-height: 1.8;
@@ -83,7 +80,7 @@
 
 	code {
 		font-family: var(--font-mono);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 		background: transparent;
 		padding: 0;
 		color: var(--white);
@@ -95,7 +92,7 @@
 	}
 
 	.code-line.marked {
-		background: rgba(230, 54, 0, 0.22);
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
 	}
 
 	.line-no {
@@ -104,7 +101,6 @@
 		margin-right: 1.5ch;
 		text-align: right;
 		color: var(--gray-400);
-		user-select: none;
 	}
 
 	.line-text {

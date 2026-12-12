@@ -84,7 +84,7 @@
 	<div class="form-grid">
 		<label class="form-field">
 			<span class="form-label">Level</span>
-			<select class="text-input" bind:value={level} aria-label="Log level">
+			<select class="select" bind:value={level} aria-label="Log level">
 				<option value="">All levels</option>
 				<option value="TRACE">TRACE</option>
 				<option value="DEBUG">DEBUG</option>
@@ -187,7 +187,7 @@
 <style>
 	.total {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 	}
 </style>

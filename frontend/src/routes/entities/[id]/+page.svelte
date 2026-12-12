@@ -367,7 +367,9 @@
 
 					{#if entityStore.callPath.length > 0}
 						<CallChainList nodes={entityStore.callPath} />
-						<p class="path-meta">{entityStore.callPathLength} hop(s)</p>
+						<p class="path-meta mono-label">
+							{entityStore.callPathLength} hop(s)
+						</p>
 					{:else if !entityStore.callPathFound && !entityStore.isLoading}
 						<p class="empty-hint">
 							No call path found between the two functions.
@@ -387,17 +389,17 @@
 <style>
 	.apply-hint {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 
 	.relation-filter {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		align-items: end;
-		margin-bottom: 1.5rem;
-		padding: 0.75rem;
+		margin-bottom: var(--space-lg);
+		padding: var(--space-sm);
 		border: var(--border-muted);
 		background: var(--gray-50);
 	}
@@ -405,15 +407,15 @@
 	.graph-actions {
 		display: flex;
 		justify-content: flex-end;
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	.path-form {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
-		margin-bottom: 1rem;
+		gap: var(--space-xs);
+		margin-bottom: var(--space-md);
 	}
 
 	.path-arrow {
@@ -421,11 +423,8 @@
 	}
 
 	.path-meta {
-		margin: 0.75rem 0 0;
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		margin: var(--space-sm) 0 0;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 </style>

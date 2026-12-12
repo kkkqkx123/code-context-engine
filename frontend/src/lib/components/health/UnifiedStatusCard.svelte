@@ -19,14 +19,14 @@
 	{#if healthStore.unified}
 		<div class="card-grid">
 			<div class="service-item">
-				<div class="service-label">Overall</div>
+				<div class="service-label mono-label">Overall</div>
 				<Badge
 					label={serviceBadge(healthStore.unified.healthy).label}
 					variant={serviceBadge(healthStore.unified.healthy).variant}
 				/>
 			</div>
 			<div class="service-item">
-				<div class="service-label">Qdrant</div>
+				<div class="service-label mono-label">Qdrant</div>
 				<Badge
 					label={serviceBadge(healthStore.unified.qdrant?.reachable).label}
 					variant={serviceBadge(healthStore.unified.qdrant?.reachable).variant}
@@ -38,7 +38,7 @@
 				{/if}
 			</div>
 			<div class="service-item">
-				<div class="service-label">Embedding</div>
+				<div class="service-label mono-label">Embedding</div>
 				<Badge
 					label={serviceBadge(healthStore.unified.embedding?.reachable).label}
 					variant={serviceBadge(healthStore.unified.embedding?.reachable)
@@ -51,7 +51,7 @@
 				{/if}
 			</div>
 			<div class="service-item">
-				<div class="service-label">BM25</div>
+				<div class="service-label mono-label">BM25</div>
 				<Badge
 					label={serviceBadge(healthStore.unified.bm25?.reachable).label}
 					variant={serviceBadge(healthStore.unified.bm25?.reachable).variant}
@@ -65,7 +65,7 @@
 		</div>
 		{#if healthStore.lastUpdated}
 			<div class="updated-row">
-				<span class="updated-label">Last updated</span>
+				<span class="updated-label mono-label">Last updated</span>
 				<span class="updated-value"
 					>{healthStore.lastUpdated.toLocaleTimeString()}</span
 				>
@@ -82,46 +82,40 @@
 
 <style>
 	.service-item {
-		padding: 1rem;
+		padding: var(--space-md);
 		border: var(--border-muted);
 	}
 
 	.service-label {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-sm);
 		color: var(--gray-600);
-		margin-bottom: 0.5rem;
+		margin-bottom: var(--space-xs);
 	}
 
 	.service-detail {
-		margin-top: 0.5rem;
-		font-size: 0.8rem;
+		margin-top: var(--space-xs);
+		font-size: var(--text-lg);
 		color: var(--gray-600);
 		overflow-wrap: anywhere;
 	}
 
 	.updated-row {
-		margin-top: 1rem;
-		padding-top: 1rem;
+		margin-top: var(--space-md);
+		padding-top: var(--space-md);
 		border-top: var(--border-muted);
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		align-items: baseline;
 	}
 
 	.updated-label {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-xs);
 		color: var(--gray-600);
 	}
 
 	.updated-value {
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		color: var(--gray-600);
 	}
 </style>

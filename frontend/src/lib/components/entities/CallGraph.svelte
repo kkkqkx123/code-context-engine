@@ -57,30 +57,30 @@
 <style>
 	.call-graph-container {
 		border: var(--border-muted);
-		padding: 1rem;
+		padding: var(--space-md);
 	}
 
 	.view-toggle {
 		display: flex;
 		gap: 0;
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 		border: var(--border-soft);
 		width: fit-content;
 	}
 
 	.graph-legend {
-		margin-top: 1rem;
-		padding-top: 1rem;
+		margin-top: var(--space-md);
+		padding-top: var(--space-md);
 		border-top: var(--border-muted);
 		display: flex;
-		gap: 2rem;
+		gap: var(--space-xl);
 	}
 
 	.legend-item {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		font-size: 0.85rem;
+		gap: var(--space-xs);
+		font-size: var(--text-code);
 	}
 
 	.legend-box {

@@ -53,7 +53,7 @@
 	}
 </script>
 
-<div class="entity-graph-view">
+<div class="entity-graph-view surface">
 	<GraphToolbar
 		{nodeCount}
 		{edgeCount}
@@ -82,10 +82,6 @@
 </div>
 
 <style>
-	.entity-graph-view {
-		border: var(--border-strong);
-	}
-
 	.entity-graph-view :global(.graph-toolbar) {
 		border: none;
 		border-bottom: var(--border-muted);
@@ -93,10 +89,10 @@
 
 	.canvas-hint {
 		margin: 0;
-		padding: 0.4rem 0.75rem;
+		padding: 0.4rem var(--space-sm);
 		border-top: var(--border-muted);
 		font-family: var(--font-mono);
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 </style>

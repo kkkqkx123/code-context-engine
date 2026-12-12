@@ -29,15 +29,15 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
+		gap: var(--space-md);
 		flex-wrap: wrap;
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.toolbar-left {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex: 1 1 auto;
 		min-width: 0;
 		flex-wrap: wrap;
@@ -46,7 +46,7 @@
 	.toolbar-right {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex-shrink: 0;
 	}
 </style>

@@ -54,9 +54,9 @@
 	}
 </script>
 
-<aside class="filter-panel" aria-label="Graph filters">
-	<div class="panel-section">
-		<h4 class="panel-title">Find — current view only</h4>
+<aside class="filter-panel surface" aria-label="Graph filters">
+	<div class="panel-section filter-section surface">
+		<h2 class="panel-title">Find — current view only</h2>
 		<input
 			class="text-input"
 			type="search"
@@ -98,8 +98,8 @@
 		{/if}
 	</div>
 
-	<div class="panel-section">
-		<h4 class="panel-title">Relation domains — current view only</h4>
+	<div class="panel-section filter-section surface">
+		<h2 class="panel-title">Relation domains — current view only</h2>
 		<p class="hint">
 			Domain toggles affect the current view only; hidden edges stay in the
 			working set for later expansion.
@@ -132,8 +132,8 @@
 		</ul>
 	</div>
 
-	<div class="panel-section">
-		<h4 class="panel-title">Labels</h4>
+	<div class="panel-section filter-section surface">
+		<h2 class="panel-title">Labels</h2>
 		<Toggle
 			checked={showEdgeLabels}
 			label="Show edge labels"
@@ -145,8 +145,8 @@
 		</p>
 	</div>
 
-	<div class="panel-section">
-		<h4 class="panel-title">Reading the graph</h4>
+	<div class="panel-section filter-section surface">
+		<h2 class="panel-title">Reading the graph</h2>
 		<p class="hint">
 			Edge width is how much the code leans on the link: a strong relation type
 			scaled up by how many call sites reach the target. A thick edge is one the
@@ -170,35 +170,26 @@
 	.filter-panel {
 		display: flex;
 		flex-direction: column;
-		gap: 1.25rem;
-		padding: 1rem;
-		border: var(--border-strong);
+		gap: var(--space-lg);
+		padding: var(--space-md);
 		background: var(--white);
 		min-width: 210px;
 	}
 
-	.panel-section {
+	/* Vertical rhythm inside a panel section; the border and padding stay
+	   with the global .panel-section. */
+	.filter-section {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
-	}
-
-	.panel-title {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		font-weight: 400;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
-		color: var(--gray-500);
-		margin: 0;
+		gap: var(--space-xs);
 	}
 
 	.search-meta {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		font-family: var(--font-mono);
-		font-size: 0.65rem;
+		font-size: var(--text-xs);
 	}
 
 	.search-count {
@@ -209,7 +200,7 @@
 		list-style: none;
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 		margin: 0;
 		padding: 0;
 		max-height: 180px;
@@ -227,7 +218,7 @@
 		list-style: none;
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.domain-list :global(.select-chip) {
@@ -236,7 +227,7 @@
 	}
 
 	.domain-state {
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		letter-spacing: var(--tracking-widest);
 	}
 
@@ -250,7 +241,7 @@
 	}
 
 	.hint {
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 		margin: 0;
 		line-height: 1.4;

@@ -39,13 +39,3 @@
 		</button>
 	{/each}
 </div>
-
-<style>
-	.tabs-segmented {
-		display: flex;
-		gap: 0;
-		margin-bottom: 1rem;
-		border: var(--border-strong);
-		background: var(--white);
-	}
-</style>

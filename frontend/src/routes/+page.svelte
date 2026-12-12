@@ -208,21 +208,21 @@
 	.home-search {
 		display: grid;
 		grid-template-columns: 1fr auto;
-		gap: 1rem;
-		margin-bottom: 0.75rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-sm);
 	}
 
 	.home-suggestions {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
-		margin-bottom: 2.5rem;
+		gap: var(--space-xs);
+		margin-bottom: var(--space-2xl);
 	}
 
 	.suggest-label {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 </style>

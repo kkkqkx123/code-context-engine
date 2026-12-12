@@ -33,7 +33,7 @@
 			<span>{message}</span>
 		{/if}
 		{#if hint}
-			<span class="empty-hint">{hint}</span>
+			<span class="empty-state-hint">{hint}</span>
 		{/if}
 	{/if}
 </div>
@@ -44,14 +44,14 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		color: var(--gray-500);
 		font-style: italic;
 	}
 
-	.empty-hint {
-		font-size: 0.85rem;
-		color: var(--gray-400);
+	.empty-state-hint {
+		font-size: var(--text-code);
+		color: var(--gray-500);
 	}
 
 	.empty-state-fill {
@@ -59,16 +59,16 @@
 	}
 
 	.empty-state-padded {
-		padding: 3rem;
+		padding: var(--space-xl);
 	}
 
 	.empty-state-card {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
-		gap: 1rem;
-		padding: 1.5rem;
-		border: 1px dashed var(--gray-300);
+		gap: var(--space-md);
+		padding: var(--space-lg);
+		border: var(--border-dashed);
 		background: var(--gray-100);
 		color: var(--gray-600);
 		font-style: normal;

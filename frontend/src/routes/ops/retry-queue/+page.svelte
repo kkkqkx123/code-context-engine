@@ -147,7 +147,7 @@
 				recovered.
 			</p>
 			{#if deadEntries.length === 0}
-				<p class="empty">No dead-lettered queries.</p>
+				<p class="empty-hint">No dead-lettered queries.</p>
 			{:else}
 				<div class="table-wrap">
 					<table class="table">
@@ -195,52 +195,47 @@
 	.filter-row {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		margin-bottom: 1rem;
+		gap: var(--space-xs);
+		margin-bottom: var(--space-md);
 	}
 	.filter-row label {
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		color: var(--ops-text-muted);
 	}
 	.filter-row select {
-		padding: 0.35rem 0.5rem;
+		padding: 0.35rem var(--space-xs);
 	}
 	.stats-row {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: 1rem;
-		margin-bottom: 1rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-md);
 	}
 	.stat {
 		display: flex;
 		align-items: baseline;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
-	.stat-label {
+	.stat .stat-label {
 		color: var(--ops-text-muted);
 	}
 	.toolbar {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		margin-bottom: 0.5rem;
+		gap: var(--space-xs);
+		margin-bottom: var(--space-xs);
 	}
 	.toolbar h2 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: var(--text-body);
 	}
 	.toolbar .spacer {
 		flex: 1;
 	}
 	.note {
 		color: var(--ops-text-muted);
-		font-size: 0.8rem;
-		margin: 0 0 1rem;
-	}
-	.empty {
-		color: var(--ops-text-muted);
-		text-align: center;
-		padding: 2rem 0;
+		font-size: var(--text-lg);
+		margin: 0 0 var(--space-md);
 	}
 	.query {
 		word-break: break-all;

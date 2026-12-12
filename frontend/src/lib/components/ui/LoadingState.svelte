@@ -19,9 +19,9 @@
 
 <style>
 	.loading-state {
-		padding: 3rem;
+		padding: var(--space-xl);
 		text-align: center;
-		color: var(--gray-400);
+		color: var(--gray-500);
 		font-style: italic;
 	}
 </style>

@@ -179,18 +179,18 @@
 <style>
 	.inheritance-tree {
 		border: var(--border-muted);
-		padding: 1rem;
+		padding: var(--space-md);
 	}
 
 	.view-toggle {
 		display: flex;
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 		border: var(--border-soft);
 		width: fit-content;
 	}
 
 	.tree-section {
-		margin-bottom: 2rem;
+		margin-bottom: var(--space-xl);
 	}
 
 	.tree-section:last-child {
@@ -202,31 +202,34 @@
 		padding: 0;
 		margin: 0;
 		display: grid;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.tree-item {
-		padding: 0.75rem 1rem;
+		padding: var(--space-sm) var(--space-md);
 		border: var(--border-strong);
+		border-left: var(--rail-section) solid transparent;
 		cursor: pointer;
-		transition: all 0.2s;
+		transition:
+			background-color var(--duration-fast),
+			border-left-color var(--duration-fast);
 		display: grid;
 		grid-template-columns: auto 1fr auto;
-		gap: 1rem;
+		gap: var(--space-md);
 		align-items: center;
 	}
 
 	.tree-item:hover {
 		background-color: var(--gray-100);
-		border-left: 3px solid var(--accent);
+		border-left-color: var(--accent);
 	}
 
 	.tree-item.implementation:hover {
-		border-left: 3px solid var(--black);
+		border-left-color: var(--black);
 	}
 
 	.item-icon {
-		font-size: 1rem;
+		font-size: var(--text-body);
 		color: var(--gray-600);
 		width: 20px;
 		text-align: center;
@@ -239,7 +242,7 @@
 
 	.item-location {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		color: var(--gray-400);
+		font-size: var(--text-md);
+		color: var(--gray-500);
 	}
 </style>

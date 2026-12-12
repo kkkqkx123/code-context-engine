@@ -180,7 +180,9 @@
 		if (searchNeedle.length < 2) return [];
 		return nodes
 			.filter((node) =>
-				String(node.label ?? '').toLowerCase().includes(searchNeedle),
+				String(node.label ?? '')
+					.toLowerCase()
+					.includes(searchNeedle),
 			)
 			.slice(0, 8)
 			.map((node) => ({ id: node.id, label: String(node.label ?? node.id) }));
@@ -591,7 +593,7 @@
 						search={store.filters.search}
 						{showEdgeLabels}
 						{searchMatchCount}
-						searchMatches={searchMatches}
+						{searchMatches}
 						onToggleDomain={(domain) => {
 							graphStore.toggleDomain(domain);
 						}}
@@ -603,7 +605,7 @@
 				{/if}
 			</div>
 
-			<div class="canvas-column">
+			<div class="canvas-column surface">
 				<GraphToolbar
 					nodeCount={nodes.length}
 					edgeCount={edges.length}
@@ -666,8 +668,8 @@
 			{/if}
 		</div>
 
-		<details class="result-section" open>
-			<summary class="result-section-summary">Results</summary>
+		<details class="result-section surface" open>
+			<summary class="result-section-summary mono-label">Results</summary>
 			<Tabs
 				variant="segmented"
 				label="Graph results"
@@ -719,19 +721,18 @@
 				240px,
 				300px
 			);
-		gap: 1rem;
+		gap: var(--space-md);
 		align-items: start;
 	}
 
 	.filter-column {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.canvas-column {
 		min-width: 0;
-		border: var(--border-strong);
 	}
 
 	.canvas-column :global(.graph-canvas) {
@@ -740,29 +741,29 @@
 
 	.canvas-hint {
 		margin: 0;
-		padding: 0.4rem 0.75rem;
+		padding: 0.4rem var(--space-sm);
 		border-top: var(--border-muted);
 		font-family: var(--font-mono);
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 
 	.impact-dependents {
-		margin-bottom: 1rem;
-		padding: 0.6rem 0.75rem;
+		margin-bottom: var(--space-md);
+		padding: 0.6rem var(--space-sm);
 		border: var(--border-soft);
 		background: var(--gray-50);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 	}
 
 	.impact-dependents details {
-		margin: 0.25rem 0;
+		margin: var(--space-2xs) 0;
 	}
 
 	.impact-dependents summary {
 		cursor: pointer;
-		font-size: 0.65rem;
+		font-size: var(--text-xs);
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-wider);
 		color: var(--gray-600);
@@ -772,17 +773,17 @@
 		list-style: none;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0.4rem 0 0;
 		padding: 0;
 	}
 
 	.canvas-help {
-		margin: 0.5rem 0 0;
+		margin: var(--space-xs) 0 0;
 		border: var(--border-soft);
 		padding: 0.35rem 0.6rem;
 		font-family: var(--font-mono);
-		font-size: 0.65rem;
+		font-size: var(--text-xs);
 		color: var(--gray-600);
 	}
 
@@ -800,23 +801,19 @@
 	}
 
 	.canvas-legend {
-		margin-top: 0.75rem;
+		margin-top: var(--space-sm);
 		border: var(--border-soft);
-		padding: 0.5rem;
+		padding: var(--space-xs);
 	}
 
 	.result-section {
-		margin-top: 1rem;
-		border: var(--border-strong);
+		margin-top: var(--space-md);
 	}
 
 	.result-section-summary {
 		cursor: pointer;
-		padding: 0.5rem 0.75rem;
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		padding: var(--space-xs) var(--space-sm);
+		font-size: var(--text-xs);
 		color: var(--gray-600);
 		background: var(--gray-50);
 	}

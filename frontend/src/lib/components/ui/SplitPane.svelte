@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import type { Snippet } from 'svelte';
 
 	interface Props {
@@ -19,61 +18,79 @@
 	}: Props = $props();
 
 	let container: HTMLDivElement | undefined = $state();
+	let divider: HTMLDivElement | undefined = $state();
 	let isDragging = $state(false);
 
-	function startDrag() {
-		isDragging = true;
-		document.body.style.cursor = 'col-resize';
-		document.body.style.userSelect = 'none';
+	let maxLeftWidth = $derived(100 - minRightWidth);
+
+	function applyWidth(percent: number) {
+		leftWidth = Math.min(maxLeftWidth, Math.max(minLeftWidth, percent));
 	}
 
-	function onDrag(e: MouseEvent) {
+	function onPointerDown(event: PointerEvent) {
+		if (event.button !== 0) return;
+		// Claim the gesture so text selection never follows the drag and the
+		// pointer keeps reporting even when it leaves the divider bounds.
+		event.preventDefault();
+		isDragging = true;
+		divider?.setPointerCapture(event.pointerId);
+	}
+
+	function onPointerMove(event: PointerEvent) {
 		if (!isDragging || !container) return;
 
 		const rect = container.getBoundingClientRect();
-		const newLeftWidth = ((e.clientX - rect.left) / rect.width) * 100;
+		applyWidth(((event.clientX - rect.left) / rect.width) * 100);
+	}
 
-		if (newLeftWidth >= minLeftWidth && newLeftWidth <= 100 - minRightWidth) {
-			leftWidth = newLeftWidth;
+	function onPointerUp(event: PointerEvent) {
+		if (!isDragging) return;
+		isDragging = false;
+		if (divider?.hasPointerCapture(event.pointerId)) {
+			divider.releasePointerCapture(event.pointerId);
 		}
 	}
 
-	function stopDrag() {
-		isDragging = false;
-		document.body.style.cursor = '';
-		document.body.style.userSelect = '';
+	function onKeyDown(event: KeyboardEvent) {
+		const step = event.shiftKey ? 10 : 2;
+		if (event.key === 'ArrowLeft') applyWidth(leftWidth - step);
+		else if (event.key === 'ArrowRight') applyWidth(leftWidth + step);
+		else return;
+		event.preventDefault();
 	}
-
-	onMount(() => {
-		window.addEventListener('mousemove', onDrag);
-		window.addEventListener('mouseup', stopDrag);
-
-		return () => {
-			window.removeEventListener('mousemove', onDrag);
-			window.removeEventListener('mouseup', stopDrag);
-		};
-	});
 </script>
 
-<div class="split-pane-container" bind:this={container}>
+<div
+	class="split-pane-container"
+	class:dragging={isDragging}
+	class:select-none={isDragging}
+	bind:this={container}
+>
 	<div class="pane pane-left" style="width: {leftWidth}%;">
 		{@render left?.()}
 	</div>
 
+	<!-- ARIA window-splitter: the divider is a focusable separator with a
+	     current value, which this rule cannot see through its role name. -->
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
-		class="divider"
-		class:dragging={isDragging}
-		onmousedown={startDrag}
-		onkeydown={(e) => {
-			if (e.key === 'Enter' || e.key === ' ') {
-				startDrag();
-			}
-		}}
-		role="button"
+		class="split-divider"
+		bind:this={divider}
+		onpointerdown={onPointerDown}
+		onpointermove={onPointerMove}
+		onpointerup={onPointerUp}
+		onpointercancel={onPointerUp}
+		role="separator"
+		aria-orientation="vertical"
 		aria-label="Resize panels"
+		aria-valuenow={Math.round(leftWidth)}
+		aria-valuemin={minLeftWidth}
+		aria-valuemax={maxLeftWidth}
 		tabindex="0"
+		onkeydown={onKeyDown}
 	>
-		<div class="divider-handle"></div>
+		<div class="split-handle"></div>
 	</div>
 
 	<div class="pane pane-right" style="width: {100 - leftWidth}%;">
@@ -89,26 +106,34 @@
 		position: relative;
 	}
 
+	/* Selection is suppressed for the duration of the gesture only; the class
+	   travels with the container instead of mutating the document body. */
+	.split-pane-container.dragging {
+		cursor: col-resize;
+	}
+
 	.pane {
 		height: 100%;
 		overflow: auto;
 	}
 
-	.divider {
+	.split-divider {
 		width: 4px;
 		background: var(--gray-200);
 		cursor: col-resize;
 		position: relative;
-		transition: background 0.2s ease;
+		transition: background-color var(--duration-fast);
 		flex-shrink: 0;
+		touch-action: none;
 	}
 
-	.divider:hover,
-	.divider.dragging {
+	.split-divider:hover,
+	.split-divider:focus-visible,
+	.split-pane-container.dragging .split-divider {
 		background: var(--accent);
 	}
 
-	.divider-handle {
+	.split-handle {
 		position: absolute;
 		top: 50%;
 		left: 50%;
@@ -119,8 +144,9 @@
 		pointer-events: none;
 	}
 
-	.divider:hover .divider-handle,
-	.divider.dragging .divider-handle {
+	.split-divider:hover .split-handle,
+	.split-divider:focus-visible .split-handle,
+	.split-pane-container.dragging .split-handle {
 		background: var(--white);
 	}
 </style>

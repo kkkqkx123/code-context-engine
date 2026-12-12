@@ -195,10 +195,10 @@
 <style>
 	.item {
 		border: var(--border-muted);
-		padding: 0.75rem;
+		padding: var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.item-head {
@@ -209,32 +209,32 @@
 
 	.result-head {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.hit {
 		border: var(--border-muted);
-		padding: 0.6rem 0.75rem;
+		padding: 0.6rem var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.hit-head {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.hit-title {
 		font-weight: 700;
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 	}
 
 	.folded {
 		margin: 0;
 		white-space: pre-wrap;
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 	}
 </style>

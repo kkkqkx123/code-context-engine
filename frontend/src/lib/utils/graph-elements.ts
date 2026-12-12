@@ -111,7 +111,8 @@ function nodeSize(label: string): { width: number; height: number } {
 export function toElementNode(node: GraphNode, degree = 0): GraphElementNode {
 	const meta = NODE_KINDS[normalizeNodeKind(node.kind)];
 	const { width, height } = nodeSize(node.label);
-	const scale = 1 + Math.min(Math.max(degree, 0), DEGREE_SCALE_MAX) * DEGREE_SCALE_STEP;
+	const scale =
+		1 + Math.min(Math.max(degree, 0), DEGREE_SCALE_MAX) * DEGREE_SCALE_STEP;
 	return {
 		data: {
 			id: node.id,
@@ -128,7 +129,10 @@ export function toElementNode(node: GraphNode, degree = 0): GraphElementNode {
 }
 
 /** Degree of every node id in the working set, counting a self loop once. */
-export function nodeDegrees(nodes: GraphNode[], edges: GraphEdge[]): Map<string, number> {
+export function nodeDegrees(
+	nodes: GraphNode[],
+	edges: GraphEdge[],
+): Map<string, number> {
 	const degrees = new Map<string, number>();
 	for (const node of nodes) degrees.set(node.id, 0);
 	for (const edge of edges) {
@@ -147,7 +151,10 @@ export function nodeDegrees(nodes: GraphNode[], edges: GraphEdge[]): Map<string,
  * Labels are blanked on the renderer elements only; the node payloads stay
  * intact so search and the inspector keep reading full names.
  */
-export function buildGraphElements(nodes: GraphNode[], edges: GraphEdge[]): GraphElement[] {
+export function buildGraphElements(
+	nodes: GraphNode[],
+	edges: GraphEdge[],
+): GraphElement[] {
 	const degrees = nodeDegrees(nodes, edges);
 	let keepLabels: Set<string> | null = null;
 	if (nodes.length > LABEL_CULL_THRESHOLD) {
@@ -155,7 +162,9 @@ export function buildGraphElements(nodes: GraphNode[], edges: GraphEdge[]): Grap
 			const diff = (degrees.get(right.id) ?? 0) - (degrees.get(left.id) ?? 0);
 			return diff !== 0 ? diff : left.id.localeCompare(right.id);
 		});
-		keepLabels = new Set(ranked.slice(0, LABEL_CULL_KEEP).map((node) => node.id));
+		keepLabels = new Set(
+			ranked.slice(0, LABEL_CULL_KEEP).map((node) => node.id),
+		);
 	}
 	const nodeElements: GraphElement[] = nodes.map((node) => {
 		const element = toElementNode(node, degrees.get(node.id) ?? 0);

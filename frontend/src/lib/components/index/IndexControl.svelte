@@ -41,7 +41,7 @@
 
 <Card title="Index Control" subtitle="Start and monitor indexing operations">
 	{#if indexStore.isIndexing}
-		<div class="progress-section">
+		<div class="progress-section surface">
 			<div class="progress-header">
 				<h3>Indexing in Progress</h3>
 				<Badge variant="info">{indexStore.phase || 'Processing'}</Badge>
@@ -51,7 +51,7 @@
 
 			{#if indexStore.currentFile}
 				<div class="current-file">
-					<span class="file-label">Current File:</span>
+					<span class="file-label mono-label">Current File:</span>
 					<span class="file-path">{indexStore.currentFile}</span>
 				</div>
 			{/if}
@@ -79,7 +79,7 @@
 
 			{#if projectStore.currentProject}
 				<div class="target-project">
-					<span class="target-label">Target</span>
+					<span class="target-label mono-label">Target</span>
 					<span class="target-name">{projectStore.currentProject.name}</span>
 					<span
 						class="target-path"
@@ -144,8 +144,7 @@
 
 <style>
 	.progress-section {
-		padding: 1.5rem;
-		border: var(--border-strong);
+		padding: var(--space-lg);
 		background: var(--gray-100);
 	}
 
@@ -153,42 +152,39 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.progress-header h3 {
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		margin: 0;
 	}
 
 	.current-file {
-		margin-top: 1.5rem;
-		padding: 1rem;
+		margin-top: var(--space-lg);
+		padding: var(--space-md);
 		background: var(--white);
 		border: var(--border-muted);
 	}
 
 	.file-label {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 		display: block;
-		margin-bottom: 0.5rem;
+		margin-bottom: var(--space-xs);
 	}
 
 	.file-path {
 		font-family: var(--font-mono);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 		word-break: break-all;
 	}
 
 	.error-info {
-		margin-top: 1rem;
-		padding: 1rem;
+		margin-top: var(--space-md);
+		padding: var(--space-md);
 		background: var(--white);
-		border-left: 3px solid var(--danger);
+		border-left: var(--rail-section) solid var(--danger);
 	}
 
 	.error-count {
@@ -198,58 +194,55 @@
 	}
 
 	.progress-actions {
-		margin-top: 1.5rem;
+		margin-top: var(--space-lg);
 	}
 
 	.form-section {
-		padding: 1rem 0;
+		padding: var(--space-md) 0;
 	}
 
 	.form-header {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.form-header h3 {
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		margin: 0;
 	}
 
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 	}
 
 	.target-project {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
-		padding: 1rem;
+		gap: var(--space-xs);
+		padding: var(--space-md);
 		border: var(--border-muted);
 		background: var(--gray-100);
 		min-width: 0;
 	}
 
 	.target-label {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-xs);
 		color: var(--gray-600);
 	}
 
 	.target-name {
 		font-family: var(--font-sans);
 		font-weight: 700;
-		font-size: 1rem;
+		font-size: var(--text-body);
 	}
 
 	.target-path {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -258,7 +251,7 @@
 
 	.config-hint {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 		margin: 0;
 	}
@@ -266,8 +259,8 @@
 	.toggle-group {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
-		padding: 1rem;
+		gap: var(--space-md);
+		padding: var(--space-md);
 		border: var(--border-muted);
 		background: var(--gray-100);
 	}
@@ -275,17 +268,17 @@
 	.toggle-item {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.toggle-description {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 	}
 
 	.form-actions {
 		display: flex;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 </style>

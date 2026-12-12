@@ -30,7 +30,7 @@
 		></div>
 	</div>
 	{#if showLabel}
-		<div class="progress-label">
+		<div class="progress-label mono-label">
 			{#if label}
 				{label}
 			{:else}
@@ -56,7 +56,7 @@
 	.progress-fill {
 		height: 100%;
 		background: var(--black);
-		transition: width 0.3s ease;
+		transition: width var(--duration-base);
 	}
 
 	.fill-success {
@@ -76,11 +76,8 @@
 	}
 
 	.progress-label {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-sm);
 		color: var(--gray-600);
-		margin-top: 0.5rem;
+		margin-top: var(--space-xs);
 	}
 </style>

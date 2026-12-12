@@ -95,7 +95,7 @@
 <style>
 	.input-wrapper {
 		width: 100%;
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.required {
@@ -104,8 +104,8 @@
 
 	.error-message {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--danger);
-		margin-top: 0.5rem;
+		margin-top: var(--space-xs);
 	}
 </style>

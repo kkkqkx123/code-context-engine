@@ -90,7 +90,7 @@
 						</div>
 					</div>
 					<div class="semantic-text">
-						<h3>Semantic Text</h3>
+						<h3 class="mono-label">Semantic Text</h3>
 						<div class="text-content">{result.semantic_text}</div>
 					</div>
 				{:else}
@@ -103,16 +103,16 @@
 
 <style>
 	.compression-info {
-		padding: 1rem;
+		padding: var(--space-md);
 		border: var(--border-muted);
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.info-row {
 		display: flex;
 		justify-content: space-between;
-		padding: 0.5rem 0;
-		border-bottom: 1px solid var(--gray-100);
+		padding: var(--space-xs) 0;
+		border-bottom: var(--border-muted);
 	}
 
 	.info-row:last-child {
@@ -121,12 +121,12 @@
 
 	.info-value {
 		font-family: var(--font-mono);
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 		color: var(--black);
 	}
 
 	.info-value.hash {
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		word-break: break-all;
 	}
 
@@ -137,22 +137,19 @@
 	}
 
 	.semantic-text h3 {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-md);
 		color: var(--gray-600);
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	.text-content {
 		flex: 1;
-		padding: 1rem;
+		padding: var(--space-md);
 		background: var(--gray-50);
 		border: var(--border-muted);
 		font-family: var(--font-sans);
-		font-size: 1rem;
-		line-height: 1.6;
+		font-size: var(--text-body);
+		line-height: var(--leading-relaxed);
 		color: var(--gray-800);
 		white-space: pre-wrap;
 		overflow-y: auto;

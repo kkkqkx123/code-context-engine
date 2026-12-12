@@ -31,7 +31,11 @@ export const QUERY_TYPES: readonly QueryType[] = [
 ];
 
 /** Query types a sub-query may use (backend validates: vector, bm25, hybrid) */
-export const SUB_QUERY_TYPES: readonly QueryType[] = ['vector', 'bm25', 'hybrid'];
+export const SUB_QUERY_TYPES: readonly QueryType[] = [
+	'vector',
+	'bm25',
+	'hybrid',
+];
 
 /** Pseudo query type: fan out into weighted sub-queries via /aggregated */
 export const AGGREGATED_TYPE = 'aggregated' as const;

@@ -5,7 +5,8 @@
  * table-wrap/table, search-hero, Pagination, StatusDot, KpiCard,
  * DescriptionList, FieldCheck, Skeleton) or bypasses the design tokens
  * (--font-sans, --font-mono, tracking tokens, canonical sizes, spacing
- * scale, semantic borders).
+ * scale, semantic borders, shape, rails, motion, control heights) and the
+ * global contracts for labels, empty states, form controls and headings.
  *
  * Runs in CI via `npm run check:style`. Scans only `src/`, never build output.
  */
@@ -26,6 +27,105 @@ function walk(dir) {
 }
 
 const files = walk(SRC);
+
+/** Class names whose declarations live in `app.css`. Components may apply
+ *  them, never redeclare them outside a responsive query. */
+const globalClasses = new Set(
+	[...readFileSync(join(SRC, 'app.css'), 'utf8').matchAll(/^\.([\w-]+)/gm)].map(
+		(match) => match[1],
+	),
+);
+
+/** Literal values that already have a token. Kept next to the check so a new
+ *  token value is one edit away from being enforced. */
+const tokenValues = {
+	space: [
+		'0.125rem',
+		'0.25rem',
+		'0.5rem',
+		'0.75rem',
+		'1rem',
+		'1.25rem',
+		'1.5rem',
+		'2rem',
+		'2.5rem',
+	],
+	text: [
+		'0.6rem',
+		'0.65rem',
+		'0.7rem',
+		'0.75rem',
+		'0.8rem',
+		'0.85rem',
+		'0.9rem',
+		'1rem',
+		'1.25rem',
+	],
+	leading: ['1.05', '1.1', '1.5', '1.6', '1.7'],
+	control: ['24px', '32px', '40px', '48px'],
+};
+
+/** Every source file, so references outside markup (generated classes) count. */
+function walkAll(dir, out = []) {
+	const result = [];
+	for (const entry of readdirSync(dir)) {
+		const full = join(dir, entry);
+		if (statSync(full).isDirectory()) result.push(...walkAll(full));
+		else if (/\.(svelte|ts|js)$/.test(full)) result.push(full);
+	}
+	return out.concat(result);
+}
+
+const sources = walkAll(SRC).map((file) => ({
+	rel: relative(SRC, file),
+	text: readFileSync(file, 'utf8'),
+}));
+
+function styleBlocks(source) {
+	return [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(
+		(m) => m[1],
+	);
+}
+
+function escapeRegExp(value) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Selectors of a scoped stylesheet, flattened with their at-rule context. */
+function selectors(css) {
+	const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+	const found = [];
+	const stack = [];
+	let header = '';
+	for (const char of source) {
+		if (char === '{') {
+			const trimmed = header.trim();
+			const isAtRule = trimmed.startsWith('@');
+			stack.push(trimmed);
+			if (!isAtRule) {
+				found.push({
+					selector: trimmed,
+					inQuery: stack.some((entry) =>
+						/@(media|supports|container)/.test(entry),
+					),
+				});
+			}
+			header = '';
+		} else if (char === '}') {
+			stack.pop();
+			header = '';
+		} else {
+			header += char;
+		}
+	}
+	return found;
+}
+
+function scopedStyleBlocks(source) {
+	return [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(
+		(match) => match[1],
+	);
+}
 
 /** { pattern, message, allow } — allow lists files that legitimately define the pattern. */
 const rules = [
@@ -278,10 +378,6 @@ const scopedRules = [
 		message: 'scoped .select redefinition; use the global class.',
 	},
 	{
-		pattern: /\.truncate\b\s*\{/,
-		message: 'scoped .truncate redefinition; use the global class.',
-	},
-	{
 		pattern: /\.scroll-list\s*\{/,
 		message: 'scoped .scroll-list redefinition; use the global class.',
 	},
@@ -296,6 +392,83 @@ const scopedRules = [
 	{
 		pattern: /\bkbd\s*\{/,
 		message: 'scoped kbd redefinition; use the global kbd style.',
+	},
+	{
+		pattern: /border-radius:(?!\s*var\(--radius-)/,
+		message:
+			'literal border-radius; web surfaces stay square, use var(--radius-round) for circular indicators only.',
+	},
+	{
+		pattern: /border-(left|right)(-width)?:\s*(?:[2-9]|\d{2,})(px|rem)/,
+		message:
+			'literal rail width; use var(--rail-banner|--rail-section|--rail-nav) for status rails or a semantic --border-* token.',
+	},
+	{
+		pattern: /transition:\s*all\b/,
+		message:
+			'transition: all is retired; name the properties and use var(--duration-*).',
+	},
+	{
+		pattern: /transition:[^;{}]*\b\d*\.?\d+m?s\b/,
+		message:
+			'literal transition duration; use var(--duration-fast) or var(--duration-base).',
+	},
+	{
+		pattern: /outline:\s*none/,
+		message:
+			'outline: none is retired; keyboard focus relies on the global :focus-visible ring.',
+	},
+	{
+		pattern:
+			/class="[^"]*(?<=^|\s)(placeholder|no-entities|no-data|no-results|empty)(?=\s|")/,
+		message:
+			'local empty-state class; use EmptyState for a block or the global .empty-hint for one line.',
+	},
+	{
+		pattern: /1px (?:solid|dashed) var\(--gray-/,
+		message:
+			'literal hairline colour; use --border-muted/--border-soft/--border-chrome.',
+	},
+	{
+		pattern: /rgba\(/,
+		message:
+			'literal rgba(); derive the value with color-mix() over a token instead.',
+	},
+	{
+		pattern: /var\(--[\w-]+,\s*var\(/,
+		message:
+			'duplicated token fallback; tokens are always defined, so the fallback is dead logic.',
+	},
+	{
+		pattern: /<h[56][\s>]/,
+		message:
+			'heading depth is capped at h4; promote the section instead of nesting deeper.',
+	},
+	{
+		pattern: new RegExp(
+			`font-size:\s*(?:${tokenValues.text.map(escapeRegExp).join('|')});`,
+		),
+		message: 'literal font size that already has a token; use var(--text-*).',
+	},
+	{
+		pattern: new RegExp(`line-height:\s*(?:${tokenValues.leading.join('|')});`),
+		message:
+			'literal line height that already has a token; use var(--leading-*).',
+	},
+	{
+		pattern: new RegExp(
+			`(?:padding|margin|gap|row-gap|column-gap)[a-z-]*:[^;{}]*(?:^|[\s:;])(?:${tokenValues.space
+				.map(escapeRegExp)
+				.join('|')})(?![\w.])`,
+		),
+		message:
+			'literal spacing that already has a token; use var(--space-*) (--space-card for card padding).',
+	},
+	{
+		pattern: new RegExp(
+			`(?:height|min-height|width|min-width):\s*(?:${tokenValues.control.join('|')});`,
+		),
+		message: 'literal control size; use var(--control-xs|sm|md|lg).',
 	},
 ];
 
@@ -324,6 +497,73 @@ for (const file of files) {
 			`${rel}: scoped .search-input redefinition; use .text-input or the global .search-hero.`,
 		);
 	}
+	// Scoped styles may not redeclare a class that app.css owns; responsive
+	// queries and compound selectors (`.parent .child`) are legitimate.
+	for (const block of scopedStyleBlocks(content)) {
+		for (const { selector, inQuery } of selectors(block)) {
+			if (inQuery) continue;
+			for (const part of selector.split(',')) {
+				const match = part.trim().match(/^\.([\w-]+)(?![\w-])/);
+				if (match && globalClasses.has(match[1])) {
+					offenders.push(
+						`${rel}: scoped .${match[1]} redefinition; the class is owned by app.css.`,
+					);
+				}
+			}
+		}
+	}
+	// Selection is a global policy: only app.css declares user-select.
+	if (rel !== 'app.css' && /user-select\s*:/.test(content)) {
+		offenders.push(
+			`${rel}: user-select declared locally; use the global .select-none utility.`,
+		);
+	}
+	// Label typography lives in one place: components compose .mono-label.
+	for (const block of styleBlocks(content)) {
+		for (const rule of block
+			.replace(/\/\*[\s\S]*?\*\//g, '')
+			.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+			const body = rule[2];
+			const isLabel =
+				/font-family:\s*var\(--font-mono\)/.test(body) &&
+				/text-transform:\s*uppercase/.test(body) &&
+				/letter-spacing:\s*var\(--tracking-/.test(body);
+			if (isLabel) {
+				offenders.push(
+					`${rel}: mono-uppercase label redefined for "${rule[1].trim()}" instead of .mono-label.`,
+				);
+				break;
+			}
+		}
+	}
+	// Bare form controls must compose a shared control class.
+	const controlClasses = new Set([
+		'text-input',
+		'text-input--inline',
+		'text-input--narrow',
+		'text-input--wide',
+		'text-input--strong',
+		'select',
+		'search-hero',
+		'code-textarea',
+		'project-select',
+		'config-editor',
+	]);
+	if (!rel.endsWith('ui/Input.svelte')) {
+		for (const tag of content.matchAll(/<(input|select|textarea)\b[^>]*>/g)) {
+			const element = tag[0];
+			if (/type="(checkbox|radio|range)"/.test(element)) continue;
+			const classAttr = element.match(/class="([^"]*)"/);
+			const tokens = classAttr ? classAttr[1].split(/\s+/).filter(Boolean) : [];
+			if (!tokens.some((token) => controlClasses.has(token))) {
+				offenders.push(
+					`${rel}: bare <${tag[1]}> without a shared control class (${element
+						.replace(/\s+/g, ' ')
+						.slice(0, 80)}…).`,
+				);
+			}
+		}
+	}
 	// Tool layout must compose ToolFormRow/ToolActions, not hand-written divs.
 	if (
 		rel.startsWith('lib/components/tools/') &&
@@ -342,6 +582,20 @@ for (const file of files) {
 				`${rel}: hand-written .tool-actions; compose the ToolActions component.`,
 			);
 		}
+	}
+}
+
+// A global class that nothing references is dead weight the compiler cannot see.
+for (const name of globalClasses) {
+	const re = new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`, 'g');
+	const references = sources.reduce(
+		(total, source) => total + (source.text.match(re) ?? []).length,
+		0,
+	);
+	if (references === 0) {
+		offenders.push(
+			`app.css: .${name} has no reference outside the stylesheet; delete it with its rules.`,
+		);
 	}
 }
 

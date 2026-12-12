@@ -133,25 +133,25 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.75rem;
-		margin-bottom: 1rem;
+		gap: var(--space-sm);
+		margin-bottom: var(--space-md);
 	}
 
 	.meta-item {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
 	.fold-output {
 		flex: 1;
-		padding: 1rem;
+		padding: var(--space-md);
 		border: var(--border-muted);
 		background: var(--black);
 		color: var(--white);
 		font-family: var(--font-mono);
-		font-size: 0.85rem;
-		line-height: 1.6;
+		font-size: var(--text-code);
+		line-height: var(--leading-relaxed);
 		white-space: pre-wrap;
 		word-break: break-word;
 		overflow-y: auto;

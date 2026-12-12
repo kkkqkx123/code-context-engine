@@ -39,7 +39,7 @@
 	.search-container {
 		display: grid;
 		grid-template-columns: 1fr auto;
-		gap: 1rem;
-		margin-bottom: 1.5rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-lg);
 	}
 </style>

@@ -132,26 +132,26 @@
 	.spec-item {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
-		padding: 0.75rem;
+		gap: var(--space-2xs);
+		padding: var(--space-sm);
 		border: var(--border-muted);
 	}
 
 	.spec-value {
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		word-break: break-all;
 	}
 
 	.success-note {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-		margin-bottom: 1rem;
-		font-size: 0.85rem;
+		gap: var(--space-sm);
+		margin-bottom: var(--space-md);
+		font-size: var(--text-code);
 	}
 
 	.full-row {
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 </style>

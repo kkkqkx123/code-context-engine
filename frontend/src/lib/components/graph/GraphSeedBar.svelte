@@ -94,8 +94,8 @@
 </script>
 
 <div class="seed-bar">
-	<section class="seed-section" aria-label="Load a graph view">
-		<h3 class="eyebrow-title">Load</h3>
+	<section class="seed-section surface" aria-label="Load a graph view">
+		<h2 class="eyebrow-title">Load</h2>
 		<div class="seed-section-body">
 			<div class="seed-mode" role="group" aria-label="Seed mode">
 				<Button
@@ -230,8 +230,8 @@
 		</div>
 	</section>
 
-	<section class="seed-section" aria-label="Impact analysis">
-		<h3 class="eyebrow-title">Impact</h3>
+	<section class="seed-section surface" aria-label="Impact analysis">
+		<h2 class="eyebrow-title">Impact</h2>
 		<div class="seed-section-body">
 			<div class="impact-mode" role="group" aria-label="Impact mode">
 				<Button
@@ -314,8 +314,8 @@
 		</div>
 	</section>
 
-	<section class="seed-section" aria-label="Module relations">
-		<h3 class="eyebrow-title">Module</h3>
+	<section class="seed-section surface" aria-label="Module relations">
+		<h2 class="eyebrow-title">Module</h2>
 		<div class="seed-section-body">
 			<input
 				class="text-input text-input--inline"
@@ -374,23 +374,22 @@
 	.seed-bar {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-		gap: 0.75rem;
-		margin-bottom: 1rem;
+		gap: var(--space-sm);
+		margin-bottom: var(--space-md);
 	}
 
 	.seed-section {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
-		padding: 0.75rem;
-		border: var(--border-strong);
+		gap: var(--space-xs);
+		padding: var(--space-sm);
 		background: var(--white);
 	}
 
 	.seed-section-body {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		flex-wrap: wrap;
 	}
 
@@ -409,16 +408,16 @@
 	.adv-filter {
 		border: var(--border-soft);
 		border-top: none;
-		margin: -0.25rem 0 1rem;
-		padding: 0.4rem 0.75rem;
+		margin: -0.25rem 0 var(--space-md);
+		padding: 0.4rem var(--space-sm);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 	}
 
 	.adv-filter summary {
 		cursor: pointer;
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-wider);
 		color: var(--gray-500);
@@ -427,13 +426,13 @@
 	.adv-filter-body {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex-wrap: wrap;
-		padding-top: 0.5rem;
+		padding-top: var(--space-xs);
 	}
 
 	.adv-filter-hint {
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 

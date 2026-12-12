@@ -277,22 +277,22 @@
 	.action-row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		align-items: center;
 	}
 
 	.field {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
-		margin-bottom: 0.75rem;
+		gap: var(--space-2xs);
+		margin-bottom: var(--space-sm);
 	}
 
 	.result-row {
-		margin-top: 0.75rem;
+		margin-top: var(--space-sm);
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex-wrap: wrap;
 	}
 </style>

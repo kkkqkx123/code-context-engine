@@ -19,10 +19,10 @@
 
 <style>
 	.inline-error {
-		padding: 0.6rem 0.75rem;
+		padding: 0.6rem var(--space-sm);
 		border: 1px solid var(--danger);
 		color: var(--danger);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 	}
 </style>

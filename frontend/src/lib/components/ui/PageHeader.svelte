@@ -62,8 +62,8 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: flex-end;
-		gap: 1.5rem;
-		padding-bottom: 1.25rem;
+		gap: var(--space-lg);
+		padding-bottom: var(--space-card);
 		margin-bottom: 1.75rem;
 		border-bottom: var(--border-strong);
 	}
@@ -74,25 +74,25 @@
 
 	.page-header h1 {
 		font-size: clamp(1.5rem, 3vw, 2rem);
-		line-height: 1.1;
+		line-height: var(--leading-snug);
 		letter-spacing: var(--tracking-tight);
 		margin: 0;
 	}
 
 	.page-header-subtitle {
 		font-family: var(--font-sans);
-		font-size: 1rem;
+		font-size: var(--text-body);
 		color: var(--gray-600);
-		margin: 0.5rem 0 0;
+		margin: var(--space-xs) 0 0;
 	}
 
 	.page-header-project {
 		display: flex;
 		align-items: baseline;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0.35rem 0 0;
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		min-width: 0;
 	}
 
@@ -116,7 +116,7 @@
 	.page-header-actions {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex-shrink: 0;
 	}
 
@@ -124,7 +124,7 @@
 		.page-header {
 			flex-direction: column;
 			align-items: stretch;
-			gap: 1rem;
+			gap: var(--space-md);
 		}
 
 		.page-header-actions {

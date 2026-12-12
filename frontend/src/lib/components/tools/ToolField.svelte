@@ -32,7 +32,7 @@
 	.tool-field {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 		width: 110px;
 	}
 

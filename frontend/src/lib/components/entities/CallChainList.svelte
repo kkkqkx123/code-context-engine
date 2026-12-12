@@ -64,18 +64,18 @@
 <style>
 	.call-chain-list {
 		display: grid;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.chain-item {
 		display: grid;
 		grid-template-columns: auto 1fr auto;
-		gap: 1rem;
+		gap: var(--space-md);
 		align-items: center;
-		padding: 1rem;
+		padding: var(--space-md);
 		border: var(--border-strong);
 		cursor: pointer;
-		transition: background-color 0.2s;
+		transition: background-color var(--duration-fast);
 	}
 
 	.chain-item:hover {
@@ -84,7 +84,7 @@
 
 	.chain-number {
 		font-family: var(--font-mono);
-		font-size: 1.25rem;
+		font-size: var(--text-title);
 		font-weight: 700;
 		color: var(--gray-400);
 		width: 40px;
@@ -93,19 +93,19 @@
 
 	.chain-content {
 		display: grid;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.chain-name {
 		font-family: var(--font-sans);
-		font-size: 1rem;
+		font-size: var(--text-body);
 		font-weight: 700;
 		margin: 0;
 	}
 
 	.chain-location {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 		margin: 0;
 	}

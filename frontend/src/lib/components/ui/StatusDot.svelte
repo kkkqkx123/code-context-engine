@@ -9,9 +9,11 @@
 	interface Props {
 		state?: StatusDotState;
 		title?: string;
+		/** Breathe while the underlying activity is still running. */
+		pulse?: boolean;
 	}
 
-	let { state = 'idle', title = '' }: Props = $props();
+	let { state = 'idle', title = '', pulse = false }: Props = $props();
 </script>
 
 <span
@@ -19,6 +21,7 @@
 	class:ok={state === 'ok'}
 	class:bad={state === 'bad'}
 	class:idle={state === 'idle'}
+	class:pulse
 	{title}
 	role="img"
 	aria-label={title || state}

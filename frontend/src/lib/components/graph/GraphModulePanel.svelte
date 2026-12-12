@@ -31,9 +31,9 @@
 	}: Props = $props();
 </script>
 
-<section class="panel-section" aria-label="Module relations">
+<section class="panel-section surface" aria-label="Module relations">
 	<div class="panel-head">
-		<h4 class="panel-title">Module relations</h4>
+		<h2 class="panel-title">Module relations</h2>
 		{#if stale}
 			<Badge
 				variant="warning"
@@ -55,7 +55,7 @@
 		</p>
 		<div class="module-groups">
 			<div class="module-group">
-				<h5 class="eyebrow-title">Exports ({data.exports.length})</h5>
+				<h3 class="eyebrow-title">Exports ({data.exports.length})</h3>
 				{#if data.exports.length === 0}
 					<p class="empty-hint empty-hint--compact">
 						No exported symbols for this file.
@@ -76,9 +76,9 @@
 				{/if}
 			</div>
 			<div class="module-group">
-				<h5 class="eyebrow-title">
+				<h3 class="eyebrow-title">
 					Caller files ({data.caller_files.length})
-				</h5>
+				</h3>
 				{#if data.caller_files.length === 0}
 					<p class="empty-hint empty-hint--compact">
 						No caller files target this file.
@@ -99,7 +99,7 @@
 				{/if}
 			</div>
 			<div class="module-group">
-				<h5 class="eyebrow-title">Module edges ({data.imports.length})</h5>
+				<h3 class="eyebrow-title">Module edges ({data.imports.length})</h3>
 				{#if data.imports.length === 0}
 					<p class="empty-hint empty-hint--compact">
 						No outgoing module edges.
@@ -129,14 +129,14 @@
 	.module-groups {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.chip-list {
 		list-style: none;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0;
 		padding: 0;
 		max-height: 260px;
@@ -147,7 +147,7 @@
 		list-style: none;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0;
 		padding: 0;
 		max-height: 260px;
@@ -157,15 +157,15 @@
 	.module-edge-item {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
-		border-left: 2px solid var(--gray-200);
-		padding-left: 0.5rem;
+		gap: var(--space-3xs);
+		border-left: var(--border-muted);
+		padding-left: var(--space-xs);
 		word-break: break-all;
 	}
 
 	.relation-meta {
 		font-family: var(--font-mono);
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 	}
 </style>

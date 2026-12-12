@@ -388,7 +388,7 @@
 	.workbench {
 		display: grid;
 		grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr);
-		gap: 2rem;
+		gap: var(--space-xl);
 		align-items: start;
 	}
 
@@ -396,29 +396,29 @@
 	.index-column {
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 		min-width: 0;
 	}
 
 	.header-actions {
-		margin-bottom: 1.5rem;
+		margin-bottom: var(--space-lg);
 	}
 
 	.project-list {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.project-info {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 		min-width: 0;
 	}
 
 	.project-info strong {
-		font-size: 1rem;
+		font-size: var(--text-body);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -426,7 +426,7 @@
 
 	.project-path {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -435,8 +435,8 @@
 
 	.project-indexed {
 		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		color: var(--gray-400);
+		font-size: var(--text-xs);
+		color: var(--gray-500);
 		flex-shrink: 0;
 	}
 

@@ -199,7 +199,7 @@
 					state={serverOk ? 'ok' : 'bad'}
 					title={serverOk ? 'Server Online' : 'Server Offline'}
 				/>
-				<span class="status-text"
+				<span class="status-text mono-label"
 					>{serverOk ? 'Server Online' : 'Server Offline'}</span
 				>
 			</div>
@@ -209,10 +209,10 @@
 		<nav class="nav" aria-label="Main navigation">
 			{#each navDomains as domain (domain.title)}
 				<div class="nav-domain">
-					<div class="nav-domain-title">{domain.title}</div>
+					<div class="nav-domain-title mono-label">{domain.title}</div>
 					{#each domain.groups as group (group.title)}
 						<div class="nav-group">
-							<div class="nav-title">{group.title}</div>
+							<div class="nav-title mono-label">{group.title}</div>
 							{#each group.items as item (item.href)}
 								<a
 									href={resolve(item.href)}
@@ -270,7 +270,7 @@
 				<span class="hamburger"></span>
 			</button>
 
-			<nav class="breadcrumb" aria-label="Breadcrumb">
+			<nav class="breadcrumb mono-label" aria-label="Breadcrumb">
 				<span class="crumb-group">{crumb.group}</span>
 				<span class="crumb-sep">/</span>
 				<span class="crumb-page">{entityName}</span>
@@ -339,8 +339,8 @@
 		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
-		padding: 1.5rem 1.25rem;
+		gap: var(--space-lg);
+		padding: var(--space-lg) var(--space-card);
 	}
 
 	.brand {
@@ -357,24 +357,21 @@
 	}
 
 	.status-block {
-		border: 1px solid var(--gray-700);
-		padding: 1rem;
+		border: var(--border-chrome);
+		padding: var(--space-md);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.status-row {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.status-text {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-sm);
 		color: var(--gray-300);
 	}
 
@@ -389,34 +386,34 @@
 	.nav {
 		display: flex;
 		flex-direction: column;
-		gap: 1.25rem;
+		gap: var(--space-lg);
 		flex: 1;
 	}
 
 	.nav-group {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-3xs);
 	}
 
 	.nav-title {
-		font-family: var(--font-mono);
-		font-size: 0.6rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-micro);
 		color: var(--gray-500);
-		padding: 0 0.5rem 0.5rem;
+		padding: 0 var(--space-xs) var(--space-xs);
 	}
 
 	.nav-item {
 		display: block;
-		padding: 0.5rem 0.75rem;
+		padding: var(--space-xs) var(--space-sm);
 		color: var(--gray-300);
 		text-decoration: none;
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
-		border-left: 2px solid transparent;
-		transition: all 0.2s;
+		font-size: var(--text-lg);
+		border-left: var(--rail-nav) solid transparent;
+		transition:
+			color var(--duration-fast),
+			background-color var(--duration-fast),
+			border-left-color var(--duration-fast);
 	}
 
 	.nav-item:hover {
@@ -434,10 +431,10 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		padding-top: 1rem;
-		border-top: 1px solid var(--gray-800);
+		padding-top: var(--space-md);
+		border-top: var(--border-chrome-soft);
 		font-family: var(--font-mono);
-		font-size: 0.65rem;
+		font-size: var(--text-xs);
 		color: var(--gray-500);
 	}
 
@@ -460,8 +457,8 @@
 		height: 58px;
 		display: flex;
 		align-items: center;
-		gap: 1rem;
-		padding: 0 1.5rem;
+		gap: var(--space-md);
+		padding: 0 var(--space-lg);
 		background: var(--white);
 		border-bottom: var(--border-strong);
 	}
@@ -469,11 +466,8 @@
 	.breadcrumb {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wide);
+		gap: var(--space-xs);
+		font-size: var(--text-md);
 	}
 
 	.crumb-group {
@@ -493,23 +487,23 @@
 		margin-left: auto;
 		display: flex;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.health-dots {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.clock {
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 		color: var(--gray-600);
 	}
 
 	.content {
 		flex: 1;
-		padding: 2rem clamp(1rem, 3vw, 2.5rem);
+		padding: var(--space-xl) clamp(1rem, 3vw, 2.5rem);
 		overflow-x: hidden;
 	}
 
@@ -519,11 +513,11 @@
 		left: 0;
 		background: var(--accent);
 		color: var(--white);
-		padding: 0.5rem 1rem;
+		padding: var(--space-xs) var(--space-md);
 		z-index: 10000;
-		transition: top 0.3s;
+		transition: top var(--duration-base);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		text-decoration: none;
 	}
 
@@ -536,8 +530,8 @@
 		display: none;
 		align-items: center;
 		justify-content: center;
-		width: 40px;
-		height: 40px;
+		width: var(--control-md);
+		height: var(--control-md);
 		background: none;
 		border: var(--border-strong);
 		cursor: pointer;
@@ -570,7 +564,7 @@
 	.overlay {
 		position: fixed;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.5);
+		background: color-mix(in srgb, var(--black) 50%, transparent);
 		z-index: 40;
 	}
 
@@ -580,8 +574,7 @@
 			left: -100%;
 			top: 0;
 			z-index: 50;
-			transition: left 0.3s ease;
-			box-shadow: 2px 0 10px rgba(0, 0, 0, 0.3);
+			transition: left var(--duration-base);
 		}
 
 		.app.nav-open .sidebar {
@@ -604,17 +597,14 @@
 		}
 	}
 	.nav-domain + .nav-domain {
-		margin-top: 1.25rem;
-		padding-top: 1.25rem;
-		border-top: 1px solid var(--gray-700);
+		margin-top: var(--space-lg);
+		padding-top: var(--space-lg);
+		border-top: var(--border-chrome);
 	}
 
 	.nav-domain-title {
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		letter-spacing: var(--tracking-widest);
-		text-transform: uppercase;
+		font-size: var(--text-xs);
 		color: var(--chrome-muted);
-		margin-bottom: 0.75rem;
+		margin-bottom: var(--space-sm);
 	}
 </style>

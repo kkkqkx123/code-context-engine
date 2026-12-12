@@ -15,8 +15,8 @@
 </script>
 
 {#if communities.length > 0}
-	<section class="panel-section" aria-label="Connected components">
-		<h4 class="panel-title">Communities ({communities.length})</h4>
+	<section class="panel-section surface" aria-label="Connected components">
+		<h2 class="panel-title">Communities ({communities.length})</h2>
 		<p class="panel-hint">
 			Click a community to load its members as an induced subgraph.
 		</p>
@@ -44,7 +44,7 @@
 		list-style: none;
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0;
 		padding: 0;
 	}

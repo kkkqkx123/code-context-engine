@@ -75,7 +75,7 @@
 			(r: FileSymbolResult) => r.symbols ?? [],
 		)}
 		<div class="symbols-results">
-			<h3 class="results-title">Found {symbols.length} Symbol(s)</h3>
+			<h3 class="results-title mono-label">Found {symbols.length} Symbol(s)</h3>
 			<div class="table-wrap">
 				<table class="table">
 					<thead>
@@ -107,16 +107,13 @@
 
 <style>
 	.symbols-results {
-		margin-top: 1.5rem;
+		margin-top: var(--space-lg);
 	}
 
 	.results-title {
-		font-family: var(--font-mono);
-		font-size: 0.85rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wide);
+		font-size: var(--text-code);
 		color: var(--gray-600);
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	.sym-name {

@@ -115,7 +115,7 @@
 			{paused ? 'Resume' : 'Pause'}
 		</Button>
 	</div>
-	<div class="realtime-log" role="log" aria-live="polite">
+	<div class="realtime-log surface" role="log" aria-live="polite">
 		{#if entries.length === 0}
 			<EmptyState
 				message={paused
@@ -139,16 +139,16 @@
 	.realtime {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: var(--space-md);
 		height: 100%;
 	}
 
 	.realtime-toolbar {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 		flex-wrap: wrap;
-		padding-bottom: 1rem;
+		padding-bottom: var(--space-md);
 		border-bottom: var(--border-strong);
 	}
 
@@ -162,23 +162,22 @@
 		background: var(--black);
 		color: var(--white);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		line-height: 1.6;
-		padding: 1rem;
+		font-size: var(--text-md);
+		line-height: var(--leading-relaxed);
+		padding: var(--space-md);
 		height: 480px;
 		overflow-y: auto;
-		border: var(--border-strong);
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.log-line {
 		display: flex;
 		align-items: baseline;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		padding: 0.2rem 0;
-		border-bottom: 1px solid var(--gray-800);
+		border-bottom: var(--border-chrome-soft);
 		min-width: 0;
 	}
 

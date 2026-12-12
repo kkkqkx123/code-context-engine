@@ -252,7 +252,7 @@
 										</div>
 										{#if item.main_entities.length > 0}
 											<div class="summary-entities">
-												<h4>Entities</h4>
+												<h4 class="mono-label">Entities</h4>
 												<ul>
 													{#each item.main_entities as entity (entity)}
 														<li>{entity}</li>
@@ -262,7 +262,7 @@
 										{/if}
 										{#if item.imports.length > 0}
 											<div class="summary-entities">
-												<h4>Imports</h4>
+												<h4 class="mono-label">Imports</h4>
 												<ul>
 													{#each item.imports.slice(0, 20) as imp (imp)}
 														<li>{imp}</li>
@@ -288,55 +288,55 @@
 
 <style>
 	.input-group {
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	.input-row {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.field-hint {
 		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		color: var(--gray-400);
-		margin-top: 0.25rem;
+		font-size: var(--text-xs);
+		color: var(--gray-500);
+		margin-top: var(--space-2xs);
 		display: block;
 	}
 
 	.checkbox-group {
-		margin-top: 0.5rem;
+		margin-top: var(--space-xs);
 	}
 
 	.generate-actions {
 		display: flex;
 		justify-content: flex-end;
-		margin-top: 1.5rem;
-		padding-top: 1rem;
+		margin-top: var(--space-lg);
+		padding-top: var(--space-md);
 		border-top: var(--border-muted);
 	}
 
 	.result-summary {
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
-		gap: 1rem;
-		margin-bottom: 1.5rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-lg);
 	}
 
 	.result-stat {
-		padding: 0.75rem;
+		padding: var(--space-sm);
 		border: var(--border-muted);
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.summary-list {
 		display: flex;
 		flex-direction: column;
-		gap: 0.75rem;
+		gap: var(--space-sm);
 	}
 
 	.summary-item {
@@ -347,13 +347,12 @@
 	.summary-header {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
-		padding: 0.75rem 1rem;
+		gap: var(--space-md);
+		padding: var(--space-sm) var(--space-md);
 		cursor: pointer;
 		background: var(--gray-50);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		user-select: none;
+		font-size: var(--text-md);
 	}
 
 	.summary-header:hover {
@@ -366,32 +365,29 @@
 	}
 
 	.summary-body {
-		padding: 1rem;
+		padding: var(--space-md);
 		border-top: var(--border-muted);
 	}
 
 	.summary-text {
-		line-height: 1.6;
-		margin-bottom: 1rem;
+		line-height: var(--leading-relaxed);
+		margin-bottom: var(--space-md);
 		color: var(--gray-700);
 	}
 
 	.summary-meta {
 		display: flex;
-		gap: 1rem;
+		gap: var(--space-md);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-500);
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	.summary-entities h4 {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-widest);
+		font-size: var(--text-md);
 		color: var(--gray-600);
-		margin-bottom: 0.5rem;
+		margin-bottom: var(--space-xs);
 	}
 
 	.summary-entities ul {
@@ -399,19 +395,19 @@
 		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 	}
 
 	.summary-entities li {
-		padding: 0.25rem 0.5rem;
+		padding: var(--space-2xs) var(--space-xs);
 		background: var(--gray-50);
 		border: var(--border-muted);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
+		font-size: var(--text-sm);
 	}
 
 	.summary-entities li.more {
-		color: var(--gray-400);
+		color: var(--gray-500);
 		font-style: italic;
 		border-style: dashed;
 	}

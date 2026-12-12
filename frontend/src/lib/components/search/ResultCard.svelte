@@ -73,7 +73,7 @@
 </script>
 
 <!-- The card is no longer a giant button: code must stay selectable/copyable. -->
-<div class="result-card" class:selected role="group">
+<div class="result-card surface" class:selected role="group">
 	<div class="result-header">
 		<div class="result-meta">
 			<span class="file-path">{result.file_path}</span>
@@ -139,8 +139,7 @@
 <style>
 	/* Clickable primary result unit: black border (per border convention) */
 	.result-card {
-		border: var(--border-strong);
-		padding: 1.5rem;
+		padding: var(--space-lg);
 	}
 
 	.result-card.selected {
@@ -151,17 +150,17 @@
 	.result-header {
 		display: grid;
 		grid-template-columns: 1fr auto;
-		gap: 1rem;
-		margin-bottom: 1rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-md);
 		align-items: start;
 	}
 
 	.result-meta {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem;
+		gap: var(--space-2xs);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
@@ -170,23 +169,23 @@
 	}
 
 	.line-numbers {
-		color: var(--gray-400);
+		color: var(--gray-500);
 	}
 
 	.result-badges {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		flex-wrap: wrap;
 	}
 
 	.code-preview {
-		margin-top: 1rem;
+		margin-top: var(--space-md);
 	}
 
 	.code-actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: 0.5rem;
-		margin-top: 0.5rem;
+		gap: var(--space-xs);
+		margin-top: var(--space-xs);
 	}
 </style>

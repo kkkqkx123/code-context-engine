@@ -60,7 +60,7 @@
 			/>
 		</ToolField>
 		<ToolField label="Term operator">
-			<select class="text-input" bind:value={termOperator}>
+			<select class="select" bind:value={termOperator}>
 				<option value="or">OR</option>
 				<option value="and">AND</option>
 			</select>
@@ -97,7 +97,7 @@
 			<Badge label={`${result.total} matches`} variant="info" />
 		</div>
 		{#if result.results.length === 0}
-			<p class="placeholder">No BM25 hits for the query.</p>
+			<p class="empty-hint">No BM25 hits for the query.</p>
 		{:else}
 			{#each result.results as item (item.chunk_id)}
 				<div class="hit">
@@ -118,27 +118,27 @@
 <style>
 	.result-head {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.hit {
 		border: var(--border-muted);
-		padding: 0.6rem 0.75rem;
+		padding: 0.6rem var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.hit-head {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.hit-title {
 		font-weight: 700;
-		font-size: 0.85rem;
+		font-size: var(--text-code);
 	}
 
 	.hit-location {
@@ -148,13 +148,8 @@
 
 	.hit-snippet {
 		margin: 0;
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		color: var(--gray-600);
-		line-height: 1.5;
-	}
-
-	.placeholder {
-		color: var(--gray-400);
-		font-style: italic;
+		line-height: var(--leading-normal);
 	}
 </style>

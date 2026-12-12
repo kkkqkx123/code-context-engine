@@ -109,37 +109,37 @@
 	.config-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: 1rem;
-		margin-bottom: 1.5rem;
+		gap: var(--space-md);
+		margin-bottom: var(--space-lg);
 	}
 
 	.config-item {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-		padding: 0.75rem;
+		gap: var(--space-sm);
+		padding: var(--space-sm);
 		border: var(--border-muted);
 	}
 
 	.config-value {
 		font-family: var(--font-mono);
-		font-size: 1rem;
+		font-size: var(--text-body);
 		font-weight: 700;
 	}
 
 	.config-section {
-		margin-top: 1.5rem;
+		margin-top: var(--space-lg);
 	}
 
 	.config-json {
 		background: var(--gray-50);
 		border: var(--border-muted);
-		padding: 1rem;
+		padding: var(--space-md);
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		overflow-x: auto;
 		white-space: pre-wrap;
-		line-height: 1.5;
+		line-height: var(--leading-normal);
 		max-height: 480px;
 		overflow-y: auto;
 	}

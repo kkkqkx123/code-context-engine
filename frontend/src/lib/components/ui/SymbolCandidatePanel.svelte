@@ -16,7 +16,9 @@
 </script>
 
 <div class="candidate-panel" aria-label="Symbol candidates">
-	<p class="candidate-hint">Multiple symbols match this name — pick one:</p>
+	<p class="candidate-hint mono-label">
+		Multiple symbols match this name — pick one:
+	</p>
 	<p class="candidate-context">
 		The current view stays loaded until a candidate is chosen.
 	</p>
@@ -39,23 +41,20 @@
 
 <style>
 	.candidate-panel {
-		padding: 0.75rem;
-		margin-bottom: 1rem;
+		padding: var(--space-sm);
+		margin-bottom: var(--space-md);
 		border: var(--border-soft);
 	}
 
 	.candidate-context {
-		margin: 0 0 0.5rem;
-		font-size: 0.7rem;
+		margin: 0 0 var(--space-xs);
+		font-size: var(--text-sm);
 		color: var(--gray-500);
 	}
 
 	.candidate-hint {
-		margin: 0 0 0.5rem;
-		font-family: var(--font-mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-wider);
+		margin: 0 0 var(--space-xs);
+		font-size: var(--text-xs);
 		color: var(--gray-500);
 	}
 
@@ -63,7 +62,7 @@
 		list-style: none;
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-		gap: 0.5rem;
+		gap: var(--space-xs);
 		margin: 0;
 		padding: 0;
 	}
@@ -71,7 +70,7 @@
 	.candidate-text {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-3xs);
 	}
 
 	.candidate-name {
@@ -80,7 +79,7 @@
 
 	.candidate-meta {
 		font-family: var(--font-mono);
-		font-size: 0.6rem;
+		font-size: var(--text-micro);
 		color: var(--gray-500);
 		word-break: break-all;
 	}

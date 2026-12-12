@@ -115,15 +115,15 @@
 <style>
 	.result-head {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.entry {
 		border: var(--border-muted);
-		padding: 0.6rem 0.75rem;
+		padding: 0.6rem var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.entry-failed {
@@ -134,7 +134,7 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.entry-detail {

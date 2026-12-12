@@ -77,7 +77,7 @@
 			</div>
 			<p class="stats-meta mono">query took {statsElapsedMs} ms</p>
 		{:else}
-			<p class="placeholder">
+			<p class="empty-hint">
 				Load the current statistics for the selected project.
 			</p>
 		{/if}
@@ -90,43 +90,38 @@
 	.maintenance {
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: var(--space-lg);
 	}
 
 	.stats-actions {
 		display: flex;
 		justify-content: flex-end;
-		margin-bottom: 1rem;
+		margin-bottom: var(--space-md);
 	}
 
 	.stats-grid {
 		display: grid;
 		grid-template-columns: repeat(5, 1fr);
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.stat-item {
 		border: var(--border-muted);
-		padding: 0.75rem;
+		padding: var(--space-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: var(--space-xs);
 	}
 
 	.stats-meta {
-		margin: 0.75rem 0 0;
+		margin: var(--space-sm) 0 0;
 	}
 
 	.stats-loading {
-		margin-top: 0.75rem;
+		margin-top: var(--space-sm);
 		color: var(--gray-500);
 		font-family: var(--font-mono);
-		font-size: 0.7rem;
-	}
-
-	.placeholder {
-		color: var(--gray-400);
-		font-style: italic;
+		font-size: var(--text-sm);
 	}
 
 	@media (max-width: 1024px) {

@@ -173,36 +173,36 @@
 	.issues-list {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: var(--space-md);
 	}
 
 	.issue-card {
-		padding: 1rem;
+		padding: var(--space-md);
 		border: var(--border-muted);
-		border-left: 3px solid var(--black);
+		border-left: var(--rail-section) solid var(--black);
 	}
 
 	.issue-header {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 0.75rem;
+		margin-bottom: var(--space-sm);
 	}
 
 	.issue-location {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: var(--text-md);
 		color: var(--gray-600);
 	}
 
 	.issue-message {
 		color: var(--gray-800);
-		line-height: 1.6;
-		margin-bottom: 0.75rem;
+		line-height: var(--leading-relaxed);
+		margin-bottom: var(--space-sm);
 	}
 
 	.issue-precision {
-		font-size: 0.8rem;
+		font-size: var(--text-lg);
 		color: var(--gray-500);
 		font-style: italic;
 	}
