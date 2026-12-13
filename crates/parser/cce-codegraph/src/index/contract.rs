@@ -1,14 +1,13 @@
-//! Contract graph storage and queries on [`RelationIndex`].
+//! Contract graph storage on [`RelationIndex`].
 //!
 //! Semantic facts are recorded per file while the index is built. The resolved
 //! contract graph is rebuilt from all recorded facts, so full builds and hot
-//! updates share one code path.
+//! updates share one code path. Query traversal lives on the persisted snapshot
+//! projection (the service layer), not on the in-memory index.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use cce_contract::{ContractGraph, SemanticConfig, SemanticFact, Unresolved, resolve};
-use cce_types::{GraphEdge, GraphNode, NodeId};
+use cce_contract::{ContractGraph, SemanticConfig, SemanticFact, resolve};
 
 use crate::index::RelationIndex;
 
@@ -72,85 +71,12 @@ impl RelationIndex {
             })
             .collect()
     }
-
-    /// Nodes filtered by kind, sorted by id.
-    pub fn contract_nodes_by_kind(&self, kind: &str) -> Vec<GraphNode> {
-        let graph = self.contract_graph();
-        graph.nodes_of_kind(kind).cloned().collect()
-    }
-
-    /// Outgoing edges of a node, sorted by kind and target.
-    pub fn contract_edges_from(&self, node: &str) -> Vec<GraphEdge> {
-        let graph = self.contract_graph();
-        graph
-            .edges_from(&NodeId(node.to_string()))
-            .cloned()
-            .collect()
-    }
-
-    /// Forward reachability from a node, including the start node.
-    ///
-    /// Breadth-first and deterministic; used by impact queries before any
-    /// ranking or filtering is applied. Only the visited nodes are cloned.
-    pub fn contract_impact(&self, start: &str, depth: usize) -> Vec<GraphNode> {
-        let graph = self.contract_graph();
-        let start_id = NodeId(start.to_string());
-        if graph.node(&start_id).is_none() {
-            return Vec::new();
-        }
-        let mut adjacency: BTreeMap<&NodeId, Vec<&NodeId>> = BTreeMap::new();
-        for edge in &graph.edges {
-            adjacency.entry(&edge.from).or_default().push(&edge.to);
-        }
-        for neighbors in adjacency.values_mut() {
-            neighbors.sort();
-            neighbors.dedup();
-        }
-        let mut visited: BTreeSet<NodeId> = BTreeSet::new();
-        let mut queue: VecDeque<(NodeId, usize)> = VecDeque::new();
-        visited.insert(start_id.clone());
-        queue.push_back((start_id, 0));
-        while let Some((current, level)) = queue.pop_front() {
-            if level >= depth {
-                continue;
-            }
-            if let Some(neighbors) = adjacency.get(&current) {
-                for neighbor in neighbors {
-                    if visited.insert((*neighbor).clone()) {
-                        queue.push_back(((*neighbor).clone(), level + 1));
-                    }
-                }
-            }
-        }
-        visited
-            .iter()
-            .filter_map(|id| graph.node(id).cloned())
-            .collect()
-    }
-
-    /// Unresolved references recorded by the resolver.
-    pub fn contract_unresolved(&self) -> Vec<Unresolved> {
-        self.contract_graph().unresolved.clone()
-    }
-
-    /// Number of recorded semantic facts.
-    pub fn contract_fact_count(&self) -> usize {
-        self.contract_facts
-            .iter()
-            .map(|entry| entry.value().len())
-            .sum()
-    }
-
-    /// Whether the graph carries any contract node of the given kind.
-    pub fn contract_has_kind(&self, kind: &str) -> bool {
-        self.contract_graph().nodes_of_kind(kind).next().is_some()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cce_types::NodeKind;
+    use cce_types::{EdgeKind, NodeId, NodeKind};
 
     const CONTROLLER: &str = r#"
 @RestController
@@ -158,6 +84,9 @@ mod tests {
 public class OrderController {
     @GetMapping("/{id}")
     public OrderRespVO get(Long id) { return null; }
+}
+class OrderRespVO {
+    private Long id;
 }
 "#;
 
@@ -176,46 +105,31 @@ public class OrderController {
         index
     }
 
-    #[test]
-    fn rebuilds_contract_graph_from_recorded_facts() {
-        let index = index_with_controller();
-        assert!(index.contract_has_kind(NodeKind::HTTP_ENDPOINT));
-        assert!(index.contract_has_kind(NodeKind::DTO));
-        assert_eq!(
-            index.contract_nodes_by_kind(NodeKind::HTTP_ENDPOINT).len(),
-            1
-        );
-        let edges = index.contract_edges_from("http:GET:/order/{id}");
-        assert!(
-            edges
-                .iter()
-                .any(|edge| edge.kind.as_str() == cce_types::EdgeKind::HTTP_HANDLED_BY)
-        );
+    fn endpoint_count(graph: &ContractGraph) -> usize {
+        graph.nodes_of_kind(NodeKind::HTTP_ENDPOINT).count()
     }
 
     #[test]
-    fn impact_walk_is_bounded_and_includes_the_start_node() {
+    fn rebuilds_contract_graph_from_recorded_facts() {
         let index = index_with_controller();
-        let one_hop = index.contract_impact("http:GET:/order/{id}", 1);
-        assert_eq!(one_hop.len(), 2);
+        let graph = index.contract_graph();
+        assert_eq!(endpoint_count(&graph), 1);
         assert!(
-            one_hop
+            graph
+                .edges
                 .iter()
-                .any(|node| node.id.as_str() == "http:GET:/order/{id}")
+                .any(|edge| edge.kind.as_str() == EdgeKind::HTTP_HANDLED_BY)
         );
-        let zero_hop = index.contract_impact("http:GET:/order/{id}", 0);
-        assert_eq!(zero_hop.len(), 1);
-        assert!(index.contract_impact("table:missing", 3).is_empty());
     }
 
     #[test]
     fn empty_facts_remove_stale_file_entries() {
         let index = index_with_controller();
-        assert_eq!(index.contract_fact_count(), 3);
+        assert!(!index.contract_fact_entries().is_empty());
         index.record_contract_facts("OrderController.java", Vec::new());
         index.rebuild_contract_graph(&SemanticConfig::default());
-        assert_eq!(index.contract_fact_count(), 0);
-        assert!(!index.contract_has_kind(NodeKind::HTTP_ENDPOINT));
+        assert!(index.contract_fact_entries().is_empty());
+        assert_eq!(endpoint_count(&index.contract_graph()), 0);
     }
 
     #[test]

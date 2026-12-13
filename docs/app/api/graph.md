@@ -304,7 +304,7 @@
 
 该判断是显式的：不会用空列表伪装成不可用，也不会用不可用掩盖空结果。
 
-节点 ID 与列表端点返回的 `id` 一致；`stable_id` 跨代稳定。`kind` 取值示例：`http_endpoint`、`dto`、`table`、`sql_statement`、`mapper`。
+节点 ID 与列表端点返回的 `id` 一致；`stable_id` 跨代稳定。`kind` 取值示例：`http_endpoint`、`dto`、`field`、`symbol`、`table`、`sql_statement`、`mapper`、`event`、`cache_key`、`file`。
 
 ### GET /api/project/{project_id}/graph/contract/nodes
 

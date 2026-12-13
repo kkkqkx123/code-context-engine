@@ -9,7 +9,8 @@ use cce_types::{Confidence, Span};
 use regex::Regex;
 
 use crate::facts::{
-    FactBatch, FactKind, FactPayload, FieldFact, RouteFact, SemanticConfig, SemanticFact, TypeFact,
+    ChannelFact, FactBatch, FactKind, FactPayload, FieldFact, RouteFact, SemanticConfig,
+    SemanticFact, TypeFact,
 };
 use crate::util::{
     AnnotationSpan, LineIndex, annotations_are_adjacent, annotations_before, enclosing_brace_depth,
@@ -49,6 +50,21 @@ static IMPLEMENTS: LazyLock<Regex> = LazyLock::new(|| {
 
 static REQUEST_METHOD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"RequestMethod\.([A-Z]+)").expect("request method pattern is valid")
+});
+
+static REQUEST_BODY_PARAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"@RequestBody(?:\([^)]*\))?\s+([A-Za-z_$][A-Za-z0-9_$<>\[\],.?]*)")
+        .expect("request body parameter pattern is valid")
+});
+
+static MQ_EXCHANGE_SEND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:convertAndSend|sendAndReceive|convertSendAndReceive)\s*\(\s*"([^"]+)""#)
+        .expect("rabbit send pattern is valid")
+});
+
+static MQ_TOPIC_SEND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:syncSend|asyncSend|sendOneWay|send)\s*\(\s*"([^"]+)""#)
+        .expect("topic send pattern is valid")
 });
 
 const MAPPING_ANNOTATIONS: &[&str] = &[
@@ -153,10 +169,22 @@ pub fn extract(source: &str, file: &str, config: &SemanticConfig, batch: &mut Fa
             &annotations,
             config,
             class_depth,
+            open_brace,
+            close_brace,
             &index,
             batch,
         );
-        extract_fields(&clean, file, name, &annotations, class_depth, &index, batch);
+        extract_fields(
+            &clean,
+            file,
+            name,
+            &annotations,
+            class_depth,
+            open_brace,
+            close_brace,
+            &index,
+            batch,
+        );
 
         cursor = close_brace.saturating_add(1);
         if cursor >= bytes.len() {
@@ -188,6 +216,8 @@ fn extract_methods(
     annotations: &[AnnotationSpan],
     config: &SemanticConfig,
     class_depth: usize,
+    body_start: usize,
+    body_end: usize,
     index: &LineIndex,
     batch: &mut FactBatch,
 ) {
@@ -195,6 +225,9 @@ fn extract_methods(
         let Some(whole) = found.get(0) else {
             continue;
         };
+        if whole.start() <= body_start || whole.start() >= body_end {
+            continue;
+        }
         if enclosing_brace_depth(clean, whole.start()) != class_depth + 1 {
             continue;
         }
@@ -214,27 +247,188 @@ fn extract_methods(
         } else {
             Vec::new()
         };
-        if !class_has_mapping(&method_annotations) {
+        let Some(open_brace) = whole.as_str().rfind('{').map(|pos| whole.start() + pos) else {
+            continue;
+        };
+        let end = find_matching(clean, open_brace, b'{', b'}')
+            .map(|close| close + 1)
+            .unwrap_or(whole.end());
+        let span: Span = index.span(whole.start(), end);
+        let mut emitted = false;
+        if class_has_mapping(&method_annotations) {
+            if let Some(mut route) =
+                route_fact(owner, method_name, false, &method_annotations, config)
+            {
+                route.request_type = request_body_type(&clean[name_match.end()..open_brace]);
+                route.response_type = found
+                    .get(1)
+                    .and_then(|return_type| contract_type_name(return_type.as_str()));
+                batch.push(SemanticFact::new(
+                    format!("route:{file}:{owner}::{method_name}"),
+                    FactKind::Route,
+                    file,
+                    span,
+                    Confidence::Extracted,
+                    FactPayload::Route(route),
+                ));
+                emitted = true;
+            }
+        }
+        let body = &clean[open_brace..end.max(open_brace)];
+        let channels = channel_facts(owner, method_name, &method_annotations, body);
+        for (position, channel) in channels.into_iter().enumerate() {
+            batch.push(SemanticFact::new(
+                format!(
+                    "channel:{file}:{owner}::{method_name}:{}:{position}",
+                    channel.channel_kind
+                ),
+                FactKind::Channel,
+                file,
+                span.clone(),
+                Confidence::Extracted,
+                FactPayload::Channel(channel),
+            ));
+            emitted = true;
+        }
+        if !emitted {
             continue;
         }
-        if let Some(route) = route_fact(owner, method_name, false, &method_annotations, config) {
-            let Some(open_brace) = whole.as_str().rfind('{').map(|pos| whole.start() + pos) else {
+    }
+}
+
+/// Channel facts declared or implied by one handler method.
+///
+/// Cache annotations name a cache, message listener annotations name a
+/// subscription, and common template sends name the exchange or topic they
+/// publish to. Sends are a heuristic: the literal is read from the call site,
+/// not from the broker configuration.
+fn channel_facts(
+    owner: &str,
+    method: &str,
+    annotations: &[AnnotationSpan],
+    body: &str,
+) -> Vec<ChannelFact> {
+    let mut out = Vec::new();
+    for annotation in annotations {
+        let name = simple_name(&annotation.name);
+        let detail = match name {
+            "Cacheable" => "read",
+            "CachePut" => "write",
+            "CacheEvict" => "evict",
+            "RabbitListener" | "KafkaListener" | "JmsListener" | "RocketMQMessageListener" => {
+                "consume"
+            }
+            _ => continue,
+        };
+        let Some(args) = annotation.args.as_deref() else {
+            continue;
+        };
+        for key in quoted_literals(args) {
+            let key = key.trim();
+            if key.is_empty() || key.contains('#') {
                 continue;
-            };
-            let end = find_matching(clean, open_brace, b'{', b'}')
-                .map(|close| close + 1)
-                .unwrap_or(whole.end());
-            let span: Span = index.span(whole.start(), end);
-            batch.push(SemanticFact::new(
-                format!("route:{file}:{owner}::{method_name}"),
-                FactKind::Route,
-                file,
-                span,
-                Confidence::Extracted,
-                FactPayload::Route(route),
-            ));
+            }
+            let channel_kind = if detail == "consume" { "mq" } else { "cache" };
+            out.push(ChannelFact {
+                channel_kind: channel_kind.to_string(),
+                key: key.to_string(),
+                owner: owner.to_string(),
+                method: method.to_string(),
+                detail: Some(detail.to_string()),
+            });
         }
     }
+    for pattern in [&*MQ_EXCHANGE_SEND, &*MQ_TOPIC_SEND] {
+        if let Some(captures) = pattern.captures(body) {
+            if let Some(key) = captures.get(1) {
+                let key = key.as_str().trim();
+                if !key.is_empty() {
+                    out.push(ChannelFact {
+                        channel_kind: "mq".to_string(),
+                        key: key.to_string(),
+                        owner: owner.to_string(),
+                        method: method.to_string(),
+                        detail: Some("publish".to_string()),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Request body type declared on a handler signature.
+fn request_body_type(params: &str) -> Option<String> {
+    REQUEST_BODY_PARAM
+        .captures(params)
+        .and_then(|captures| captures.get(1))
+        .and_then(|matched| contract_type_name(matched.as_str()))
+}
+
+/// Resolve a declared Java type to the contract type it carries.
+///
+/// Container wrappers are unwrapped to their first type argument; primitives,
+/// strings and JDK value types never participate in contract edges.
+fn contract_type_name(raw: &str) -> Option<String> {
+    const IGNORED: &[&str] = &[
+        "void",
+        "String",
+        "CharSequence",
+        "Object",
+        "Integer",
+        "int",
+        "Long",
+        "long",
+        "Short",
+        "short",
+        "Byte",
+        "byte",
+        "Boolean",
+        "boolean",
+        "Double",
+        "double",
+        "Float",
+        "float",
+        "BigDecimal",
+        "BigInteger",
+        "Date",
+        "LocalDate",
+        "LocalDateTime",
+        "Instant",
+        "UUID",
+    ];
+    const CONTAINERS: &[&str] = &[
+        "List",
+        "Set",
+        "Collection",
+        "Iterable",
+        "Optional",
+        "Page",
+        "Slice",
+        "ResponseEntity",
+        "HttpEntity",
+        "Result",
+        "CommonResult",
+        "AjaxResult",
+        "R",
+    ];
+    let (raw_base, args) = split_generics(raw);
+    let base = raw_base
+        .trim()
+        .trim_start_matches("? extends ")
+        .trim_end_matches("[]")
+        .trim();
+    if base.is_empty() {
+        return None;
+    }
+    if CONTAINERS.contains(&base) {
+        return args.iter().find_map(|arg| contract_type_name(arg));
+    }
+    let simple = base.rsplit('.').next().unwrap_or(base).trim();
+    if simple.is_empty() || IGNORED.contains(&simple) {
+        return None;
+    }
+    Some(simple.to_string())
 }
 
 fn extract_fields(
@@ -243,6 +437,8 @@ fn extract_fields(
     owner: &str,
     annotations: &[AnnotationSpan],
     class_depth: usize,
+    body_start: usize,
+    body_end: usize,
     index: &LineIndex,
     batch: &mut FactBatch,
 ) {
@@ -250,6 +446,9 @@ fn extract_fields(
         let Some(whole) = found.get(0) else {
             continue;
         };
+        if whole.start() <= body_start || whole.start() >= body_end {
+            continue;
+        }
         if enclosing_brace_depth(clean, whole.start()) != class_depth + 1 {
             continue;
         }
@@ -352,6 +551,8 @@ fn route_fact(
         paths,
         annotations: vec![simple],
         context_path: config.context_path.clone(),
+        request_type: None,
+        response_type: None,
     })
 }
 

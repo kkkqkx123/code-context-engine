@@ -116,6 +116,8 @@ pub fn resolve(facts: &[SemanticFact], config: &SemanticConfig) -> ContractGraph
     builder.emit_mappers(&ordered);
     builder.emit_routes(&ordered);
     builder.emit_http_calls(&ordered);
+    builder.emit_channels(&ordered);
+    builder.emit_ui(&ordered);
     builder.finish()
 }
 
@@ -188,6 +190,7 @@ struct Builder<'a> {
     unresolved: Vec<Unresolved>,
     types: BTreeMap<NodeId, TypeEntry>,
     types_by_simple: BTreeMap<String, Vec<NodeId>>,
+    fields_by_name: BTreeMap<String, Vec<NodeId>>,
 }
 
 impl<'a> Builder<'a> {
@@ -200,6 +203,7 @@ impl<'a> Builder<'a> {
             unresolved: Vec::new(),
             types: BTreeMap::new(),
             types_by_simple: BTreeMap::new(),
+            fields_by_name: BTreeMap::new(),
         }
     }
 
@@ -401,6 +405,10 @@ impl<'a> Builder<'a> {
                 node = node.with_attr("serialized_name", serialized.clone());
             }
             self.nodes.insert(field_id.clone(), node);
+            self.fields_by_name
+                .entry(field.name.clone())
+                .or_default()
+                .push(field_id.clone());
             self.push_edge(
                 owner,
                 field_id,
@@ -615,6 +623,26 @@ impl<'a> Builder<'a> {
                 route.http_methods.clone()
             };
             let handler = self.lookup_type(&route.owner);
+            // The endpoint is handled by a method, not only by the controller
+            // type. The symbol node uses the same `::` scoped name as the symbol
+            // resolver, so impact analysis can leave the contract projection and
+            // rejoin the symbol graph on the same key.
+            let handler_symbol = if route.method.is_empty() {
+                None
+            } else {
+                let symbol =
+                    NodeId::symbol(&fact.file, &format!("{}::{}", route.owner, route.method));
+                self.nodes.entry(symbol.clone()).or_insert_with(|| {
+                    GraphNode::new(
+                        symbol.clone(),
+                        NodeKind(NodeKind::SYMBOL.to_string()),
+                        route.method.clone(),
+                    )
+                    .with_file(fact.file.clone())
+                    .with_attr("owner", route.owner.clone())
+                });
+                Some(symbol)
+            };
             for prefix in &prefixes {
                 for path in &route.paths {
                     let full = join_paths(
@@ -640,13 +668,25 @@ impl<'a> Builder<'a> {
                         let evidence = Evidence::file(fact.file.clone())
                             .with_symbol(format!("{}#{}", route.owner, route.method));
                         match &handler {
-                            TypeLookup::Found(target) => self.push_edge(
-                                endpoint,
-                                target.clone(),
-                                EdgeKind::HTTP_HANDLED_BY,
-                                Confidence::Extracted,
-                                evidence.with_detail("spring mapping"),
-                            ),
+                            TypeLookup::Found(target) => {
+                                self.push_edge(
+                                    endpoint.clone(),
+                                    target.clone(),
+                                    EdgeKind::HTTP_HANDLED_BY,
+                                    Confidence::Extracted,
+                                    evidence.with_detail("spring mapping"),
+                                );
+                                if let Some(symbol) = &handler_symbol {
+                                    self.push_edge(
+                                        symbol.clone(),
+                                        target.clone(),
+                                        EdgeKind::STRUCT_DECLARES,
+                                        Confidence::Extracted,
+                                        Evidence::file(fact.file.clone())
+                                            .with_symbol(route.method.clone()),
+                                    );
+                                }
+                            }
                             TypeLookup::Missing => self.unresolved.push(Unresolved {
                                 subject: format!("{verb} {full} -> {}", route.owner),
                                 kind: EdgeKind::HTTP_HANDLED_BY.to_string(),
@@ -661,6 +701,34 @@ impl<'a> Builder<'a> {
                                 file: fact.file.clone(),
                             }),
                         }
+                        if let Some(symbol) = &handler_symbol {
+                            self.push_edge(
+                                endpoint.clone(),
+                                symbol.clone(),
+                                EdgeKind::HTTP_HANDLED_BY,
+                                Confidence::Extracted,
+                                Evidence::file(fact.file.clone())
+                                    .with_symbol(format!("{}#{}", route.owner, route.method))
+                                    .with_detail("spring mapping method"),
+                            );
+                        }
+                        let subject = format!("{verb} {full}");
+                        self.emit_dto_edge(
+                            &endpoint,
+                            &fact.file,
+                            route.request_type.as_deref(),
+                            EdgeKind::DTO_ACCEPTS,
+                            "request body",
+                            &subject,
+                        );
+                        self.emit_dto_edge(
+                            &endpoint,
+                            &fact.file,
+                            route.response_type.as_deref(),
+                            EdgeKind::DTO_RETURNS,
+                            "response body",
+                            &subject,
+                        );
                     }
                 }
             }
@@ -756,6 +824,177 @@ impl<'a> Builder<'a> {
                     subject: format!("{} {}", declared_verb.as_deref().unwrap_or("ANY"), call.url),
                     kind: EdgeKind::HTTP_CALLS.to_string(),
                     reason: "no backend endpoint matched".to_string(),
+                    file: fact.file.clone(),
+                }),
+            }
+        }
+    }
+
+    /// Bind a declared request or response type to the endpoint.
+    fn emit_dto_edge(
+        &mut self,
+        endpoint: &NodeId,
+        file: &str,
+        raw_type: Option<&str>,
+        kind: &'static str,
+        label: &str,
+        subject: &str,
+    ) {
+        let Some(raw) = raw_type else {
+            return;
+        };
+        match self.lookup_type(raw) {
+            TypeLookup::Found(target) => self.push_edge(
+                endpoint.clone(),
+                target,
+                kind,
+                Confidence::Extracted,
+                Evidence::file(file.to_string()).with_detail(label),
+            ),
+            TypeLookup::Missing => self.unresolved.push(Unresolved {
+                subject: format!("{subject} -> {raw}"),
+                kind: kind.to_string(),
+                reason: format!("{label} type is not present in the indexed sources"),
+                file: file.to_string(),
+            }),
+            TypeLookup::Ambiguous(count) => self.unresolved.push(Unresolved {
+                subject: format!("{subject} -> {raw}"),
+                kind: kind.to_string(),
+                reason: format!("{label} type name matches {count} indexed types"),
+                file: file.to_string(),
+            }),
+        }
+    }
+
+    /// Code-side node that owns a fact: the handler symbol when the method is
+    /// known, otherwise the file.
+    fn code_node(&mut self, fact: &SemanticFact, owner: &str, method: &str) -> NodeId {
+        if !owner.trim().is_empty() && !method.trim().is_empty() {
+            let symbol = NodeId::symbol(&fact.file, &format!("{owner}::{method}"));
+            self.nodes.entry(symbol.clone()).or_insert_with(|| {
+                GraphNode::new(
+                    symbol.clone(),
+                    NodeKind(NodeKind::SYMBOL.to_string()),
+                    method.to_string(),
+                )
+                .with_file(fact.file.clone())
+                .with_attr("owner", owner.to_string())
+            });
+            return symbol;
+        }
+        self.file_node(&fact.file)
+    }
+
+    fn file_node(&mut self, file: &str) -> NodeId {
+        let file_id = NodeId::file(file);
+        self.nodes.entry(file_id.clone()).or_insert_with(|| {
+            GraphNode::new(
+                file_id.clone(),
+                NodeKind(NodeKind::FILE.to_string()),
+                file.to_string(),
+            )
+            .with_file(file.to_string())
+        });
+        file_id
+    }
+
+    /// Message and cache channels declared by annotations or call sites.
+    fn emit_channels(&mut self, facts: &[&SemanticFact]) {
+        for fact in facts {
+            let FactPayload::Channel(channel) = &fact.payload else {
+                continue;
+            };
+            let key = channel.key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let detail = channel.detail.as_deref().unwrap_or("");
+            let (target, kind, label) = match channel.channel_kind.as_str() {
+                "mq" => {
+                    let target = NodeId::event(key, None);
+                    let kind = if detail == "consume" {
+                        EdgeKind::MQ_CONSUMES
+                    } else {
+                        EdgeKind::MQ_PUBLISHES
+                    };
+                    (target, kind, format!("{detail} {key}"))
+                }
+                "cache" => {
+                    let target = NodeId::cache(key);
+                    let kind = if detail == "evict" {
+                        EdgeKind::CACHE_EVICTS
+                    } else {
+                        EdgeKind::CACHE_CACHES
+                    };
+                    (target, kind, format!("{detail} {key}"))
+                }
+                _ => continue,
+            };
+            let node_kind = match channel.channel_kind.as_str() {
+                "mq" => NodeKind::EVENT,
+                _ => NodeKind::CACHE_KEY,
+            };
+            self.nodes.entry(target.clone()).or_insert_with(|| {
+                GraphNode::new(
+                    target.clone(),
+                    NodeKind(node_kind.to_string()),
+                    key.to_string(),
+                )
+                .with_attr("channel", channel.channel_kind.clone())
+            });
+            let source = self.code_node(fact, &channel.owner, &channel.method);
+            self.push_edge(
+                source,
+                target,
+                kind,
+                Confidence::Inferred,
+                Evidence::file(fact.file.clone())
+                    .with_symbol(channel.method.clone())
+                    .with_detail(label),
+            );
+        }
+    }
+
+    /// Front-end template fields bound to DTO fields by unique name.
+    fn emit_ui(&mut self, facts: &[&SemanticFact]) {
+        for fact in facts {
+            let FactPayload::UiField(field) = &fact.payload else {
+                continue;
+            };
+            let leaf = field
+                .path
+                .rsplit('.')
+                .next()
+                .unwrap_or(field.path.as_str())
+                .trim();
+            if leaf.is_empty() {
+                continue;
+            }
+            let file_id = self.file_node(&fact.file);
+            let candidates = self.fields_by_name.get(leaf).cloned();
+            match candidates {
+                Some(candidates) if candidates.len() == 1 => {
+                    let target = candidates.first().cloned().expect("one candidate");
+                    self.push_edge(
+                        file_id,
+                        target,
+                        EdgeKind::UI_USES_FIELD,
+                        Confidence::Heuristic,
+                        Evidence::file(fact.file.clone())
+                            .with_symbol(field.path.clone())
+                            .with_detail(format!("{} binding", field.source_kind)),
+                    );
+                }
+                Some(candidates) => self.unresolved.push(Unresolved {
+                    subject: format!("{} uses {}", field.owner, field.path),
+                    kind: EdgeKind::UI_USES_FIELD.to_string(),
+                    reason: format!("field name matches {} DTO fields", candidates.len()),
+                    file: fact.file.clone(),
+                }),
+                None => self.unresolved.push(Unresolved {
+                    subject: format!("{} uses {}", field.owner, field.path),
+                    kind: EdgeKind::UI_USES_FIELD.to_string(),
+                    reason: "field name is not present in the indexed DTOs".to_string(),
                     file: fact.file.clone(),
                 }),
             }
@@ -893,6 +1132,9 @@ mod tests {
 public class OrderController {
     @GetMapping("/{id}")
     public OrderRespVO get(Long id) { return null; }
+}
+class OrderRespVO {
+    private Long id;
 }
 "#
     }
@@ -1165,5 +1407,119 @@ public class OrderVO {
         let second = resolve(&facts, &SemanticConfig::default());
         assert_eq!(first.nodes, second.nodes);
         assert_eq!(first.edges, second.edges);
+    }
+
+    #[test]
+    fn binds_handler_symbol_and_request_response_dtos() {
+        let java = r#"
+@RestController
+@RequestMapping("/order")
+public class OrderController {
+    @PostMapping("/create")
+    public OrderRespVO create(@RequestBody OrderCreateReq req) { return null; }
+}
+class OrderRespVO {
+    private Long id;
+}
+class OrderCreateReq {
+    private String name;
+}
+"#;
+        let facts = extract_file(
+            "OrderController.java",
+            "java",
+            java,
+            &SemanticConfig::default(),
+        );
+        let graph = resolve(&facts, &SemanticConfig::default());
+        let endpoint = NodeId::http("post", "/order/create");
+        assert!(graph.node(&endpoint).is_some(), "endpoint exists");
+        let symbol = NodeId::symbol("OrderController.java", "OrderController::create");
+        assert!(graph.node(&symbol).is_some(), "handler symbol node exists");
+        assert!(
+            graph.edges.iter().any(|edge| edge.from == endpoint
+                && edge.to == symbol
+                && edge.kind.as_str() == EdgeKind::HTTP_HANDLED_BY),
+            "endpoint links to the handler symbol"
+        );
+        assert!(
+            graph.edges.iter().any(|edge| edge.from == symbol
+                && edge.to == NodeId::dto("OrderController")
+                && edge.kind.as_str() == EdgeKind::STRUCT_DECLARES),
+            "handler symbol declares the controller type"
+        );
+        assert!(
+            graph.edges.iter().any(|edge| edge.from == endpoint
+                && edge.to == NodeId::dto("OrderCreateReq")
+                && edge.kind.as_str() == EdgeKind::DTO_ACCEPTS),
+            "request body becomes a dto.accepts edge"
+        );
+        assert!(
+            graph.edges.iter().any(|edge| edge.from == endpoint
+                && edge.to == NodeId::dto("OrderRespVO")
+                && edge.kind.as_str() == EdgeKind::DTO_RETURNS),
+            "response body becomes a dto.returns edge"
+        );
+    }
+
+    #[test]
+    fn emits_message_and_cache_channels() {
+        let java = r#"
+@Service
+public class OrderService {
+    @Cacheable(value = "orders")
+    public Order load(Long id) { return null; }
+    @KafkaListener(topics = "order-created")
+    public void onCreated(String payload) {}
+    public void publish() { kafkaTemplate.send("order-paid", payload); }
+}
+"#;
+        let facts = extract_file(
+            "OrderService.java",
+            "java",
+            java,
+            &SemanticConfig::default(),
+        );
+        let graph = resolve(&facts, &SemanticConfig::default());
+        assert!(graph.node(&NodeId::event("order-created", None)).is_some());
+        assert!(graph.node(&NodeId::event("order-paid", None)).is_some());
+        assert!(graph.node(&NodeId::cache("orders")).is_some());
+        let kinds: Vec<&str> = graph.edges.iter().map(|edge| edge.kind.as_str()).collect();
+        assert!(kinds.contains(&EdgeKind::MQ_CONSUMES));
+        assert!(kinds.contains(&EdgeKind::MQ_PUBLISHES));
+        assert!(kinds.contains(&EdgeKind::CACHE_CACHES));
+    }
+
+    #[test]
+    fn binds_template_fields_to_unique_dto_fields() {
+        use crate::facts::{FactKind, UiFieldFact};
+        use cce_types::Confidence;
+
+        let java = r#"
+class OrderVO {
+    private String status;
+}
+"#;
+        let mut facts = extract_file("OrderVO.java", "java", java, &SemanticConfig::default());
+        facts.push(SemanticFact::new(
+            "ui:Page.vue:form.status",
+            FactKind::UiField,
+            "Page.vue",
+            Default::default(),
+            Confidence::Extracted,
+            FactPayload::UiField(UiFieldFact {
+                owner: "Page".to_string(),
+                path: "form.status".to_string(),
+                source_kind: "binding".to_string(),
+            }),
+        ));
+        let graph = resolve(&facts, &SemanticConfig::default());
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|edge| edge.kind.as_str() == EdgeKind::UI_USES_FIELD),
+            "unique field names produce a ui.uses_field edge"
+        );
     }
 }

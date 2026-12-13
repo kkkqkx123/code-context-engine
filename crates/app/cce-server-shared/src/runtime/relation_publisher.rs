@@ -188,6 +188,11 @@ impl ServerRelationSnapshotPublisher {
     ) -> Result<(), StorageError> {
         match &contract.facts {
             ContractFactWrite::All(facts) => {
+                // A full build owns the generation's complete fact set. The
+                // candidate epoch may be reused after a failed attempt, so the
+                // previous rows of that epoch are cleared instead of relying on
+                // per-key overwrite.
+                self.store.contract_delete_epoch(project_id, epoch).await?;
                 self.store
                     .contract_replace_facts(project_id, epoch, facts)
                     .await?;
@@ -396,8 +401,10 @@ impl ServerRelationSnapshotPublisher {
         };
 
         // Compaction republishes the same contract graph under the new epoch
-        // and carries the fact rows forward, so the compacted generation stays
-        // independently loadable.
+        // and carries the fact rows of the generation being compacted, so the
+        // compacted generation stays independently loadable and agrees with
+        // its graph. The source is the active epoch, not the delta chain base:
+        // hot updates patch facts on each delta epoch.
         let carried_graph = match self.load_contract_graph(project_id, active_epoch).await {
             Ok(graph) => graph.or(
                 match self.load_contract_graph(project_id, base_epoch).await {
@@ -429,7 +436,7 @@ impl ServerRelationSnapshotPublisher {
                 facts: ContractFactWrite::CarryForward,
             };
             if let Err(error) = self
-                .persist_contract(project_id, epoch, Some(base_epoch), &carry)
+                .persist_contract(project_id, epoch, Some(active_epoch), &carry)
                 .await
             {
                 self.mark_candidate_failed(project_id, epoch, &error).await;

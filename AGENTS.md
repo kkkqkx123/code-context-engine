@@ -40,7 +40,9 @@ All source crates live under `crates/`. Vendored third-party crates (tantivy, tr
 Crates: cce-types, cce-config, cce-utils, cce-metrics, cce-text, cce-plugin, cce-llm
 
 ### parser — AST parsing, grouping, NL conversion, and code graph indexing
-Crates: cce-document, cce-parser, cce-parser-core, cce-codegraph, cce-stdlib
+Crates: cce-document, cce-parser, cce-parser-core, cce-codegraph, cce-contract, cce-stdlib
+
+`cce-contract` owns the semantic contract pipeline: per-file fact extraction (Spring/MyBatis/TypeScript/Vue), deterministic project-level resolution into the contract graph (routes, DTOs, SQL, channels, frontend bindings), and the persisted graph payload consumed by the relation snapshot publisher.
 
 ### infra — Infrastructure services and storage backends
 Crates: cce-circuit-breaker, cce-llm-client, cce-scanner, cce-storage-common, cce-storage-bm25, cce-storage-vector-local, cce-storage-vector-qdrant, cce-storage-metadb-sqlite, cce-storage-metadb-pg

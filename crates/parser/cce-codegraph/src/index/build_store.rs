@@ -1245,34 +1245,53 @@ impl BuildRelationStore {
     pub fn record_contract_facts(&self, file: &str, facts: Vec<cce_contract::SemanticFact>) {
         let guard = self.connection.lock().expect("build store lock");
         if facts.is_empty() {
-            let _ = guard.execute("DELETE FROM semantic_facts WHERE path = ?1", params![file]);
+            if let Err(error) =
+                guard.execute("DELETE FROM semantic_facts WHERE path = ?1", params![file])
+            {
+                tracing::warn!(file, %error, "failed to delete semantic facts");
+            }
             return;
         }
         let Ok(json) = serde_json::to_string(&facts) else {
             tracing::warn!(file, "failed to serialize semantic facts");
             return;
         };
-        let _ = guard.execute(
+        if let Err(error) = guard.execute(
             "INSERT OR REPLACE INTO semantic_facts(path, facts_json) VALUES (?1, ?2)",
             params![file, json],
-        );
+        ) {
+            tracing::warn!(file, %error, "failed to persist semantic facts");
+        }
     }
 
     /// Load all recorded facts in file order.
     pub fn contract_facts(&self) -> Vec<cce_contract::SemanticFact> {
         let guard = self.connection.lock().expect("build store lock");
         let Ok(mut statement) =
-            guard.prepare("SELECT facts_json FROM semantic_facts ORDER BY path")
+            guard.prepare("SELECT path, facts_json FROM semantic_facts ORDER BY path")
         else {
+            tracing::warn!("failed to prepare the semantic facts query");
             return Vec::new();
         };
-        let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) else {
+        let Ok(rows) = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }) else {
+            tracing::warn!("failed to read semantic facts");
             return Vec::new();
         };
         let mut facts = Vec::new();
-        for row in rows.flatten() {
-            if let Ok(mut decoded) = serde_json::from_str::<Vec<cce_contract::SemanticFact>>(&row) {
-                facts.append(&mut decoded);
+        for row in rows {
+            let Ok((path, json)) = row else {
+                tracing::warn!("failed to read a semantic facts row");
+                continue;
+            };
+            match serde_json::from_str::<Vec<cce_contract::SemanticFact>>(&json) {
+                Ok(mut decoded) => facts.append(&mut decoded),
+                Err(error) => tracing::warn!(
+                    file = %path,
+                    %error,
+                    "failed to decode persisted semantic facts; the file contributes no contract nodes"
+                ),
             }
         }
         facts

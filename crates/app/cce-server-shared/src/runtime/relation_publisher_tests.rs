@@ -1458,6 +1458,87 @@ async fn delta_without_a_contract_payload_keeps_the_base_graph_visible() {
 }
 
 #[tokio::test]
+async fn compaction_carries_the_active_generation_facts() {
+    let store = setup_store().await;
+    let runtime = Arc::new(RelationRuntime::new(1));
+    let publisher = ServerRelationSnapshotPublisher::new(store.clone(), runtime.clone());
+
+    let base = publisher
+        .publish(
+            1,
+            "operation-compact-base",
+            &published_artifact(&snapshot()),
+            Some(test_contract_generation()),
+        )
+        .await
+        .expect("base publish");
+
+    let added_source = r#"
+@RestController
+@RequestMapping("/added")
+public class AddedController {
+    @GetMapping("/list")
+    public String list() { return null; }
+}
+"#;
+    let added_facts = cce_contract::extract_file(
+        "AddedController.java",
+        "java",
+        added_source,
+        &cce_contract::SemanticConfig::default(),
+    );
+    let added_json = serde_json::to_string(&added_facts).expect("added facts serialize");
+    let patch = ContractGeneration {
+        graph: test_contract_generation().graph,
+        facts: ContractFactWrite::Patch(vec![ContractFactRecord::new(
+            "AddedController.java",
+            added_json,
+            added_facts.len() as u32,
+        )]),
+    };
+    let delta = SnapshotDelta {
+        epoch: base.relation_epoch + 1,
+        base_epoch: base.relation_epoch,
+        config_fingerprint: "test-config".to_string(),
+        removed_files: Vec::new(),
+        added_files: Vec::new(),
+        removed_entities: Vec::new(),
+        added_entities: Vec::new(),
+        removed_relations: Vec::new(),
+        added_relations: Vec::new(),
+        import_diffs: Vec::new(),
+        export_diffs: Vec::new(),
+        file_relation_diffs: Vec::new(),
+        relation_edges_dropped_unbounded: 0,
+        dependency_diffs: Vec::new(),
+        renamed_entities: Vec::new(),
+    };
+    let _delta_publication = publisher
+        .publish_delta(1, "operation-compact-delta", delta, None, Some(patch))
+        .await
+        .expect("delta publish");
+
+    let compacted = publisher
+        .compact_project(1, "operation-compact")
+        .await
+        .expect("compaction");
+
+    let facts = store
+        .contract_facts(1, compacted.relation_epoch)
+        .await
+        .expect("compacted facts");
+    let files: Vec<&str> = facts.iter().map(|record| record.file.as_str()).collect();
+    assert!(
+        files.contains(&"OrderController.java"),
+        "base facts survive compaction: {files:?}"
+    );
+    assert!(
+        files.contains(&"AddedController.java"),
+        "hot-updated facts survive compaction: {files:?}"
+    );
+}
+
+#[tokio::test]
 async fn rebuild_preparation_reloads_the_persisted_contract_graph() {
     let store = setup_store().await;
     let first = Arc::new(RelationRuntime::new(1));

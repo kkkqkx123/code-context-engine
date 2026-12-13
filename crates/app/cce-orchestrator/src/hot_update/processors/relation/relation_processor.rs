@@ -696,14 +696,27 @@ impl RelationUpdateProcessor {
 
             // Resolve the contract graph of the new generation from the base
             // generation's persisted facts plus this candidate's re-extracted
-            // files. The provider keeps only the changed fact rows as a patch;
-            // the graph itself always covers the whole project.
+            // files. Files removed or renamed away by this batch contribute an
+            // empty patch entry, so their routes, tables and statements never
+            // outlive the source file.
+            let mut removed_contract_files: Vec<String> = Vec::new();
+            for change in &batch_result.file_changes {
+                if matches!(change.change_type, FileChangeType::Deleted) {
+                    removed_contract_files.push(Self::candidate_path(&project_root, &change.path));
+                }
+                if let Some(previous) = &change.previous_path {
+                    removed_contract_files.push(Self::candidate_path(&project_root, previous));
+                }
+            }
+            removed_contract_files.sort();
+            removed_contract_files.dedup();
             let contract = Self::contract_generation(
                 store,
                 project_id,
                 active_epoch,
                 builder.index(),
                 builder.semantic_config(),
+                &removed_contract_files,
             )
             .await?;
 
@@ -754,17 +767,22 @@ impl RelationUpdateProcessor {
     /// Resolve the contract graph of a new generation for a sparse candidate.
     ///
     /// The base generation's persisted facts supply the untouched files; the
-    /// candidate contributes only the files this update re-extracted. The
-    /// merged fact set is resolved with the same configuration as the build,
-    /// so the published graph stays deterministic and the symbol delta and the
-    /// contract graph remain one generation. Returns `None` when neither side
-    /// carries facts (semantic extraction disabled or nothing to extract).
+    /// candidate contributes only the files this update re-extracted, and
+    /// `removed_files` contributes empty records that drop the facts of deleted
+    /// or renamed-away files. The merged fact set is resolved with the same
+    /// configuration as the build, so the published graph stays deterministic
+    /// and the symbol delta and the contract graph remain one generation.
+    /// Returns `None` when neither side carries facts (semantic extraction
+    /// disabled or nothing to extract), and when the base generation still has
+    /// a graph but no facts: a graph built from the changed files alone would
+    /// shrink a previously complete graph.
     async fn contract_generation(
         store: &MetadataStore,
         project_id: i64,
         base_epoch: i64,
         candidate: &RelationIndex,
         semantic: &cce_contract::SemanticConfig,
+        removed_files: &[String],
     ) -> Result<Option<crate::index::ContractGeneration>> {
         let base_facts = store
             .contract_facts(project_id, base_epoch)
@@ -775,6 +793,24 @@ impl RelationUpdateProcessor {
         let changed = candidate.contract_fact_entries();
         if base_facts.is_empty() && changed.is_empty() {
             return Ok(None);
+        }
+        if base_facts.is_empty() {
+            let previous = store
+                .contract_graph(project_id, base_epoch)
+                .await
+                .map_err(|error| {
+                    HotUpdateError::relation(format!("cannot read base contract graph: {error}"))
+                })?;
+            if previous.is_some_and(|snapshot| !snapshot.is_empty()) {
+                tracing::warn!(
+                    project_id,
+                    base_epoch,
+                    "Base generation has a contract graph but no persisted facts; keeping the \
+                     previous graph instead of publishing a partial one. Run a full index to \
+                     repopulate contract facts"
+                );
+                return Ok(None);
+            }
         }
         let mut merged: std::collections::BTreeMap<String, Vec<cce_contract::SemanticFact>> =
             std::collections::BTreeMap::new();
@@ -788,7 +824,9 @@ impl RelationUpdateProcessor {
             })?;
             merged.insert(record.file, facts);
         }
-        let mut patch = Vec::with_capacity(changed.len());
+        let mut patch = Vec::with_capacity(changed.len() + removed_files.len());
+        let changed_paths: std::collections::BTreeSet<String> =
+            changed.iter().map(|(file, _)| file.clone()).collect();
         for (file, facts) in changed {
             let facts_json = serde_json::to_string(&facts).map_err(|error| {
                 HotUpdateError::relation(format!(
@@ -805,6 +843,17 @@ impl RelationUpdateProcessor {
             } else {
                 merged.insert(file, facts);
             }
+        }
+        for file in removed_files {
+            if changed_paths.contains(file) {
+                continue;
+            }
+            patch.push(cce_storage_common::metadb::ContractFactRecord::new(
+                file.clone(),
+                "[]".to_string(),
+                0,
+            ));
+            merged.remove(file);
         }
         let facts: Vec<cce_contract::SemanticFact> = merged.into_values().flatten().collect();
         let graph = cce_contract::resolve(&facts, semantic);
@@ -1314,6 +1363,7 @@ public class AddedController {
             epoch,
             &candidate,
             &cce_contract::SemanticConfig::default(),
+            &[],
         )
         .await
         .expect("generation")
@@ -1342,6 +1392,108 @@ public class AddedController {
     }
 
     #[tokio::test]
+    async fn contract_generation_drops_facts_of_removed_files() {
+        let store = crate::index::in_memory_metadata_store().expect("in-memory store");
+        store
+            .project_insert(&NewProjectRecord::new(
+                "contract-remove".to_string(),
+                "/tmp/contract-remove".to_string(),
+            ))
+            .await
+            .expect("project");
+        let epoch = store
+            .snapshot_allocate(1, "operation-contract-remove", "cfg")
+            .await
+            .expect("epoch");
+
+        let base_facts = facts_of("BaseController.java", BASE_CONTROLLER);
+        let base_json = serde_json::to_string(&base_facts).expect("base facts serialize");
+        store
+            .contract_replace_facts(
+                1,
+                epoch,
+                &[ContractFactRecord::new(
+                    "BaseController.java".to_string(),
+                    base_json,
+                    base_facts.len() as u32,
+                )],
+            )
+            .await
+            .expect("base facts persisted");
+
+        let generation = RelationUpdateProcessor::contract_generation(
+            &store,
+            1,
+            epoch,
+            &RelationIndex::new(),
+            &cce_contract::SemanticConfig::default(),
+            &["BaseController.java".to_string()],
+        )
+        .await
+        .expect("generation")
+        .expect("base facts still exist");
+
+        assert!(
+            route_names(&generation.graph).is_empty(),
+            "removed files no longer contribute routes"
+        );
+        match &generation.facts {
+            crate::index::ContractFactWrite::Patch(patch) => {
+                assert_eq!(patch.len(), 1, "the removed file yields one empty record");
+                assert_eq!(patch[0].file, "BaseController.java");
+                assert_eq!(patch[0].facts_json, "[]");
+                assert_eq!(patch[0].fact_count, 0);
+            }
+            other => panic!("expected a fact patch, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn contract_generation_keeps_previous_graph_when_base_facts_are_missing() {
+        let store = crate::index::in_memory_metadata_store().expect("in-memory store");
+        store
+            .project_insert(&NewProjectRecord::new(
+                "contract-upgrade".to_string(),
+                "/tmp/contract-upgrade".to_string(),
+            ))
+            .await
+            .expect("project");
+        let epoch = store
+            .snapshot_allocate(1, "operation-contract-upgrade", "cfg")
+            .await
+            .expect("epoch");
+
+        let base_facts = facts_of("BaseController.java", BASE_CONTROLLER);
+        let graph = cce_contract::resolve(&base_facts, &cce_contract::SemanticConfig::default());
+        store
+            .contract_write_graph(1, epoch, &graph.to_snapshot())
+            .await
+            .expect("base graph persisted");
+
+        let candidate = RelationIndex::new();
+        candidate.record_contract_facts(
+            "AddedController.java",
+            facts_of("AddedController.java", ADDED_CONTROLLER),
+        );
+
+        let generation = RelationUpdateProcessor::contract_generation(
+            &store,
+            1,
+            epoch,
+            &candidate,
+            &cce_contract::SemanticConfig::default(),
+            &[],
+        )
+        .await
+        .expect("generation");
+
+        assert!(
+            generation.is_none(),
+            "a partial graph must not replace a previously complete graph"
+        );
+    }
+
+    #[tokio::test]
     async fn contract_generation_is_absent_without_facts_on_either_side() {
         let store = crate::index::in_memory_metadata_store().expect("in-memory store");
         store
@@ -1362,6 +1514,7 @@ public class AddedController {
             epoch,
             &RelationIndex::new(),
             &cce_contract::SemanticConfig::default(),
+            &[],
         )
         .await
         .expect("generation");

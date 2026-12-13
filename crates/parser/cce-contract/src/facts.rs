@@ -100,6 +100,12 @@ pub struct RouteFact {
     /// Configured servlet context path, joined by the project resolver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_path: Option<String>,
+    /// Request body type declared by the handler signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_type: Option<String>,
+    /// Return type declared by the handler signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_type: Option<String>,
 }
 
 /// Type or type-parameter declaration.

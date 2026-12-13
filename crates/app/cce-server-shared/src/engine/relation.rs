@@ -269,6 +269,9 @@ impl super::CodeContextEngine {
     /// Initialize relation runtime for a project (cold start loading)
     ///
     /// This is called during startup recovery to load a snapshot from SQLite.
+    /// The contract graph of the same epoch is loaded next to the symbol
+    /// snapshot so a restarted process serves contract queries without
+    /// re-indexing; a load failure only costs the contract projection.
     pub async fn init_relation_runtime(
         &self,
         project_id: i64,
@@ -277,9 +280,26 @@ impl super::CodeContextEngine {
         integrity: SnapshotIntegrity,
         manifest_id: Option<String>,
     ) -> Result<(), EngineError> {
+        let contract_graph = match self.load_contract_graph(project_id, relation_epoch).await {
+            Ok(graph) => graph,
+            Err(error) => {
+                tracing::warn!(
+                    project_id,
+                    relation_epoch,
+                    %error,
+                    "Failed to load the persisted contract graph during startup recovery; \
+                     contract queries stay unavailable until the next publish"
+                );
+                None
+            }
+        };
+        let layered = Arc::new(
+            cce_codegraph::index::LayeredSnapshotIndex::new(snapshot_index)
+                .with_contract_opt(contract_graph),
+        );
         let runtime = self.get_relation_runtime(project_id).await?;
         runtime
-            .publish_snapshot(snapshot_index, relation_epoch, integrity, manifest_id)
+            .publish_layered_snapshot(layered, relation_epoch, integrity, manifest_id)
             .await;
         Ok(())
     }

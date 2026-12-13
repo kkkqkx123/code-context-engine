@@ -215,6 +215,7 @@ impl EdgeKind {
     pub const CALL_DIRECT: &'static str = "call.direct";
     pub const INHERITANCE: &'static str = "struct.inheritance";
     pub const IMPLEMENTATION: &'static str = "struct.implementation";
+    pub const STRUCT_DECLARES: &'static str = "struct.declares";
     /// HTTP contract edges.
     pub const HTTP_CALLS: &'static str = "http.calls";
     pub const HTTP_HANDLED_BY: &'static str = "http.handled_by";
@@ -236,6 +237,8 @@ impl EdgeKind {
     pub const CACHE_EVICTS: &'static str = "cache.evicts";
     /// Aspect edges.
     pub const AOP_ADVISES: &'static str = "aop.advises";
+    /// Front-end binding edges.
+    pub const UI_USES_FIELD: &'static str = "ui.uses_field";
 
     const KNOWN_DOMAINS: &'static [&'static str] = &[
         "call", "struct", "http", "dto", "sql", "mq", "cache", "lock", "perm", "aop", "ui",
