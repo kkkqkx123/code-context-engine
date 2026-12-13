@@ -5,18 +5,21 @@
 
 use cce_types::StorageError;
 use cce_types::{
-    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, RelationSnapshotManifest, SnapshotDelta,
+    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
+    RelationSnapshotManifest, SnapshotDelta,
 };
+use rusqlite::params;
 
 use crate::SqliteClient;
 
 pub use cce_storage_common::metadb::{
     AdmissionAuditRecord, BatchCheckpointRecord, CheckpointRecord, CheckpointStatus, ChunkContent,
-    ChunkRecord, EntityDetailMapping, EntityFileWrite, EntityRecord, EntityWithFile,
-    FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry, FileRecord,
-    GenerationGcPlan, GenerationOverride, IndexStateProjection, MetadataStorage, NewProjectRecord,
-    OverrideDisposition, ProjectIndexManifest, ProjectIndexManifestState, ProjectRecord,
-    WorkUnitCheckpointRecord, WorkUnitStatus, assert_metadata_storage, validate_checkpoint,
+    ChunkRecord, ContractFactRecord, EntityDetailMapping, EntityFileWrite, EntityRecord,
+    EntityWithFile, FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry,
+    FileRecord, GenerationGcPlan, GenerationOverride, IndexStateProjection, MetadataStorage,
+    NewProjectRecord, OverrideDisposition, ProjectIndexManifest, ProjectIndexManifestState,
+    ProjectRecord, WorkUnitCheckpointRecord, WorkUnitStatus, assert_metadata_storage,
+    validate_checkpoint,
 };
 
 pub use crate::repo::{
@@ -956,6 +959,191 @@ impl MetadataStorage for SqliteClient {
 
     async fn db_size(&self) -> Result<u64, StorageError> {
         SqliteClient::db_size_sync(self)
+    }
+
+    async fn contract_replace_facts(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        facts: &[ContractFactRecord],
+    ) -> Result<(), StorageError> {
+        self.with_transaction(|tx| {
+            for record in facts {
+                if record.is_empty() {
+                    tx.execute(
+                        "DELETE FROM contract_facts \
+                         WHERE project_id = ?1 AND relation_epoch = ?2 AND file = ?3",
+                        params![project_id, epoch, record.file],
+                    )
+                    .map_err(|error| StorageError::delete("contract_facts", error.to_string()))?;
+                    continue;
+                }
+                tx.execute(
+                    "INSERT OR REPLACE INTO contract_facts \
+                     (project_id, relation_epoch, file, facts_json, fact_count) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        project_id,
+                        epoch,
+                        record.file,
+                        record.facts_json,
+                        i64::from(record.fact_count)
+                    ],
+                )
+                .map_err(|error| StorageError::insert("contract_facts", error.to_string()))?;
+            }
+            Ok(())
+        })
+    }
+
+    async fn contract_copy_facts(
+        &self,
+        project_id: i64,
+        source_epoch: i64,
+        target_epoch: i64,
+    ) -> Result<usize, StorageError> {
+        self.with_transaction(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO contract_facts \
+                 (project_id, relation_epoch, file, facts_json, fact_count) \
+                 SELECT project_id, ?2, file, facts_json, fact_count FROM contract_facts \
+                 WHERE project_id = ?1 AND relation_epoch = ?3",
+                params![project_id, target_epoch, source_epoch],
+            )
+            .map_err(|error| StorageError::insert("contract_facts", error.to_string()))
+        })
+    }
+
+    async fn contract_facts(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<ContractFactRecord>, StorageError> {
+        let conn = self.read_connection()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT file, facts_json, fact_count FROM contract_facts \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 ORDER BY file",
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let rows = statement
+            .query_map(params![project_id, epoch], |row| {
+                Ok(ContractFactRecord {
+                    file: row.get(0)?,
+                    facts_json: row.get(1)?,
+                    fact_count: row.get::<_, i64>(2)?.max(0) as u32,
+                })
+            })
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| StorageError::Query(error.to_string()))
+    }
+
+    async fn contract_write_graph(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        graph: &ContractGraphSnapshot,
+    ) -> Result<(), StorageError> {
+        let nodes_json = serde_json::to_string(&graph.nodes)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let edges_json = serde_json::to_string(&graph.edges)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let unresolved_json = serde_json::to_string(&graph.unresolved)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        self.with_transaction(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO contract_graph \
+                 (project_id, relation_epoch, schema_version, nodes_json, edges_json, \
+                  unresolved_json, node_count, edge_count, unresolved_count, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    project_id,
+                    epoch,
+                    i64::from(graph.schema_version),
+                    nodes_json,
+                    edges_json,
+                    unresolved_json,
+                    graph.nodes.len() as i64,
+                    graph.edges.len() as i64,
+                    graph.unresolved.len() as i64,
+                    chrono::Utc::now().timestamp_millis()
+                ],
+            )
+            .map_err(|error| StorageError::insert("contract_graph", error.to_string()))
+            .map(|_| ())
+        })
+    }
+
+    async fn contract_graph(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<ContractGraphSnapshot>, StorageError> {
+        let conn = self.read_connection()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT schema_version, nodes_json, edges_json, unresolved_json \
+                 FROM contract_graph WHERE project_id = ?1 AND relation_epoch = ?2",
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let mut rows = statement
+            .query(params![project_id, epoch])
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let Some(row) = rows
+            .next()
+            .map_err(|error| StorageError::Query(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let schema_version: i64 = row
+            .get(0)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let nodes_json: String = row
+            .get(1)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let edges_json: String = row
+            .get(2)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let unresolved_json: String = row
+            .get(3)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let decode = |payload: &str| -> Result<serde_json::Value, StorageError> {
+            serde_json::from_str(payload).map_err(|error| StorageError::Query(error.to_string()))
+        };
+        let nodes = serde_json::from_value(decode(&nodes_json)?)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let edges = serde_json::from_value(decode(&edges_json)?)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let unresolved = serde_json::from_value(decode(&unresolved_json)?)
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        Ok(Some(ContractGraphSnapshot {
+            schema_version: schema_version.max(0) as u32,
+            nodes,
+            edges,
+            unresolved,
+        }))
+    }
+
+    async fn contract_delete_epoch(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<usize, StorageError> {
+        self.with_transaction(|tx| {
+            let mut removed = 0usize;
+            for table in ["contract_facts", "contract_graph"] {
+                removed += tx
+                    .execute(
+                        &format!(
+                            "DELETE FROM {table} WHERE project_id = ?1 AND relation_epoch = ?2"
+                        ),
+                        params![project_id, epoch],
+                    )
+                    .map_err(|error| StorageError::delete(table, error.to_string()))?;
+            }
+            Ok(removed)
+        })
     }
 
     async fn project_meta_get_int_optional(
@@ -3403,6 +3591,149 @@ mod tests {
                 .expect("count after rollback"),
             2,
             "a failed batch must not commit an earlier file"
+        );
+    }
+
+    #[tokio::test]
+    async fn contract_facts_are_replaced_copied_and_patched() {
+        let client = SqliteClient::in_memory().expect("in-memory client");
+        MetadataStorage::ensure_project(&client, 1, "/tmp/contract")
+            .await
+            .expect("project");
+        let base_epoch = MetadataStorage::snapshot_allocate(&client, 1, "op-base", "cfg")
+            .await
+            .expect("base epoch");
+        MetadataStorage::contract_replace_facts(
+            &client,
+            1,
+            base_epoch,
+            &[
+                ContractFactRecord::new("b.java", r#"[{"kind":"route"}]"#, 1),
+                ContractFactRecord::new("a.java", r#"[{"kind":"type"},{"kind":"field"}]"#, 2),
+            ],
+        )
+        .await
+        .expect("facts written");
+
+        let facts = MetadataStorage::contract_facts(&client, 1, base_epoch)
+            .await
+            .expect("facts read");
+        assert_eq!(
+            facts
+                .iter()
+                .map(|record| record.file.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a.java", "b.java"],
+            "facts are read in file order"
+        );
+        assert_eq!(facts[0].fact_count, 2);
+
+        // An empty record deletes the file's row instead of storing an empty
+        // payload, so a rebuilt file never keeps stale facts.
+        MetadataStorage::contract_replace_facts(
+            &client,
+            1,
+            base_epoch,
+            &[ContractFactRecord::new("b.java", "[]", 0)],
+        )
+        .await
+        .expect("empty record written");
+        let facts = MetadataStorage::contract_facts(&client, 1, base_epoch)
+            .await
+            .expect("facts read");
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].file, "a.java");
+
+        // A delta epoch copies the base facts forward and patches one file.
+        let delta_epoch = MetadataStorage::snapshot_allocate(&client, 1, "op-delta", "cfg")
+            .await
+            .expect("delta epoch");
+        let copied = MetadataStorage::contract_copy_facts(&client, 1, base_epoch, delta_epoch)
+            .await
+            .expect("facts copied");
+        assert_eq!(copied, 1);
+        MetadataStorage::contract_replace_facts(
+            &client,
+            1,
+            delta_epoch,
+            &[ContractFactRecord::new(
+                "c.java",
+                r#"[{"kind":"route"}]"#,
+                1,
+            )],
+        )
+        .await
+        .expect("patch written");
+        let facts = MetadataStorage::contract_facts(&client, 1, delta_epoch)
+            .await
+            .expect("delta facts read");
+        assert_eq!(
+            facts
+                .iter()
+                .map(|record| record.file.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a.java", "c.java"]
+        );
+    }
+
+    #[tokio::test]
+    async fn contract_graph_round_trips_and_is_deleted_with_the_epoch() {
+        let client = SqliteClient::in_memory().expect("in-memory client");
+        MetadataStorage::ensure_project(&client, 1, "/tmp/contract-graph")
+            .await
+            .expect("project");
+        let epoch = MetadataStorage::snapshot_allocate(&client, 1, "op-graph", "cfg")
+            .await
+            .expect("epoch");
+
+        assert!(
+            MetadataStorage::contract_graph(&client, 1, epoch)
+                .await
+                .expect("missing graph is not an error")
+                .is_none()
+        );
+
+        let mut endpoint = cce_types::GraphNode::new(
+            cce_types::NodeId::http("get", "/order/{id}"),
+            cce_types::NodeKind(cce_types::NodeKind::HTTP_ENDPOINT.to_string()),
+            "GET /order/{id}",
+        );
+        endpoint.stable_id = "http:GET:/order/{id}".to_string();
+        let graph = ContractGraphSnapshot {
+            schema_version: cce_types::CONTRACT_GRAPH_SCHEMA_VERSION,
+            nodes: vec![endpoint],
+            edges: vec![cce_types::GraphEdge::new(
+                cce_types::NodeId::http("get", "/order/{id}"),
+                cce_types::NodeId::dto("OrderRespVO"),
+                cce_types::EdgeKind::new("dto.returns").expect("valid kind"),
+                cce_types::Confidence::Extracted,
+            )],
+            unresolved: vec![cce_types::UnresolvedReference {
+                subject: "OrderRespVO".to_string(),
+                kind: "dto.returns".to_string(),
+                reason: "type is not present".to_string(),
+                file: "OrderController.java".to_string(),
+            }],
+        };
+        MetadataStorage::contract_write_graph(&client, 1, epoch, &graph)
+            .await
+            .expect("graph written");
+
+        let stored = MetadataStorage::contract_graph(&client, 1, epoch)
+            .await
+            .expect("graph read")
+            .expect("graph payload");
+        assert_eq!(stored, graph);
+
+        let removed = MetadataStorage::contract_delete_epoch(&client, 1, epoch)
+            .await
+            .expect("epoch delete");
+        assert_eq!(removed, 1);
+        assert!(
+            MetadataStorage::contract_graph(&client, 1, epoch)
+                .await
+                .expect("graph read after delete")
+                .is_none()
         );
     }
 }

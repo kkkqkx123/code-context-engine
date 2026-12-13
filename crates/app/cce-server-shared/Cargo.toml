@@ -29,6 +29,7 @@ cce-plugin-runtime = { version = "0.1.0", path = "../cce-plugin-runtime", option
 cce-parser = { version = "0.1.0", path = "../../parser/cce-parser" }
 cce-scanner = { version = "0.1.0", path = "../../infra/cce-scanner" }
 cce-codegraph = { version = "0.1.0", path = "../../parser/cce-codegraph" }
+cce-contract = { version = "0.1.0", path = "../../parser/cce-contract" }
 cce-storage-common = { version = "0.1.0", path = "../../infra/cce-storage-common" }
 cce-storage-bm25 = { version = "0.1.0", path = "../../infra/cce-storage-bm25" }
 cce-storage-metadb-sqlite = { version = "0.1.0", path = "../../infra/cce-storage-metadb-sqlite" }

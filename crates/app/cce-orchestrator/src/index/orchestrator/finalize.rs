@@ -14,6 +14,7 @@ use cce_export::NlDocumentExporter;
 
 use super::{FullIndexContext, IndexOrchestrator};
 use crate::error::OrchestratorError;
+use crate::index::{ContractFactWrite, ContractGeneration};
 use crate::index_state::{ModuleType, ModuleUpdateState};
 
 /// Rebuild the resolvable type context for one file without retaining it
@@ -651,10 +652,38 @@ impl IndexOrchestrator {
                 }
                 match &self.relation_publisher {
                     Some(publisher) => {
+                        // Resolve the contract graph once from the facts
+                        // persisted in the build store and hand it to the
+                        // publisher, so the symbol graph and the contract graph
+                        // become visible to queries in one generation. The fact
+                        // rows are forwarded verbatim: they are the input the
+                        // next cold start reloads.
+                        let contract_graph = builder
+                            .store()
+                            .build_contract_graph(builder.semantic_config());
+                        let facts = builder
+                            .store()
+                            .contract_fact_records()
+                            .into_iter()
+                            .map(|(file, facts_json, fact_count)| {
+                                cce_storage_common::metadb::ContractFactRecord::new(
+                                    file, facts_json, fact_count,
+                                )
+                            })
+                            .collect();
+                        let contract = ContractGeneration {
+                            graph: Arc::new(contract_graph),
+                            facts: ContractFactWrite::All(facts),
+                        };
                         let publish_store_started = Instant::now();
                         trace_rss("publish_start");
                         let publish_result = publisher
-                            .publish(self.project_id, &ctx.operation_id, &artifact)
+                            .publish(
+                                self.project_id,
+                                &ctx.operation_id,
+                                &artifact,
+                                Some(contract),
+                            )
                             .await;
                         ctx.stages.relation_publish_store_ms =
                             publish_store_started.elapsed().as_millis() as u64;
@@ -666,24 +695,15 @@ impl IndexOrchestrator {
                                 ctx.stages.relation_publish_load_ms = publication.load_ms;
                                 trace_rss("publish_done");
                                 ctx.published_relation_epoch = Some(publication.relation_epoch);
-                                // Retain the shared product for read-only queries; the
-                                // round-local builder is retired here (dropped) and
-                                // never touched again, so the shared maps are
-                                // effectively immutable.
-                                // Resolve the contract graph once from the facts
-                                // persisted in the build store and attach it to the
-                                // published snapshot with the same semantic
-                                // configuration the files were extracted with.
-                                let contract = Arc::new(
-                                    builder
-                                        .store()
-                                        .build_contract_graph(builder.semantic_config()),
-                                );
-                                let snapshot = Arc::new(
-                                    (*publication.snapshot).clone().with_contract(contract),
-                                );
-                                self.last_published_snapshot = Some(Arc::clone(&snapshot));
-                                let report = snapshot.quality_report();
+                                // Retain the publisher's product for read-only
+                                // queries; the round-local builder is retired
+                                // here (dropped) and never touched again, so
+                                // the shared maps are effectively immutable.
+                                // The product already carries the contract graph
+                                // resolved for this generation.
+                                self.last_published_snapshot =
+                                    Some(Arc::clone(&publication.snapshot));
+                                let report = publication.snapshot.quality_report();
                                 ctx.stages.published_snapshot_entries = (report.file_count
                                     + report.entity_count
                                     + report.relation_count)
@@ -691,7 +711,7 @@ impl IndexOrchestrator {
                                 // Share the publisher's product with export
                                 // enhancement. The snapshot is independent of the
                                 // retired builder lifetime.
-                                self.share_published_snapshot_with_exporter(&snapshot);
+                                self.share_published_snapshot_with_exporter(&publication.snapshot);
                                 // the relation phase is only marked complete
                                 // (and files successful) AFTER the snapshot was
                                 // actually built and published. The previous
@@ -1227,6 +1247,7 @@ mod tests {
             _project_id: i64,
             _operation_id: &str,
             _artifact: &cce_types::CanonicalSnapshotArtifact,
+            _contract: Option<crate::index::ContractGeneration>,
         ) -> Result<crate::index::RelationPublication, cce_types::StorageError> {
             Err(cce_types::StorageError::validation("not published"))
         }
@@ -1237,6 +1258,7 @@ mod tests {
             _operation_id: &str,
             _delta: cce_types::SnapshotDelta,
             _base: Option<LayeredSnapshotIndex>,
+            _contract: Option<crate::index::ContractGeneration>,
         ) -> Result<crate::index::RelationPublication, cce_types::StorageError> {
             Err(cce_types::StorageError::validation("not published"))
         }
@@ -1320,6 +1342,7 @@ mod tests {
             _project_id: i64,
             _operation_id: &str,
             _artifact: &cce_types::CanonicalSnapshotArtifact,
+            _contract: Option<crate::index::ContractGeneration>,
         ) -> Result<crate::index::RelationPublication, cce_types::StorageError> {
             Err(cce_types::StorageError::validation("not published"))
         }
@@ -1330,6 +1353,7 @@ mod tests {
             _operation_id: &str,
             _delta: cce_types::SnapshotDelta,
             _base: Option<LayeredSnapshotIndex>,
+            _contract: Option<crate::index::ContractGeneration>,
         ) -> Result<crate::index::RelationPublication, cce_types::StorageError> {
             Err(cce_types::StorageError::validation("not published"))
         }

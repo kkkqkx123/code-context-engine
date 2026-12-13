@@ -2,6 +2,7 @@
 
 mod admission;
 mod config;
+mod contract;
 mod entity;
 mod graph;
 mod health;
@@ -20,6 +21,7 @@ mod wiki;
 
 pub use admission::*;
 pub use config::*;
+pub use contract::*;
 pub use entity::*;
 pub use graph::*;
 pub use health::*;

@@ -52,6 +52,12 @@ pub enum RelationServiceError {
         state: RelationRuntimeState,
         epoch: i64,
     },
+    /// The served generation carries no contract graph.
+    #[error("contract graph not available: epoch {epoch}")]
+    ContractUnavailable { epoch: i64 },
+    /// The contract node id does not exist in the served generation.
+    #[error("unknown contract node: {id}")]
+    UnknownContractNode { id: String },
     /// The underlying relation query failed.
     #[error("{0}")]
     Execution(String),
@@ -111,6 +117,22 @@ pub fn relation_error_parts(
             error_codes::SERVICE_UNAVAILABLE,
             format!("Relation index not available: {state:?}, epoch: {epoch}"),
             None,
+        ),
+        RelationServiceError::ContractUnavailable { epoch } => (
+            error_codes::SERVICE_UNAVAILABLE,
+            format!(
+                "Contract graph not available for the served generation (epoch {epoch}); \
+                 run a full index to publish it"
+            ),
+            None,
+        ),
+        RelationServiceError::UnknownContractNode { id } => (
+            error_codes::ENTITY_NOT_FOUND,
+            format!("Unknown contract node: {id}"),
+            Some(
+                "Pass a contract node id returned by the contract node listing endpoint."
+                    .to_string(),
+            ),
         ),
     }
 }

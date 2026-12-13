@@ -1,4 +1,4 @@
-pub const POSTGRES_SCHEMA_VERSION: i64 = 5;
+pub const POSTGRES_SCHEMA_VERSION: i64 = 6;
 
 /// Incremental migration bringing pre-V2 databases to the current shape.
 /// Fresh databases get the column from `V1_DDL` directly.
@@ -37,6 +37,36 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE INDEX IF NOT EXISTS idx_entities_name_trgm ON entities USING GIN (name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_entities_signature_trgm ON entities USING GIN (signature gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_entities_scoped_name_trgm ON entities USING GIN (scoped_name gin_trgm_ops);
+"#;
+
+/// Contract graph persistence: per-file semantic facts and the resolved graph,
+/// both scoped to a relation epoch and removed with its manifest.
+pub const V6_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS contract_facts (
+    project_id BIGINT NOT NULL,
+    relation_epoch BIGINT NOT NULL,
+    file TEXT NOT NULL,
+    facts_json TEXT NOT NULL,
+    fact_count BIGINT NOT NULL,
+    PRIMARY KEY (project_id, relation_epoch, file),
+    FOREIGN KEY (project_id, relation_epoch)
+        REFERENCES relation_snapshot_manifest (project_id, relation_epoch) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS contract_graph (
+    project_id BIGINT NOT NULL,
+    relation_epoch BIGINT NOT NULL,
+    schema_version BIGINT NOT NULL,
+    nodes_json TEXT NOT NULL,
+    edges_json TEXT NOT NULL,
+    unresolved_json TEXT NOT NULL,
+    node_count BIGINT NOT NULL,
+    edge_count BIGINT NOT NULL,
+    unresolved_count BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (project_id, relation_epoch),
+    FOREIGN KEY (project_id, relation_epoch)
+        REFERENCES relation_snapshot_manifest (project_id, relation_epoch) ON DELETE CASCADE
+);
 "#;
 
 pub const V1_DDL: &str = r#"

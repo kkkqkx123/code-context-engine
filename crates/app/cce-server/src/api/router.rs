@@ -203,6 +203,22 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             api_paths::GRAPH_MODULE_TEMPLATE,
             get(handlers::graph::handle_graph_module),
         )
+        .route(
+            api_paths::GRAPH_CONTRACT_NODES_TEMPLATE,
+            get(handlers::graph::handle_graph_contract_nodes),
+        )
+        .route(
+            api_paths::GRAPH_CONTRACT_NODE_TEMPLATE,
+            get(handlers::graph::handle_graph_contract_node),
+        )
+        .route(
+            api_paths::GRAPH_CONTRACT_IMPACT_TEMPLATE,
+            get(handlers::graph::handle_graph_contract_impact),
+        )
+        .route(
+            api_paths::GRAPH_CONTRACT_UNRESOLVED_TEMPLATE,
+            get(handlers::graph::handle_graph_contract_unresolved),
+        )
         // Wiki context export
         .route(
             api_paths::WIKI_CONTEXT_TEMPLATE,

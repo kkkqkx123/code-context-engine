@@ -19,8 +19,9 @@ pub async fn execute_with_client(
     format: crate::cli::OutputFormat,
 ) -> Result<()> {
     use cce_api::models::{
-        CommunitiesQuery, ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery,
-        GraphPathQuery, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
+        CommunitiesQuery, ComponentsQuery, ContractImpactQuery, ContractNeighborhoodQuery,
+        ContractNodesQuery, ContractUnresolvedQuery, CyclesQuery, EgoQuery, EntityImpactQuery,
+        ExportQuery, GraphPathQuery, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
     };
     match cmd {
         GraphCommands::Ego {
@@ -491,6 +492,171 @@ pub async fn execute_with_client(
                 Err(e) => return Err(fail_client("Graph module query failed", &e)),
             }
         }
+        GraphCommands::ContractNodes {
+            kind,
+            offset,
+            limit,
+            project_id,
+        } => {
+            if verbose {
+                println!("Listing contract nodes");
+            }
+            match client
+                .graph_contract_nodes(
+                    *project_id,
+                    &ContractNodesQuery {
+                        kind: kind.clone(),
+                        offset: *offset,
+                        limit: *limit,
+                    },
+                )
+                .await
+            {
+                Ok(response) => {
+                    if matches!(format, crate::cli::OutputFormat::Json) {
+                        print_output(format, &response);
+                    } else if response.success {
+                        print_success(&format!(
+                            "{} contract nodes (total {}) (epoch {})",
+                            response.nodes.len(),
+                            response.total_nodes,
+                            response.relation_epoch
+                        ));
+                        for node in &response.nodes {
+                            println!("  [{}] {} {}", node.kind, node.id, node.name);
+                        }
+                    } else {
+                        return Err(fail("Contract node listing failed"));
+                    }
+                }
+                Err(e) => return Err(fail_client("Contract node listing failed", &e)),
+            }
+        }
+        GraphCommands::ContractNode {
+            node,
+            limit,
+            project_id,
+        } => {
+            if verbose {
+                println!("Fetching contract node {node}");
+            }
+            match client
+                .graph_contract_node(
+                    *project_id,
+                    &ContractNeighborhoodQuery {
+                        node: node.clone(),
+                        limit: *limit,
+                    },
+                )
+                .await
+            {
+                Ok(response) => {
+                    if matches!(format, crate::cli::OutputFormat::Json) {
+                        print_output(format, &response);
+                    } else if response.success {
+                        print_success(&format!(
+                            "{} outgoing, {} incoming edges (epoch {})",
+                            response.outgoing.len(),
+                            response.incoming.len(),
+                            response.relation_epoch
+                        ));
+                        for edge in &response.outgoing {
+                            println!("  -[{}]-> {}", edge.kind, edge.target);
+                        }
+                        for edge in &response.incoming {
+                            println!("  <-[{}]- {}", edge.kind, edge.source);
+                        }
+                        if response.truncated {
+                            println!("  (edge limit reached; increase --limit for more)");
+                        }
+                    } else {
+                        return Err(fail("Contract node query failed"));
+                    }
+                }
+                Err(e) => return Err(fail_client("Contract node query failed", &e)),
+            }
+        }
+        GraphCommands::ContractImpact {
+            node,
+            depth,
+            project_id,
+        } => {
+            if verbose {
+                println!("Computing contract impact for {node}");
+            }
+            match client
+                .graph_contract_impact(
+                    *project_id,
+                    &ContractImpactQuery {
+                        node: node.clone(),
+                        depth: *depth,
+                    },
+                )
+                .await
+            {
+                Ok(response) => {
+                    if matches!(format, crate::cli::OutputFormat::Json) {
+                        print_output(format, &response);
+                    } else if response.success {
+                        print_success(&format!(
+                            "{} reachable contract nodes (epoch {})",
+                            response.nodes.len(),
+                            response.relation_epoch
+                        ));
+                        for reachable in &response.nodes {
+                            println!("  [{}] {} {}", reachable.kind, reachable.id, reachable.name);
+                        }
+                        if response.truncated {
+                            println!("  (node budget reached; narrow the depth for more detail)");
+                        }
+                    } else {
+                        return Err(fail("Contract impact query failed"));
+                    }
+                }
+                Err(e) => return Err(fail_client("Contract impact query failed", &e)),
+            }
+        }
+        GraphCommands::ContractUnresolved {
+            offset,
+            limit,
+            project_id,
+        } => {
+            if verbose {
+                println!("Listing unresolved contract references");
+            }
+            match client
+                .graph_contract_unresolved(
+                    *project_id,
+                    &ContractUnresolvedQuery {
+                        offset: *offset,
+                        limit: *limit,
+                    },
+                )
+                .await
+            {
+                Ok(response) => {
+                    if matches!(format, crate::cli::OutputFormat::Json) {
+                        print_output(format, &response);
+                    } else if response.success {
+                        print_success(&format!(
+                            "{} unresolved references (total {}) (epoch {})",
+                            response.unresolved.len(),
+                            response.total,
+                            response.relation_epoch
+                        ));
+                        for entry in &response.unresolved {
+                            println!(
+                                "  [{}] {} ({}): {}",
+                                entry.kind, entry.subject, entry.file, entry.reason
+                            );
+                        }
+                    } else {
+                        return Err(fail("Unresolved reference listing failed"));
+                    }
+                }
+                Err(e) => return Err(fail_client("Unresolved reference listing failed", &e)),
+            }
+        }
     }
     Ok(())
 }
@@ -782,6 +948,68 @@ pub enum GraphCommands {
     Module {
         /// File path
         file: String,
+
+        /// Project ID
+        #[arg(long)]
+        project_id: i64,
+    },
+
+    /// List contract nodes (routes, DTOs, tables, statements, ...)
+    ContractNodes {
+        /// Restrict to one node kind; empty lists every kind
+        #[arg(long, default_value = "")]
+        kind: String,
+
+        /// Pagination offset
+        #[arg(long, default_value = "0")]
+        offset: usize,
+
+        /// Pagination limit
+        #[arg(long, default_value = "500")]
+        limit: usize,
+
+        /// Project ID
+        #[arg(long)]
+        project_id: i64,
+    },
+
+    /// One contract node with its incident edges
+    ContractNode {
+        /// Contract node ID
+        node: String,
+
+        /// Maximum edges per direction
+        #[arg(long, default_value = "500")]
+        limit: usize,
+
+        /// Project ID
+        #[arg(long)]
+        project_id: i64,
+    },
+
+    /// Forward impact from one contract node
+    ContractImpact {
+        /// Contract node ID
+        node: String,
+
+        /// Maximum traversal depth
+        #[arg(long, default_value = "3")]
+        depth: usize,
+
+        /// Project ID
+        #[arg(long)]
+        project_id: i64,
+    },
+
+    /// Unresolved references recorded by the contract resolver
+    ContractUnresolved {
+        /// Pagination offset
+        #[arg(long, default_value = "0")]
+        offset: usize,
+
+        /// Pagination limit
+        #[arg(long, default_value = "500")]
+        limit: usize,
 
         /// Project ID
         #[arg(long)]

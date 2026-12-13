@@ -8,12 +8,19 @@
 //! runs in the shared graph service.
 
 mod analysis;
+mod contract;
 mod traversal;
 
 pub use analysis::{
     __path_handle_graph_cycles, __path_handle_graph_entity_impact, __path_handle_graph_impact,
     __path_handle_graph_module, __path_handle_graph_structural, handle_graph_cycles,
     handle_graph_entity_impact, handle_graph_impact, handle_graph_module, handle_graph_structural,
+};
+pub use contract::{
+    __path_handle_graph_contract_impact, __path_handle_graph_contract_node,
+    __path_handle_graph_contract_nodes, __path_handle_graph_contract_unresolved,
+    handle_graph_contract_impact, handle_graph_contract_node, handle_graph_contract_nodes,
+    handle_graph_contract_unresolved,
 };
 pub use traversal::{
     __path_handle_graph_communities, __path_handle_graph_components, __path_handle_graph_ego,

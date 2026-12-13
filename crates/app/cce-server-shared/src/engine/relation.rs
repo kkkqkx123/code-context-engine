@@ -192,10 +192,29 @@ impl super::CodeContextEngine {
         ) {
             Ok(snapshot_index) => {
                 // The published view holds only a bounded shard directory and
-                // LRU; no full graph is loaded on the cold path.
+                // LRU; no full graph is loaded on the cold path. The contract
+                // graph of the same epoch is loaded next to it so a restarted
+                // process serves contract queries without re-indexing.
+                let contract_graph = self
+                    .load_contract_graph(project_id, active_epoch)
+                    .await
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(
+                            project_id,
+                            active_epoch,
+                            %error,
+                            "Failed to load the persisted contract graph; \
+                             contract queries stay unavailable until the next publish"
+                        );
+                        None
+                    });
+                let layered = Arc::new(
+                    cce_codegraph::index::LayeredSnapshotIndex::new(Arc::new(snapshot_index))
+                        .with_contract_opt(contract_graph),
+                );
                 runtime
-                    .publish_snapshot(
-                        Arc::new(snapshot_index),
+                    .publish_layered_snapshot(
+                        layered,
                         active_epoch,
                         SnapshotIntegrity::Full,
                         Some(format!("relation-epoch-{active_epoch}")),
@@ -210,6 +229,34 @@ impl super::CodeContextEngine {
                     .await;
             }
         }
+    }
+
+    /// Load the persisted contract graph of one relation epoch.
+    ///
+    /// A missing payload means the generation predates contract persistence or
+    /// semantic extraction was disabled; a payload that cannot be projected is
+    /// reported to the caller so it never turns into an empty graph.
+    async fn load_contract_graph(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<Arc<cce_contract::ContractGraph>>, EngineError> {
+        let store = self
+            .metadata_store
+            .for_project(project_id)
+            .map_err(|error| {
+                EngineError::Config(format!("cannot open project database: {error}"))
+            })?;
+        let Some(snapshot) = store
+            .contract_graph(project_id, epoch)
+            .await
+            .map_err(|error| EngineError::Config(format!("cannot read contract graph: {error}")))?
+        else {
+            return Ok(None);
+        };
+        let graph = cce_contract::ContractGraph::from_snapshot(snapshot)
+            .map_err(|error| EngineError::Config(error.to_string()))?;
+        Ok(Some(Arc::new(graph)))
     }
 
     /// Exponential backoff (seconds) before a Degraded relation runtime
@@ -317,6 +364,24 @@ impl super::CodeContextEngine {
             }
         };
         let publisher = self.get_relation_snapshot_publisher(project_id).await?;
+        // Maintenance republishing keeps the generation's contract graph and
+        // carries its facts forward; nothing is re-resolved here.
+        let contract = match self.load_contract_graph(project_id, active_epoch).await {
+            Ok(Some(graph)) => Some(cce_orchestrator::index::ContractGeneration {
+                graph,
+                facts: cce_orchestrator::index::ContractFactWrite::CarryForward,
+            }),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(
+                    project_id,
+                    active_epoch,
+                    %error,
+                    "Failed to load the contract graph before a maintenance republish"
+                );
+                None
+            }
+        };
         if let Err(error) = publisher
             .publish(
                 project_id,
@@ -325,6 +390,7 @@ impl super::CodeContextEngine {
                     chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
                 &artifact,
+                contract,
             )
             .await
         {
@@ -425,6 +491,7 @@ impl super::CodeContextEngine {
                     chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
                 &artifact,
+                None,
             )
             .await
             .map_err(cce_orchestrator::OrchestratorError::from)?;

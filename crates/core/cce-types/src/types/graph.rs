@@ -23,6 +23,13 @@ use super::relation::{RelationType, ResolvedRelation};
 /// Schema version for serialized graph payloads.
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
 
+/// Schema version for persisted contract graph payloads.
+///
+/// Bump it whenever a persisted node, edge or unresolved entry changes shape,
+/// so readers can reject payloads they cannot interpret instead of silently
+/// projecting a partial graph.
+pub const CONTRACT_GRAPH_SCHEMA_VERSION: u32 = 1;
+
 /// Namespaced node identity.
 ///
 /// The string form is `namespace:key`, for example `http:GET:/order/{id}`,
@@ -544,6 +551,51 @@ fn sanitize_kind_segment(raw: &str) -> String {
             }
         })
         .collect()
+}
+
+/// A reference the contract resolver could not bind.
+///
+/// Unresolved entries are blind spots, not absences: analysis surfaces them so
+/// a missing binding is never reported as "no impact".
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+pub struct UnresolvedReference {
+    /// Subject of the failed binding (route, statement, field, ...).
+    pub subject: String,
+    /// Edge kind the resolver tried to emit.
+    pub kind: String,
+    /// Why the binding failed; stable enough for grouping.
+    pub reason: String,
+    /// Project-relative file the reference was recorded in.
+    #[serde(default)]
+    pub file: String,
+}
+
+/// Persisted form of a resolved contract graph.
+///
+/// This is the only contract payload storage handles: it carries graph-domain
+/// types and never the extractor's fact model, so no backend has to interpret
+/// framework semantics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ContractGraphSnapshot {
+    /// Payload schema version, checked by readers before projection.
+    #[serde(default)]
+    pub schema_version: u32,
+    /// Nodes sorted by canonical id.
+    #[serde(default)]
+    pub nodes: Vec<GraphNode>,
+    /// Edges sorted by source, kind and target.
+    #[serde(default)]
+    pub edges: Vec<GraphEdge>,
+    /// Blind spots sorted by file, kind and subject.
+    #[serde(default)]
+    pub unresolved: Vec<UnresolvedReference>,
+}
+
+impl ContractGraphSnapshot {
+    /// Whether the payload is empty (no nodes, edges or blind spots).
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.edges.is_empty() && self.unresolved.is_empty()
+    }
 }
 
 /// Errors raised while constructing graph identities or kinds.

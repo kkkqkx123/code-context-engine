@@ -66,6 +66,10 @@ use super::handlers;
         handlers::graph::handle_graph_cycles,
         handlers::graph::handle_graph_structural,
         handlers::graph::handle_graph_module,
+        handlers::graph::handle_graph_contract_nodes,
+        handlers::graph::handle_graph_contract_node,
+        handlers::graph::handle_graph_contract_impact,
+        handlers::graph::handle_graph_contract_unresolved,
         handlers::wiki::handle_wiki_context,
         handlers::wiki::handle_wiki_diff,
         handlers::metrics::handle_get_metrics,
@@ -573,6 +577,12 @@ mod tests {
             "GRAPH_CYCLES_TEMPLATE" => cce_api::paths::GRAPH_CYCLES_TEMPLATE,
             "GRAPH_STRUCTURAL_TEMPLATE" => cce_api::paths::GRAPH_STRUCTURAL_TEMPLATE,
             "GRAPH_MODULE_TEMPLATE" => cce_api::paths::GRAPH_MODULE_TEMPLATE,
+            "GRAPH_CONTRACT_NODES_TEMPLATE" => cce_api::paths::GRAPH_CONTRACT_NODES_TEMPLATE,
+            "GRAPH_CONTRACT_NODE_TEMPLATE" => cce_api::paths::GRAPH_CONTRACT_NODE_TEMPLATE,
+            "GRAPH_CONTRACT_IMPACT_TEMPLATE" => cce_api::paths::GRAPH_CONTRACT_IMPACT_TEMPLATE,
+            "GRAPH_CONTRACT_UNRESOLVED_TEMPLATE" => {
+                cce_api::paths::GRAPH_CONTRACT_UNRESOLVED_TEMPLATE
+            }
             "METRICS" => cce_api::paths::METRICS,
             "METRICS_JSON" => cce_api::paths::METRICS_JSON,
             "METRICS_HISTORY" => cce_api::paths::METRICS_HISTORY,

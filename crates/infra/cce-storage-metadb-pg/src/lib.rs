@@ -8,6 +8,7 @@
 mod admission;
 mod checkpoint;
 mod config;
+mod contract;
 mod error;
 mod files;
 mod generation;
@@ -26,16 +27,16 @@ use std::time::Duration;
 use cce_circuit_breaker::CircuitBreaker;
 use cce_storage_common::metadb::{
     AdmissionAuditRecord, BatchCheckpointRecord, CheckpointRecord, CheckpointStatus, ChunkContent,
-    ChunkRecord, EntityDetailMapping, EntityFileWrite, EntityRecord, EntityWithFile,
-    FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry, FileRecord,
-    GenerationGcPlan, GenerationOverride, IndexStateProjection, MetadataStorage, NewProjectRecord,
-    OverrideDisposition, ProjectIndexManifest, ProjectRecord, ProjectUpdateRecord,
-    WorkUnitCheckpointRecord, WorkUnitStatus,
+    ChunkRecord, ContractFactRecord, EntityDetailMapping, EntityFileWrite, EntityRecord,
+    EntityWithFile, FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry,
+    FileRecord, GenerationGcPlan, GenerationOverride, IndexStateProjection, MetadataStorage,
+    NewProjectRecord, OverrideDisposition, ProjectIndexManifest, ProjectRecord,
+    ProjectUpdateRecord, WorkUnitCheckpointRecord, WorkUnitStatus,
 };
 use cce_types::error::common::ErrorClassify;
 use cce_types::{
-    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, RelationSnapshotManifest, SnapshotDelta,
-    StorageError,
+    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
+    RelationSnapshotManifest, SnapshotDelta, StorageError,
 };
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use tokio::sync::Mutex;
@@ -173,6 +174,11 @@ impl PostgresClient {
             }
             if applied < 5 {
                 tx.batch_execute(schema::V5_DDL)
+                    .await
+                    .map_err(error::classify_pg)?;
+            }
+            if applied < 6 {
+                tx.batch_execute(schema::V6_DDL)
                     .await
                     .map_err(error::classify_pg)?;
             }
@@ -709,6 +715,58 @@ impl MetadataStorage for PostgresClient {
 
     async fn db_size(&self) -> Result<u64, StorageError> {
         self.db_size().await
+    }
+
+    async fn contract_replace_facts(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        facts: &[ContractFactRecord],
+    ) -> Result<(), StorageError> {
+        self.contract_replace_facts(project_id, epoch, facts).await
+    }
+
+    async fn contract_copy_facts(
+        &self,
+        project_id: i64,
+        source_epoch: i64,
+        target_epoch: i64,
+    ) -> Result<usize, StorageError> {
+        self.contract_copy_facts(project_id, source_epoch, target_epoch)
+            .await
+    }
+
+    async fn contract_facts(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<ContractFactRecord>, StorageError> {
+        self.contract_facts(project_id, epoch).await
+    }
+
+    async fn contract_write_graph(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        graph: &ContractGraphSnapshot,
+    ) -> Result<(), StorageError> {
+        self.contract_write_graph(project_id, epoch, graph).await
+    }
+
+    async fn contract_graph(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<ContractGraphSnapshot>, StorageError> {
+        self.contract_graph(project_id, epoch).await
+    }
+
+    async fn contract_delete_epoch(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<usize, StorageError> {
+        self.contract_delete_epoch(project_id, epoch).await
     }
 
     async fn project_meta_get_int_optional(

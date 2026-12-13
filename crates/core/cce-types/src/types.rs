@@ -43,8 +43,9 @@ pub use position::{Position, Span};
 pub use file_meta::{FileInfo, ImportTable};
 
 pub use graph::{
-    Confidence, EdgeKind, Evidence, GRAPH_SCHEMA_VERSION, GraphEdge, GraphModelError, GraphNode,
-    NodeId, NodeKind,
+    CONTRACT_GRAPH_SCHEMA_VERSION, Confidence, ContractGraphSnapshot, EdgeKind, Evidence,
+    GRAPH_SCHEMA_VERSION, GraphEdge, GraphModelError, GraphNode, NodeId, NodeKind,
+    UnresolvedReference,
 };
 
 pub use ast_to_nl::{

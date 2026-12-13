@@ -5,8 +5,36 @@
 
 use async_trait::async_trait;
 use cce_codegraph::index::LayeredSnapshotIndex;
+use cce_storage_common::metadb::ContractFactRecord;
 use cce_types::{CanonicalSnapshotArtifact, SnapshotDelta, StorageError};
 use std::sync::Arc;
+
+/// How a published generation's per-file semantic facts are derived.
+#[derive(Debug, Clone)]
+pub enum ContractFactWrite {
+    /// Replace every stored fact of the new generation (full builds).
+    All(Vec<ContractFactRecord>),
+    /// Carry the base generation's facts forward, then replace these entries.
+    ///
+    /// Empty records remove that file's facts, so a re-extracted file whose
+    /// semantics disappeared never keeps stale rows.
+    Patch(Vec<ContractFactRecord>),
+    /// Carry the base generation's facts forward unchanged.
+    CarryForward,
+}
+
+/// Contract product of one build step: the resolved graph plus how its facts
+/// reach storage.
+///
+/// The graph and the symbol snapshot are published as one generation, so no
+/// query can observe a symbol graph newer than its contract graph.
+#[derive(Debug, Clone)]
+pub struct ContractGeneration {
+    /// Resolved contract graph of this generation.
+    pub graph: Arc<cce_contract::ContractGraph>,
+    /// Persistence intent for the generation's per-file facts.
+    pub facts: ContractFactWrite,
+}
 
 /// State of the query path when a full relation rebuild starts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,14 +93,20 @@ pub trait RelationSnapshotPublisher: Send + Sync {
 
     /// Validate, persist, activate, and expose a complete snapshot.
     ///
-    /// The artifact is the sole input. Validation, publication and the
-    /// runtime projection are derived from its rows and the activated epoch;
-    /// no build-time graph is retained or shared with the runtime.
+    /// The artifact is the sole input for the symbol graph. Validation,
+    /// publication and the runtime projection are derived from its rows and
+    /// the activated epoch; no build-time symbol graph is retained or shared
+    /// with the runtime.
+    ///
+    /// `contract` is the contract product resolved from the same build's
+    /// semantic facts: its graph and facts are written against the new epoch
+    /// in the same atomic step, so every query sees one generation.
     async fn publish(
         &self,
         project_id: i64,
         operation_id: &str,
         artifact: &CanonicalSnapshotArtifact,
+        contract: Option<ContractGeneration>,
     ) -> Result<RelationPublication, StorageError>;
 
     /// Settle a full rebuild that ended without publishing a new generation.
@@ -106,12 +140,18 @@ pub trait RelationSnapshotPublisher: Send + Sync {
     /// the view is used read-only. When `None` (cold path: no cache, e.g. after
     /// a full index or process restart), implementations fall back to loading
     /// the base from the store.
+    ///
+    /// `contract` carries the contract graph of the new generation together
+    /// with the facts of the files this delta re-extracted. Its graph covers
+    /// the whole project (base facts plus the patch), so hot updates keep the
+    /// contract graph visible instead of dropping it.
     async fn publish_delta(
         &self,
         project_id: i64,
         operation_id: &str,
         delta: SnapshotDelta,
         base: Option<LayeredSnapshotIndex>,
+        contract: Option<ContractGeneration>,
     ) -> Result<RelationPublication, StorageError>;
 
     /// Compact the project's delta chain when it crosses the implementation's

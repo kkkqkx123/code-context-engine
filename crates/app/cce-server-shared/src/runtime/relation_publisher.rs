@@ -7,8 +7,8 @@ use cce_codegraph::index::RelationIndexView;
 use cce_codegraph::index::snapshot_index::{LayeredSnapshotIndex, RelationSnapshotIndex};
 use cce_orchestrator::index::MetadataStore;
 use cce_orchestrator::index::{
-    RelationPublication, RelationRebuildPreparation, RelationSnapshotPublisher,
-    ResolutionPipelineService,
+    ContractFactWrite, ContractGeneration, RelationPublication, RelationRebuildPreparation,
+    RelationSnapshotPublisher, ResolutionPipelineService,
 };
 use cce_storage_common::MetadataStorage;
 use cce_types::relation::RelationSnapshotStore;
@@ -173,6 +173,67 @@ impl ServerRelationSnapshotPublisher {
         }
     }
 
+    /// Persist one generation's semantic facts and resolved contract graph.
+    ///
+    /// The graph and facts are written before the manifest is activated, so a
+    /// failure here keeps the previous generation serving and leaves the new
+    /// epoch unactivated instead of exposing a symbol graph without its
+    /// contract graph.
+    async fn persist_contract(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        base_epoch: Option<i64>,
+        contract: &ContractGeneration,
+    ) -> Result<(), StorageError> {
+        match &contract.facts {
+            ContractFactWrite::All(facts) => {
+                self.store
+                    .contract_replace_facts(project_id, epoch, facts)
+                    .await?;
+            }
+            ContractFactWrite::Patch(facts) => {
+                if let Some(base) = base_epoch {
+                    self.store
+                        .contract_copy_facts(project_id, base, epoch)
+                        .await?;
+                }
+                self.store
+                    .contract_replace_facts(project_id, epoch, facts)
+                    .await?;
+            }
+            ContractFactWrite::CarryForward => {
+                if let Some(base) = base_epoch {
+                    self.store
+                        .contract_copy_facts(project_id, base, epoch)
+                        .await?;
+                }
+            }
+        }
+        self.store
+            .contract_write_graph(project_id, epoch, &contract.graph.to_snapshot())
+            .await
+    }
+
+    /// Load a persisted contract graph of one epoch, if present.
+    ///
+    /// A missing payload is recorded as "no contract graph" (the epochs
+    /// predate persistence or semantic extraction was disabled); a payload
+    /// that cannot be projected is an error so a corrupt generation is never
+    /// served as an empty graph.
+    async fn load_contract_graph(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<Arc<cce_contract::ContractGraph>>, StorageError> {
+        let Some(snapshot) = self.store.contract_graph(project_id, epoch).await? else {
+            return Ok(None);
+        };
+        let graph = cce_contract::ContractGraph::from_snapshot(snapshot)
+            .map_err(|error| StorageError::validation(error.to_string()))?;
+        Ok(Some(Arc::new(graph)))
+    }
+
     pub(crate) async fn has_project_publication_candidate(
         &self,
         project_id: i64,
@@ -334,6 +395,49 @@ impl ServerRelationSnapshotPublisher {
             }
         };
 
+        // Compaction republishes the same contract graph under the new epoch
+        // and carries the fact rows forward, so the compacted generation stays
+        // independently loadable.
+        let carried_graph = match self.load_contract_graph(project_id, active_epoch).await {
+            Ok(graph) => graph.or(
+                match self.load_contract_graph(project_id, base_epoch).await {
+                    Ok(graph) => graph,
+                    Err(error) => {
+                        tracing::warn!(
+                            project_id,
+                            base_epoch,
+                            %error,
+                            "Failed to load the base contract graph during compaction"
+                        );
+                        None
+                    }
+                },
+            ),
+            Err(error) => {
+                tracing::warn!(
+                    project_id,
+                    epoch = active_epoch,
+                    %error,
+                    "Failed to load the active contract graph during compaction"
+                );
+                None
+            }
+        };
+        if let Some(graph) = &carried_graph {
+            let carry = ContractGeneration {
+                graph: Arc::clone(graph),
+                facts: ContractFactWrite::CarryForward,
+            };
+            if let Err(error) = self
+                .persist_contract(project_id, epoch, Some(base_epoch), &carry)
+                .await
+            {
+                self.mark_candidate_failed(project_id, epoch, &error).await;
+                self.runtime.report_failure(error.to_string()).await;
+                return Err(error);
+            }
+        }
+
         let data_epoch = self.active_data_epoch(project_id).await?;
         if let Err(error) = self
             .store
@@ -360,9 +464,11 @@ impl ServerRelationSnapshotPublisher {
             epoch,
             cce_types::ShardQueryConfig::default(),
         )?);
+        let layered =
+            Arc::new(LayeredSnapshotIndex::new(snapshot_index).with_contract_opt(carried_graph));
         self.runtime
-            .publish_snapshot(
-                Arc::clone(&snapshot_index),
+            .publish_layered_snapshot(
+                Arc::clone(&layered),
                 epoch,
                 integrity,
                 Some(format!("{operation_id}-compaction")),
@@ -377,7 +483,7 @@ impl ServerRelationSnapshotPublisher {
 
         Ok(RelationPublication {
             relation_epoch: epoch,
-            snapshot: Arc::new(LayeredSnapshotIndex::new(snapshot_index)),
+            snapshot: layered,
             // Compaction republishes an already validated chain; the
             // validate/write/activate/load split only applies to full
             // artifact publishes.
@@ -430,8 +536,26 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                     } else {
                         SnapshotIntegrity::Full
                     };
+                    let contract_graph =
+                        match self.load_contract_graph(project_id, active_epoch).await {
+                            Ok(graph) => graph,
+                            Err(error) => {
+                                tracing::warn!(
+                                    project_id,
+                                    active_epoch,
+                                    %error,
+                                    "Failed to load the contract graph of the previous generation; \
+                                     continuing without it"
+                                );
+                                None
+                            }
+                        };
+                    let layered = Arc::new(
+                        LayeredSnapshotIndex::new(Arc::new(index))
+                            .with_contract_opt(contract_graph),
+                    );
                     self.runtime
-                        .publish_snapshot(Arc::new(index), active_epoch, integrity, None)
+                        .publish_layered_snapshot(layered, active_epoch, integrity, None)
                         .await;
                 }
                 Err(error) => {
@@ -463,6 +587,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         project_id: i64,
         operation_id: &str,
         artifact: &CanonicalSnapshotArtifact,
+        contract: Option<ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         let _guard = self.publish_lock.lock().await;
 
@@ -486,6 +611,11 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         self.runtime.set_updating().await;
         let integrity = Self::integrity(artifact);
         let shard_config = cce_types::ShardQueryConfig::default();
+        let previous_epoch = self
+            .store
+            .project_meta_get_int_optional(project_id, "active_relation_epoch")
+            .await?
+            .filter(|epoch| *epoch > 0);
 
         // The artifact was produced by streaming canonical rows through the
         // external sort used for both fingerprints. Its counts and row shape
@@ -510,6 +640,15 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 return Err(error);
             }
         };
+        if let Some(ref contract) = contract
+            && let Err(error) = self
+                .persist_contract(project_id, epoch, previous_epoch, contract)
+                .await
+        {
+            self.mark_candidate_failed(project_id, epoch, &error).await;
+            self.runtime.report_failure(error.to_string()).await;
+            return Err(error);
+        }
         let write_ms = write_started.elapsed().as_millis() as u64;
 
         let project_candidate = self.has_project_publication_candidate(project_id).await?;
@@ -534,10 +673,18 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
             epoch,
             shard_config,
         )?);
+        let contract_graph = match contract {
+            Some(contract) => Some(contract.graph),
+            None => self.load_contract_graph(project_id, epoch).await?,
+        };
+        let layered = Arc::new(
+            cce_codegraph::index::LayeredSnapshotIndex::new(Arc::clone(&published))
+                .with_contract_opt(contract_graph),
+        );
         if !project_candidate {
             self.runtime
-                .publish_snapshot(
-                    Arc::clone(&published),
+                .publish_layered_snapshot(
+                    Arc::clone(&layered),
                     epoch,
                     integrity,
                     Some(operation_id.to_string()),
@@ -547,7 +694,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         let load_ms = load_started.elapsed().as_millis() as u64;
         Ok(RelationPublication {
             relation_epoch: epoch,
-            snapshot: Arc::new(LayeredSnapshotIndex::new(published)),
+            snapshot: layered,
             validate_ms,
             write_ms,
             activate_ms,
@@ -583,6 +730,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         operation_id: &str,
         delta: SnapshotDelta,
         base: Option<LayeredSnapshotIndex>,
+        contract: Option<ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         let _guard = self.publish_lock.lock().await;
 
@@ -678,6 +826,35 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 return Err(error);
             }
         };
+        let contract_graph = match contract {
+            Some(contract) => {
+                if let Err(error) = self
+                    .persist_contract(project_id, epoch, Some(delta.base_epoch), &contract)
+                    .await
+                {
+                    self.mark_candidate_failed(project_id, epoch, &error).await;
+                    self.runtime.report_failure(error.to_string()).await;
+                    return Err(error);
+                }
+                Some(contract.graph)
+            }
+            // A delta that reuses the base generation's contract payload keeps
+            // the previous graph visible instead of dropping it. A load
+            // failure only costs the contract projection: the symbol delta is
+            // still correct, so it is reported and published without it.
+            None => match self.load_contract_graph(project_id, delta.base_epoch).await {
+                Ok(graph) => graph,
+                Err(error) => {
+                    tracing::warn!(
+                        project_id,
+                        base_epoch = delta.base_epoch,
+                        %error,
+                        "Failed to load the base generation's contract graph for a delta publish"
+                    );
+                    None
+                }
+            },
+        };
 
         // Zero-copy runtime projection: share the base's maps into the
         // snapshot view instead of deep-copying them (the caller keeps the
@@ -687,17 +864,17 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         // time without an O(project) merge.
         let delta_arc = Arc::new(delta);
         let layered = if scoped_base.deltas.is_empty() {
-            Arc::new(LayeredSnapshotIndex::with_delta(
-                Arc::clone(&scoped_base.base),
-                delta_arc,
-            ))
+            Arc::new(
+                LayeredSnapshotIndex::with_delta(Arc::clone(&scoped_base.base), delta_arc)
+                    .with_contract_opt(contract_graph),
+            )
         } else {
             let mut deltas = scoped_base.deltas.clone();
             deltas.push(delta_arc);
-            Arc::new(LayeredSnapshotIndex::with_deltas(
-                Arc::clone(&scoped_base.base),
-                deltas,
-            ))
+            Arc::new(
+                LayeredSnapshotIndex::with_deltas(Arc::clone(&scoped_base.base), deltas)
+                    .with_contract_opt(contract_graph),
+            )
         };
 
         let project_candidate = self.has_project_publication_candidate(project_id).await?;

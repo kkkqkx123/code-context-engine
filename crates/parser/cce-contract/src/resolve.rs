@@ -6,13 +6,19 @@
 
 use std::collections::BTreeMap;
 
-use cce_types::{Confidence, EdgeKind, Evidence, GraphEdge, GraphNode, NodeId, NodeKind};
+use cce_types::{
+    CONTRACT_GRAPH_SCHEMA_VERSION, Confidence, ContractGraphSnapshot, EdgeKind, Evidence,
+    GraphEdge, GraphNode, NodeId, NodeKind,
+};
 
 use crate::facts::{
     FactPayload, MapperFact, RouteFact, SemanticConfig, SemanticFact, SqlStatementFact,
     TableRefFact, TypeFact,
 };
 use crate::util::simple_name;
+
+/// A reference the resolver could not bind.
+pub use cce_types::UnresolvedReference as Unresolved;
 
 /// Resolved contract graph plus blind spots.
 #[derive(Debug, Clone, Default)]
@@ -45,16 +51,56 @@ impl ContractGraph {
     pub fn edges_from<'a>(&'a self, id: &'a NodeId) -> impl Iterator<Item = &'a GraphEdge> + 'a {
         self.edges.iter().filter(move |edge| &edge.from == id)
     }
+
+    /// Persistable form of this graph.
+    pub fn to_snapshot(&self) -> ContractGraphSnapshot {
+        ContractGraphSnapshot {
+            schema_version: CONTRACT_GRAPH_SCHEMA_VERSION,
+            nodes: self.nodes.clone(),
+            edges: self.edges.clone(),
+            unresolved: self.unresolved.clone(),
+        }
+    }
+
+    /// Rebuild a graph from a persisted payload.
+    ///
+    /// Readers reject payloads written by a different schema version instead
+    /// of projecting a shape they cannot interpret; an empty node list is a
+    /// legitimate "no contract nodes" graph.
+    pub fn from_snapshot(snapshot: ContractGraphSnapshot) -> Result<Self, ContractSnapshotError> {
+        if snapshot.schema_version != CONTRACT_GRAPH_SCHEMA_VERSION {
+            return Err(ContractSnapshotError::SchemaVersion {
+                found: snapshot.schema_version,
+                expected: CONTRACT_GRAPH_SCHEMA_VERSION,
+            });
+        }
+        Ok(Self {
+            nodes: snapshot.nodes,
+            edges: snapshot.edges,
+            unresolved: snapshot.unresolved,
+        })
+    }
 }
 
-/// A reference the resolver could not bind.
+/// Why a persisted contract graph payload cannot be projected.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unresolved {
-    pub subject: String,
-    pub kind: String,
-    pub reason: String,
-    pub file: String,
+pub enum ContractSnapshotError {
+    /// Payload written by an incompatible schema version.
+    SchemaVersion { found: u32, expected: u32 },
 }
+
+impl std::fmt::Display for ContractSnapshotError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SchemaVersion { found, expected } => write!(
+                formatter,
+                "contract graph payload schema {found} is not readable (expected {expected})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ContractSnapshotError {}
 
 /// Resolve all facts into a deterministic graph.
 ///

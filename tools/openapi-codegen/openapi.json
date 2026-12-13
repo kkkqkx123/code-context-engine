@@ -3256,6 +3256,361 @@
         }
       }
     },
+    "/api/project/{project_id}/graph/contract/impact": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Handle forward contract impact analysis.",
+        "operationId": "handle_graph_contract_impact",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "description": "Contract node id to start from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "description": "Maximum forward reachability depth.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphContractImpactResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown contract node",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Contract graph unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/project/{project_id}/graph/contract/node": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Handle one contract node with its incident edges.",
+        "operationId": "handle_graph_contract_node",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "description": "Contract node id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum edges returned per direction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphContractNeighborhoodResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown contract node",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Contract graph unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/project/{project_id}/graph/contract/nodes": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Handle contract node listing.",
+        "operationId": "handle_graph_contract_nodes",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Restrict to one node kind (`http_endpoint`, `dto`, `table`, ...);\nempty lists every kind.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphContractNodesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Contract graph unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/project/{project_id}/graph/contract/unresolved": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Handle unresolved contract reference listing.",
+        "operationId": "handle_graph_contract_unresolved",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphContractUnresolvedResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Contract graph unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/project/{project_id}/graph/cycles": {
       "get": {
         "tags": [
@@ -7440,6 +7795,159 @@
           "reference_chunk_missing"
         ]
       },
+      "ContractEdge": {
+        "type": "object",
+        "description": "One edge of the contract graph.",
+        "required": [
+          "source",
+          "target",
+          "kind",
+          "confidence"
+        ],
+        "properties": {
+          "attrs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "confidence": {
+            "type": "string",
+            "description": "`extracted`, `inferred`, or `heuristic`."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractEvidence"
+            }
+          },
+          "kind": {
+            "type": "string",
+            "description": "Domain-prefixed edge kind (`http.handled_by`, `sql.reads_table`, ...)."
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "ContractEvidence": {
+        "type": "object",
+        "description": "Where one edge was derived from.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ContractNode": {
+        "type": "object",
+        "description": "One node of the contract graph.\n\n`kind` is the published node kind (`http_endpoint`, `dto`, `table`,\n`sql_statement`, `mapper`, ...). `attrs` carries framework details such as\nthe HTTP method or the statement category.",
+        "required": [
+          "id",
+          "stable_id",
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "attrs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Parent node id, when the node is nested (a field inside a DTO, ...)."
+          },
+          "source_location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source location (`L<line>`), when the node was extracted from source."
+          },
+          "stable_id": {
+            "type": "string",
+            "description": "Cross-generation identity used by findings and acknowledgements."
+          },
+          "subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ContractUnresolved": {
+        "type": "object",
+        "description": "A reference the resolver could not bind.",
+        "required": [
+          "subject",
+          "kind",
+          "reason",
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "File that produced the reference."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Reference family (`route`, `dto`, `table`, `sql`, ...)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the reference stayed unbound."
+          },
+          "subject": {
+            "type": "string",
+            "description": "What the resolver tried to bind (a path, a type name, an SQL id, ...)."
+          }
+        }
+      },
       "CreateProjectRequest": {
         "type": "object",
         "description": "Create project request",
@@ -8966,6 +9474,143 @@
             "type": "integer",
             "description": "Component count before pagination.",
             "minimum": 0
+          }
+        }
+      },
+      "GraphContractImpactResponse": {
+        "type": "object",
+        "description": "Contract impact response.",
+        "required": [
+          "success",
+          "relation_epoch",
+          "start",
+          "nodes",
+          "truncated"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractNode"
+            },
+            "description": "Reachable nodes including the start node."
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_info": {},
+          "start": {
+            "$ref": "#/components/schemas/ContractNode"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the node budget stopped the walk early."
+          }
+        }
+      },
+      "GraphContractNeighborhoodResponse": {
+        "type": "object",
+        "description": "Contract neighborhood response.",
+        "required": [
+          "success",
+          "relation_epoch",
+          "node",
+          "outgoing",
+          "incoming",
+          "truncated"
+        ],
+        "properties": {
+          "incoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractEdge"
+            }
+          },
+          "node": {
+            "$ref": "#/components/schemas/ContractNode"
+          },
+          "outgoing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractEdge"
+            }
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_info": {},
+          "success": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the per-direction edge limit dropped any edge."
+          }
+        }
+      },
+      "GraphContractNodesResponse": {
+        "type": "object",
+        "description": "Contract node listing response.",
+        "required": [
+          "success",
+          "relation_epoch",
+          "nodes",
+          "total_nodes"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractNode"
+            }
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_info": {},
+          "success": {
+            "type": "boolean"
+          },
+          "total_nodes": {
+            "type": "integer",
+            "description": "Matching nodes before pagination.",
+            "minimum": 0
+          }
+        }
+      },
+      "GraphContractUnresolvedResponse": {
+        "type": "object",
+        "description": "Unresolved reference listing response.",
+        "required": [
+          "success",
+          "relation_epoch",
+          "unresolved",
+          "total"
+        ],
+        "properties": {
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_info": {},
+          "success": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unresolved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractUnresolved"
+            }
           }
         }
       },
@@ -13011,6 +13656,15 @@
           "hub": {
             "type": "string",
             "description": "File holding the hub member, empty when unknown."
+          },
+          "id": {
+            "type": "integer",
+            "description": "Stable community id within the export, largest community first.",
+            "minimum": 0
+          },
+          "signature": {
+            "type": "string",
+            "description": "Membership fingerprint, stable for identical membership."
           }
         }
       },
@@ -13029,8 +13683,47 @@
             },
             "description": "Largest community first."
           },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WikiCommunityEdge"
+            },
+            "description": "Cross-community dependencies, heaviest first."
+          },
+          "low_cohesion": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Stable ids of low-cohesion communities needing attention."
+          },
           "truncated": {
             "type": "boolean"
+          }
+        }
+      },
+      "WikiCommunityEdge": {
+        "type": "object",
+        "description": "One cross-community dependency: file edges crossing two communities.",
+        "required": [
+          "from_community",
+          "to_community",
+          "weight"
+        ],
+        "properties": {
+          "from_community": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to_community": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "weight": {
+            "type": "integer",
+            "description": "Number of file-level dependency edges crossing the pair.",
+            "minimum": 0
           }
         }
       },

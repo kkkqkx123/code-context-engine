@@ -694,6 +694,19 @@ impl RelationUpdateProcessor {
                 }
             }
 
+            // Resolve the contract graph of the new generation from the base
+            // generation's persisted facts plus this candidate's re-extracted
+            // files. The provider keeps only the changed fact rows as a patch;
+            // the graph itself always covers the whole project.
+            let contract = Self::contract_generation(
+                store,
+                project_id,
+                active_epoch,
+                builder.index(),
+                builder.semantic_config(),
+            )
+            .await?;
+
             // Append the published delta to the layered cache. No full
             // materialization on the hot path: the base is shared and only
             // compaction (inside the cache, when the chain crosses a
@@ -705,6 +718,7 @@ impl RelationUpdateProcessor {
                     operation_id,
                     delta,
                     Some(base_view.as_ref().clone()),
+                    contract,
                 )
                 .await
             {
@@ -735,6 +749,69 @@ impl RelationUpdateProcessor {
                 .map(|e| e.to_string())
                 .unwrap_or_else(|| "unknown error".to_string())
         )))
+    }
+
+    /// Resolve the contract graph of a new generation for a sparse candidate.
+    ///
+    /// The base generation's persisted facts supply the untouched files; the
+    /// candidate contributes only the files this update re-extracted. The
+    /// merged fact set is resolved with the same configuration as the build,
+    /// so the published graph stays deterministic and the symbol delta and the
+    /// contract graph remain one generation. Returns `None` when neither side
+    /// carries facts (semantic extraction disabled or nothing to extract).
+    async fn contract_generation(
+        store: &MetadataStore,
+        project_id: i64,
+        base_epoch: i64,
+        candidate: &RelationIndex,
+        semantic: &cce_contract::SemanticConfig,
+    ) -> Result<Option<crate::index::ContractGeneration>> {
+        let base_facts = store
+            .contract_facts(project_id, base_epoch)
+            .await
+            .map_err(|error| {
+                HotUpdateError::relation(format!("cannot read base contract facts: {error}"))
+            })?;
+        let changed = candidate.contract_fact_entries();
+        if base_facts.is_empty() && changed.is_empty() {
+            return Ok(None);
+        }
+        let mut merged: std::collections::BTreeMap<String, Vec<cce_contract::SemanticFact>> =
+            std::collections::BTreeMap::new();
+        for record in base_facts {
+            let facts: Vec<cce_contract::SemanticFact> = serde_json::from_str(&record.facts_json)
+                .map_err(|error| {
+                HotUpdateError::relation(format!(
+                    "cannot decode persisted contract facts for {}: {error}",
+                    record.file
+                ))
+            })?;
+            merged.insert(record.file, facts);
+        }
+        let mut patch = Vec::with_capacity(changed.len());
+        for (file, facts) in changed {
+            let facts_json = serde_json::to_string(&facts).map_err(|error| {
+                HotUpdateError::relation(format!(
+                    "cannot encode contract facts for {file}: {error}"
+                ))
+            })?;
+            patch.push(cce_storage_common::metadb::ContractFactRecord::new(
+                file.clone(),
+                facts_json,
+                facts.len() as u32,
+            ));
+            if facts.is_empty() {
+                merged.remove(&file);
+            } else {
+                merged.insert(file, facts);
+            }
+        }
+        let facts: Vec<cce_contract::SemanticFact> = merged.into_values().flatten().collect();
+        let graph = cce_contract::resolve(&facts, semantic);
+        Ok(Some(crate::index::ContractGeneration {
+            graph: Arc::new(graph),
+            facts: crate::index::ContractFactWrite::Patch(patch),
+        }))
     }
 
     /// Construct and publish a complete candidate graph from explicit changes.
@@ -1131,5 +1208,166 @@ impl UpdateProcessor for RelationUpdateProcessor {
                 error_count: 0,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cce_storage_common::metadb::{ContractFactRecord, NewProjectRecord};
+
+    const BASE_CONTROLLER: &str = r#"
+package com.example.web;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/base")
+public class BaseController {
+    @GetMapping("/old")
+    public String oldRoute() { return null; }
+}
+"#;
+
+    const CHANGED_CONTROLLER: &str = r#"
+package com.example.web;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/changed")
+public class BaseController {
+    @GetMapping("/new")
+    public String newRoute() { return null; }
+}
+"#;
+
+    const ADDED_CONTROLLER: &str = r#"
+package com.example.web;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/added")
+public class AddedController {
+    @GetMapping("/list")
+    public String list() { return null; }
+}
+"#;
+
+    fn facts_of(path: &str, source: &str) -> Vec<cce_contract::SemanticFact> {
+        cce_contract::extract_file(
+            path,
+            "java",
+            source,
+            &cce_contract::SemanticConfig::default(),
+        )
+    }
+
+    fn route_names(graph: &cce_contract::ContractGraph) -> Vec<String> {
+        graph
+            .nodes
+            .iter()
+            .filter(|node| node.kind.as_str() == "http_endpoint")
+            .map(|node| node.name.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn contract_generation_merges_base_facts_with_the_candidate_patch() {
+        let store = crate::index::in_memory_metadata_store().expect("in-memory store");
+        store
+            .project_insert(&NewProjectRecord::new(
+                "contract-merge".to_string(),
+                "/tmp/contract-merge".to_string(),
+            ))
+            .await
+            .expect("project");
+        let epoch = store
+            .snapshot_allocate(1, "operation-contract-merge", "cfg")
+            .await
+            .expect("epoch");
+
+        let base_facts = facts_of("BaseController.java", BASE_CONTROLLER);
+        let base_json = serde_json::to_string(&base_facts).expect("base facts serialize");
+        store
+            .contract_replace_facts(
+                1,
+                epoch,
+                &[ContractFactRecord::new(
+                    "BaseController.java",
+                    base_json,
+                    base_facts.len() as u32,
+                )],
+            )
+            .await
+            .expect("base facts persisted");
+
+        // The sparse candidate only carries the files this update re-extracted.
+        let candidate = RelationIndex::new();
+        candidate.record_contract_facts(
+            "BaseController.java",
+            facts_of("BaseController.java", CHANGED_CONTROLLER),
+        );
+        candidate.record_contract_facts(
+            "AddedController.java",
+            facts_of("AddedController.java", ADDED_CONTROLLER),
+        );
+
+        let generation = RelationUpdateProcessor::contract_generation(
+            &store,
+            1,
+            epoch,
+            &candidate,
+            &cce_contract::SemanticConfig::default(),
+        )
+        .await
+        .expect("generation")
+        .expect("facts exist on both sides");
+
+        let routes = route_names(&generation.graph);
+        assert!(
+            routes.iter().any(|route| route.contains("/changed/new")),
+            "the re-extracted file replaces its base route: {routes:?}"
+        );
+        assert!(
+            routes.iter().any(|route| route.contains("/added/list")),
+            "new files join the graph: {routes:?}"
+        );
+        assert!(
+            !routes.iter().any(|route| route.contains("/base/old")),
+            "the replaced base route is gone: {routes:?}"
+        );
+
+        match &generation.facts {
+            crate::index::ContractFactWrite::Patch(patch) => {
+                assert_eq!(patch.len(), 2, "only changed files are patched");
+            }
+            other => panic!("expected a fact patch, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn contract_generation_is_absent_without_facts_on_either_side() {
+        let store = crate::index::in_memory_metadata_store().expect("in-memory store");
+        store
+            .project_insert(&NewProjectRecord::new(
+                "contract-empty".to_string(),
+                "/tmp/contract-empty".to_string(),
+            ))
+            .await
+            .expect("project");
+        let epoch = store
+            .snapshot_allocate(1, "operation-contract-empty", "cfg")
+            .await
+            .expect("epoch");
+
+        let generation = RelationUpdateProcessor::contract_generation(
+            &store,
+            1,
+            epoch,
+            &RelationIndex::new(),
+            &cce_contract::SemanticConfig::default(),
+        )
+        .await
+        .expect("generation");
+        assert!(
+            generation.is_none(),
+            "without facts no contract generation is published"
+        );
     }
 }

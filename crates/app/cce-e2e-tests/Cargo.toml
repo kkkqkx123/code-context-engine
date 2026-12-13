@@ -16,6 +16,7 @@ cce-plugin = { path = "../../core/cce-plugin" }
 cce-llm = { path = "../../core/cce-llm" }
 cce-parser = { path = "../../parser/cce-parser" }
 cce-codegraph = { path = "../../parser/cce-codegraph" }
+cce-contract = { path = "../../parser/cce-contract" }
 cce-storage-bm25 = { path = "../../infra/cce-storage-bm25" }
 cce-storage-common = { path = "../../infra/cce-storage-common" }
 cce-storage-vector-local = { path = "../../infra/cce-storage-vector-local" }

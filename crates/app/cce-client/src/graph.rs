@@ -1,10 +1,13 @@
 //! Relation-graph traversal and analysis.
 
 use cce_api::models::{
-    CommunitiesQuery, ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery,
-    GraphCommunitiesResponse, GraphComponentsResponse, GraphCyclesResponse, GraphEntityImpactResponse, GraphImpactResponse,
-    GraphModuleResponse, GraphPathQuery, GraphPathResponse, GraphStructuralResponse,
-    GraphSubgraphResponse, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
+    CommunitiesQuery, ComponentsQuery, ContractImpactQuery, ContractNeighborhoodQuery,
+    ContractNodesQuery, ContractUnresolvedQuery, CyclesQuery, EgoQuery, EntityImpactQuery,
+    ExportQuery, GraphCommunitiesResponse, GraphComponentsResponse, GraphContractImpactResponse,
+    GraphContractNeighborhoodResponse, GraphContractNodesResponse, GraphContractUnresolvedResponse,
+    GraphCyclesResponse, GraphEntityImpactResponse, GraphImpactResponse, GraphModuleResponse,
+    GraphPathQuery, GraphPathResponse, GraphStructuralResponse, GraphSubgraphResponse, ImpactQuery,
+    ModuleQuery, StructuralQuery, SubgraphQuery,
 };
 use cce_api::paths;
 
@@ -160,6 +163,62 @@ impl Client {
     ) -> Result<GraphModuleResponse, ClientError> {
         self.get_json_query(
             paths::project_scoped(paths::GRAPH_MODULE_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Contract nodes, optionally restricted to one kind.
+    pub async fn graph_contract_nodes(
+        &self,
+        project_id: i64,
+        query: &ContractNodesQuery,
+    ) -> Result<GraphContractNodesResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::GRAPH_CONTRACT_NODES_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// One contract node with its incident edges.
+    pub async fn graph_contract_node(
+        &self,
+        project_id: i64,
+        query: &ContractNeighborhoodQuery,
+    ) -> Result<GraphContractNeighborhoodResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::GRAPH_CONTRACT_NODE_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Forward reachability from one contract node.
+    pub async fn graph_contract_impact(
+        &self,
+        project_id: i64,
+        query: &ContractImpactQuery,
+    ) -> Result<GraphContractImpactResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::GRAPH_CONTRACT_IMPACT_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Unresolved references recorded by the contract resolver.
+    pub async fn graph_contract_unresolved(
+        &self,
+        project_id: i64,
+        query: &ContractUnresolvedQuery,
+    ) -> Result<GraphContractUnresolvedResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::GRAPH_CONTRACT_UNRESOLVED_TEMPLATE, project_id),
             query,
             INTERACTIVE_BUDGET,
         )

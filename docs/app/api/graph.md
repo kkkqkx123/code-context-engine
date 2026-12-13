@@ -293,6 +293,68 @@
 
 ---
 
+## 契约图查询
+
+契约图由语义抽取阶段产生（HTTP 路由、DTO、数据库表、SQL 语句、Mapper 等），与符号图在同一代快照中发布，并按关系 epoch 持久化：进程重启后由冷启动加载同一代的契约图，热更新与压缩沿用或重建对应代的契约图。以下端点只投影已发布结果，不做抽取、解析或重建。
+
+契约图不可用的两种情况：
+
+- 当前代快照发布时没有契约图（语义抽取关闭，或该代由不支持契约数据的旧版本产生）；此时四个端点统一返回 `503` `SERVICE_UNAVAILABLE`，提示执行一次全量索引；
+- 语义抽取开启但项目没有任何契约节点（例如纯前端脚本仓）；此时返回空页与 `total_nodes = 0`，表示「没有契约节点」而不是不可用。
+
+该判断是显式的：不会用空列表伪装成不可用，也不会用不可用掩盖空结果。
+
+节点 ID 与列表端点返回的 `id` 一致；`stable_id` 跨代稳定。`kind` 取值示例：`http_endpoint`、`dto`、`table`、`sql_statement`、`mapper`。
+
+### GET /api/project/{project_id}/graph/contract/nodes
+
+| 字段 | 类型 | 必填 | 默认值 | 描述 |
+|------|------|------|--------|------|
+| `kind` | string | 否 | `""` | 限制为单个节点类型；空值表示全部 |
+| `offset` | number | 否 | `0` | 分页偏移 |
+| `limit` | number | 否 | `500` | 分页上限（最大 5000） |
+
+响应 `GraphContractNodesResponse`：`nodes`、`total_nodes`（分页前数量）。
+
+### GET /api/project/{project_id}/graph/contract/node
+
+| 字段 | 类型 | 必填 | 默认值 | 描述 |
+|------|------|------|--------|------|
+| `node` | string | **是** | - | 契约节点 ID |
+| `limit` | number | 否 | `500` | 每个方向返回的边上限（最大 2000） |
+
+响应 `GraphContractNeighborhoodResponse`：`node`、`outgoing`、`incoming`、`truncated`（边上限是否截断）。
+
+### GET /api/project/{project_id}/graph/contract/impact
+
+| 字段 | 类型 | 必填 | 默认值 | 描述 |
+|------|------|------|--------|------|
+| `node` | string | **是** | - | 起始契约节点 ID |
+| `depth` | number | 否 | `3` | 前向可达深度（1–10） |
+
+响应 `GraphContractImpactResponse`：`start`、`nodes`（可达节点，含起点，按 ID 排序）、`truncated`（节点预算是否截断）。可达性只沿正向边计算。
+
+### GET /api/project/{project_id}/graph/contract/unresolved
+
+| 字段 | 类型 | 必填 | 默认值 | 描述 |
+|------|------|------|--------|------|
+| `offset` | number | 否 | `0` | 分页偏移 |
+| `limit` | number | 否 | `500` | 分页上限（最大 5000） |
+
+响应 `GraphContractUnresolvedResponse`：`unresolved`（`subject`、`kind`、`reason`、`file`）、`total`。
+
+### 契约边结构
+
+| 字段 | 类型 | 描述 |
+|------|------|------|
+| `source` / `target` | string | 源/目标契约节点 ID |
+| `kind` | string | 领域前缀关系，如 `http.handled_by`、`sql.reads_table` |
+| `confidence` | string | `extracted` / `inferred` / `heuristic` |
+| `evidence` | ContractEvidence[] | 来源文件、符号与说明 |
+| `attrs` | object | 关系附加属性 |
+
+---
+
 ## 通用数据结构
 
 ### GraphNode
@@ -360,6 +422,10 @@ cce graph entity-impact <seed> --project-id <id> [--max-depth N]
 cce graph cycles --project-id <id> [--level entity|file] [--limit N]
 cce graph structural <seed> --kind <kind> --project-id <id> [--direction out]
 cce graph module <file> --project-id <id>
+cce graph contract-nodes --project-id <id> [--kind dto] [--offset N] [--limit N]
+cce graph contract-node <node> --project-id <id> [--limit N]
+cce graph contract-impact <node> --project-id <id> [--depth N]
+cce graph contract-unresolved --project-id <id> [--offset N] [--limit N]
 ```
 
 所有子命令支持 `--format json` 获取原始响应。

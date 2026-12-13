@@ -1,9 +1,12 @@
 use super::RelationRuntime;
 use super::relation_publisher::*;
 use cce_codegraph::index::snapshot_loader::RelationSnapshotLoader;
-use cce_orchestrator::index::{MetadataStore, in_memory_metadata_store};
+use cce_orchestrator::index::{
+    ContractFactWrite, ContractGeneration, MetadataStore, in_memory_metadata_store,
+};
 use cce_orchestrator::index::{RelationPublication, RelationSnapshotPublisher};
 use cce_storage_common::MetadataStorage;
+use cce_storage_common::metadb::ContractFactRecord;
 use cce_types::{CanonicalRelationSnapshot, CanonicalSnapshotArtifact, SnapshotDelta};
 use std::sync::Arc;
 
@@ -140,7 +143,7 @@ async fn cas_rejects_concurrent_publish_with_stale_base_epoch() {
     // First publish (no CAS) — succeeds.
     let first_snapshot = snapshot();
     let first = publisher
-        .publish(1, "operation-a", &published_artifact(&first_snapshot))
+        .publish(1, "operation-a", &published_artifact(&first_snapshot), None)
         .await
         .expect("first snapshot should publish");
 
@@ -148,7 +151,7 @@ async fn cas_rejects_concurrent_publish_with_stale_base_epoch() {
     let mut stale = snapshot();
     stale.base_relation_epoch = Some(0); // active_epoch is now first.relation_epoch
     let err = publisher
-        .publish(1, "operation-b", &published_artifact(&stale))
+        .publish(1, "operation-b", &published_artifact(&stale), None)
         .await
         .expect_err("stale base_epoch should be rejected");
     assert!(
@@ -174,12 +177,17 @@ async fn publish_is_restart_equivalent_and_idempotent() {
 
     let first_snapshot = snapshot();
     let first = publisher
-        .publish(1, "operation-1", &published_artifact(&first_snapshot))
+        .publish(1, "operation-1", &published_artifact(&first_snapshot), None)
         .await
         .expect("complete snapshot should publish");
     let second_snapshot = snapshot();
     let second = publisher
-        .publish(1, "operation-1", &published_artifact(&second_snapshot))
+        .publish(
+            1,
+            "operation-1",
+            &published_artifact(&second_snapshot),
+            None,
+        )
         .await
         .expect("same operation should be idempotent");
     assert_eq!(first.relation_epoch, second.relation_epoch);
@@ -229,7 +237,12 @@ async fn delta_publish_is_immediately_visible_to_runtime_queries() {
 
     let base_snapshot = snapshot();
     let base = publisher
-        .publish(1, "operation-base", &published_artifact(&base_snapshot))
+        .publish(
+            1,
+            "operation-base",
+            &published_artifact(&base_snapshot),
+            None,
+        )
         .await
         .expect("base snapshot should publish");
 
@@ -335,6 +348,7 @@ async fn delta_publish_is_immediately_visible_to_runtime_queries() {
             // hot-update relation base cache would) so the publisher skips
             // the SQLite reload and validates scoped.
             Some(test_layered_base(&base_snapshot)),
+            None,
         )
         .await
         .expect("delta should publish");
@@ -375,7 +389,12 @@ async fn delta_publish_is_immediately_visible_to_runtime_queries() {
     // then remove the callee entity WITHOUT removing the edge.
     let base2_snapshot = snapshot();
     let base2 = publisher
-        .publish(1, "operation-base-2", &published_artifact(&base2_snapshot))
+        .publish(
+            1,
+            "operation-base-2",
+            &published_artifact(&base2_snapshot),
+            None,
+        )
         .await
         .expect("second base snapshot should publish");
     assert!(base2.relation_epoch > publication.relation_epoch);
@@ -397,7 +416,7 @@ async fn delta_publish_is_immediately_visible_to_runtime_queries() {
         renamed_entities: Vec::new(),
     };
     let error = publisher
-        .publish_delta(1, "operation-dangling", dangling, None)
+        .publish_delta(1, "operation-dangling", dangling, None, None)
         .await
         .expect_err("dangling delta must be rejected");
     assert!(
@@ -422,7 +441,12 @@ async fn cold_path_delta_publish_is_scoped_without_full_merge() {
 
     let base_snapshot = snapshot();
     let base = publisher
-        .publish(1, "operation-base", &published_artifact(&base_snapshot))
+        .publish(
+            1,
+            "operation-base",
+            &published_artifact(&base_snapshot),
+            None,
+        )
         .await
         .expect("base snapshot should publish");
 
@@ -524,7 +548,7 @@ async fn cold_path_delta_publish_is_scoped_without_full_merge() {
         renamed_entities: Vec::new(),
     };
     let publication = publisher
-        .publish_delta(1, "operation-cold-delta", delta, None)
+        .publish_delta(1, "operation-cold-delta", delta, None, None)
         .await
         .expect("cold-path delta should publish");
 
@@ -564,7 +588,12 @@ async fn chain_hot_publish_merges_accumulated_deltas_for_runtime() {
 
     let base_snapshot = snapshot();
     let base = publisher
-        .publish(1, "operation-base", &published_artifact(&base_snapshot))
+        .publish(
+            1,
+            "operation-base",
+            &published_artifact(&base_snapshot),
+            None,
+        )
         .await
         .expect("base snapshot should publish");
 
@@ -669,6 +698,7 @@ async fn chain_hot_publish_merges_accumulated_deltas_for_runtime() {
             "operation-delta-1",
             delta1.clone(),
             Some(test_layered_base(&base_snapshot)),
+            None,
         )
         .await
         .expect("delta1 should publish");
@@ -773,7 +803,13 @@ async fn chain_hot_publish_merges_accumulated_deltas_for_runtime() {
     };
 
     let publication = publisher
-        .publish_delta(1, "operation-chain-delta", delta2.clone(), Some(layered))
+        .publish_delta(
+            1,
+            "operation-chain-delta",
+            delta2.clone(),
+            Some(layered),
+            None,
+        )
         .await
         .expect("chain hot publish should merge the accumulated deltas");
 
@@ -810,7 +846,12 @@ async fn delta_with_provided_base_is_rejected_by_scoped_validation() {
     let base_snapshot = snapshot();
     let base_index = Arc::new(snapshot_index(&base_snapshot));
     let base = publisher
-        .publish(1, "operation-base", &published_artifact(&base_snapshot))
+        .publish(
+            1,
+            "operation-base",
+            &published_artifact(&base_snapshot),
+            None,
+        )
         .await
         .expect("base snapshot should publish");
 
@@ -840,6 +881,7 @@ async fn delta_with_provided_base_is_rejected_by_scoped_validation() {
             "operation-dangling-hot",
             dangling,
             Some(test_layered_base_from_index(&base_index)),
+            None,
         )
         .await
         .expect_err("dangling delta with provided base must be rejected");
@@ -882,7 +924,7 @@ async fn delta_with_provided_base_is_rejected_by_scoped_validation() {
         renamed_entities: Vec::new(),
     };
     let error = publisher
-        .publish_delta(1, "operation-ghost", missing_target, None)
+        .publish_delta(1, "operation-ghost", missing_target, None, None)
         .await
         .expect_err("added relation with missing internal target must be rejected");
     assert!(
@@ -963,7 +1005,7 @@ async fn publish_add_deltas(
             renamed_entities: Vec::new(),
         };
         publisher
-            .publish_delta(1, &format!("operation-delta-{i}"), delta, None)
+            .publish_delta(1, &format!("operation-delta-{i}"), delta, None, None)
             .await
             .expect("add delta should publish");
     }
@@ -977,7 +1019,12 @@ async fn maybe_compact_merges_delta_chain_at_threshold() {
 
     let base_snapshot = snapshot();
     let base = publisher
-        .publish(1, "operation-base", &published_artifact(&base_snapshot))
+        .publish(
+            1,
+            "operation-base",
+            &published_artifact(&base_snapshot),
+            None,
+        )
         .await
         .expect("base snapshot should publish");
 
@@ -1048,7 +1095,12 @@ async fn maybe_compact_defers_while_candidate_building() {
 
     let base_snapshot = snapshot();
     let base = publisher
-        .publish(1, "operation-base", &published_artifact(&base_snapshot))
+        .publish(
+            1,
+            "operation-base",
+            &published_artifact(&base_snapshot),
+            None,
+        )
         .await
         .expect("base snapshot should publish");
     publish_add_deltas(&publisher, &base, 10).await;
@@ -1103,6 +1155,7 @@ async fn rebuild_window_serves_active_generation_from_disk() {
             1,
             "operation-before-rebuild",
             &published_artifact(&snapshot()),
+            None,
         )
         .await
         .expect("first snapshot should publish");
@@ -1164,6 +1217,7 @@ async fn rebuild_publish_success_activates_the_new_generation() {
             1,
             "operation-before-rebuild",
             &published_artifact(&snapshot()),
+            None,
         )
         .await
         .expect("first snapshot should publish");
@@ -1175,7 +1229,12 @@ async fn rebuild_publish_success_activates_the_new_generation() {
     assert!(runtime.get_capability_info().await.relation_rebuilding);
 
     let rebuilt = publisher
-        .publish(1, "operation-rebuild", &published_artifact(&snapshot()))
+        .publish(
+            1,
+            "operation-rebuild",
+            &published_artifact(&snapshot()),
+            None,
+        )
         .await
         .expect("rebuild publication should succeed");
 
@@ -1200,6 +1259,7 @@ async fn rebuild_publish_failure_and_settlement_keep_the_previous_generation() {
             1,
             "operation-before-rebuild",
             &published_artifact(&snapshot()),
+            None,
         )
         .await
         .expect("first snapshot should publish");
@@ -1213,7 +1273,7 @@ async fn rebuild_publish_failure_and_settlement_keep_the_previous_generation() {
     let mut stale = snapshot();
     stale.base_relation_epoch = Some(0);
     publisher
-        .publish(1, "operation-rebuild", &published_artifact(&stale))
+        .publish(1, "operation-rebuild", &published_artifact(&stale), None)
         .await
         .expect_err("a stale base epoch must be rejected");
 
@@ -1246,6 +1306,7 @@ async fn rebuild_abort_without_publish_leaves_no_rebuild_in_flight() {
             1,
             "operation-before-rebuild",
             &published_artifact(&snapshot()),
+            None,
         )
         .await
         .expect("first snapshot should publish");
@@ -1270,4 +1331,165 @@ async fn rebuild_abort_without_publish_leaves_no_rebuild_in_flight() {
         .await
         .expect("duplicate settlement must succeed");
     assert_eq!(runtime.get_metadata().await.failure_count, 1);
+}
+
+/// A contract generation built from one Java controller fact file.
+fn test_contract_generation() -> ContractGeneration {
+    const CONTROLLER: &str = r#"
+package com.example.web;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/orders")
+public class OrderController {
+    @GetMapping("/{id}")
+    public OrderRespVO getOrder(@PathVariable Long id) { return null; }
+}
+"#;
+    let facts = cce_contract::extract_file(
+        "OrderController.java",
+        "java",
+        CONTROLLER,
+        &cce_contract::SemanticConfig::default(),
+    );
+    let graph = cce_contract::resolve(&facts, &cce_contract::SemanticConfig::default());
+    let facts_json = serde_json::to_string(&facts).expect("facts serialize");
+    ContractGeneration {
+        graph: Arc::new(graph),
+        facts: ContractFactWrite::All(vec![ContractFactRecord::new(
+            "OrderController.java",
+            facts_json,
+            facts.len() as u32,
+        )]),
+    }
+}
+
+#[tokio::test]
+async fn published_contract_graph_is_persisted_with_its_epoch() {
+    let store = setup_store().await;
+    let runtime = Arc::new(RelationRuntime::new(1));
+    let publisher = ServerRelationSnapshotPublisher::new(store.clone(), runtime.clone());
+
+    let published = publisher
+        .publish(
+            1,
+            "operation-contract",
+            &published_artifact(&snapshot()),
+            Some(test_contract_generation()),
+        )
+        .await
+        .expect("publish with a contract graph");
+
+    let stored = store
+        .contract_graph(1, published.relation_epoch)
+        .await
+        .expect("graph read")
+        .expect("the graph is persisted with the epoch");
+    assert!(!stored.nodes.is_empty(), "route nodes are persisted");
+    assert_eq!(
+        stored.schema_version,
+        cce_types::CONTRACT_GRAPH_SCHEMA_VERSION
+    );
+
+    let facts = store
+        .contract_facts(1, published.relation_epoch)
+        .await
+        .expect("facts read");
+    assert_eq!(facts.len(), 1, "per-file facts are persisted");
+    assert!(
+        runtime
+            .get_snapshot()
+            .await
+            .expect("published snapshot")
+            .index
+            .contract_graph()
+            .is_some(),
+        "the live projection carries the contract graph"
+    );
+}
+
+#[tokio::test]
+async fn delta_without_a_contract_payload_keeps_the_base_graph_visible() {
+    let store = setup_store().await;
+    let runtime = Arc::new(RelationRuntime::new(1));
+    let publisher = ServerRelationSnapshotPublisher::new(store.clone(), runtime.clone());
+
+    let base = publisher
+        .publish(
+            1,
+            "operation-contract-base",
+            &published_artifact(&snapshot()),
+            Some(test_contract_generation()),
+        )
+        .await
+        .expect("base publish");
+
+    let delta = SnapshotDelta {
+        epoch: base.relation_epoch + 1,
+        base_epoch: base.relation_epoch,
+        config_fingerprint: "test-config".to_string(),
+        removed_files: Vec::new(),
+        added_files: Vec::new(),
+        removed_entities: Vec::new(),
+        added_entities: Vec::new(),
+        removed_relations: Vec::new(),
+        added_relations: Vec::new(),
+        import_diffs: Vec::new(),
+        export_diffs: Vec::new(),
+        file_relation_diffs: Vec::new(),
+        relation_edges_dropped_unbounded: 0,
+        dependency_diffs: Vec::new(),
+        renamed_entities: Vec::new(),
+    };
+    publisher
+        .publish_delta(1, "operation-contract-delta", delta, None, None)
+        .await
+        .expect("delta publish");
+
+    assert!(
+        runtime
+            .get_snapshot()
+            .await
+            .expect("delta snapshot")
+            .index
+            .contract_graph()
+            .is_some(),
+        "a delta without a contract payload keeps the base generation's graph"
+    );
+}
+
+#[tokio::test]
+async fn rebuild_preparation_reloads_the_persisted_contract_graph() {
+    let store = setup_store().await;
+    let first = Arc::new(RelationRuntime::new(1));
+    let publisher = ServerRelationSnapshotPublisher::new(store.clone(), first.clone());
+    publisher
+        .publish(
+            1,
+            "operation-contract-first",
+            &published_artifact(&snapshot()),
+            Some(test_contract_generation()),
+        )
+        .await
+        .expect("initial publish");
+
+    // A fresh runtime represents a restarted process that only has durable
+    // state; rebuild preparation reloads the previous generation including its
+    // contract graph.
+    let restarted = Arc::new(RelationRuntime::new(1));
+    let reloaded = ServerRelationSnapshotPublisher::new(store.clone(), restarted.clone());
+    reloaded
+        .prepare_full_rebuild(1, "operation-contract-rebuild")
+        .await
+        .expect("rebuild preparation");
+
+    assert!(
+        restarted
+            .get_snapshot()
+            .await
+            .expect("reloaded snapshot")
+            .index
+            .contract_graph()
+            .is_some(),
+        "cold reload restores the contract graph"
+    );
 }

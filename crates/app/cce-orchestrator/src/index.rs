@@ -38,7 +38,8 @@ pub use orchestrator::DeadLetterRetryReport;
 pub use orchestrator::IndexOrchestrator;
 pub use relation_base_cache::RelationBaseCache;
 pub use relation_publisher::{
-    RelationPublication, RelationRebuildPreparation, RelationSnapshotPublisher,
+    ContractFactWrite, ContractGeneration, RelationPublication, RelationRebuildPreparation,
+    RelationSnapshotPublisher,
 };
 pub use resolution_pipeline::ResolutionPipelineService;
 pub use result::{IndexResult, IndexStageTimings};

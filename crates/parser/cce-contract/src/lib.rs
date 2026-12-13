@@ -19,7 +19,7 @@ pub use facts::{
     FieldFact, HttpCallFact, MapperFact, RouteFact, SEMANTIC_FACT_VERSION, SemanticConfig,
     SemanticFact, SqlStatementFact, TableRefFact, TypeFact, UiFieldFact,
 };
-pub use resolve::{ContractGraph, Unresolved, resolve};
+pub use resolve::{ContractGraph, ContractSnapshotError, Unresolved, resolve};
 
 #[cfg(test)]
 mod tests {
@@ -362,5 +362,35 @@ export function updateOrder(data: OrderCreateReq) {
         };
         let facts = extract_file("A.java", "java", java_controller(), &config);
         assert_eq!(facts.len(), 2);
+    }
+
+    #[test]
+    fn graph_snapshot_round_trips_without_loss() {
+        let facts = extract_file(
+            "OrderController.java",
+            "java",
+            java_controller(),
+            &SemanticConfig::default(),
+        );
+        let graph = resolve(&facts, &SemanticConfig::default());
+        let snapshot = graph.to_snapshot();
+        assert_eq!(
+            snapshot.schema_version,
+            cce_types::CONTRACT_GRAPH_SCHEMA_VERSION
+        );
+        let restored = ContractGraph::from_snapshot(snapshot).expect("snapshot is readable");
+        assert_eq!(restored.nodes, graph.nodes);
+        assert_eq!(restored.edges, graph.edges);
+        assert_eq!(restored.unresolved, graph.unresolved);
+    }
+
+    #[test]
+    fn graph_snapshot_from_another_schema_is_rejected() {
+        let snapshot = cce_types::ContractGraphSnapshot {
+            schema_version: cce_types::CONTRACT_GRAPH_SCHEMA_VERSION + 1,
+            ..Default::default()
+        };
+        let error = ContractGraph::from_snapshot(snapshot).expect_err("future schema must fail");
+        assert!(error.to_string().contains("schema"));
     }
 }

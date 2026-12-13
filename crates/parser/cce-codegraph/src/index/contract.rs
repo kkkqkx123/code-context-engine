@@ -52,6 +52,27 @@ impl RelationIndex {
         Arc::clone(&self.contract_graph.read())
     }
 
+    /// Recorded per-file facts, ordered by file path.
+    ///
+    /// Hot updates re-extract only the affected files; the caller merges these
+    /// entries into the base generation's facts before resolving.
+    pub fn contract_fact_entries(&self) -> Vec<(String, Vec<SemanticFact>)> {
+        let mut files: Vec<String> = self
+            .contract_facts
+            .iter()
+            .map(|entry| entry.key().clone())
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .filter_map(|file| {
+                self.contract_facts
+                    .get(&file)
+                    .map(|entry| (file.clone(), entry.value().clone()))
+            })
+            .collect()
+    }
+
     /// Nodes filtered by kind, sorted by id.
     pub fn contract_nodes_by_kind(&self, kind: &str) -> Vec<GraphNode> {
         let graph = self.contract_graph();

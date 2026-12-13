@@ -23,11 +23,13 @@ use std::future::Future;
 
 use cce_types::StorageError;
 use cce_types::{
-    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, RelationSnapshotManifest, SnapshotDelta,
+    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
+    RelationSnapshotManifest, SnapshotDelta,
 };
 
 mod checkpoint;
 mod chunk;
+mod contract_graph;
 mod entity;
 mod generation;
 mod project;
@@ -38,6 +40,7 @@ pub use checkpoint::{
     WorkUnitCheckpointRecord, WorkUnitStatus, validate_checkpoint,
 };
 pub use chunk::{ChunkContent, ChunkRecord, EntityDetailMapping};
+pub use contract_graph::ContractFactRecord;
 pub use entity::{
     DbId, EntityFileWrite, EntityRecord, EntityWithFile, FileEnsureEntry, FileEpochEntry,
     FileHashEntry, FileRecord,
@@ -1071,6 +1074,58 @@ metadata_storage_contract! {
         /// Aggregate on-disk size (local: main plus per-project files; remote:
         /// whole database size plus per-project estimate where available).
     fn db_size(&self) -> Result<u64, StorageError>;
+    }
+    metadata_contract: MetadataContractStore {
+        /// Replace every persisted fact of one relation epoch, atomically.
+        ///
+        /// Records with an empty fact list delete that file's row, so a
+        /// rebuilt file never keeps stale facts. The epoch must already have a
+        /// snapshot manifest row.
+    fn contract_replace_facts(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    facts: &[ContractFactRecord],
+    ) -> Result<(), StorageError>;
+        /// Copy one epoch's persisted facts onto another epoch.
+        ///
+        /// Rows already present on the target epoch for the same file are
+        /// replaced, so the copy is idempotent and can be combined with
+        /// [`MetadataStorage::contract_replace_facts`] for patch writes.
+        /// Returns the number of copied rows.
+    fn contract_copy_facts(
+    &self,
+    project_id: i64,
+    source_epoch: i64,
+    target_epoch: i64,
+    ) -> Result<usize, StorageError>;
+        /// Persisted facts of one epoch, ordered by file path.
+    fn contract_facts(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    ) -> Result<Vec<ContractFactRecord>, StorageError>;
+        /// Persist the resolved contract graph of one relation epoch.
+        ///
+        /// Replaces any previous payload of the same epoch atomically.
+    fn contract_write_graph(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    graph: &ContractGraphSnapshot,
+    ) -> Result<(), StorageError>;
+        /// Persisted contract graph of one epoch, if any.
+    fn contract_graph(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    ) -> Result<Option<ContractGraphSnapshot>, StorageError>;
+        /// Delete one epoch's facts and graph payload; returns removed rows.
+    fn contract_delete_epoch(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    ) -> Result<usize, StorageError>;
     }
 }
 

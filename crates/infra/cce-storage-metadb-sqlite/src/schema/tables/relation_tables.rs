@@ -171,6 +171,33 @@ pub fn create_tables(conn: &Connection) -> Result<(), StorageError> {
             FOREIGN KEY (project_id, delta_epoch)
                 REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
                 ON DELETE CASCADE
+         );
+         CREATE TABLE IF NOT EXISTS contract_facts (
+            project_id INTEGER NOT NULL,
+            relation_epoch INTEGER NOT NULL,
+            file TEXT NOT NULL,
+            facts_json TEXT NOT NULL,
+            fact_count INTEGER NOT NULL,
+            PRIMARY KEY(project_id, relation_epoch, file),
+            FOREIGN KEY(project_id, relation_epoch)
+                REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
+                ON DELETE CASCADE
+         );
+         CREATE TABLE IF NOT EXISTS contract_graph (
+            project_id INTEGER NOT NULL,
+            relation_epoch INTEGER NOT NULL,
+            schema_version INTEGER NOT NULL,
+            nodes_json TEXT NOT NULL,
+            edges_json TEXT NOT NULL,
+            unresolved_json TEXT NOT NULL,
+            node_count INTEGER NOT NULL,
+            edge_count INTEGER NOT NULL,
+            unresolved_count INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY(project_id, relation_epoch),
+            FOREIGN KEY(project_id, relation_epoch)
+                REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
+                ON DELETE CASCADE
          );",
     )
     .map_err(|error| {

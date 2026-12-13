@@ -1215,6 +1215,15 @@ impl LayeredSnapshotIndex {
         self
     }
 
+    /// Attach the contract graph when the build produced one.
+    ///
+    /// Publication paths that may not run semantic extraction pass their
+    /// optional product through unchanged.
+    pub fn with_contract_opt(mut self, contract: Option<Arc<cce_contract::ContractGraph>>) -> Self {
+        self.contract = contract;
+        self
+    }
+
     /// Contract graph attached to this snapshot, when available.
     pub fn contract_graph(&self) -> Option<Arc<cce_contract::ContractGraph>> {
         self.contract.as_ref().map(Arc::clone)

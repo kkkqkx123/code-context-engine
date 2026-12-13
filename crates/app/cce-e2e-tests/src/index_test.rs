@@ -63,6 +63,7 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         project_id: i64,
         operation_id: &str,
         artifact: &CanonicalSnapshotArtifact,
+        contract: Option<cce_orchestrator::index::ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         self.ensure_project(project_id).await?;
         // Same sub-step split as the production publisher so stage timings
@@ -91,7 +92,10 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         let load_ms = load_started.elapsed().as_millis() as u64;
         Ok(RelationPublication {
             relation_epoch,
-            snapshot: Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(base)),
+            snapshot: Arc::new(
+                cce_codegraph::index::LayeredSnapshotIndex::new(base)
+                    .with_contract_opt(contract.map(|contract| contract.graph)),
+            ),
             validate_ms: 0,
             write_ms,
             activate_ms,
@@ -105,6 +109,7 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         operation_id: &str,
         delta: SnapshotDelta,
         base: Option<cce_codegraph::index::LayeredSnapshotIndex>,
+        _contract: Option<cce_orchestrator::index::ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         self.ensure_project(project_id).await?;
 

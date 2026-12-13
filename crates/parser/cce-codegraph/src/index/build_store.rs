@@ -1286,6 +1286,34 @@ impl BuildRelationStore {
         cce_contract::resolve(&self.contract_facts(), config)
     }
 
+    /// Recorded per-file facts as `(path, serialized facts, fact count)`,
+    /// ordered by path.
+    ///
+    /// Publication persists these rows verbatim so the next cold start can
+    /// reload them without re-parsing sources.
+    pub fn contract_fact_records(&self) -> Vec<(String, String, u32)> {
+        let guard = self.connection.lock().expect("build store lock");
+        let Ok(mut statement) =
+            guard.prepare("SELECT path, facts_json FROM semantic_facts ORDER BY path")
+        else {
+            return Vec::new();
+        };
+        let Ok(rows) = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }) else {
+            return Vec::new();
+        };
+        let mut records = Vec::new();
+        for row in rows.flatten() {
+            let (path, facts_json) = row;
+            let fact_count = serde_json::from_str::<Vec<cce_contract::SemanticFact>>(&facts_json)
+                .map(|facts| facts.len() as u32)
+                .unwrap_or(0);
+            records.push((path, facts_json, fact_count));
+        }
+        records
+    }
+
     /// Stage capacity report for the build store.
     pub fn capacity_counts(&self) -> (u64, u64, u64) {
         let guard = self.connection.lock().expect("build store lock");
