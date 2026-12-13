@@ -447,9 +447,20 @@ pub struct ProjectRelationPatch {
     pub plugin_symbols_enabled: Option<bool>,
     pub plugin_symbol_extract_enabled: Option<bool>,
     pub manifest_scan_depth: Option<usize>,
+    pub semantic: Option<ProjectSemanticPatch>,
     pub index: Option<ProjectRelationIndexPatch>,
     pub artifact_chunk_bytes: Option<usize>,
     pub shard: Option<ProjectShardPatch>,
+}
+
+/// Project-level semantic extraction patch.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectSemanticPatch {
+    pub enabled: Option<bool>,
+    pub max_facts_per_file: Option<usize>,
+    pub context_path: Option<String>,
+    pub table_prefixes: Option<Vec<String>>,
 }
 
 /// Project-level query shard capacity patch.
@@ -972,6 +983,14 @@ impl Validate for ProjectRelationPatch {
                 "artifact_chunk_bytes",
                 "must be greater than 0",
             ));
+        }
+        if let Some(semantic) = &self.semantic {
+            if semantic.enabled != Some(false) && semantic.max_facts_per_file == Some(0) {
+                errors.push(ConfigValidationError::invalid_field(
+                    "semantic.max_facts_per_file",
+                    "must be greater than 0 when semantic extraction is enabled",
+                ));
+            }
         }
         if let Some(0) = self.max_call_depth
             && self.index.as_ref().and_then(|index| index.enabled) != Some(false)

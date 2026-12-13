@@ -34,6 +34,7 @@ impl RelationUpdateProcessor {
         self.max_propagation_depth = config.max_propagation_depth;
         self.max_fingerprint_scope_ratio = config.max_fingerprint_scope_ratio;
         self.manifest_scan_depth = config.manifest_scan_depth;
+        self.semantic = config.semantic.clone();
 
         // Fields consumed only at query time, not during graph construction.
         // Logged here so the build path is transparent about ignoring them.
@@ -67,6 +68,7 @@ impl RelationUpdateProcessor {
         self.max_propagation_depth = params.max_propagation_depth;
         self.max_fingerprint_scope_ratio = params.max_fingerprint_scope_ratio;
         self.manifest_scan_depth = params.manifest_scan_depth;
+        self.semantic = params.semantic.clone();
     }
 
     /// Set whether this processor is enabled

@@ -4,7 +4,7 @@
 //! bindings, statement tables and frontend calls are combined into nodes and
 //! edges. Unresolved references are reported, never silently dropped.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cce_types::{Confidence, EdgeKind, Evidence, GraphEdge, GraphNode, NodeId, NodeKind};
 
@@ -12,13 +12,39 @@ use crate::facts::{
     FactPayload, MapperFact, RouteFact, SemanticConfig, SemanticFact, SqlStatementFact,
     TableRefFact, TypeFact,
 };
+use crate::util::simple_name;
 
 /// Resolved contract graph plus blind spots.
 #[derive(Debug, Clone, Default)]
 pub struct ContractGraph {
+    /// Nodes sorted by id.
     pub nodes: Vec<GraphNode>,
+    /// Edges sorted by source, kind and target.
     pub edges: Vec<GraphEdge>,
+    /// References the resolver could not bind, sorted by file and subject.
     pub unresolved: Vec<Unresolved>,
+}
+
+impl ContractGraph {
+    /// Node lookup by canonical id.
+    pub fn node(&self, id: &NodeId) -> Option<&GraphNode> {
+        self.nodes
+            .binary_search_by(|node| node.id.cmp(id))
+            .ok()
+            .and_then(|index| self.nodes.get(index))
+    }
+
+    /// Nodes of one kind, in id order.
+    pub fn nodes_of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a GraphNode> + 'a {
+        self.nodes
+            .iter()
+            .filter(move |node| node.kind.as_str() == kind)
+    }
+
+    /// Outgoing edges of one node, in kind and target order.
+    pub fn edges_from<'a>(&'a self, id: &'a NodeId) -> impl Iterator<Item = &'a GraphEdge> + 'a {
+        self.edges.iter().filter(move |edge| &edge.from == id)
+    }
 }
 
 /// A reference the resolver could not bind.
@@ -31,23 +57,91 @@ pub struct Unresolved {
 }
 
 /// Resolve all facts into a deterministic graph.
+///
+/// The input order does not matter: facts are sorted by file, span and id
+/// before resolution, so two builds over the same fact set produce the same
+/// graph and the same blind spots.
 pub fn resolve(facts: &[SemanticFact], config: &SemanticConfig) -> ContractGraph {
+    let ordered = ordered_facts(facts);
     let mut builder = Builder::new(config);
-    builder.collect_types(facts);
+    builder.index_types(&ordered);
     builder.emit_types();
-    builder.emit_fields(facts);
-    builder.emit_mappers(facts);
-    builder.emit_routes(facts);
-    builder.emit_http_calls(facts);
+    builder.emit_fields(&ordered);
+    builder.emit_mappers(&ordered);
+    builder.emit_routes(&ordered);
+    builder.emit_http_calls(&ordered);
     builder.finish()
+}
+
+fn ordered_facts(facts: &[SemanticFact]) -> Vec<&SemanticFact> {
+    let mut ordered: Vec<&SemanticFact> = facts.iter().collect();
+    ordered.sort_by(|left, right| {
+        left.file
+            .cmp(&right.file)
+            .then_with(|| left.span.start_byte.cmp(&right.span.start_byte))
+            .then_with(|| left.span.end_byte.cmp(&right.span.end_byte))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    ordered.dedup_by(|left, right| left.file == right.file && left.id == right.id);
+    ordered
+}
+
+/// Canonical node key of a type fact.
+///
+/// Java facts carry the package-qualified name; languages without packages
+/// fall back to the declared name.
+fn type_key(fact: &TypeFact) -> String {
+    fact.qualified_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&fact.name)
+        .to_string()
+}
+
+fn node_id(namespace: &str, key: &str) -> Option<NodeId> {
+    NodeId::new(namespace, key).ok()
+}
+
+fn normalize_table(raw: &str, prefixes: &[String]) -> String {
+    let table = raw.trim().to_ascii_lowercase();
+    let mut prefixes: Vec<String> = prefixes
+        .iter()
+        .map(|prefix| prefix.trim().to_ascii_lowercase())
+        .filter(|prefix| !prefix.is_empty())
+        .collect();
+    // Longest prefix first so overlapping prefixes strip deterministically.
+    prefixes.sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
+    for prefix in prefixes {
+        if let Some(rest) = table.strip_prefix(&prefix) {
+            let rest = rest.trim_start_matches('_');
+            if !rest.is_empty() {
+                return rest.to_string();
+            }
+        }
+    }
+    table
+}
+
+struct TypeEntry {
+    file: String,
+    fact: TypeFact,
+}
+
+enum TypeLookup {
+    Found(NodeId),
+    Missing,
+    Ambiguous(usize),
 }
 
 struct Builder<'a> {
     config: &'a SemanticConfig,
     nodes: BTreeMap<NodeId, GraphNode>,
     edges: Vec<GraphEdge>,
+    edge_positions: BTreeMap<(NodeId, NodeId, EdgeKind), usize>,
     unresolved: Vec<Unresolved>,
-    types: BTreeMap<String, (String, TypeFact)>,
+    types: BTreeMap<NodeId, TypeEntry>,
+    types_by_simple: BTreeMap<String, Vec<NodeId>>,
 }
 
 impl<'a> Builder<'a> {
@@ -56,110 +150,193 @@ impl<'a> Builder<'a> {
             config,
             nodes: BTreeMap::new(),
             edges: Vec::new(),
+            edge_positions: BTreeMap::new(),
             unresolved: Vec::new(),
             types: BTreeMap::new(),
+            types_by_simple: BTreeMap::new(),
         }
     }
 
-    fn collect_types(&mut self, facts: &[SemanticFact]) {
+    fn index_types(&mut self, facts: &[&SemanticFact]) {
         for fact in facts {
-            if let FactPayload::Type(item) = &fact.payload {
-                self.types
-                    .entry(item.name.clone())
-                    .or_insert_with(|| (fact.file.clone(), item.clone()));
+            let FactPayload::Type(item) = &fact.payload else {
+                continue;
+            };
+            let id = NodeId::dto(&type_key(item));
+            if self.types.contains_key(&id) {
+                continue;
             }
+            self.types.insert(
+                id.clone(),
+                TypeEntry {
+                    file: fact.file.clone(),
+                    fact: item.clone(),
+                },
+            );
+            self.types_by_simple
+                .entry(item.name.clone())
+                .or_default()
+                .push(id);
+        }
+    }
+
+    fn lookup_type(&self, raw: &str) -> TypeLookup {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return TypeLookup::Missing;
+        }
+        let qualified = NodeId::dto(raw);
+        if self.types.contains_key(&qualified) {
+            return TypeLookup::Found(qualified);
+        }
+        match self.types_by_simple.get(simple_name(raw)) {
+            None => TypeLookup::Missing,
+            Some(ids) if ids.len() == 1 => {
+                TypeLookup::Found(ids.first().cloned().unwrap_or_else(|| NodeId::dto(raw)))
+            }
+            Some(ids) => TypeLookup::Ambiguous(ids.len()),
         }
     }
 
     fn emit_types(&mut self) {
-        let entries: Vec<(String, String, TypeFact)> = self
+        let entries: Vec<(NodeId, TypeEntry)> = self
             .types
             .iter()
-            .map(|(name, (file, item))| (name.clone(), file.clone(), item.clone()))
+            .map(|(id, entry)| {
+                (
+                    id.clone(),
+                    TypeEntry {
+                        file: entry.file.clone(),
+                        fact: entry.fact.clone(),
+                    },
+                )
+            })
             .collect();
-        for (name, file, item) in entries {
-            let node_id = NodeId::dto(&name);
+        for (id, entry) in entries {
             let mut node = GraphNode::new(
-                node_id.clone(),
+                id.clone(),
                 NodeKind(NodeKind::DTO.to_string()),
-                name.clone(),
+                entry.fact.name.clone(),
             )
-            .with_file(file.clone())
-            .with_subtype(item.type_kind.clone());
-            if let Some(table) = &item.table_name {
+            .with_file(entry.file.clone())
+            .with_subtype(entry.fact.type_kind.clone());
+            if let Some(table) = &entry.fact.table_name {
                 node = node.with_attr("table_name", table.clone());
             }
-            for annotation in &item.annotations {
+            for annotation in &entry.fact.annotations {
                 node = node.with_attr(format!("annotation.{annotation}"), "true");
             }
-            self.nodes.insert(node_id.clone(), node);
-            for super_type in &item.super_types {
-                let target = NodeId::dto(super_type);
-                if self.types.contains_key(super_type) {
-                    self.push_edge(
-                        node_id.clone(),
-                        target,
-                        EdgeKind::DTO_EXTENDS,
-                        Confidence::Extracted,
-                        Evidence::file(&file).with_symbol(name.clone()),
-                    );
-                } else {
-                    self.unresolved.push(Unresolved {
-                        subject: format!("{name} extends {super_type}"),
-                        kind: "dto.extends".to_string(),
-                        reason: "super type is not present in the indexed sources".to_string(),
-                        file: file.clone(),
-                    });
-                }
+            self.nodes.insert(id.clone(), node);
+            for super_type in &entry.fact.super_types {
+                self.link_super_type(&id, &entry, super_type);
             }
-            self.emit_managed_entity(&name, &file, &item);
+            self.emit_managed_entity(&id, &entry);
         }
     }
 
-    fn emit_managed_entity(&mut self, name: &str, file: &str, item: &TypeFact) {
-        let managed = item.super_types.iter().find_map(|super_type| {
-            let simple = super_type.rsplit('.').next().unwrap_or(super_type);
+    fn link_super_type(&mut self, id: &NodeId, entry: &TypeEntry, super_type: &str) {
+        let evidence = Evidence::file(entry.file.clone()).with_symbol(entry.fact.name.clone());
+        match self.lookup_type(super_type) {
+            TypeLookup::Found(target) => {
+                self.push_edge(
+                    id.clone(),
+                    target,
+                    EdgeKind::DTO_EXTENDS,
+                    Confidence::Inferred,
+                    evidence,
+                );
+            }
+            TypeLookup::Missing => self.unresolved.push(Unresolved {
+                subject: format!("{} extends {super_type}", entry.fact.name),
+                kind: EdgeKind::DTO_EXTENDS.to_string(),
+                reason: "super type is not present in the indexed sources".to_string(),
+                file: entry.file.clone(),
+            }),
+            TypeLookup::Ambiguous(count) => self.unresolved.push(Unresolved {
+                subject: format!("{} extends {super_type}", entry.fact.name),
+                kind: EdgeKind::DTO_EXTENDS.to_string(),
+                reason: format!("super type name matches {count} indexed types"),
+                file: entry.file.clone(),
+            }),
+        }
+    }
+
+    fn emit_managed_entity(&mut self, id: &NodeId, entry: &TypeEntry) {
+        let managed = entry.fact.super_types.iter().find_map(|super_type| {
+            let simple = simple_name(super_type);
             match simple {
                 "BaseMapper" | "BaseMapperX" | "MPJBaseMapper" | "JpaRepository"
-                | "CrudRepository" | "IService" => item.generic_args.first().cloned(),
-                "ServiceImpl" => item.generic_args.last().cloned(),
+                | "CrudRepository" | "IService" => entry.fact.generic_args.first().cloned(),
+                "ServiceImpl" => entry.fact.generic_args.last().cloned(),
                 _ => None,
             }
         });
         let Some(entity) = managed else {
             return;
         };
-        let entity_name = entity
-            .rsplit('.')
-            .next()
-            .unwrap_or(&entity)
-            .trim()
-            .to_string();
-        if entity_name.is_empty() {
+        let entity = entity.trim();
+        if entity.is_empty() {
             return;
         }
-        self.push_edge(
-            NodeId::dto(name),
-            NodeId::dto(&entity_name),
-            EdgeKind::SQL_MANAGES_ENTITY,
-            Confidence::Inferred,
-            Evidence::file(file)
-                .with_symbol(name.to_string())
-                .with_detail("generic entity argument"),
-        );
+        let evidence = Evidence::file(entry.file.clone())
+            .with_symbol(entry.fact.name.clone())
+            .with_detail("generic entity argument");
+        match self.lookup_type(entity) {
+            TypeLookup::Found(target) => {
+                self.push_edge(
+                    id.clone(),
+                    target,
+                    EdgeKind::SQL_MANAGES_ENTITY,
+                    Confidence::Inferred,
+                    evidence,
+                );
+            }
+            TypeLookup::Missing => self.unresolved.push(Unresolved {
+                subject: format!("{} manages {entity}", entry.fact.name),
+                kind: EdgeKind::SQL_MANAGES_ENTITY.to_string(),
+                reason: "managed entity is not present in the indexed sources".to_string(),
+                file: entry.file.clone(),
+            }),
+            TypeLookup::Ambiguous(count) => self.unresolved.push(Unresolved {
+                subject: format!("{} manages {entity}", entry.fact.name),
+                kind: EdgeKind::SQL_MANAGES_ENTITY.to_string(),
+                reason: format!("managed entity name matches {count} indexed types"),
+                file: entry.file.clone(),
+            }),
+        }
     }
 
-    fn emit_fields(&mut self, facts: &[SemanticFact]) {
+    fn emit_fields(&mut self, facts: &[&SemanticFact]) {
         for fact in facts {
             let FactPayload::Field(field) = &fact.payload else {
                 continue;
             };
-            let owner = NodeId::dto(&field.owner);
-            if !self.nodes.contains_key(&owner) {
+            let owner = match self.lookup_type(&field.owner) {
+                TypeLookup::Found(owner) => owner,
+                TypeLookup::Missing => {
+                    self.unresolved.push(Unresolved {
+                        subject: format!("{}.{}", field.owner, field.name),
+                        kind: EdgeKind::DTO_HAS_FIELD.to_string(),
+                        reason: "field owner type is not present in the indexed sources"
+                            .to_string(),
+                        file: fact.file.clone(),
+                    });
+                    continue;
+                }
+                TypeLookup::Ambiguous(count) => {
+                    self.unresolved.push(Unresolved {
+                        subject: format!("{}.{}", field.owner, field.name),
+                        kind: EdgeKind::DTO_HAS_FIELD.to_string(),
+                        reason: format!("field owner name matches {count} indexed types"),
+                        file: fact.file.clone(),
+                    });
+                    continue;
+                }
+            };
+            let Some(field_id) = node_id("field", &format!("{}.{}", owner.key(), field.name))
+            else {
                 continue;
-            }
-            let field_id = NodeId::new("field", &format!("{}.{}", field.owner, field.name))
-                .unwrap_or_else(|_| NodeId(format!("field:{}", field.name)));
+            };
             let mut node = GraphNode::new(
                 field_id.clone(),
                 NodeKind("field".to_string()),
@@ -188,7 +365,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_mappers(&mut self, facts: &[SemanticFact]) {
+    fn emit_mappers(&mut self, facts: &[&SemanticFact]) {
         let mut namespaces: BTreeMap<String, (String, MapperFact)> = BTreeMap::new();
         for fact in facts {
             if let FactPayload::Mapper(mapper) = &fact.payload {
@@ -198,8 +375,9 @@ impl<'a> Builder<'a> {
             }
         }
         for (namespace, (file, mapper)) in &namespaces {
-            let xml_id = NodeId::new("mapper", namespace)
-                .unwrap_or_else(|_| NodeId(format!("mapper:{namespace}")));
+            let Some(xml_id) = node_id("mapper", namespace) else {
+                continue;
+            };
             let mut xml_node = GraphNode::new(
                 xml_id.clone(),
                 NodeKind(NodeKind::MAPPER.to_string()),
@@ -211,24 +389,41 @@ impl<'a> Builder<'a> {
             }
             self.nodes.insert(xml_id.clone(), xml_node);
 
-            let mapper_type = namespace.rsplit('.').next().unwrap_or(namespace);
-            if self.types.contains_key(mapper_type) {
-                let type_file = self
-                    .types
-                    .get(mapper_type)
-                    .map(|(type_file, _)| type_file.clone())
-                    .unwrap_or_else(|| file.clone());
-                self.push_edge(
-                    NodeId::dto(mapper_type),
-                    xml_id.clone(),
-                    EdgeKind::SQL_BINDS_XML,
-                    Confidence::Inferred,
-                    Evidence::file(type_file).with_symbol(mapper_type.to_string()),
-                );
+            let mapper_type = simple_name(namespace);
+            match self.lookup_type(mapper_type) {
+                TypeLookup::Found(target) => {
+                    let evidence = self
+                        .types
+                        .get(&target)
+                        .map(|entry| Evidence::file(entry.file.clone()))
+                        .unwrap_or_else(|| Evidence::file(file.clone()))
+                        .with_symbol(mapper_type.to_string());
+                    self.push_edge(
+                        target,
+                        xml_id.clone(),
+                        EdgeKind::SQL_BINDS_XML,
+                        Confidence::Inferred,
+                        evidence,
+                    );
+                }
+                TypeLookup::Missing => self.unresolved.push(Unresolved {
+                    subject: namespace.clone(),
+                    kind: EdgeKind::SQL_BINDS_XML.to_string(),
+                    reason: "mapper interface is not present in the indexed sources".to_string(),
+                    file: file.clone(),
+                }),
+                TypeLookup::Ambiguous(count) => self.unresolved.push(Unresolved {
+                    subject: namespace.clone(),
+                    kind: EdgeKind::SQL_BINDS_XML.to_string(),
+                    reason: format!("mapper interface name matches {count} indexed types"),
+                    file: file.clone(),
+                }),
             }
+
             for fragment in &mapper.sql_fragments {
-                let fragment_id = NodeId::new("sql", &format!("{namespace}.{fragment}"))
-                    .unwrap_or_else(|_| NodeId(format!("sql:{namespace}.{fragment}")));
+                let Some(fragment_id) = node_id("sql", &format!("{namespace}.{fragment}")) else {
+                    continue;
+                };
                 let node = GraphNode::new(
                     fragment_id.clone(),
                     NodeKind(NodeKind::SQL_STATEMENT.to_string()),
@@ -256,19 +451,41 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_statement(&mut self, fact: &SemanticFact, statement: &SqlStatementFact) {
-        let statement_id = NodeId::new("sql", &format!("{}.{}", statement.namespace, statement.id))
-            .unwrap_or_else(|_| NodeId(format!("sql:{}.{}", statement.namespace, statement.id)));
-        let node = GraphNode::new(
+        let Some(statement_id) =
+            node_id("sql", &format!("{}.{}", statement.namespace, statement.id))
+        else {
+            return;
+        };
+        let mut node = GraphNode::new(
             statement_id.clone(),
             NodeKind(NodeKind::SQL_STATEMENT.to_string()),
             statement.id.clone(),
         )
         .with_file(fact.file.clone())
         .with_attr("operation", statement.operation.clone());
+        if let Some(parent) = node_id("mapper", &statement.namespace)
+            && self.nodes.contains_key(&parent)
+        {
+            node = node.with_parent(parent);
+        }
         self.nodes.insert(statement_id.clone(), node);
         for include in &statement.include_refs {
-            let target = NodeId::new("sql", &format!("{}.{include}", statement.namespace))
-                .unwrap_or_else(|_| NodeId(format!("sql:{}.{include}", statement.namespace)));
+            let (target_namespace, fragment) = match include.rsplit_once('.') {
+                Some((namespace, fragment)) => (namespace.to_string(), fragment.to_string()),
+                None => (statement.namespace.clone(), include.clone()),
+            };
+            let Some(target) = node_id("sql", &format!("{target_namespace}.{fragment}")) else {
+                continue;
+            };
+            if !self.nodes.contains_key(&target) {
+                self.unresolved.push(Unresolved {
+                    subject: format!("{} includes {include}", statement.id),
+                    kind: EdgeKind::SQL_INCLUDES.to_string(),
+                    reason: "included SQL fragment is not defined".to_string(),
+                    file: fact.file.clone(),
+                });
+                continue;
+            }
             self.push_edge(
                 statement_id.clone(),
                 target,
@@ -280,22 +497,19 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_table_ref(&mut self, fact: &SemanticFact, reference: &TableRefFact) {
-        let statement_id = NodeId::new(
+        let Some(statement_id) = node_id(
             "sql",
             &format!("{}.{}", reference.namespace, reference.statement_id),
-        )
-        .unwrap_or_else(|_| {
-            NodeId(format!(
-                "sql:{}.{}",
-                reference.namespace, reference.statement_id
-            ))
-        });
-        let table_id = NodeId::table(&reference.table);
+        ) else {
+            return;
+        };
+        let table = normalize_table(&reference.table, &self.config.table_prefixes);
+        let table_id = NodeId::table(&table);
         self.nodes.entry(table_id.clone()).or_insert_with(|| {
             GraphNode::new(
                 table_id.clone(),
                 NodeKind(NodeKind::TABLE.to_string()),
-                reference.table.clone(),
+                table.clone(),
             )
         });
         let kind = match reference.access.as_str() {
@@ -303,19 +517,25 @@ impl<'a> Builder<'a> {
             "lock" => EdgeKind::SQL_LOCKS_TABLE,
             _ => EdgeKind::SQL_READS_TABLE,
         };
+        let mut evidence = Evidence::file(fact.file.clone())
+            .with_symbol(reference.statement_id.clone())
+            .with_detail(format!("statement operation {}", reference.access));
+        if let Some(qualified) = &reference.qualified_table {
+            evidence = Evidence::file(fact.file.clone())
+                .with_symbol(reference.statement_id.clone())
+                .with_detail(format!("{} via {qualified}", reference.access));
+        }
         self.push_edge(
             statement_id,
             table_id,
             kind,
             Confidence::Extracted,
-            Evidence::file(fact.file.clone())
-                .with_symbol(reference.statement_id.clone())
-                .with_detail(format!("statement operation {}", reference.access)),
+            evidence,
         );
     }
 
-    fn emit_routes(&mut self, facts: &[SemanticFact]) {
-        let mut class_paths: BTreeMap<String, (String, Vec<RouteFact>)> = BTreeMap::new();
+    fn emit_routes(&mut self, facts: &[&SemanticFact]) {
+        let mut class_paths: BTreeMap<String, Vec<RouteFact>> = BTreeMap::new();
         let mut method_routes: Vec<(&SemanticFact, &RouteFact)> = Vec::new();
         for fact in facts {
             let FactPayload::Route(route) = &fact.payload else {
@@ -324,33 +544,31 @@ impl<'a> Builder<'a> {
             if route.class_level {
                 class_paths
                     .entry(route.owner.clone())
-                    .or_insert_with(|| (fact.file.clone(), Vec::new()))
-                    .1
+                    .or_default()
                     .push(route.clone());
             } else {
                 method_routes.push((fact, route));
             }
         }
         for (fact, route) in method_routes {
-            let prefixes = class_paths
+            let mut prefixes: Vec<String> = class_paths
                 .get(&route.owner)
-                .map(|(_, routes)| {
+                .map(|routes| {
                     routes
                         .iter()
                         .flat_map(|class_route| class_route.paths.clone())
-                        .collect::<Vec<_>>()
+                        .collect()
                 })
                 .unwrap_or_default();
-            let prefixes = if prefixes.is_empty() {
-                vec![String::new()]
-            } else {
-                prefixes
-            };
+            if prefixes.is_empty() {
+                prefixes.push(String::new());
+            }
             let verbs = if route.http_methods.is_empty() {
                 vec!["ANY".to_string()]
             } else {
                 route.http_methods.clone()
             };
+            let handler = self.lookup_type(&route.owner);
             for prefix in &prefixes {
                 for path in &route.paths {
                     let full = join_paths(
@@ -373,22 +591,37 @@ impl<'a> Builder<'a> {
                             .with_attr("verb", verb.clone())
                             .with_attr("path", full.clone())
                         });
-                        self.push_edge(
-                            endpoint,
-                            NodeId::dto(&route.owner),
-                            EdgeKind::HTTP_HANDLED_BY,
-                            Confidence::Extracted,
-                            Evidence::file(fact.file.clone())
-                                .with_symbol(format!("{}#{}", route.owner, route.method))
-                                .with_detail("spring mapping"),
-                        );
+                        let evidence = Evidence::file(fact.file.clone())
+                            .with_symbol(format!("{}#{}", route.owner, route.method));
+                        match &handler {
+                            TypeLookup::Found(target) => self.push_edge(
+                                endpoint,
+                                target.clone(),
+                                EdgeKind::HTTP_HANDLED_BY,
+                                Confidence::Extracted,
+                                evidence.with_detail("spring mapping"),
+                            ),
+                            TypeLookup::Missing => self.unresolved.push(Unresolved {
+                                subject: format!("{verb} {full} -> {}", route.owner),
+                                kind: EdgeKind::HTTP_HANDLED_BY.to_string(),
+                                reason: "handler type is not present in the indexed sources"
+                                    .to_string(),
+                                file: fact.file.clone(),
+                            }),
+                            TypeLookup::Ambiguous(count) => self.unresolved.push(Unresolved {
+                                subject: format!("{verb} {full} -> {}", route.owner),
+                                kind: EdgeKind::HTTP_HANDLED_BY.to_string(),
+                                reason: format!("handler name matches {count} indexed types"),
+                                file: fact.file.clone(),
+                            }),
+                        }
                     }
                 }
             }
         }
     }
 
-    fn emit_http_calls(&mut self, facts: &[SemanticFact]) {
+    fn emit_http_calls(&mut self, facts: &[&SemanticFact]) {
         let endpoints: Vec<(String, String, NodeId)> = self
             .nodes
             .iter()
@@ -403,16 +636,6 @@ impl<'a> Builder<'a> {
             let FactPayload::HttpCall(call) = &fact.payload else {
                 continue;
             };
-            let verb = call
-                .http_method
-                .clone()
-                .unwrap_or_else(|| "GET".to_string())
-                .to_ascii_uppercase();
-            let path = normalize_call_path(&call.url);
-            let matched = endpoints.iter().find(|(endpoint_verb, endpoint_path, _)| {
-                (endpoint_verb == &verb || endpoint_verb == "ANY")
-                    && path_shape_matches(endpoint_path, &path)
-            });
             let file_id = NodeId::file(&fact.file);
             self.nodes.entry(file_id.clone()).or_insert_with(|| {
                 GraphNode::new(
@@ -422,19 +645,70 @@ impl<'a> Builder<'a> {
                 )
                 .with_file(fact.file.clone())
             });
+            let path = normalize_call_path(&call.url);
+            let declared_verb = call
+                .http_method
+                .as_deref()
+                .map(|verb| verb.trim().to_ascii_uppercase())
+                .filter(|verb| !verb.is_empty());
+            let matched = match &declared_verb {
+                Some(verb) => endpoints
+                    .iter()
+                    .find(|(endpoint_verb, endpoint_path, _)| {
+                        endpoint_verb == verb && path_shape_matches(endpoint_path, &path)
+                    })
+                    .or_else(|| {
+                        endpoints.iter().find(|(endpoint_verb, endpoint_path, _)| {
+                            endpoint_verb == "ANY" && path_shape_matches(endpoint_path, &path)
+                        })
+                    })
+                    .map(|(_, _, endpoint)| (endpoint.clone(), Confidence::Inferred)),
+                None => {
+                    let candidates: Vec<&(String, String, NodeId)> = endpoints
+                        .iter()
+                        .filter(|(_, endpoint_path, _)| path_shape_matches(endpoint_path, &path))
+                        .collect();
+                    match candidates.as_slice() {
+                        [] => None,
+                        [single] => Some((single.2.clone(), Confidence::Inferred)),
+                        _ => {
+                            self.unresolved.push(Unresolved {
+                                subject: format!(
+                                    "{} {}",
+                                    declared_verb.as_deref().unwrap_or("ANY"),
+                                    call.url
+                                ),
+                                kind: EdgeKind::HTTP_CALLS.to_string(),
+                                reason: format!(
+                                    "verb is not declared and {} route shapes match",
+                                    candidates.len()
+                                ),
+                                file: fact.file.clone(),
+                            });
+                            continue;
+                        }
+                    }
+                }
+            };
             match matched {
-                Some((_, _, endpoint)) => self.push_edge(
-                    file_id,
-                    endpoint.clone(),
-                    EdgeKind::HTTP_CALLS,
-                    Confidence::Inferred,
-                    Evidence::file(fact.file.clone())
-                        .with_symbol(call.caller.clone())
-                        .with_detail("url shape match"),
-                ),
+                Some((endpoint, confidence)) => {
+                    let detail = match &declared_verb {
+                        Some(verb) => format!("{verb} url shape match"),
+                        None => "url shape match without declared verb".to_string(),
+                    };
+                    self.push_edge(
+                        file_id,
+                        endpoint,
+                        EdgeKind::HTTP_CALLS,
+                        confidence,
+                        Evidence::file(fact.file.clone())
+                            .with_symbol(call.caller.clone())
+                            .with_detail(detail),
+                    );
+                }
                 None => self.unresolved.push(Unresolved {
-                    subject: format!("{verb} {}", call.url),
-                    kind: "http.calls".to_string(),
+                    subject: format!("{} {}", declared_verb.as_deref().unwrap_or("ANY"), call.url),
+                    kind: EdgeKind::HTTP_CALLS.to_string(),
                     reason: "no backend endpoint matched".to_string(),
                     file: fact.file.clone(),
                 }),
@@ -451,22 +725,28 @@ impl<'a> Builder<'a> {
         evidence: Evidence,
     ) {
         let Ok(kind) = EdgeKind::new(kind) else {
+            debug_assert!(false, "edge kind constant must be a valid domain kind");
             return;
         };
-        if self
-            .edges
-            .iter()
-            .any(|edge| edge.from == from && edge.to == to && edge.kind == kind)
-        {
+        let key = (from.clone(), to.clone(), kind.clone());
+        if let Some(position) = self.edge_positions.get(&key).copied() {
+            if let Some(edge) = self.edges.get_mut(position) {
+                if confidence.rank() > edge.confidence.rank() {
+                    edge.confidence = confidence;
+                }
+                if !edge.evidence.contains(&evidence) {
+                    edge.evidence.push(evidence);
+                }
+            }
             return;
         }
+        self.edge_positions.insert(key, self.edges.len());
         self.edges
             .push(GraphEdge::new(from, to, kind, confidence).with_evidence(evidence));
     }
 
     fn finish(mut self) -> ContractGraph {
-        let mut nodes: Vec<GraphNode> = self.nodes.into_values().collect();
-        nodes.sort_by(|left, right| left.id.cmp(&right.id));
+        let nodes: Vec<GraphNode> = self.nodes.into_values().collect();
         self.edges.sort_by(|left, right| {
             left.from
                 .cmp(&right.from)
@@ -476,6 +756,7 @@ impl<'a> Builder<'a> {
         self.unresolved.sort_by(|left, right| {
             left.file
                 .cmp(&right.file)
+                .then_with(|| left.kind.cmp(&right.kind))
                 .then_with(|| left.subject.cmp(&right.subject))
         });
         self.unresolved.dedup();
@@ -554,41 +835,34 @@ fn path_shape_matches(template: &str, actual: &str) -> bool {
         .all(|(left, right)| (left.starts_with('{') && left.ends_with('}')) || left == right)
 }
 
-/// Helper for callers that only need the set of file paths touched by a graph.
-pub fn files_touched(graph: &ContractGraph) -> BTreeSet<String> {
-    graph
-        .nodes
-        .iter()
-        .filter_map(|node| node.file.clone())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{SemanticConfig, extract_file};
 
-    #[test]
-    fn joins_class_and_method_routes_with_context_path() {
-        let source = r#"
+    fn java_controller() -> &'static str {
+        r#"
 @RestController
 @RequestMapping("/order")
 public class OrderController {
     @GetMapping("/{id}")
     public OrderRespVO get(Long id) { return null; }
 }
-"#;
+"#
+    }
+
+    #[test]
+    fn joins_class_and_method_routes_with_context_path() {
         let facts = extract_file(
             "OrderController.java",
             "java",
-            source,
+            java_controller(),
             &SemanticConfig::default(),
         );
         let graph = resolve(&facts, &SemanticConfig::default());
         let endpoint = graph
-            .nodes
-            .iter()
-            .find(|node| node.kind.as_str() == NodeKind::HTTP_ENDPOINT)
+            .nodes_of_kind(NodeKind::HTTP_ENDPOINT)
+            .next()
             .expect("endpoint");
         assert_eq!(endpoint.id.as_str(), "http:GET:/order/{id}");
         assert!(
@@ -600,18 +874,32 @@ public class OrderController {
     }
 
     #[test]
+    fn context_path_is_joined_into_endpoint_keys() {
+        let config = SemanticConfig {
+            context_path: Some("/api".to_string()),
+            ..SemanticConfig::default()
+        };
+        let facts = extract_file("OrderController.java", "java", java_controller(), &config);
+        let graph = resolve(&facts, &config);
+        assert!(
+            graph
+                .node(&NodeId::http("get", "/api/order/{id}"))
+                .is_some()
+        );
+    }
+
+    #[test]
     fn resolves_mapper_statements_and_quoted_tables() {
         let java = r#"
 public interface OrderItemMapper extends BaseMapper<OrderItem> {}
+public class OrderItem {}
 "#;
         let xml = r#"
-<mapper namespace="com.shop.OrderItemMapper">
+<mapper namespace="OrderItemMapper">
     <sql id="Base_Column_List">id, status</sql>
-    <statement id="ignored"/>
     <select id="list">SELECT * FROM `order_item` WHERE id = #{id}</select>
 </mapper>
 "#;
-        let xml = xml.replace("<statement id=\"ignored\"/>", "");
         let mut facts = extract_file(
             "OrderItemMapper.java",
             "java",
@@ -621,46 +909,42 @@ public interface OrderItemMapper extends BaseMapper<OrderItem> {}
         facts.extend(extract_file(
             "OrderItemMapper.xml",
             "xml",
-            &xml,
+            xml,
             &SemanticConfig::default(),
         ));
         let graph = resolve(&facts, &SemanticConfig::default());
-        assert!(
-            graph
-                .nodes
-                .iter()
-                .any(|node| node.id.as_str() == "table:order_item")
-        );
-        assert!(
-            graph
-                .edges
-                .iter()
-                .any(|edge| edge.kind.as_str() == EdgeKind::SQL_READS_TABLE)
-        );
-        assert!(
-            graph
-                .edges
-                .iter()
-                .any(|edge| edge.kind.as_str() == EdgeKind::SQL_BINDS_XML)
-        );
-        assert!(
-            graph
-                .edges
-                .iter()
-                .any(|edge| edge.kind.as_str() == EdgeKind::SQL_MANAGES_ENTITY)
-        );
+        assert!(graph.node(&NodeId::table("order_item")).is_some());
+        for kind in [
+            EdgeKind::SQL_READS_TABLE,
+            EdgeKind::SQL_BINDS_XML,
+            EdgeKind::SQL_MANAGES_ENTITY,
+        ] {
+            assert!(
+                graph.edges.iter().any(|edge| edge.kind.as_str() == kind),
+                "missing edge {kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn table_prefixes_are_stripped_from_node_keys() {
+        let xml = r#"
+<mapper namespace="com.shop.OrderMapper">
+    <select id="list">SELECT * FROM t_order WHERE id = #{id}</select>
+</mapper>
+"#;
+        let config = SemanticConfig {
+            table_prefixes: vec!["t_".to_string()],
+            ..SemanticConfig::default()
+        };
+        let facts = extract_file("OrderMapper.xml", "xml", xml, &config);
+        let graph = resolve(&facts, &config);
+        assert!(graph.node(&NodeId::table("order")).is_some());
+        assert!(graph.node(&NodeId::table("t_order")).is_none());
     }
 
     #[test]
     fn matches_frontend_calls_by_url_shape() {
-        let java = r#"
-@RestController
-@RequestMapping("/order")
-public class OrderController {
-    @GetMapping("/{id}")
-    public OrderRespVO get(Long id) { return null; }
-}
-"#;
         let ts = r#"
 export function loadOrder(id: number) {
   return request<OrderRespVO>(`/order/${id}`)
@@ -669,7 +953,7 @@ export function loadOrder(id: number) {
         let mut facts = extract_file(
             "OrderController.java",
             "java",
-            java,
+            java_controller(),
             &SemanticConfig::default(),
         );
         facts.extend(extract_file(
@@ -689,6 +973,46 @@ export function loadOrder(id: number) {
     }
 
     #[test]
+    fn ambiguous_routes_without_a_declared_verb_stay_unresolved() {
+        let java = r#"
+@RestController
+@RequestMapping("/order")
+public class OrderController {
+    @GetMapping("/status")
+    public OrderRespVO read() { return null; }
+    @PostMapping("/status")
+    public OrderRespVO write() { return null; }
+}
+"#;
+        let ts = r#"export const load = () => request<OrderRespVO>('/order/status')"#;
+        let mut facts = extract_file(
+            "OrderController.java",
+            "java",
+            java,
+            &SemanticConfig::default(),
+        );
+        facts.extend(extract_file(
+            "api/order.ts",
+            "typescript",
+            ts,
+            &SemanticConfig::default(),
+        ));
+        let graph = resolve(&facts, &SemanticConfig::default());
+        assert!(
+            !graph
+                .edges
+                .iter()
+                .any(|edge| edge.kind.as_str() == EdgeKind::HTTP_CALLS)
+        );
+        assert!(
+            graph
+                .unresolved
+                .iter()
+                .any(|item| item.kind == EdgeKind::HTTP_CALLS)
+        );
+    }
+
+    #[test]
     fn unmatched_calls_are_reported_as_blind_spots() {
         let ts = r#"export const fetchUser = () => request<UserVO>('/user/1')"#;
         let facts = extract_file("api/user.ts", "typescript", ts, &SemanticConfig::default());
@@ -697,24 +1021,98 @@ export function loadOrder(id: number) {
             graph
                 .unresolved
                 .iter()
-                .any(|item| item.kind == "http.calls")
+                .any(|item| item.kind == EdgeKind::HTTP_CALLS)
         );
     }
 
     #[test]
-    fn resolution_is_deterministic() {
-        let source = r#"
-@RestController
-@RequestMapping("/order")
-public class OrderController {
-    @GetMapping("/{id}")
-    public OrderRespVO get(Long id) { return null; }
+    fn ambiguous_simple_type_names_are_not_merged() {
+        let first = r#"
+package com.shop.order;
+public class OrderVO {
+    private String id;
 }
 "#;
+        let second = r#"
+package com.shop.item;
+public class OrderVO {
+    private String sku;
+}
+"#;
+        let facts = extract_file("OrderVO.java", "java", first, &SemanticConfig::default());
+        let mut all = extract_file(
+            "item/OrderVO.java",
+            "java",
+            second,
+            &SemanticConfig::default(),
+        );
+        all.extend(facts);
+        let graph = resolve(&all, &SemanticConfig::default());
+        assert!(graph.node(&NodeId::dto("com.shop.order.OrderVO")).is_some());
+        assert!(graph.node(&NodeId::dto("com.shop.item.OrderVO")).is_some());
+        assert!(
+            graph
+                .unresolved
+                .iter()
+                .any(|item| item.kind == EdgeKind::DTO_HAS_FIELD)
+        );
+    }
+
+    #[test]
+    fn undefined_includes_are_reported() {
+        let xml = r#"
+<mapper namespace="com.shop.OrderMapper">
+    <select id="list">
+        SELECT * FROM orders
+        <include refid="Missing_Fragment"/>
+    </select>
+</mapper>
+"#;
+        let facts = extract_file("OrderMapper.xml", "xml", xml, &SemanticConfig::default());
+        let graph = resolve(&facts, &SemanticConfig::default());
+        assert!(
+            graph
+                .unresolved
+                .iter()
+                .any(|item| item.kind == EdgeKind::SQL_INCLUDES)
+        );
+        assert!(
+            !graph
+                .edges
+                .iter()
+                .any(|edge| edge.kind.as_str() == EdgeKind::SQL_INCLUDES)
+        );
+    }
+
+    #[test]
+    fn resolution_is_independent_of_input_order() {
+        let mut facts = extract_file(
+            "OrderController.java",
+            "java",
+            java_controller(),
+            &SemanticConfig::default(),
+        );
+        facts.extend(extract_file(
+            "api/order.ts",
+            "typescript",
+            r#"export const load = () => request<OrderRespVO>('/order/1')"#,
+            &SemanticConfig::default(),
+        ));
+        let forward = resolve(&facts, &SemanticConfig::default());
+        let mut reversed = facts.clone();
+        reversed.reverse();
+        let backward = resolve(&reversed, &SemanticConfig::default());
+        assert_eq!(forward.nodes, backward.nodes);
+        assert_eq!(forward.edges, backward.edges);
+        assert_eq!(forward.unresolved, backward.unresolved);
+    }
+
+    #[test]
+    fn resolution_is_deterministic() {
         let facts = extract_file(
             "OrderController.java",
             "java",
-            source,
+            java_controller(),
             &SemanticConfig::default(),
         );
         let first = resolve(&facts, &SemanticConfig::default());

@@ -672,8 +672,13 @@ impl IndexOrchestrator {
                                 // effectively immutable.
                                 // Resolve the contract graph once from the facts
                                 // persisted in the build store and attach it to the
-                                // published snapshot.
-                                let contract = Arc::new(builder.store().build_contract_graph());
+                                // published snapshot with the same semantic
+                                // configuration the files were extracted with.
+                                let contract = Arc::new(
+                                    builder
+                                        .store()
+                                        .build_contract_graph(builder.semantic_config()),
+                                );
                                 let snapshot = Arc::new(
                                     (*publication.snapshot).clone().with_contract(contract),
                                 );

@@ -75,13 +75,19 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
         // Semantic facts are file-scoped and independent of symbol resolution,
         // so they are recorded before any relation work. Hot updates replace
         // the facts of the changed file and keep the rest.
-        let facts = cce_contract::extract_file(
-            &file.path,
-            &file.path,
-            &file.source,
-            &cce_contract::SemanticConfig::default(),
-        );
-        self.index.record_contract_facts(&file.path, facts);
+        // The scanner's language label drives extractor dispatch; the path is
+        // only a fallback for custom or unknown languages.
+        if self.config.policy.semantic_enabled {
+            let facts = cce_contract::extract_file(
+                &file.path,
+                &file.language.to_string(),
+                &file.source,
+                &self.config.semantic,
+            );
+            self.index.record_contract_facts(&file.path, facts);
+        } else {
+            self.index.record_contract_facts(&file.path, Vec::new());
+        }
         if file.import_table.is_none() && self.config.policy.analyze_imports {
             let is_custom_fallback = self.config.policy.symbol_extract_enabled
                 && matches!(file.language, cce_types::language::Language::Custom(_));

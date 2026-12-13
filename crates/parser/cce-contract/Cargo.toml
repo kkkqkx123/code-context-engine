@@ -10,6 +10,5 @@ description = "Framework semantic facts for the contract graph"
 [dependencies]
 cce-types = { version = "0.1.0", path = "../../core/cce-types" }
 serde = { workspace = true }
-serde_json = { workspace = true }
 regex = { workspace = true }
-thiserror = { workspace = true }
+tracing = { workspace = true }

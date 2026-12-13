@@ -321,7 +321,16 @@ enabled = true                      # 启用关系索引
 max_relations_per_file = 10000      # 单个文件最多保留的关系数（跨文件关系保底 1/4 配额，至少 1 条）
 resolve_call_chains = true          # 启用调用链与路径查询
 filter_stdlib_calls = true          # 不保留标准库关系
+[relation.semantic]
+enabled = true                      # 是否抽取框架语义事实（Spring MVC、MyBatis、TS/Vue）
+max_facts_per_file = 20000          # 单文件事实数量上限，达到上限会记录告警
+context_path = "/api"               # 服务端 context-path，拼接在所有路由前缀之前
+table_prefixes = ["t_", "sys_"]     # 物理表前缀，生成表节点键时剥离
 ```
+
+语义事实在当前构建内解析为契约节点与边（路由、DTO 字段、Mapper 语句、表读写）；
+关闭 `relation.semantic.enabled` 时退回纯代码图，索引不报错。语义开关与参数参与构建指纹，
+修改后会触发关系快照重建。
 
 ### 关系索引最佳实践
 

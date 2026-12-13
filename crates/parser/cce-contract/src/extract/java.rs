@@ -21,6 +21,11 @@ static TYPE_DECL: LazyLock<Regex> = LazyLock::new(|| {
         .expect("type declaration pattern is valid")
 });
 
+static PACKAGE_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^[ \t]*package[ \t]+([A-Za-z_$][A-Za-z0-9_$.]*)[ \t]*;")
+        .expect("package declaration pattern is valid")
+});
+
 static METHOD_DECL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?m)^[ \t]*(?:(?:public|private|protected|static|final|abstract|synchronized|default|native|strictfp|override)[ \t]+)*([A-Za-z_$][A-Za-z0-9_$<>\[\],.?]*)[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*\(([^)]*)\)[ \t]*(?:throws[^{]+)?\{",
@@ -60,6 +65,10 @@ pub fn extract(source: &str, file: &str, config: &SemanticConfig, batch: &mut Fa
     let clean = strip_comments(source);
     let index = LineIndex::new(source);
     let annotations = scan_annotations(&clean);
+    let package = PACKAGE_DECL
+        .captures(&clean)
+        .and_then(|captures| captures.get(1))
+        .map(|m| m.as_str().to_string());
     let bytes = clean.as_bytes();
     let mut cursor = 0usize;
     while let Some(found) = TYPE_DECL.captures_at(&clean, cursor) {
@@ -88,7 +97,7 @@ pub fn extract(source: &str, file: &str, config: &SemanticConfig, batch: &mut Fa
         let table_name = annotation_string_arg(&class_annotations, "TableName");
         let mut fact = TypeFact {
             name: name.to_string(),
-            qualified_name: None,
+            qualified_name: package.as_ref().map(|package| format!("{package}.{name}")),
             type_kind: type_kind.to_string(),
             super_types: parse_super_types(header),
             generic_args: Vec::new(),
@@ -139,7 +148,6 @@ pub fn extract(source: &str, file: &str, config: &SemanticConfig, batch: &mut Fa
         let class_depth = enclosing_brace_depth(&clean, open_brace);
         extract_methods(
             &clean,
-            source,
             file,
             name,
             &annotations,
@@ -175,7 +183,6 @@ fn parse_super_types(header: &str) -> Vec<String> {
 
 fn extract_methods(
     clean: &str,
-    source: &str,
     file: &str,
     owner: &str,
     annotations: &[AnnotationSpan],
@@ -218,7 +225,6 @@ fn extract_methods(
                 .map(|close| close + 1)
                 .unwrap_or(whole.end());
             let span: Span = index.span(whole.start(), end);
-            let _ = source;
             batch.push(SemanticFact::new(
                 format!("route:{file}:{owner}::{method_name}"),
                 FactKind::Route,
@@ -327,10 +333,7 @@ fn route_fact(
     };
     let mut paths = Vec::new();
     if let Some(args) = mapping.args.as_deref() {
-        paths = quoted_literals(args)
-            .into_iter()
-            .filter(|literal| literal.starts_with('/'))
-            .collect();
+        paths = annotation_paths(args);
         if http_methods.is_empty() {
             http_methods = REQUEST_METHOD
                 .captures_iter(args)
@@ -350,6 +353,86 @@ fn route_fact(
         annotations: vec![simple],
         context_path: config.context_path.clone(),
     })
+}
+
+/// Route paths declared by a mapping annotation.
+///
+/// Only the positional argument and the `value` / `path` attributes carry
+/// paths; `consumes`, `produces`, `headers` and `params` never do, so their
+/// media-type literals must not become route segments.
+fn annotation_paths(args: &str) -> Vec<String> {
+    let inner = args
+        .trim()
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(args);
+    let mut paths = Vec::new();
+    for segment in split_top_level(inner) {
+        let value = match segment.split_once('=') {
+            Some((key, value)) => {
+                let key = key.trim();
+                if key != "value" && key != "path" {
+                    continue;
+                }
+                value
+            }
+            None => segment,
+        };
+        for literal in quoted_literals(value) {
+            let literal = literal.trim();
+            if literal.is_empty() {
+                continue;
+            }
+            let normalized = if literal.starts_with('/') {
+                literal.to_string()
+            } else {
+                format!("/{literal}")
+            };
+            if !paths.contains(&normalized) {
+                paths.push(normalized);
+            }
+        }
+    }
+    paths
+}
+
+/// Split annotation arguments on top-level commas, ignoring commas inside
+/// string literals and nested brackets.
+fn split_top_level(raw: &str) -> Vec<&str> {
+    let bytes = raw.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(active) = quote {
+            if byte == b'\\' {
+                index += 2;
+                continue;
+            }
+            if byte == active {
+                quote = None;
+            }
+        } else {
+            match byte {
+                b'"' | b'\'' => quote = Some(byte),
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => {
+                    segments.push(&raw[start..index]);
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    if start < raw.len() {
+        segments.push(&raw[start..]);
+    }
+    segments
 }
 
 fn annotation_string_arg(annotations: &[AnnotationSpan], simple: &str) -> Option<String> {

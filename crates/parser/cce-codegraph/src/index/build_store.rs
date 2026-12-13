@@ -1271,8 +1271,7 @@ impl BuildRelationStore {
         };
         let mut facts = Vec::new();
         for row in rows.flatten() {
-            if let Ok(mut decoded) = serde_json::from_str::<Vec<cce_contract::SemanticFact>>(&row)
-            {
+            if let Ok(mut decoded) = serde_json::from_str::<Vec<cce_contract::SemanticFact>>(&row) {
                 facts.append(&mut decoded);
             }
         }
@@ -1280,11 +1279,11 @@ impl BuildRelationStore {
     }
 
     /// Resolve the recorded facts into a contract graph.
-    pub fn build_contract_graph(&self) -> cce_contract::ContractGraph {
-        cce_contract::resolve(
-            &self.contract_facts(),
-            &cce_contract::SemanticConfig::default(),
-        )
+    pub fn build_contract_graph(
+        &self,
+        config: &cce_contract::SemanticConfig,
+    ) -> cce_contract::ContractGraph {
+        cce_contract::resolve(&self.contract_facts(), config)
     }
 
     /// Stage capacity report for the build store.

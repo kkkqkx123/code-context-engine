@@ -199,7 +199,9 @@ pub struct RelationIndex {
     pub(super) contract_facts: Arc<DashMap<String, Vec<cce_contract::SemanticFact>>>,
 
     /// Resolved contract graph projected from semantic facts.
-    pub(super) contract_graph: Arc<RwLock<cce_contract::ContractGraph>>,
+    ///
+    /// Readers clone the `Arc`, so queries never copy the whole graph.
+    pub(super) contract_graph: Arc<RwLock<Arc<cce_contract::ContractGraph>>>,
 }
 
 impl Clone for RelationIndex {
@@ -260,7 +262,9 @@ impl RelationIndex {
             file_symbol_keys: Arc::new(RwLock::new(HashMap::new())),
             file_entities_by_start: Arc::new(RwLock::new(HashMap::new())),
             contract_facts: Arc::new(DashMap::new()),
-            contract_graph: Arc::new(RwLock::new(cce_contract::ContractGraph::default())),
+            contract_graph: Arc::new(RwLock::new(
+                Arc::new(cce_contract::ContractGraph::default()),
+            )),
         }
     }
 
@@ -584,7 +588,7 @@ impl RelationIndex {
                     .map(|entry| (entry.key().clone(), entry.value().clone()))
                     .collect(),
             ),
-            contract_graph: Arc::new(RwLock::new(self.contract_graph.read().clone())),
+            contract_graph: Arc::new(RwLock::new(Arc::clone(&self.contract_graph.read()))),
         }
     }
 
@@ -625,7 +629,8 @@ impl RelationIndex {
         let entity_id_remaps = take_rwlock_map(&mut self.entity_id_remaps);
         let contract_facts = take_map(&mut self.contract_facts);
         let contract_graph = {
-            let graph = std::mem::take(&mut *self.contract_graph.write());
+            let graph = Arc::clone(&self.contract_graph.read());
+            *self.contract_graph.write() = Arc::new(cce_contract::ContractGraph::default());
             Arc::new(RwLock::new(graph))
         };
 

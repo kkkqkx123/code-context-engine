@@ -556,8 +556,7 @@ dependencies = [
  "cce-types",
  "regex",
  "serde",
- "serde_json",
- "thiserror",
+ "tracing",
 ]
 
 [[package]]

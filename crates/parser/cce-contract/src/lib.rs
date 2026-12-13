@@ -17,9 +17,9 @@ pub use extract::{extract_file, is_mybatis_mapper, normalize_language};
 pub use facts::{
     ChannelFact, ConfigFact, DEFAULT_MAX_FACTS_PER_FILE, FactBatch, FactKind, FactPayload,
     FieldFact, HttpCallFact, MapperFact, RouteFact, SEMANTIC_FACT_VERSION, SemanticConfig,
-    SemanticError, SemanticFact, SqlStatementFact, TableRefFact, TypeFact, UiFieldFact,
+    SemanticFact, SqlStatementFact, TableRefFact, TypeFact, UiFieldFact,
 };
-pub use resolve::{ContractGraph, Unresolved, files_touched, resolve};
+pub use resolve::{ContractGraph, Unresolved, resolve};
 
 #[cfg(test)]
 mod tests {

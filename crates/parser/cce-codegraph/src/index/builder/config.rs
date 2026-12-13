@@ -134,6 +134,8 @@ pub struct BuildPolicy {
     pub auto_detect_external_symbols: bool,
     /// Optional cache directory for external symbols.
     pub external_symbols_cache_dir: Option<std::path::PathBuf>,
+    /// Whether framework semantic facts are extracted for the contract graph.
+    pub semantic_enabled: bool,
 }
 
 /// Builder configuration combining external package data and build policy.
@@ -149,6 +151,8 @@ pub struct BuilderConfig {
     pub policy: BuildPolicy,
     /// Symbol resolution tuning knobs.
     pub symbol_resolution: cce_config::SymbolResolutionConfig,
+    /// Semantic fact extraction settings resolved into the contract graph.
+    pub semantic: cce_contract::SemanticConfig,
     /// Cached fingerprint computed after the last configuration load.
     /// Uses atomic validity flag for lock-free reads on the hot path.
     cached_fingerprint: FingerprintCache,
@@ -160,6 +164,7 @@ impl Clone for BuilderConfig {
             package_data: self.package_data.clone(),
             policy: self.policy.clone(),
             symbol_resolution: self.symbol_resolution.clone(),
+            semantic: self.semantic.clone(),
             cached_fingerprint: FingerprintCache::new(),
         }
     }
@@ -187,8 +192,10 @@ impl BuilderConfig {
                 require_import_table: false,
                 auto_detect_external_symbols: true,
                 external_symbols_cache_dir: None,
+                semantic_enabled: true,
             },
             symbol_resolution: cce_config::SymbolResolutionConfig::default(),
+            semantic: cce_contract::SemanticConfig::default(),
             cached_fingerprint: FingerprintCache::new(),
         }
     }
@@ -212,8 +219,14 @@ impl BuilderConfig {
                 require_import_table: false,
                 auto_detect_external_symbols: true,
                 external_symbols_cache_dir: None,
+                semantic_enabled: params.semantic.enabled,
             },
             symbol_resolution: cce_config::SymbolResolutionConfig::default(),
+            semantic: cce_contract::SemanticConfig {
+                max_facts_per_file: params.semantic.max_facts_per_file,
+                context_path: params.semantic.context_path.clone(),
+                table_prefixes: params.semantic.table_prefixes.clone(),
+            },
             cached_fingerprint: FingerprintCache::new(),
         }
     }
@@ -468,6 +481,21 @@ impl BuilderConfig {
         }
     }
 
+    /// Apply framework semantic extraction settings.
+    ///
+    /// Both the enable flag and the extraction parameters participate in the
+    /// config fingerprint, so changing them invalidates the cached relation
+    /// snapshot instead of silently keeping a stale contract graph.
+    pub fn set_semantic(&mut self, config: &cce_config::SemanticIndexConfig) {
+        self.policy.semantic_enabled = config.enabled;
+        self.semantic = cce_contract::SemanticConfig {
+            max_facts_per_file: config.max_facts_per_file,
+            context_path: config.context_path.clone(),
+            table_prefixes: config.table_prefixes.clone(),
+        };
+        self.invalidate_cache();
+    }
+
     /// Set whether to auto-load external dependency symbols from package
     /// manager caches during the build phase.
     pub fn set_load_external_symbols(&mut self, enabled: bool) {
@@ -582,6 +610,10 @@ impl BuilderConfig {
                 "symbol_resolution.disable_wildcard={}",
                 self.symbol_resolution.disable_wildcard_expansion
             ),
+            format!("semantic.enabled={}", self.policy.semantic_enabled),
+            format!("semantic.max_facts={}", self.semantic.max_facts_per_file),
+            format!("semantic.context_path={:?}", self.semantic.context_path),
+            format!("semantic.table_prefixes={:?}", self.semantic.table_prefixes),
         ];
         if let Some(packages) = &self.package_data.external_packages {
             for (language, names) in packages {

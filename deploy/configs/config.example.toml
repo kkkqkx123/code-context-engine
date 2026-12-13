@@ -740,6 +740,17 @@ resolve_call_chains = true
 # Exclude standard library relations from the canonical graph
 filter_stdlib_calls = true
 
+# Framework semantic extraction (contract graph: routes, DTOs, mapper statements, tables)
+[relation.semantic]
+# Extract semantic facts while building the relation index
+enabled = true
+# Upper bound of facts extracted from a single file
+max_facts_per_file = 20000
+# Servlet context path joined in front of every router path (empty = none)
+# context_path = "/api"
+# Table prefixes stripped from physical table names before they become node keys
+table_prefixes = []
+
 [ast_to_nl]
 # Default output mode: bm25, embedding, both
 default_mode = "bm25"

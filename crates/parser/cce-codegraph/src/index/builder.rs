@@ -200,6 +200,12 @@ impl IndexBuilder {
         self
     }
 
+    /// Apply framework semantic extraction settings for the contract graph.
+    pub fn set_semantic_config(&mut self, config: &cce_config::SemanticIndexConfig) -> &Self {
+        self.config.set_semantic(config);
+        self
+    }
+
     /// Set whether to auto-load external dependency symbols from package
     /// manager caches during the build phase.
     pub fn set_load_external_symbols(&mut self, enabled: bool) -> &Self {
@@ -420,8 +426,14 @@ impl IndexBuilder {
 
     /// Consume the builder and return the index
     pub fn build(self) -> RelationIndex {
-        self.index.rebuild_contract_graph();
+        let semantic = self.config.semantic.clone();
+        self.index.rebuild_contract_graph(&semantic);
         self.index
+    }
+
+    /// Semantic extraction settings used by this build.
+    pub fn semantic_config(&self) -> &cce_contract::SemanticConfig {
+        &self.config.semantic
     }
 
     /// Get a reference to the dependency graph
@@ -810,6 +822,11 @@ impl DiskRelationBuilder {
 
     pub fn config_fingerprint(&self) -> &str {
         &self.config_fingerprint
+    }
+
+    /// Semantic extraction settings used by this build.
+    pub fn semantic_config(&self) -> &cce_contract::SemanticConfig {
+        &self.config.semantic
     }
 
     pub fn metrics(&self) -> Option<&Arc<RelationMetrics>> {

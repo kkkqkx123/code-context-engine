@@ -1071,6 +1071,7 @@ impl IndexOrchestrator {
             params.track_cross_file_deps,
         );
         builder.set_symbol_extract_enabled(params.symbol_extract_enabled);
+        builder.set_semantic_config(&params.semantic);
         builder.with_plugin_symbols_enabled(params.plugin_symbols_enabled);
         let use_plugin_registry = params.plugin_symbols_enabled || params.symbol_extract_enabled;
         let builder = if use_plugin_registry {

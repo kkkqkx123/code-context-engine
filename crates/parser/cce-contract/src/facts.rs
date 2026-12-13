@@ -235,17 +235,6 @@ impl Default for SemanticConfig {
     }
 }
 
-/// Extraction error. Extractors degrade to partial facts rather than aborting
-/// the index pipeline; this type is reserved for programming errors surfaced in
-/// tests.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SemanticError {
-    #[error("unsupported language: {0}")]
-    UnsupportedLanguage(String),
-    #[error("fact cap reached for {0}")]
-    FactCapReached(String),
-}
-
 /// Bounded fact accumulator with deterministic ordering.
 #[derive(Debug)]
 pub struct FactBatch {
@@ -273,15 +262,10 @@ impl FactBatch {
         self.facts.push(fact);
     }
 
-    pub fn is_truncated(&self) -> bool {
-        self.truncated
-    }
-
-    pub fn file(&self) -> &str {
-        &self.file
-    }
-
     /// Finish extraction: stable de-duplication by id, then span/kind ordering.
+    ///
+    /// Reaching the cap is reported instead of silently truncating, so a file
+    /// that produced too many facts stays visible in the build log.
     pub fn finish(mut self) -> Vec<SemanticFact> {
         self.facts.sort_by(|left, right| {
             left.span
@@ -290,6 +274,13 @@ impl FactBatch {
                 .then_with(|| left.id.cmp(&right.id))
         });
         self.facts.dedup_by(|left, right| left.id == right.id);
+        if self.truncated {
+            tracing::warn!(
+                file = %self.file,
+                cap = self.cap,
+                "semantic fact cap reached; remaining facts were dropped"
+            );
+        }
         self.facts
     }
 }

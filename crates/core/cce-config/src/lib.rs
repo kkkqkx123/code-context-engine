@@ -29,9 +29,9 @@ pub use modules::{
     DebounceConfig, EmbedderConfig, EmbeddingGeneratorConfig, ExternalDepsMode, FileWatchConfig,
     GlossaryScope, HotUpdateConfig, IndexConfig, IndexerConfig, LicenseHeaderConfig,
     LicenseHeaderRule, NestProcessorConfig, OrchestratorConfig, PreprocessorConfig, QdrantConfig,
-    RelationBuilderParams, RelationConfig, RerankConfig, ScannerConfig, SummaryConfig,
-    SummaryGenerationStrategy, SymbolResolutionConfig, WikiCommunityConfig, WikiExportConfig,
-    default_embed_input_token_limit,
+    RelationBuilderParams, RelationConfig, RerankConfig, ScannerConfig, SemanticIndexConfig,
+    SummaryConfig, SummaryGenerationStrategy, SymbolResolutionConfig, WikiCommunityConfig,
+    WikiExportConfig, default_embed_input_token_limit,
 };
 
 pub use project_registry::{ProjectEntry, ProjectMetadata, ProjectScope, RegistryError};

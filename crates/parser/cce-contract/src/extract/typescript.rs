@@ -116,7 +116,7 @@ fn extract_interfaces(source: &str, file: &str, index: &LineIndex, batch: &mut F
                 file,
                 index.span(
                     open + 1 + field.get(0).map(|m| m.start()).unwrap_or(0),
-                    close,
+                    open + 1 + field.get(0).map(|m| m.end()).unwrap_or(0),
                 ),
                 Confidence::Extracted,
                 FactPayload::Field(FieldFact {
@@ -203,7 +203,9 @@ fn extract_http_calls(source: &str, file: &str, index: &LineIndex, batch: &mut F
             FactPayload::HttpCall(HttpCallFact {
                 caller: format!("{file}#request"),
                 url,
-                http_method: Some("GET".to_string()),
+                // The wrapper does not state a verb; the resolver matches it
+                // against every route shape instead of assuming GET.
+                http_method: None,
                 response_type,
                 request_type: None,
             }),

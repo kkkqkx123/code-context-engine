@@ -74,6 +74,8 @@ pub struct RelationUpdateProcessor {
     /// Maximum directory depth for build-manifest discovery (mirrors
     /// `RelationConfig.manifest_scan_depth`).
     pub(crate) manifest_scan_depth: usize,
+    /// Framework semantic extraction settings (mirrors the full-index policy).
+    pub(crate) semantic: cce_config::SemanticIndexConfig,
     /// Project root for config reload
     pub(crate) project_root: Mutex<Option<PathBuf>>,
     /// Project ID for database records
@@ -120,6 +122,7 @@ impl RelationUpdateProcessor {
             plugin_symbols_enabled: params.plugin_symbols_enabled,
             plugin_registry: None,
             manifest_scan_depth: params.manifest_scan_depth,
+            semantic: params.semantic.clone(),
             project_root: Mutex::new(None),
             project_id: 0,
             storage: None,
@@ -149,6 +152,7 @@ impl RelationUpdateProcessor {
             plugin_symbols_enabled: params.plugin_symbols_enabled,
             plugin_registry: None,
             manifest_scan_depth: params.manifest_scan_depth,
+            semantic: params.semantic.clone(),
             project_root: Mutex::new(Some(project_root.to_path_buf())),
             project_id: 0,
             storage: None,
@@ -178,6 +182,7 @@ impl RelationUpdateProcessor {
             plugin_symbols_enabled: params.plugin_symbols_enabled,
             plugin_registry: None,
             manifest_scan_depth: params.manifest_scan_depth,
+            semantic: params.semantic.clone(),
             project_root: Mutex::new(None),
             project_id: 0,
             storage: None,
@@ -211,6 +216,7 @@ impl RelationUpdateProcessor {
             plugin_symbols_enabled: params.plugin_symbols_enabled,
             plugin_registry: None,
             manifest_scan_depth: params.manifest_scan_depth,
+            semantic: params.semantic.clone(),
             project_root: Mutex::new(Some(project_root.to_path_buf())),
             project_id,
             storage: None,
@@ -560,6 +566,7 @@ impl RelationUpdateProcessor {
                 self.track_cross_file_deps,
             );
             builder.set_symbol_extract_enabled(self.symbol_extract_enabled);
+            builder.set_semantic_config(&self.semantic);
             let parsed_refs: Vec<_> = parsed_files.iter().collect();
             if !parsed_refs.is_empty() {
                 // Cross-file resolution context comes from the read-only

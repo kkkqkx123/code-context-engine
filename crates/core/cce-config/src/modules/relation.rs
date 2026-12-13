@@ -107,6 +107,49 @@ impl IndexConfig {
     }
 }
 
+/// Framework semantic extraction configuration.
+///
+/// These settings drive the per-file semantic facts that resolve into contract
+/// nodes (routes, DTOs, mapper statements, tables) during relation indexing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SemanticIndexConfig {
+    /// Whether framework facts are extracted at all. Disabling it falls back to
+    /// a pure code graph without failing the build.
+    pub enabled: bool,
+
+    /// Upper bound of facts extracted from a single file.
+    pub max_facts_per_file: usize,
+
+    /// Servlet context path joined in front of every router path.
+    pub context_path: Option<String>,
+
+    /// Table prefixes stripped from physical table names before they become
+    /// table node keys.
+    pub table_prefixes: Vec<String>,
+}
+
+impl Default for SemanticIndexConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_facts_per_file: 20_000,
+            context_path: None,
+            table_prefixes: Vec::new(),
+        }
+    }
+}
+
+impl SemanticIndexConfig {
+    /// Disabled configuration used by relation presets that turn extraction off.
+    pub fn disabled() -> Self {
+        Self {
+            enabled: false,
+            ..Self::default()
+        }
+    }
+}
+
 /// Relation configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -160,6 +203,9 @@ pub struct RelationConfig {
     /// large directories (`target/`, `node_modules/`, `.git/`, etc.).
     pub manifest_scan_depth: usize,
 
+    /// Framework semantic extraction settings used by the contract graph.
+    pub semantic: SemanticIndexConfig,
+
     /// Index configuration
     pub index: IndexConfig,
 
@@ -187,6 +233,7 @@ impl Default for RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            semantic: SemanticIndexConfig::default(),
             index: IndexConfig::default(),
             artifact_chunk_bytes: default_artifact_chunk_bytes(),
             shard: ShardQueryConfig::default(),
@@ -211,6 +258,12 @@ impl Validate for RelationConfig {
             errors.push(ConfigValidationError::invalid_field(
                 "artifact_chunk_bytes",
                 "must be greater than 0",
+            ));
+        }
+        if self.semantic.enabled && self.semantic.max_facts_per_file == 0 {
+            errors.push(ConfigValidationError::invalid_field(
+                "semantic.max_facts_per_file",
+                "must be greater than 0 when semantic extraction is enabled",
             ));
         }
         if let Err(error) = self.shard.validate() {
@@ -248,6 +301,7 @@ impl RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            semantic: SemanticIndexConfig::default(),
             index: IndexConfig::small_codebase(),
             artifact_chunk_bytes: default_artifact_chunk_bytes(),
             shard: ShardQueryConfig::low_memory(),
@@ -265,6 +319,7 @@ impl RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            semantic: SemanticIndexConfig::default(),
             index: IndexConfig::large_codebase(),
             artifact_chunk_bytes: 16 * 1024 * 1024,
             shard: ShardQueryConfig::high_throughput(),
@@ -282,6 +337,7 @@ impl RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            semantic: SemanticIndexConfig::disabled(),
             index: IndexConfig::disabled(),
             artifact_chunk_bytes: default_artifact_chunk_bytes(),
             shard: ShardQueryConfig::default(),
@@ -332,6 +388,7 @@ impl RelationConfig {
             max_propagation_depth: self.max_propagation_depth,
             max_fingerprint_scope_ratio: self.max_fingerprint_scope_ratio,
             manifest_scan_depth: self.manifest_scan_depth,
+            semantic: self.semantic.clone(),
         }
     }
 }
@@ -367,6 +424,8 @@ pub struct RelationBuilderParams {
     pub max_fingerprint_scope_ratio: f64,
     /// Maximum directory depth for build-manifest discovery
     pub manifest_scan_depth: usize,
+    /// Framework semantic extraction settings
+    pub semantic: SemanticIndexConfig,
 }
 
 impl Default for RelationBuilderParams {
@@ -399,6 +458,7 @@ impl RelationBuilderParams {
             max_propagation_depth: 0,
             max_fingerprint_scope_ratio: 0.5,
             manifest_scan_depth: 0,
+            semantic: SemanticIndexConfig::disabled(),
         }
     }
 }

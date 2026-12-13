@@ -419,6 +419,20 @@ impl Mergeable for RelationConfig {
         if let Some(value) = patch.manifest_scan_depth {
             self.manifest_scan_depth = value;
         }
+        if let Some(ref patch) = patch.semantic {
+            if let Some(enabled) = patch.enabled {
+                self.semantic.enabled = enabled;
+            }
+            if let Some(max_facts) = patch.max_facts_per_file {
+                self.semantic.max_facts_per_file = max_facts;
+            }
+            if let Some(ref context_path) = patch.context_path {
+                self.semantic.context_path = Some(context_path.clone());
+            }
+            if let Some(ref table_prefixes) = patch.table_prefixes {
+                self.semantic.table_prefixes = table_prefixes.clone();
+            }
+        }
         if let Some(ref value) = patch.index {
             self.index.merge(value);
         }
