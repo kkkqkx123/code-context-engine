@@ -3,8 +3,6 @@
 //! The workflow suite keeps shared behavior here, while fixtures live in the
 //! single crate-root `fixtures/` tree loaded through `cce_e2e_tests::fixture`.
 
-#![allow(unused_imports)]
-
 pub mod assertion {
     pub use cce_e2e_tests::assertion::*;
 }

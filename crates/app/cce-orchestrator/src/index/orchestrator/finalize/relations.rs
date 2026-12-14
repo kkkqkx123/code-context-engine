@@ -1,0 +1,617 @@
+//! Relation graph rebuild and publish.
+
+use super::*;
+use std::sync::Arc;
+use std::time::Instant;
+
+use super::super::{FullIndexContext, IndexOrchestrator};
+use crate::error::OrchestratorError;
+use crate::index::{ContractFactWrite, ContractGeneration};
+use crate::index_state::ModuleType;
+
+impl IndexOrchestrator {
+    pub(crate) async fn build_and_publish_relations(
+        &mut self,
+        ctx: &mut FullIndexContext,
+    ) -> Result<(), OrchestratorError> {
+        let spool = ctx.relation_spool.as_mut().ok_or_else(|| {
+            OrchestratorError::index("relation_build_spool", "relation spool is unavailable")
+        })?;
+        let store_path = spool.directory().join("relation-build-store.sqlite3");
+        let store = Arc::new(
+            cce_codegraph::index::BuildRelationStore::new(&store_path).map_err(|error| {
+                OrchestratorError::index(
+                    "relation_build_store",
+                    format!("Failed to create relation build store: {error}"),
+                )
+            })?,
+        );
+        let symbol_view = {
+            let project_symbols = spool.project_symbols();
+            let resolution_config = project_symbols.symbol_resolution_config();
+            project_symbols
+                .cross_file_propagator()
+                .set_bucket_limit(resolution_config.max_name_candidates_per_bucket);
+            let view = Arc::new(cce_codegraph::BuildSymbolView::new(
+                Arc::clone(&store),
+                &resolution_config,
+            ));
+            project_symbols.attach_build_view(Arc::clone(&view));
+            view
+        };
+        let builder = self
+            .create_relation_builder()?
+            .into_disk_builder(Arc::clone(&store));
+        let local_symbols = builder.store().local_symbol_store();
+        let relation_build_started = Instant::now();
+        let rss_trace = std::env::var_os("CCE_RELATION_RSS_TRACE").is_some();
+        let trace_rss = |stage: &str| {
+            if rss_trace {
+                eprintln!(
+                    "[relation-rss] stage={stage} rss_kb={}",
+                    cce_utils::rss_kb().unwrap_or(0)
+                );
+            }
+        };
+        trace_rss("relation_build_start");
+
+        // Inject synthetic config file nodes (e.g. Cargo.toml, package.json)
+        // so the relation graph contains `config_file -> dependency` edges and
+        // `source_file -> config_file` governance linkage. The synthetic files
+        // are produced from the single build-system scan performed in
+        // `init_relation_builder` and appended to the spool so they participate
+        // in both registration and resolution passes (no second filesystem scan).
+        {
+            let project_root = spool.project_symbols().root_path.clone();
+            let parser = self.cached_build_config.as_ref().ok_or_else(|| {
+                tracing::error!(
+                    "build config not initialized; init_relation_builder must succeed before finalize"
+                );
+                OrchestratorError::index(
+                    "relation_build_config",
+                    "build config not initialized; init_relation_builder must succeed before finalize",
+                )
+            })?.clone();
+            let synthetic_files = {
+                let parser_clone = parser.clone();
+                let root_clone = project_root.clone();
+                match tokio::task::spawn_blocking(move || {
+                    parser_clone.synthetic_config_parsed_files(&root_clone)
+                })
+                .await
+                {
+                    Ok(files) => files,
+                    Err(e) => {
+                        let reason = format!(
+                            "Failed to generate synthetic config files for {}: spawn_blocking task failed: {e}",
+                            project_root.display()
+                        );
+                        tracing::error!(
+                            error = %e,
+                            root = %project_root.display(),
+                            "Failed to generate synthetic config files: spawn_blocking task failed"
+                        );
+                        ctx.errors.push(reason);
+                        ctx.all_batches_completed = false;
+                        Vec::new()
+                    }
+                }
+            };
+            let mut injected = 0usize;
+            for synthetic in &synthetic_files {
+                if let Err(error) = spool.append(synthetic) {
+                    tracing::warn!(
+                        path = %synthetic.path,
+                        error = %error,
+                        "Failed to spool synthetic config file"
+                    );
+                    continue;
+                }
+                injected += 1;
+            }
+            if injected > 0 {
+                tracing::info!(
+                    injected,
+                    "Injected synthetic config files into relation spool"
+                );
+            }
+        }
+
+        let plugin_enabled =
+            self.relation_config.plugin_symbols_enabled && builder.plugin_registry().is_some();
+        // Spool replay observability helper
+        let record_pass = |elapsed: std::time::Duration, bytes: u64| {
+            if let Some(metrics) = builder.metrics() {
+                metrics.relation_spool_replay_bytes_total.add(bytes);
+                metrics.relation_spool_replay_passes_total.increment();
+                metrics
+                    .relation_spool_decompress_ms
+                    .observe(elapsed.as_secs_f64() * 1000.0);
+            }
+        };
+        let total_bytes = spool.total_encoded_bytes();
+        ctx.stages.relation_spool_entries = spool.entry_count() as u64;
+        ctx.stages.relation_spool_bytes = total_bytes;
+
+        let mut symbol_builder =
+            cce_codegraph::SymbolTableBuilder::new(spool.project_symbols().root_path.clone());
+        symbol_builder.with_metrics(self.relation_metrics());
+        symbol_builder.with_local_symbols(Some(local_symbols));
+        symbol_builder.with_build_view(Some(Arc::clone(&symbol_view)));
+        let project_symbols = spool.project_symbols();
+        let mut session = symbol_builder.begin_streaming_build();
+        let symbols_started = Instant::now();
+        let mut symbol_build_error = None;
+        let mut symbol_files = 0usize;
+        spool
+            .for_each(|parsed| {
+                if symbol_build_error.is_none() {
+                    symbol_build_error = session.add_file(parsed, project_symbols).err();
+                }
+                symbol_files += 1;
+                if rss_trace && symbol_files.is_multiple_of(10000) {
+                    eprintln!("[relation-rss] pass=symbol_register files={symbol_files}");
+                }
+            })
+            .map_err(|error| {
+                OrchestratorError::index(
+                    "relation_build_spool",
+                    format!("Failed to build symbols from spool: {error}"),
+                )
+            })?;
+        if let Some(error) = symbol_build_error {
+            return Err(OrchestratorError::index(
+                "relation_build_spool",
+                format!("Failed to persist local symbols: {error}"),
+            ));
+        }
+        let replay_elapsed = symbols_started.elapsed();
+        record_pass(replay_elapsed, total_bytes);
+        let symbol_timings = session.finish(project_symbols);
+        // The replay loop and the closing rebuilds are timed separately so
+        // the next cut can be aimed: replay plus the export, type-index and
+        // overload rebuilds reconstructs the old combined total. (Flat time
+        // is inside replay for disk-backed builds, which drain per file.)
+        let total_ms = symbols_started.elapsed().as_millis() as u64;
+        ctx.stages.relation_symbol_register_ms = replay_elapsed.as_millis() as u64;
+        trace_rss("symbol_add_files_done");
+        let symbols_ms = total_ms;
+        ctx.stages.symbol_modules_ms += symbol_timings.modules_ms;
+        ctx.stages.symbol_exports_ms += symbol_timings.exports_ms;
+        ctx.stages.symbol_type_index_ms += symbol_timings.type_index_ms;
+        ctx.stages.symbol_overload_ms += symbol_timings.overload_ms;
+        ctx.stages.symbol_flat_ms += symbol_timings.flat_ms;
+        ctx.stages.symbol_cross_file_ms += symbol_timings.cross_file_ms;
+        ctx.stages.relation_symbols_ms += symbols_ms;
+
+        let propagation_started = Instant::now();
+        let mut propagation_files = 0usize;
+        spool
+            .for_each(|parsed| {
+                propagation_files += 1;
+                if rss_trace && propagation_files.is_multiple_of(10000) {
+                    eprintln!("[relation-rss] pass=symbol_propagation files={propagation_files}");
+                }
+                install_type_context(parsed, project_symbols);
+                project_symbols.set_current_local_table(
+                    &parsed.path,
+                    cce_codegraph::symbol_table::LocalSymbolTable::from_parsed_file(parsed),
+                );
+                // Propagator contributions were installed during symbol
+                // registration. Reinserting here would remove this file and
+                // rebuild every collapsed name index once per file.
+                project_symbols.propagate_cross_file_variables_for_file(parsed);
+                project_symbols.clear_current_local_table();
+                project_symbols.forget_type_inference_context(&parsed.path);
+            })
+            .map_err(|error| {
+                OrchestratorError::index(
+                    "relation_build_spool",
+                    format!("Failed to propagate cross-file symbols: {error}"),
+                )
+            })?;
+        ctx.stages.symbol_cross_file_ms += propagation_started.elapsed().as_millis() as u64;
+        ctx.stages.symbol_propagation_ms = propagation_started.elapsed().as_millis() as u64;
+        record_pass(propagation_started.elapsed(), total_bytes);
+        project_symbols
+            .cross_file_propagator()
+            .drop_invalidation_indexes();
+        trace_rss("symbol_propagation_done");
+
+        let artifact_options = cce_types::SnapshotArtifactOptions::default()
+            .with_shard_items(self.relation_config.shard.max_shard_items)
+            .with_fingerprint_chunk_bytes(self.relation_config.artifact_chunk_bytes);
+        let t0 = Instant::now();
+        let registered_files = spool
+            .for_each(|parsed| {
+                builder.register_file_entities(parsed);
+                if plugin_enabled {
+                    builder.register_file_plugin_symbols(parsed, project_symbols);
+                }
+            })
+            .map_err(|error| {
+                OrchestratorError::index(
+                    "relation_build_spool",
+                    format!("Failed to replay relation entities: {error}"),
+                )
+            })?;
+        ctx.stages.relation_register_ms = t0.elapsed().as_millis() as u64;
+        record_pass(t0.elapsed(), total_bytes);
+        if let Some(parser) = &self.cached_build_config {
+            Self::inject_governance_edges(builder.store(), parser);
+        }
+        let t1 = Instant::now();
+        let mut resolution_files = 0usize;
+        // Sub-phase split of the resolve pass: per-file type-context
+        // install, local table build, relation matching, and teardown are
+        // timed separately so the next optimization cut can aim at the
+        // dominating segment. The four parts cover the per-file work; the
+        // pass total additionally spans the spool replay scaffolding
+        // between files, so a small gap is expected and reported below.
+        let mut resolve_infer = std::time::Duration::ZERO;
+        let mut resolve_local = std::time::Duration::ZERO;
+        let mut resolve_match = std::time::Duration::ZERO;
+        let mut resolve_cleanup = std::time::Duration::ZERO;
+        let resolved_files = spool
+            .for_each(|parsed| {
+                resolution_files += 1;
+                if rss_trace && resolution_files.is_multiple_of(10000) {
+                    eprintln!("[relation-rss] pass=relation_resolution files={resolution_files}");
+                }
+                let infer_started = Instant::now();
+                install_type_context(parsed, project_symbols);
+                resolve_infer += infer_started.elapsed();
+                let local_started = Instant::now();
+                project_symbols.set_current_local_table(
+                    &parsed.path,
+                    cce_codegraph::symbol_table::LocalSymbolTable::from_parsed_file(parsed),
+                );
+                resolve_local += local_started.elapsed();
+                let match_started = Instant::now();
+                builder.resolve_file_relations(parsed, project_symbols);
+                if plugin_enabled {
+                    builder.inject_plugin_relations(parsed, project_symbols);
+                }
+                resolve_match += match_started.elapsed();
+                let cleanup_started = Instant::now();
+                project_symbols.clear_current_local_table();
+                project_symbols.forget_type_inference_context(&parsed.path);
+                resolve_cleanup += cleanup_started.elapsed();
+            })
+            .map_err(|error| {
+                OrchestratorError::index(
+                    "relation_build_spool",
+                    format!("Failed to replay relation edges: {error}"),
+                )
+            })?;
+        ctx.stages.relation_resolve_ms = t1.elapsed().as_millis() as u64;
+        ctx.stages.relation_resolve_infer_ms = resolve_infer.as_millis() as u64;
+        ctx.stages.relation_resolve_local_ms = resolve_local.as_millis() as u64;
+        ctx.stages.relation_resolve_match_ms = resolve_match.as_millis() as u64;
+        ctx.stages.relation_resolve_cleanup_ms = resolve_cleanup.as_millis() as u64;
+        // Replay scaffolding between the measured spans (spool iteration,
+        // counters) lands in the gap; warn only when it dominates, which
+        // would mean a fifth unmeasured segment worth splitting out.
+        let resolve_parts_ms = ctx.stages.relation_resolve_infer_ms
+            + ctx.stages.relation_resolve_local_ms
+            + ctx.stages.relation_resolve_match_ms
+            + ctx.stages.relation_resolve_cleanup_ms;
+        let resolve_gap_ms = ctx
+            .stages
+            .relation_resolve_ms
+            .saturating_sub(resolve_parts_ms);
+        if ctx.stages.relation_resolve_ms > 100
+            && resolve_gap_ms * 10 > ctx.stages.relation_resolve_ms
+        {
+            tracing::warn!(
+                total_ms = ctx.stages.relation_resolve_ms,
+                parts_ms = resolve_parts_ms,
+                gap_ms = resolve_gap_ms,
+                "resolve sub-phases leave an unexpectedly large unmeasured gap"
+            );
+        }
+        record_pass(t1.elapsed(), total_bytes);
+        trace_rss("relation_resolution_done");
+
+        let symbol_capacity = project_symbols.capacity_counts();
+        ctx.stages.symbol_table_entries = symbol_capacity.resident_entries;
+        ctx.stages.symbol_table_estimated_bytes = symbol_capacity.resident_bytes;
+        ctx.stages.symbol_table_persisted_entries = symbol_capacity.persisted_entries;
+        ctx.stages.symbol_simple_name_buckets = symbol_capacity.simple_name_buckets;
+        ctx.stages.symbol_simple_name_entries = symbol_capacity.simple_name_entries;
+        ctx.stages.symbol_entity_id_entries = symbol_capacity.entity_id_entries;
+        ctx.stages.symbol_file_symbol_files = symbol_capacity.file_symbol_files;
+        ctx.stages.symbol_file_symbol_names = symbol_capacity.file_symbol_names;
+        ctx.stages.symbol_file_type_files = symbol_capacity.file_type_files;
+        ctx.stages.symbol_file_type_names = symbol_capacity.file_type_names;
+        ctx.stages.symbol_global_type_types = symbol_capacity.global_type_types;
+        ctx.stages.symbol_global_type_members = symbol_capacity.global_type_members;
+        ctx.stages.symbol_overload_sets = symbol_capacity.overload_sets;
+        ctx.stages.symbol_overload_by_name_entries = symbol_capacity.overload_by_name_entries;
+        ctx.stages.symbol_cross_file_entries = symbol_capacity.cross_file_entries;
+        ctx.stages.symbol_call_frequency_entries = symbol_capacity.call_frequency_entries;
+        ctx.stages.symbol_wildcard_entries = symbol_capacity.wildcard_entries;
+        ctx.stages.symbol_inference_cache_entries = symbol_capacity.inference_cache_entries;
+        ctx.stages.symbol_type_context_files = symbol_capacity.type_context_files;
+        ctx.stages.symbol_negative_cache_entries = symbol_capacity.negative_cache_entries;
+        ctx.stages.symbol_resolution_cache_entries = symbol_capacity.resolution_cache_entries;
+        ctx.stages.symbol_file_to_package_entries = symbol_capacity.file_to_package_entries;
+        // Growth alarm for the two containers that scale with the file
+        // count (per-file contribution table, file-to-package routing).
+        // The counts themselves are the manifest record; the alarm only
+        // warns and counts, never evicts: these containers feed correctness.
+        // Zero threshold disables the alarm; the default arms it for huge projects.
+        {
+            let warn_at = project_symbols
+                .symbol_resolution_config()
+                .linear_growth_warn_entries as u64;
+            if warn_at > 0 {
+                let mut warnings = 0u64;
+                if symbol_capacity.file_symbol_files > warn_at {
+                    warnings += 1;
+                    tracing::warn!(
+                        entries = symbol_capacity.file_symbol_files,
+                        threshold = warn_at,
+                        "file-symbol container over the growth warning threshold"
+                    );
+                }
+                if symbol_capacity.file_to_package_entries > warn_at {
+                    warnings += 1;
+                    tracing::warn!(
+                        entries = symbol_capacity.file_to_package_entries,
+                        threshold = warn_at,
+                        "file-to-package container over the growth warning threshold"
+                    );
+                }
+                ctx.stages.symbol_growth_warnings = warnings;
+            }
+        }
+        tracing::debug!(
+            resident = symbol_capacity.resident_entries,
+            persisted = symbol_capacity.persisted_entries,
+            simple_name_buckets = symbol_capacity.simple_name_buckets,
+            simple_name_entries = symbol_capacity.simple_name_entries,
+            entity_ids = symbol_capacity.entity_id_entries,
+            global_types = symbol_capacity.global_type_types,
+            global_type_members = symbol_capacity.global_type_members,
+            overload_sets = symbol_capacity.overload_sets,
+            cross_file = symbol_capacity.cross_file_entries,
+            call_frequency = symbol_capacity.call_frequency_entries,
+            "Symbol capacity breakdown"
+        );
+        let (nodes, edges, relation_bytes) = builder.store().capacity_counts();
+        ctx.stages.relation_nodes = nodes;
+        ctx.stages.relation_edges = edges;
+        ctx.stages.relation_estimated_bytes = relation_bytes;
+
+        let view_metrics = symbol_view.metrics();
+        ctx.stages.symbol_view_module_peak_entries = view_metrics.module_peak_entries;
+        ctx.stages.symbol_view_module_peak_bytes = view_metrics.module_peak_bytes;
+        ctx.stages.symbol_view_name_peak_entries = view_metrics.candidate_peak_entries;
+        ctx.stages.symbol_view_name_peak_bytes = view_metrics.candidate_peak_bytes;
+        ctx.stages.symbol_view_name_bucket_peak_candidates =
+            view_metrics.name_bucket_peak_candidates;
+        ctx.stages.symbol_view_global_index_queries = view_metrics.global_index_queries;
+        ctx.stages.symbol_view_global_index_hits = view_metrics.global_index_hits;
+        ctx.stages.symbol_view_namespace_index_queries = view_metrics.namespace_index_queries;
+        ctx.stages.symbol_view_namespace_index_hits = view_metrics.namespace_index_hits;
+        ctx.stages.symbol_view_global_index_entries = view_metrics.global_index_entries;
+        ctx.stages.symbol_view_namespace_index_entries = view_metrics.namespace_index_entries;
+        ctx.stages.symbol_view_queries =
+            view_metrics.module_queries + view_metrics.candidate_queries;
+        ctx.stages.symbol_view_candidate_truncated = view_metrics.truncated_candidates;
+        ctx.stages.cross_file_candidate_truncated = project_symbols
+            .cross_file_propagator()
+            .truncated_candidate_count();
+
+        let stored_modules = store.module_count() as usize;
+        if registered_files != resolved_files
+            || symbol_files != registered_files
+            || stored_modules != registered_files
+        {
+            let error = format!(
+                "relation replay mismatch: symbols {symbol_files}, registered {registered_files}, \
+                 resolved {resolved_files}, stored modules {stored_modules}"
+            );
+            tracing::error!(operation_id = %ctx.operation_id, "{error}");
+            ctx.errors.push(error);
+            ctx.all_batches_completed = false;
+        }
+        if view_metrics.truncated_candidates > 0 || ctx.stages.cross_file_candidate_truncated > 0 {
+            let error = format!(
+                "symbol candidate bucket limit exceeded: view {}, cross-file {}",
+                view_metrics.truncated_candidates, ctx.stages.cross_file_candidate_truncated
+            );
+            tracing::error!(operation_id = %ctx.operation_id, "{error}");
+            ctx.errors.push(error);
+            ctx.all_batches_completed = false;
+        }
+        // Derive implicit hierarchy edges (Go interface method-set
+        // satisfaction) once the complete graph is resolved and before the
+        // canonical snapshot is taken.
+        builder.derive_implicit_hierarchy_edges(spool.project_symbols());
+        trace_rss("derived_relations_done");
+        let relation_count = builder.store().relation_count();
+        builder.record_build(
+            relation_build_started.elapsed(),
+            registered_files,
+            relation_count,
+        );
+        let (nodes, _edges, relation_bytes) = builder.store().capacity_counts();
+        ctx.stages.relation_nodes = nodes;
+        ctx.stages.relation_edges = relation_count as u64;
+        ctx.stages.relation_estimated_bytes = relation_bytes;
+
+        let artifact_started = Instant::now();
+        let artifact_result = builder
+            .store()
+            .write_artifact(builder.config_fingerprint().to_string(), artifact_options);
+        ctx.stages.relation_artifact_ms = artifact_started.elapsed().as_millis() as u64;
+        trace_rss("artifact_finish_done");
+        let publish_started = Instant::now();
+        match artifact_result {
+            Ok(artifact) => {
+                let counts = artifact.counts();
+                ctx.stages.relation_snapshot_entries =
+                    (counts.files + counts.entities + counts.relations + counts.dependencies)
+                        as u64;
+                ctx.stages.relation_snapshot_estimated_bytes = builder.store().capacity_counts().2;
+                ctx.stages.canonical_write_batches = artifact.write_batches();
+                ctx.stages.canonical_write_buffer_peak_bytes = artifact.buffer_peak_bytes();
+                if let Ok(plan) =
+                    cce_types::plan_snapshot_shards(&artifact, artifact_options.max_shard_items)
+                {
+                    ctx.stages.relation_shard_count = plan.descriptors.len() as u64;
+                    ctx.stages.relation_shard_directory_entries =
+                        (plan.path_shards.len() + plan.descriptors.len()) as u64;
+                    ctx.stages.relation_shard_directory_estimated_bytes = plan
+                        .descriptors
+                        .iter()
+                        .map(|descriptor| descriptor.estimated_bytes)
+                        .sum();
+                }
+                match &self.relation_publisher {
+                    Some(publisher) => {
+                        // Resolve the contract graph once from the facts
+                        // persisted in the build store and hand it to the
+                        // publisher, so the symbol graph and the contract graph
+                        // become visible to queries in one generation. The fact
+                        // rows are forwarded verbatim: they are the input the
+                        // next cold start reloads.
+                        let contract_graph = builder
+                            .store()
+                            .build_contract_graph(builder.semantic_config());
+                        let facts = builder
+                            .store()
+                            .contract_fact_records()
+                            .into_iter()
+                            .map(|(file, facts_json, fact_count)| {
+                                cce_storage_common::metadb::ContractFactRecord::new(
+                                    file, facts_json, fact_count,
+                                )
+                            })
+                            .collect();
+                        let contract = ContractGeneration {
+                            graph: Arc::new(contract_graph),
+                            facts: ContractFactWrite::All(facts),
+                        };
+                        let publish_store_started = Instant::now();
+                        trace_rss("publish_start");
+                        let publish_result = publisher
+                            .publish(
+                                self.project_id,
+                                &ctx.operation_id,
+                                &artifact,
+                                Some(contract),
+                            )
+                            .await;
+                        ctx.stages.relation_publish_store_ms =
+                            publish_store_started.elapsed().as_millis() as u64;
+                        match publish_result {
+                            Ok(publication) => {
+                                ctx.stages.relation_publish_validate_ms = publication.validate_ms;
+                                ctx.stages.relation_publish_write_ms = publication.write_ms;
+                                ctx.stages.relation_publish_activate_ms = publication.activate_ms;
+                                ctx.stages.relation_publish_load_ms = publication.load_ms;
+                                trace_rss("publish_done");
+                                ctx.published_relation_epoch = Some(publication.relation_epoch);
+                                // Retain the publisher's product for read-only
+                                // queries; the round-local builder is retired
+                                // here (dropped) and never touched again, so
+                                // the shared maps are effectively immutable.
+                                // The product already carries the contract graph
+                                // resolved for this generation.
+                                self.last_published_snapshot =
+                                    Some(Arc::clone(&publication.snapshot));
+                                let report = publication.snapshot.quality_report();
+                                ctx.stages.published_snapshot_entries = (report.file_count
+                                    + report.entity_count
+                                    + report.relation_count)
+                                    as u64;
+                                // Share the publisher's product with export
+                                // enhancement. The snapshot is independent of the
+                                // retired builder lifetime.
+                                self.share_published_snapshot_with_exporter(&publication.snapshot);
+                                // the relation phase is only marked complete
+                                // (and files successful) AFTER the snapshot was
+                                // actually built and published. The previous
+                                // per-batch marking ran before the build and could
+                                // report success for an operation whose relation
+                                // phase was skipped entirely (batch failure).
+                                let state_mark_started = Instant::now();
+                                trace_rss("state_mark_start");
+                                let mut relation_paths: Vec<std::path::PathBuf> = Vec::new();
+                                if let Err(error) = spool.for_each(|parsed| {
+                                    relation_paths
+                                        .push(std::path::PathBuf::from(parsed.path.clone()));
+                                }) {
+                                    tracing::warn!(
+                                        error = %error,
+                                        "Failed to replay spool paths for relation state marking"
+                                    );
+                                }
+                                self.state_tracker
+                                .mark_phase_complete(
+                                    &relation_paths,
+                                    crate::index_state::IndexPhase::RelationBuilding,
+                                )
+                                .await
+                                .unwrap_or_else(|e| {
+                                    tracing::warn!(error = %e, "State tracking operation failed");
+                                });
+                                for path in &relation_paths {
+                                    self.state_tracker
+                                        .mark_success(path, ModuleType::Relation)
+                                        .await
+                                        .unwrap_or_else(|e| {
+                                            tracing::warn!(
+                                                error = %e,
+                                                "State tracking operation failed"
+                                            );
+                                        });
+                                }
+                                ctx.stages.relation_state_mark_ms =
+                                    state_mark_started.elapsed().as_millis() as u64;
+                                trace_rss("state_mark_done");
+                            }
+                            Err(error) => {
+                                ctx.errors.push(format!(
+                                    "Failed to publish canonical relation snapshot: {error}"
+                                ));
+                                ctx.all_batches_completed = false;
+                            }
+                        }
+                    }
+                    None => {
+                        // Production always wires a publisher. Without one there is
+                        // no query facade to activate, so the artifact is discarded
+                        // with the build store and only the stage report is kept.
+                        tracing::warn!(
+                            operation_id = %ctx.operation_id,
+                            "No relation snapshot publisher configured; canonical artifact is not activated"
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                ctx.errors.push(format!(
+                    "Failed to create canonical relation snapshot: {error}"
+                ));
+                ctx.all_batches_completed = false;
+            }
+        }
+        ctx.stages.relation_publish_ms = publish_started.elapsed().as_millis() as u64;
+        // The rebuild marker is retired only when a generation was actually
+        // activated. Every other terminal state keeps it set so the run-level
+        // settlement reports the failure to the query runtime.
+        if ctx.published_relation_epoch.is_some() {
+            self.mark_relation_rebuild_published();
+        }
+        let overload_started = Instant::now();
+        trace_rss("overload_rebuild_start");
+        spool.project_symbols().rebuild_overload_sets();
+        ctx.stages.symbol_overload_ms += overload_started.elapsed().as_millis() as u64;
+        trace_rss("overload_rebuild_done");
+        Ok(())
+    }
+}

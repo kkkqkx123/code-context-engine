@@ -1,7 +1,5 @@
 //! Shared helpers for regression tests.
 
-#![allow(unused_imports)]
-
 pub mod assertion {
     pub use cce_e2e_tests::assertion::*;
 }

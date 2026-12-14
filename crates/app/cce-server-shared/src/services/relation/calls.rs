@@ -1,0 +1,160 @@
+//! Call graph queries.
+
+use super::access::*;
+use super::classification::*;
+use super::error::*;
+use super::stats::*;
+use super::types::*;
+
+use cce_orchestrator::query::{PathQueryOptions, RelationQueryOptions};
+use cce_types::EntityId;
+
+use crate::context::SharedContext;
+use crate::runtime::RelationRuntimeState;
+
+pub async fn resolve_entity(
+    state: &SharedContext,
+    project_id: i64,
+    seed: &str,
+) -> Result<(EntityId, EntityRef), RelationServiceError> {
+    let access = relation_access(state, project_id).await?;
+    let id = resolve_seed_in(&access.snapshot, seed)?;
+    Ok((id, entity_ref(&access.snapshot, id)))
+}
+
+/// Find the call edges leaving one entity.
+pub async fn callees(
+    state: &SharedContext,
+    project_id: i64,
+    seed: &str,
+    options: &RelationQueryOptions,
+) -> Result<CallEdges, RelationServiceError> {
+    let access = relation_access(state, project_id).await?;
+    let entity_id = resolve_seed_in(&access.snapshot, seed)?;
+    let filtered = access.searcher.filter_callees(entity_id, options);
+    let total = filtered.len();
+    let items = filtered
+        .into_iter()
+        .skip(options.offset)
+        .take(options.limit)
+        .map(|relation| describe_edge(&access.snapshot, relation))
+        .collect();
+    Ok(CallEdges {
+        subject: entity_ref(&access.snapshot, entity_id),
+        total,
+        items,
+        stamp: access.stamp().await,
+    })
+}
+
+/// Find the call edges entering one entity.
+pub async fn callers(
+    state: &SharedContext,
+    project_id: i64,
+    seed: &str,
+    options: &RelationQueryOptions,
+) -> Result<CallEdges, RelationServiceError> {
+    let access = relation_access(state, project_id).await?;
+    let entity_id = resolve_seed_in(&access.snapshot, seed)?;
+    let filtered = access.searcher.filter_callers(entity_id, options);
+    let total = filtered.len();
+    let items = filtered
+        .into_iter()
+        .skip(options.offset)
+        .take(options.limit)
+        .map(|relation| describe_edge(&access.snapshot, relation))
+        .collect();
+    Ok(CallEdges {
+        subject: entity_ref(&access.snapshot, entity_id),
+        total,
+        items,
+        stamp: access.stamp().await,
+    })
+}
+
+/// Traverse the call chain of one entity in the requested direction.
+///
+/// The project relation configuration gates the query and clamps the requested
+/// depth, so both transports observe the same limits.
+pub async fn call_chain(
+    state: &SharedContext,
+    project_id: i64,
+    seed: &str,
+    direction: CallDirection,
+    options: RelationQueryOptions,
+) -> Result<CallChainPage, RelationServiceError> {
+    let access = relation_access(state, project_id).await?;
+    let config = relation_config(state, project_id).await?;
+    if !config.index.resolve_call_chains {
+        return Err(RelationServiceError::Unavailable {
+            state: RelationRuntimeState::Disabled,
+            epoch: access.snapshot.relation_epoch,
+        });
+    }
+    let entity_id = resolve_seed_in(&access.snapshot, seed)?;
+    let clamped = options.max_depth.min(config.max_call_depth);
+    let options = options.with_max_depth(clamped);
+    let nodes = match direction {
+        CallDirection::Forward => access.searcher.query_forward(entity_id, &options),
+        CallDirection::Backward => access.searcher.query_backward(entity_id, &options),
+    }
+    .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+    let total = nodes.len();
+    let items = nodes
+        .into_iter()
+        .skip(options.offset)
+        .take(options.limit)
+        .map(|node| ChainNode {
+            entity: entity_ref(&access.snapshot, node.function_id),
+            depth: node.depth,
+            relation_type: node.relation_type.to_string(),
+            call_line: node.call_line,
+        })
+        .collect();
+    Ok(CallChainPage {
+        function: entity_ref(&access.snapshot, entity_id),
+        total,
+        items,
+        stamp: access.stamp().await,
+    })
+}
+
+/// Find the shortest call path between two seeds.
+pub async fn call_path(
+    state: &SharedContext,
+    project_id: i64,
+    start_seed: &str,
+    end_seed: &str,
+    max_depth: usize,
+) -> Result<CallPath, RelationServiceError> {
+    let access = relation_access(state, project_id).await?;
+    let config = relation_config(state, project_id).await?;
+    if !config.index.resolve_call_chains {
+        return Err(RelationServiceError::Unavailable {
+            state: RelationRuntimeState::Disabled,
+            epoch: access.snapshot.relation_epoch,
+        });
+    }
+    let start = resolve_seed_in(&access.snapshot, start_seed)?;
+    let end = resolve_seed_in(&access.snapshot, end_seed)?;
+    let options = PathQueryOptions::new().with_max_depth(max_depth.min(config.max_call_depth));
+    let path = access
+        .searcher
+        .find_path(start, end, &options)
+        .map_err(|error| RelationServiceError::Execution(error.to_string()))?
+        .map(|nodes| {
+            nodes
+                .into_iter()
+                .map(|node| ChainNode {
+                    entity: entity_ref(&access.snapshot, node.function_id),
+                    depth: node.depth,
+                    relation_type: node.relation_type.to_string(),
+                    call_line: node.call_line,
+                })
+                .collect()
+        });
+    Ok(CallPath {
+        path,
+        stamp: access.stamp().await,
+    })
+}
