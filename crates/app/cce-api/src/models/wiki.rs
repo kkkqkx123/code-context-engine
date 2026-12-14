@@ -12,6 +12,13 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 /// Query parameters of the wiki context export.
+///
+/// Selectors narrow the package to the slices one downstream page needs:
+/// a module page passes `module` or `files`, an architecture page passes
+/// `sections` limited to graph and cluster data, and large catalogs page
+/// through `file_limit`/`file_offset` and `entity_limit`/`entity_offset`.
+/// Absent selectors mean the full package, preserving the single-shot
+/// export behavior.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 pub struct WikiContextQuery {
     /// External dependency presentation mode: `symbol` (default) or `package`.
@@ -23,6 +30,29 @@ pub struct WikiContextQuery {
     /// Whether the package carries deterministic Mermaid graph skeletons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_mermaid: Option<bool>,
+    /// Comma-separated section subset: files, entities, dep_graph,
+    /// external_deps, metrics, clusters, reading_path, mermaid.
+    /// Absent means every section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sections: Option<String>,
+    /// Module label filter: only files in this module are exported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Comma-separated exact file paths limiting the export scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
+    /// Maximum file entries returned after filtering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_limit: Option<usize>,
+    /// File entries skipped after filtering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_offset: Option<usize>,
+    /// Maximum entity entries returned after filtering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_limit: Option<usize>,
+    /// Entity entries skipped after filtering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_offset: Option<usize>,
 }
 
 /// One file's content hash as remembered by a previous export.
@@ -245,9 +275,13 @@ pub struct WikiContextResponse {
 }
 
 /// Baseline hashes for an incremental invalidation diff.
+///
+/// An empty baseline means the server-side baseline recorded by the last
+/// export or diff; callers pass an explicit list only for one-off compares.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct WikiDiffRequest {
     /// File hashes as recorded by a previous export or diff.
+    #[serde(default)]
     pub baseline: Vec<WikiFileHash>,
 }
 

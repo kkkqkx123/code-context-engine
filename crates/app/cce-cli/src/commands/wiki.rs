@@ -21,6 +21,13 @@ pub async fn execute_with_client(
             external_deps_mode,
             include_snippets,
             no_mermaid,
+            sections,
+            module,
+            files,
+            file_limit,
+            file_offset,
+            entity_limit,
+            entity_offset,
             output,
         } => {
             if verbose {
@@ -30,6 +37,13 @@ pub async fn execute_with_client(
                 external_deps_mode: external_deps_mode.clone(),
                 include_snippets: if *include_snippets { Some(true) } else { None },
                 include_mermaid: if *no_mermaid { Some(false) } else { None },
+                sections: sections.clone(),
+                module: module.clone(),
+                files: files.clone(),
+                file_limit: *file_limit,
+                file_offset: *file_offset,
+                entity_limit: *entity_limit,
+                entity_offset: *entity_offset,
             };
             match client.wiki_context(*project_id, &query).await {
                 Ok(response) => {
@@ -59,13 +73,18 @@ pub async fn execute_with_client(
             if verbose {
                 println!("Computing wiki invalidation diff: project {project_id}");
             }
-            let raw = std::fs::read_to_string(baseline)
-                .map_err(|e| fail(format!("Baseline read failed: {e}")))?;
-            let entries: Vec<WikiFileHash> = serde_json::from_str(&raw).map_err(|e| {
-                fail(format!(
-                    "Baseline must be a JSON array of {{path, content_hash}}: {e}"
-                ))
-            })?;
+            let entries: Vec<WikiFileHash> = match baseline {
+                Some(path) => {
+                    let raw = std::fs::read_to_string(path)
+                        .map_err(|e| fail(format!("Baseline read failed: {e}")))?;
+                    serde_json::from_str(&raw).map_err(|e| {
+                        fail(format!(
+                            "Baseline must be a JSON array of {{path, content_hash}}: {e}"
+                        ))
+                    })?
+                }
+                None => Vec::new(),
+            };
             let request = WikiDiffRequest { baseline: entries };
             match client.wiki_diff(*project_id, &request).await {
                 Ok(response) => {
@@ -117,6 +136,34 @@ pub enum WikiCommands {
         #[arg(long, default_value_t = false)]
         no_mermaid: bool,
 
+        /// Comma-separated section subset for sliced retrieval
+        #[arg(long)]
+        sections: Option<String>,
+
+        /// Module label filter limiting the export to one module
+        #[arg(long)]
+        module: Option<String>,
+
+        /// Comma-separated exact file paths limiting the export scope
+        #[arg(long)]
+        files: Option<String>,
+
+        /// Maximum file entries returned after filtering
+        #[arg(long)]
+        file_limit: Option<usize>,
+
+        /// File entries skipped after filtering
+        #[arg(long)]
+        file_offset: Option<usize>,
+
+        /// Maximum entity entries returned after filtering
+        #[arg(long)]
+        entity_limit: Option<usize>,
+
+        /// Entity entries skipped after filtering
+        #[arg(long)]
+        entity_offset: Option<usize>,
+
         /// Write the package to this JSON file instead of stdout
         #[arg(long)]
         output: Option<String>,
@@ -128,8 +175,9 @@ pub enum WikiCommands {
         #[arg(long)]
         project_id: i64,
 
-        /// Baseline JSON file: array of {path, content_hash}
+        /// Baseline JSON file: array of {path, content_hash}.
+        /// Omitted means the server-side baseline from the last export or diff.
         #[arg(long)]
-        baseline: String,
+        baseline: Option<String>,
     },
 }

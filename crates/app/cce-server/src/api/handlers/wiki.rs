@@ -44,12 +44,22 @@ pub async fn handle_wiki_context(
             }
         },
     };
+    let selection = wiki::build_selection(
+        params.sections.clone(),
+        params.module.clone(),
+        params.files.clone(),
+        params.file_limit,
+        params.file_offset,
+        params.entity_limit,
+        params.entity_offset,
+    );
     match wiki::export_context(
         &state,
         project_id,
         external_deps_mode,
         params.include_snippets,
         params.include_mermaid,
+        &selection,
     )
     .await
     {

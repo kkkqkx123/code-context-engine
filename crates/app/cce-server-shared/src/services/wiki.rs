@@ -77,6 +77,114 @@ pub fn resolve_export_options(
     }
 }
 
+/// Slice selectors narrowing an export to the files one downstream page needs.
+///
+/// All fields are optional; a default selection means the full package.
+/// Filtering happens before pagination so every section stays consistent
+/// on the same file set.
+#[derive(Debug, Clone, Default)]
+pub struct WikiSelection {
+    pub sections: Option<BTreeSet<String>>,
+    pub module_prefix: Option<String>,
+    pub files: Option<BTreeSet<String>>,
+    pub file_limit: Option<usize>,
+    pub file_offset: Option<usize>,
+    pub entity_limit: Option<usize>,
+    pub entity_offset: Option<usize>,
+}
+
+/// Project metadata key holding the server-side wiki baseline hashes.
+pub const WIKI_BASELINE_META_KEY: &str = "wiki.baseline";
+
+/// Whether a section is enabled under an optional section subset.
+///
+/// A missing subset means every section; unknown names are ignored by the
+/// caller so a typo degrades to fewer sections rather than an error.
+pub fn section_enabled(sections: &Option<BTreeSet<String>>, name: &str) -> bool {
+    sections.as_ref().is_none_or(|set| set.contains(name))
+}
+
+/// Split a comma-separated selector into normalized tokens.
+///
+/// Empty items are dropped; path items keep their exact form while section
+/// names are lowercased for tolerant matching.
+pub fn split_selector_list(raw: &str, lowercase: bool) -> BTreeSet<String> {
+    raw.split(',')
+        .map(|item| item.trim())
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            if lowercase {
+                item.to_ascii_lowercase()
+            } else {
+                item.replace('\\', "/")
+            }
+        })
+        .collect()
+}
+
+/// Build a selection from raw query strings.
+///
+/// Selector limits are clamped downstream by the package-wide truncation
+/// caps, so an oversized request degrades to a truncated flag.
+pub fn build_selection(
+    sections: Option<String>,
+    module_prefix: Option<String>,
+    files: Option<String>,
+    file_limit: Option<usize>,
+    file_offset: Option<usize>,
+    entity_limit: Option<usize>,
+    entity_offset: Option<usize>,
+) -> WikiSelection {
+    let sections = sections
+        .map(|raw| split_selector_list(&raw, true))
+        .filter(|set| !set.is_empty());
+    let files = files
+        .map(|raw| split_selector_list(&raw, false))
+        .filter(|set| !set.is_empty());
+    let module_prefix = module_prefix
+        .map(|raw| raw.trim().replace('\\', "/").trim_matches('/').to_string())
+        .filter(|value| !value.is_empty());
+    WikiSelection {
+        sections,
+        module_prefix,
+        files,
+        file_limit,
+        file_offset,
+        entity_limit,
+        entity_offset,
+    }
+}
+
+/// Whether a file path survives the module and file selectors.
+///
+/// Both selectors must match when present; a module selector matches the
+/// first path segment exactly or a path prefix ending at a separator.
+pub fn file_selected(selection: &WikiSelection, path: &str) -> bool {
+    if let Some(wanted) = selection.files.as_ref()
+        && !wanted.contains(path)
+    {
+        return false;
+    }
+    if let Some(prefix) = selection.module_prefix.as_ref() {
+        let normalized = path.replace('\\', "/");
+        if module_of(&normalized) != *prefix && !normalized.starts_with(&format!("{prefix}/")) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a selection covers every file rather than a filtered subset.
+///
+/// Server-side baselines are only refreshed on unfiltered exports so a
+/// module-page slice never overwrites the project-wide baseline.
+pub fn selection_covers_all(selection: &WikiSelection) -> bool {
+    selection.module_prefix.is_none()
+        && selection.files.is_none()
+        && selection.file_limit.is_none()
+        && selection.file_offset.is_none()
+}
+
 /// One external reference collected from file-level import relations.
 pub struct ExternalUse {
     pub file: String,
@@ -430,12 +538,16 @@ pub fn classify_changes(
 // ========== Service entry points ==========
 
 /// Assemble the Wiki Context Package of a project from one snapshot.
+///
+/// Selectors narrow every section to the same file set so a module page
+/// pays only for its own files; absent selectors mean the full package.
 pub async fn export_context(
     state: &SharedContext,
     project_id: i64,
     external_deps_mode: Option<ExternalDepsMode>,
     include_snippets: Option<bool>,
     include_mermaid: Option<bool>,
+    selection: &WikiSelection,
 ) -> Result<WikiContextResponse, RelationServiceError> {
     if project_id <= 0 {
         return Err(RelationServiceError::InvalidInput(
@@ -460,10 +572,30 @@ pub async fn export_context(
         .await
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?
         .ok_or_else(|| RelationServiceError::Execution("no active index manifest".to_string()))?;
-    let file_rows = store
+    let mut file_rows = store
         .files_list(project_id, &[manifest.data_epoch])
         .await
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+    file_rows.retain(|row| file_selected(selection, &row.path));
+    if let Some(offset) = selection.file_offset {
+        if offset < file_rows.len() {
+            file_rows = file_rows.split_off(offset);
+        } else {
+            file_rows.clear();
+        }
+    }
+    if let Some(limit) = selection.file_limit {
+        file_rows.truncate(limit);
+    }
+    let selected_files: BTreeSet<String> = file_rows.iter().map(|row| row.path.clone()).collect();
+    let want_files = section_enabled(&selection.sections, "files");
+    let want_entities = section_enabled(&selection.sections, "entities");
+    let want_dep_graph = section_enabled(&selection.sections, "dep_graph");
+    let want_external = section_enabled(&selection.sections, "external_deps");
+    let want_metrics = section_enabled(&selection.sections, "metrics");
+    let want_clusters = section_enabled(&selection.sections, "clusters");
+    let want_reading = section_enabled(&selection.sections, "reading_path");
+    let want_mermaid_section = section_enabled(&selection.sections, "mermaid");
 
     // G: anchor every metadata-side section (files + entity catalog) to one
     // data epoch, and record whether it pairs with the served relation
@@ -475,6 +607,8 @@ pub async fn export_context(
 
     // Entity catalog and per-file PageRank inputs come from the relation
     // snapshot, which is the same source the graph tools serve.
+    // When selectors narrow the file set, entities outside the set are
+    // skipped up front so a module page never pays for the full catalog.
     let index = access.snapshot.index.as_ref();
     let mut entities: Vec<WikiEntityEntry> = Vec::new();
     // Stable ids already present in the catalog; used to de-duplicate the
@@ -485,47 +619,54 @@ pub async fn export_context(
     // tokio worker on disk IO.
     let mut snippet_targets: Vec<(usize, String, usize, usize)> = Vec::new();
     let mut entities_truncated = false;
-    index.for_each_function(|id, entity| {
-        if entities.len() >= MAX_WCP_ENTITIES {
-            entities_truncated = true;
-            return;
-        }
-        let key = index.get_symbol_key_by_entity_id(id);
-        let stable = key
-            .as_ref()
-            .map(|key| key.stable_id().0)
-            .unwrap_or_else(|| format!("entity:{}", id.0));
-        let file_path = index.get_file_path_by_entity(id).unwrap_or_default();
-        let signature = (!entity.signature.is_empty()).then(|| entity.signature.clone());
-        let start_row = entity.span.start_position.row;
-        let end_row = entity.span.end_position.row;
-        if options.include_snippets && start_row != usize::MAX {
-            snippet_targets.push((entities.len(), file_path.clone(), start_row, end_row));
-        }
-        seen_entity_ids.insert(stable.clone());
-        entities.push(WikiEntityEntry {
-            id: stable,
-            name: entity.name.clone(),
-            kind: entity.kind.to_string(),
-            scoped_name: Some(
-                key.as_ref()
-                    .map(|key| key.scoped_name.clone())
-                    .unwrap_or_else(|| entity.name.clone()),
-            ),
-            signature,
-            file_path,
-            source_location: location_of(start_row, end_row),
-            doc_comment: entity.doc_comment.clone(),
-            snippet: None,
+    let narrow_files = selection.files.is_some() || selection.module_prefix.is_some();
+    if want_entities {
+        index.for_each_function(|id, entity| {
+            if entities.len() >= MAX_WCP_ENTITIES {
+                entities_truncated = true;
+                return;
+            }
+            let file_path = index.get_file_path_by_entity(id).unwrap_or_default();
+            if narrow_files && !selected_files.contains(&file_path) {
+                return;
+            }
+            let key = index.get_symbol_key_by_entity_id(id);
+            let stable = key
+                .as_ref()
+                .map(|key| key.stable_id().0)
+                .unwrap_or_else(|| format!("entity:{}", id.0));
+            let file_path = index.get_file_path_by_entity(id).unwrap_or_default();
+            let signature = (!entity.signature.is_empty()).then(|| entity.signature.clone());
+            let start_row = entity.span.start_position.row;
+            let end_row = entity.span.end_position.row;
+            if options.include_snippets && start_row != usize::MAX {
+                snippet_targets.push((entities.len(), file_path.clone(), start_row, end_row));
+            }
+            seen_entity_ids.insert(stable.clone());
+            entities.push(WikiEntityEntry {
+                id: stable,
+                name: entity.name.clone(),
+                kind: entity.kind.to_string(),
+                scoped_name: Some(
+                    key.as_ref()
+                        .map(|key| key.scoped_name.clone())
+                        .unwrap_or_else(|| entity.name.clone()),
+                ),
+                signature,
+                file_path,
+                source_location: location_of(start_row, end_row),
+                doc_comment: entity.doc_comment.clone(),
+                snippet: None,
+            });
         });
-    });
+    }
 
     // F: the relation snapshot stores only callable entities. Supplement the
     // catalog with type definitions (class/struct/enum/trait/...) from the
     // metadata generation, which is the same epoch as `file_rows`. Their
     // stable ids are recomputed so downstream joins stay consistent, and
     // `seen_entity_ids` prevents duplicates when a type is also callable.
-    if !entities_truncated {
+    if want_entities && !entities_truncated {
         let meta_entities = store
             .entities_with_files(project_id, entity_epoch)
             .await
@@ -538,6 +679,9 @@ pub async fn export_context(
             if entities.len() >= MAX_WCP_ENTITIES {
                 entities_truncated = true;
                 break;
+            }
+            if narrow_files && !selected_files.contains(&file_path) {
+                continue;
             }
             let Some(kind) = parse_entity_kind(&record.kind) else {
                 continue;
@@ -601,72 +745,95 @@ pub async fn export_context(
             .cmp(&right.file_path)
             .then_with(|| left.id.cmp(&right.id))
     });
+    if !want_entities {
+        entities.clear();
+    } else {
+        let total = entities.len();
+        let offset = selection.entity_offset.unwrap_or(0).min(total);
+        let limit = selection.entity_limit.unwrap_or(total);
+        entities = entities.into_iter().skip(offset).take(limit).collect();
+        if offset > 0 || offset + entities.len() < total {
+            entities_truncated = true;
+        }
+    }
 
     // File-level dependency graph from module relations.
+    // Skipped unless a section needs edges; a module page requesting only
+    // files and entities never pays for edge aggregation.
+    let need_edges = want_dep_graph
+        || want_external
+        || want_clusters
+        || (want_mermaid_section && options.include_mermaid);
     let mut dep_edges: Vec<WikiDepEdge> = Vec::new();
     let mut dep_nodes: BTreeSet<String> = BTreeSet::new();
     let mut exports: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut external_uses: Vec<ExternalUse> = Vec::new();
     let mut seen_edges: BTreeSet<(String, String, String, String)> = BTreeSet::new();
     let mut dep_truncated = false;
-    for row in &file_rows {
-        let module = access.searcher.get_module_relations(&row.path);
-        let mut file_exports: Vec<String> = module
-            .exports
-            .iter()
-            .filter_map(|id| stable_id(index, *id))
-            .collect();
-        file_exports.sort();
-        if !file_exports.is_empty() {
-            exports.insert(row.path.clone(), file_exports);
-        }
-        for relation in &module.imports {
-            let mut buffers = ImportEdgeBuffers {
-                seen_edges: &mut seen_edges,
-                dep_edges: &mut dep_edges,
-                dep_nodes: &mut dep_nodes,
-                external_uses: &mut external_uses,
-            };
-            push_import_edge(&mut buffers, &row.path, relation, index);
-            if dep_edges.len() >= MAX_WCP_DEP_EDGES {
-                dep_truncated = true;
-                break;
+    if need_edges {
+        for row in &file_rows {
+            let module = access.searcher.get_module_relations(&row.path);
+            let mut file_exports: Vec<String> = module
+                .exports
+                .iter()
+                .filter_map(|id| stable_id(index, *id))
+                .collect();
+            file_exports.sort();
+            if !file_exports.is_empty() {
+                exports.insert(row.path.clone(), file_exports);
             }
-        }
-        for caller_file in &module.callers {
-            if caller_file == &row.path {
-                continue;
-            }
-            let key = (
-                caller_file.clone(),
-                row.path.clone(),
-                row.path.clone(),
-                "module.caller".to_string(),
-            );
-            if seen_edges.insert(key) {
-                dep_nodes.insert(caller_file.clone());
-                dep_nodes.insert(row.path.clone());
-                dep_edges.push(WikiDepEdge {
-                    from_file: caller_file.clone(),
-                    to_file: row.path.clone(),
-                    target: row.path.clone(),
-                    relation: "module.caller".to_string(),
-                    domain: "call".to_string(),
-                    is_external: false,
-                });
+            for relation in &module.imports {
+                let mut buffers = ImportEdgeBuffers {
+                    seen_edges: &mut seen_edges,
+                    dep_edges: &mut dep_edges,
+                    dep_nodes: &mut dep_nodes,
+                    external_uses: &mut external_uses,
+                };
+                push_import_edge(&mut buffers, &row.path, relation, index);
                 if dep_edges.len() >= MAX_WCP_DEP_EDGES {
                     dep_truncated = true;
                     break;
                 }
             }
+            for caller_file in &module.callers {
+                if caller_file == &row.path {
+                    continue;
+                }
+                let key = (
+                    caller_file.clone(),
+                    row.path.clone(),
+                    row.path.clone(),
+                    "module.caller".to_string(),
+                );
+                if seen_edges.insert(key) {
+                    dep_nodes.insert(caller_file.clone());
+                    dep_nodes.insert(row.path.clone());
+                    dep_edges.push(WikiDepEdge {
+                        from_file: caller_file.clone(),
+                        to_file: row.path.clone(),
+                        target: row.path.clone(),
+                        relation: "module.caller".to_string(),
+                        domain: "call".to_string(),
+                        is_external: false,
+                    });
+                    if dep_edges.len() >= MAX_WCP_DEP_EDGES {
+                        dep_truncated = true;
+                        break;
+                    }
+                }
+            }
         }
     }
 
-    let (external_entries, external_truncated) = aggregate_external_deps(
-        &external_uses,
-        options.external_deps_mode,
-        MAX_WCP_EXTERNAL_DEPS,
-    );
+    let (external_entries, external_truncated) = if want_external {
+        aggregate_external_deps(
+            &external_uses,
+            options.external_deps_mode,
+            MAX_WCP_EXTERNAL_DEPS,
+        )
+    } else {
+        (Vec::new(), false)
+    };
 
     // Reuse graph-derived metrics across exports of the same tuning knobs.
     // The key holds parameters only; the stored epoch tells whether the
@@ -694,61 +861,62 @@ pub async fn export_context(
     let cached = match state.wiki_graph_cache.get(&cache_key).await {
         Some(hit) if hit.relation_epoch == access.snapshot.relation_epoch => hit,
         previous => {
-        let entity_metrics = graph.compute_metrics();
-        let detailed = graph
-            .communities_detailed_with_options(
-                &cce_orchestrator::query::GraphFilter::allow_all(),
-                cce_orchestrator::query::GraphPagination::default(),
-                community_options,
-            )
-            .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
-        let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
-            .communities
-            .iter()
-            .map(|community| community.members.clone())
-            .collect();
-        if let Some(previous) = previous.as_ref() {
-            let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
-            for (index, community) in previous.communities.iter().enumerate() {
-                for member in &community.members {
-                    previous_map.insert(*member, index);
+            let entity_metrics = graph.compute_metrics();
+            let detailed = graph
+                .communities_detailed_with_options(
+                    &cce_orchestrator::query::GraphFilter::allow_all(),
+                    cce_orchestrator::query::GraphPagination::default(),
+                    community_options,
+                )
+                .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+            let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
+                .communities
+                .iter()
+                .map(|community| community.members.clone())
+                .collect();
+            if let Some(previous) = previous.as_ref() {
+                let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
+                for (index, community) in previous.communities.iter().enumerate() {
+                    for member in &community.members {
+                        previous_map.insert(*member, index);
+                    }
                 }
+                groups = cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
             }
-            groups =
-                cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
-        }
-        let signatures = cce_codegraph::communities::community_fingerprints(&groups);
-        let mut by_members: HashMap<Vec<cce_types::EntityId>, (f64, Option<cce_types::EntityId>)> =
-            HashMap::new();
-        for community in &detailed.communities {
-            let mut members = community.members.clone();
-            members.sort();
-            by_members.insert(members, (community.cohesion, community.hub));
-        }
-        let communities = groups
-            .into_iter()
-            .zip(signatures)
-            .map(|(mut members, _signature)| {
+            let signatures = cce_codegraph::communities::community_fingerprints(&groups);
+            let mut by_members: HashMap<
+                Vec<cce_types::EntityId>,
+                (f64, Option<cce_types::EntityId>),
+            > = HashMap::new();
+            for community in &detailed.communities {
+                let mut members = community.members.clone();
                 members.sort();
-                let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
-                crate::context::CachedCommunity {
-                    members,
-                    cohesion,
-                    hub,
-                }
-            })
-            .collect::<Vec<_>>();
-        let _ = by_members;
-        let value = Arc::new(CachedGraphMetrics {
-            relation_epoch: access.snapshot.relation_epoch,
-            entity_metrics,
-            communities,
-        });
-        state
-            .wiki_graph_cache
-            .insert(cache_key, value.clone())
-            .await;
-        value
+                by_members.insert(members, (community.cohesion, community.hub));
+            }
+            let communities = groups
+                .into_iter()
+                .zip(signatures)
+                .map(|(mut members, _signature)| {
+                    members.sort();
+                    let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
+                    crate::context::CachedCommunity {
+                        members,
+                        cohesion,
+                        hub,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let _ = by_members;
+            let value = Arc::new(CachedGraphMetrics {
+                relation_epoch: access.snapshot.relation_epoch,
+                entity_metrics,
+                communities,
+            });
+            state
+                .wiki_graph_cache
+                .insert(cache_key, value.clone())
+                .await;
+            value
         }
     };
     let entity_metrics = &cached.entity_metrics;
@@ -783,10 +951,12 @@ pub async fn export_context(
     // holding one of its entities. Ids are stable across snapshots via the
     // cached remap above, so downstream pages can track them incrementally.
     let communities = &cached.communities;
-    let signatures =
-        cce_codegraph::communities::community_fingerprints(
-            &communities.iter().map(|community| community.members.clone()).collect::<Vec<_>>(),
-        );
+    let signatures = cce_codegraph::communities::community_fingerprints(
+        &communities
+            .iter()
+            .map(|community| community.members.clone())
+            .collect::<Vec<_>>(),
+    );
     let clusters_truncated = communities.len() > MAX_WCP_CLUSTERS;
     let clusters: Vec<_> = communities
         .iter()
@@ -816,7 +986,10 @@ pub async fn export_context(
     let mut file_communities: HashMap<String, Vec<usize>> = HashMap::new();
     for cluster in clusters.iter() {
         for file in cluster.files.iter() {
-            file_communities.entry(file.clone()).or_default().push(cluster.id);
+            file_communities
+                .entry(file.clone())
+                .or_default()
+                .push(cluster.id);
         }
     }
     let mut pair_weights: BTreeMap<(usize, usize), usize> = BTreeMap::new();
@@ -832,20 +1005,24 @@ pub async fn export_context(
                 if left == right {
                     continue;
                 }
-                let (low, high) = if left < right { (*left, *right) } else { (*right, *left) };
+                let (low, high) = if left < right {
+                    (*left, *right)
+                } else {
+                    (*right, *left)
+                };
                 *pair_weights.entry((low, high)).or_insert(0) += 1;
             }
         }
     }
     let mut community_edges: Vec<cce_api::models::WikiCommunityEdge> = pair_weights
         .into_iter()
-        .map(|((from_community, to_community), weight)| {
-            cce_api::models::WikiCommunityEdge {
+        .map(
+            |((from_community, to_community), weight)| cce_api::models::WikiCommunityEdge {
                 from_community,
                 to_community,
                 weight,
-            }
-        })
+            },
+        )
         .collect();
     community_edges.sort_by(|left, right| {
         right
@@ -862,6 +1039,8 @@ pub async fn export_context(
         .collect();
 
     // Reading path over every project file, with PageRank from the metrics.
+    // Computed from the selected file set so a module page gets a scoped
+    // reading order instead of the full-project order.
     let entry_candidates: BTreeSet<String> = file_rows
         .iter()
         .filter(|row| is_entry_candidate(&row.path))
@@ -878,25 +1057,33 @@ pub async fn export_context(
             (row.path.clone(), rank)
         })
         .collect();
-    let reading_path = WikiReadingPath {
-        entries: compute_reading_path(&reading_files, &entry_candidates),
+    let reading_path = if want_reading {
+        WikiReadingPath {
+            entries: compute_reading_path(&reading_files, &entry_candidates),
+        }
+    } else {
+        WikiReadingPath::default()
     };
 
     // Language statistics and file inventory.
+    // Empty when the caller asked for other sections only, so an
+    // architecture page fetching dep_graph and clusters pays no file payload.
     let mut language_stats: BTreeMap<String, usize> = BTreeMap::new();
     let mut files: Vec<WikiFileEntry> = Vec::with_capacity(file_rows.len());
-    for row in &file_rows {
-        *language_stats.entry(row.language.clone()).or_insert(0usize) += 1;
-        files.push(WikiFileEntry {
-            path: row.path.clone(),
-            language: row.language.clone(),
-            category: row.category,
-            content_hash: row.content_hash.clone(),
-            entry_candidate: entry_candidates.contains(&row.path),
-        });
+    if want_files {
+        for row in &file_rows {
+            *language_stats.entry(row.language.clone()).or_insert(0usize) += 1;
+            files.push(WikiFileEntry {
+                path: row.path.clone(),
+                language: row.language.clone(),
+                category: row.category,
+                content_hash: row.content_hash.clone(),
+                entry_candidate: entry_candidates.contains(&row.path),
+            });
+        }
     }
 
-    let mermaid = if options.include_mermaid {
+    let mermaid = if options.include_mermaid && want_mermaid_section {
         let file_pairs: Vec<(String, String)> = dep_edges
             .iter()
             .filter(|edge| !edge.is_external && !edge.to_file.is_empty())
@@ -914,6 +1101,44 @@ pub async fn export_context(
     };
 
     let stamp = access.stamp().await;
+    if selection_covers_all(selection) && want_files {
+        let baseline: Vec<WikiFileHash> = file_rows
+            .iter()
+            .map(|row| WikiFileHash {
+                path: row.path.clone(),
+                content_hash: row.content_hash.clone(),
+            })
+            .collect();
+        save_server_baseline(&store, project_id, &baseline).await;
+    }
+    let empty_nodes: Vec<String> = Vec::new();
+    let (dep_nodes_out, dep_edges_out, exports_out, dep_truncated_out) = if want_dep_graph {
+        (
+            dep_nodes.into_iter().collect(),
+            dep_edges,
+            exports,
+            dep_truncated,
+        )
+    } else {
+        (empty_nodes, Vec::new(), BTreeMap::new(), false)
+    };
+    let (metrics_out, clusters_out, community_edges_out, low_cohesion_out, clusters_truncated_out) =
+        if want_metrics || want_clusters {
+            let shown_metrics = if want_metrics {
+                file_metrics
+            } else {
+                Vec::new()
+            };
+            (
+                shown_metrics,
+                clusters,
+                community_edges,
+                low_cohesion,
+                clusters_truncated,
+            )
+        } else {
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), false)
+        };
     Ok(WikiContextResponse {
         success: true,
         manifest: WikiManifest {
@@ -933,19 +1158,19 @@ pub async fn export_context(
         entities,
         entities_truncated,
         dep_graph: WikiDepGraph {
-            nodes: dep_nodes.into_iter().collect(),
-            edges: dep_edges,
-            exports,
-            truncated: dep_truncated,
+            nodes: dep_nodes_out,
+            edges: dep_edges_out,
+            exports: exports_out,
+            truncated: dep_truncated_out,
         },
         external_deps: WikiExternalDeps {
             mode: options.external_deps_mode.as_str().to_string(),
             entries: external_entries,
             truncated: external_truncated,
         },
-        metrics: file_metrics,
+        metrics: metrics_out,
         clusters: WikiClusters {
-            clusters: clusters
+            clusters: clusters_out
                 .into_iter()
                 .map(|cluster| cce_api::models::WikiCluster {
                     id: cluster.id,
@@ -956,9 +1181,9 @@ pub async fn export_context(
                     signature: cluster.signature,
                 })
                 .collect(),
-            truncated: clusters_truncated,
-            edges: community_edges,
-            low_cohesion,
+            truncated: clusters_truncated_out,
+            edges: community_edges_out,
+            low_cohesion: low_cohesion_out,
         },
         reading_path,
         mermaid,
@@ -998,7 +1223,12 @@ pub async fn diff(
             content_hash: entry.content_hash,
         })
         .collect();
-    let changes = classify_changes(baseline, &current);
+    let effective_baseline: Vec<cce_api::models::WikiFileHash> = if baseline.is_empty() {
+        load_server_baseline(&store, project_id).await
+    } else {
+        baseline.to_vec()
+    };
+    let changes = classify_changes(&effective_baseline, &current);
 
     let index = access.snapshot.index.as_ref();
     let mut affected: BTreeSet<String> = BTreeSet::new();
@@ -1014,6 +1244,7 @@ pub async fn diff(
     let affected_modules: BTreeSet<String> = affected.iter().map(|path| module_of(path)).collect();
 
     let stamp = access.stamp().await;
+    save_server_baseline(&store, project_id, &current).await;
     Ok(WikiDiffResponse {
         success: true,
         relation_epoch: stamp.relation_epoch,
@@ -1062,6 +1293,38 @@ async fn project_root(
         .await
         .map(|entry| entry.metadata.root_path.clone())
         .map_err(|error| RelationServiceError::Project(error.to_string()))
+}
+
+/// Load the server-side wiki baseline recorded by the last export or diff.
+///
+/// Missing or corrupt baselines degrade to an empty list so a first run
+/// reports every visible file as added instead of failing.
+async fn load_server_baseline(
+    store: &cce_orchestrator::index::MetadataStore,
+    project_id: i64,
+) -> Vec<WikiFileHash> {
+    let raw = store
+        .project_meta_get_string_optional(project_id, WIKI_BASELINE_META_KEY)
+        .await
+        .unwrap_or(None);
+    raw.and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Persist the current visible hashes as the server-side wiki baseline.
+///
+/// Failures are swallowed so baseline bookkeeping never breaks an export;
+/// the next run simply falls back to an explicit baseline.
+async fn save_server_baseline(
+    store: &cce_orchestrator::index::MetadataStore,
+    project_id: i64,
+    current: &[WikiFileHash],
+) {
+    if let Ok(text) = serde_json::to_string(current) {
+        let _ = store
+            .project_meta_set_string(project_id, WIKI_BASELINE_META_KEY, &text)
+            .await;
+    }
 }
 
 /// Read one project source file for snippet extraction; `None` on any IO
@@ -1166,6 +1429,26 @@ mod tests {
             "rank": 0.0_f32
         }))
         .expect("entity record deserializes")
+    }
+
+    #[test]
+    fn selection_parsing_and_matching_narrows_to_module_pages() {
+        let selection = build_selection(
+            Some("files,entities".to_string()),
+            Some("src".to_string()),
+            Some("src/a.rs, src/b.rs".to_string()),
+            Some(10),
+            None,
+            None,
+            None,
+        );
+        assert!(section_enabled(&selection.sections, "files"));
+        assert!(!section_enabled(&selection.sections, "metrics"));
+        assert!(file_selected(&selection, "src/a.rs"));
+        assert!(!file_selected(&selection, "src/c.rs"));
+        assert!(!file_selected(&selection, "docs/a.rs"));
+        assert!(!selection_covers_all(&selection));
+        assert!(selection_covers_all(&WikiSelection::default()));
     }
 
     #[test]

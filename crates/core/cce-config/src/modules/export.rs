@@ -6,6 +6,11 @@ use cce_types::{ExternalCallType, RelationType};
 use serde::{Deserialize, Serialize};
 
 /// Export module configuration
+///
+/// The Markdown export is a human-readable terminal rendering, never a Wiki
+/// data source or retrieval index. Wiki queries read the metadata store and
+/// relation snapshot directly. The default stays off so routine indexing
+/// does not maintain an output file tree for a single downstream.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportModuleConfig {
@@ -35,7 +40,7 @@ pub struct ExportModuleConfig {
 impl Default for ExportModuleConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             include_summary: true,
             enable_relation_enhancement: false,
             relation_enhancement: RelationEnhancementConfig::default(),
