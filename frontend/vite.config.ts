@@ -1,5 +1,5 @@
 import { sveltekit } from '@sveltejs/kit/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { visualizer } from 'rollup-plugin-visualizer';
 
@@ -9,6 +9,33 @@ export default defineConfig(({ mode }) => {
 	// The default resolution goes through the tsconfig paths to client.ts,
 	// so mock code never enters the module graph of default builds.
 	const isPreview = mode === 'preview';
+	// Vite 8 merges SvelteKit's `kit.alias` after the root config, so the mock
+	// binding must be prepended once SvelteKit has contributed its aliases.
+	const previewClientPlugin: Plugin = {
+		name: 'preview-api-client',
+		config(config) {
+			if (!isPreview) return;
+			const current = config.resolve?.alias;
+			const entries = Array.isArray(current)
+				? current
+				: current
+					? Object.entries(current).map(([find, replacement]) => ({
+							find,
+							replacement,
+						}))
+					: [];
+			config.resolve ??= {};
+			config.resolve.alias = [
+				{
+					find: '#api/client',
+					replacement: fileURLToPath(
+						new URL('./src/lib/api/client.preview.ts', import.meta.url),
+					),
+				},
+				...entries.filter((entry) => entry.find !== '#api/client'),
+			];
+		},
+	};
 	// The bundle report costs several seconds of build time (gzip + brotli
 	// per chunk in generateBundle); opt in with ANALYZE=1 when auditing sizes.
 	const analyze = process.env.ANALYZE === '1';
@@ -16,6 +43,7 @@ export default defineConfig(({ mode }) => {
 	return {
 		plugins: [
 			sveltekit(),
+			previewClientPlugin,
 			...(analyze
 				? [
 						visualizer({
@@ -29,18 +57,6 @@ export default defineConfig(({ mode }) => {
 					]
 				: []),
 		],
-		resolve: {
-			alias: isPreview
-				? [
-						{
-							find: '#api/client',
-							replacement: fileURLToPath(
-								new URL('./src/lib/api/client.preview.ts', import.meta.url),
-							),
-						},
-					]
-				: [],
-		},
 		build: {
 			sourcemap: !isProd,
 			minify: isProd, // Use default minifier (esbuild for client, terser if needed)

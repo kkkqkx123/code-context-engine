@@ -6,8 +6,8 @@ const config = {
 	preprocess: vitePreprocess(),
 	kit: {
 		adapter: adapter({ fallback: 'index.html' }),
-		// Default API client binding; preview mode overrides it via the Vite
-		// resolve.alias in vite.config.ts (see docs/frontend/preview-design.md).
+		// Default API client binding, also used by tsconfig paths. Preview mode
+		// prepends a higher-priority alias in vite.config.ts.
 		alias: {
 			'#api/client': 'src/lib/api/client',
 		},

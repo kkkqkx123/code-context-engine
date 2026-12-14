@@ -170,15 +170,23 @@ function concretePath(
 	return out;
 }
 
+/** Result envelope shared by every method; `response` mirrors the real client. */
+interface ClientResult {
+	data?: unknown;
+	error?: unknown;
+	response?: Response;
+}
+
 /**
  * Dispatch one call: mock data in mock mode, real backend otherwise.
- * Mock handlers ignore query values and return static payloads.
+ * Mock handlers receive the query object (project scope, seeds, pagination)
+ * and the request body so preview results react to the same inputs.
  */
 async function dispatch(
 	method: 'GET' | 'POST' | 'PUT' | 'DELETE',
 	path: string,
 	opts?: CallOptions,
-): Promise<{ data?: unknown; error?: unknown }> {
+): Promise<ClientResult> {
 	const real = (
 		realClient as unknown as Record<
 			string,
@@ -186,41 +194,32 @@ async function dispatch(
 		>
 	)[method];
 	if (!isMockMode) {
-		return (await real(path, opts ?? {})) as {
-			data?: unknown;
-			error?: unknown;
-		};
+		return (await real(path, opts ?? {})) as ClientResult;
 	}
 	await mockDelay();
 	const endpoint = concretePath(path, opts?.params?.path);
 	const mock = mockClient as unknown as Record<
 		string,
-		(e: string, b?: unknown) => Promise<unknown>
+		(
+			e: string,
+			r?: { query?: Record<string, unknown>; body?: unknown },
+		) => Promise<unknown>
 	>;
 	const handler = mock[method.toLowerCase()] ?? mock.get;
-	const data = await handler.call(mockClient, endpoint, opts?.body);
+	const data = await handler.call(mockClient, endpoint, {
+		query: opts?.params?.query,
+		body: opts?.body,
+	});
 	return { data };
 }
 
 export const client = {
-	GET: (
-		path: string,
-		opts?: CallOptions,
-	): Promise<{ data?: unknown; error?: unknown }> =>
+	GET: (path: string, opts?: CallOptions): Promise<ClientResult> =>
 		dispatch('GET', path, opts),
-	POST: (
-		path: string,
-		opts?: CallOptions,
-	): Promise<{ data?: unknown; error?: unknown }> =>
+	POST: (path: string, opts?: CallOptions): Promise<ClientResult> =>
 		dispatch('POST', path, opts),
-	PUT: (
-		path: string,
-		opts?: CallOptions,
-	): Promise<{ data?: unknown; error?: unknown }> =>
+	PUT: (path: string, opts?: CallOptions): Promise<ClientResult> =>
 		dispatch('PUT', path, opts),
-	DELETE: (
-		path: string,
-		opts?: CallOptions,
-	): Promise<{ data?: unknown; error?: unknown }> =>
+	DELETE: (path: string, opts?: CallOptions): Promise<ClientResult> =>
 		dispatch('DELETE', path, opts),
 };
