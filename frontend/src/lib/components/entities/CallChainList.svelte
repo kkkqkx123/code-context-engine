@@ -87,7 +87,7 @@
 		font-size: var(--text-title);
 		font-weight: 700;
 		color: var(--gray-400);
-		width: 40px;
+		width: var(--control-md);
 		text-align: center;
 	}
 

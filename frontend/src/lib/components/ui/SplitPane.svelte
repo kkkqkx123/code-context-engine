@@ -139,7 +139,7 @@
 		left: 50%;
 		transform: translate(-50%, -50%);
 		width: 2px;
-		height: 40px;
+		height: var(--control-md);
 		background: var(--gray-500);
 		pointer-events: none;
 	}

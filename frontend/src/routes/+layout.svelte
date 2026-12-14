@@ -503,7 +503,7 @@
 
 	.content {
 		flex: 1;
-		padding: var(--space-xl) clamp(1rem, 3vw, 2.5rem);
+		padding: var(--space-xl) clamp(var(--space-md), 3vw, var(--space-2xl));
 		overflow-x: hidden;
 	}
 

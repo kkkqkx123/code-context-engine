@@ -42,8 +42,8 @@
 	.toggle-switch {
 		/* Every dimension the thumb travel depends on is declared once here, so
 		 * the travel below is derived instead of restated as a pixel constant. */
-		--toggle-track-width: 48px;
-		--toggle-track-height: 24px;
+		--toggle-track-width: var(--control-lg);
+		--toggle-track-height: var(--control-xs);
 		--toggle-thumb-size: 18px;
 		--toggle-inset: 2px;
 		--toggle-border-width: 1px;

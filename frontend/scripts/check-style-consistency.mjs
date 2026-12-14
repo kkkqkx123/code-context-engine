@@ -446,18 +446,20 @@ const scopedRules = [
 	},
 	{
 		pattern: new RegExp(
-			`font-size:\s*(?:${tokenValues.text.map(escapeRegExp).join('|')});`,
+			String.raw`font-size:\s*(?:${tokenValues.text.map(escapeRegExp).join('|')});`,
 		),
 		message: 'literal font size that already has a token; use var(--text-*).',
 	},
 	{
-		pattern: new RegExp(`line-height:\s*(?:${tokenValues.leading.join('|')});`),
+		pattern: new RegExp(
+			String.raw`line-height:\s*(?:${tokenValues.leading.join('|')});`,
+		),
 		message:
 			'literal line height that already has a token; use var(--leading-*).',
 	},
 	{
 		pattern: new RegExp(
-			`(?:padding|margin|gap|row-gap|column-gap)[a-z-]*:[^;{}]*(?:^|[\s:;])(?:${tokenValues.space
+			String.raw`(?:padding|margin|gap|row-gap|column-gap)[a-z-]*:[^;{}]*(?:^|[\s:;])(?:${tokenValues.space
 				.map(escapeRegExp)
 				.join('|')})(?![\w.])`,
 		),
@@ -466,7 +468,7 @@ const scopedRules = [
 	},
 	{
 		pattern: new RegExp(
-			`(?:height|min-height|width|min-width):\s*(?:${tokenValues.control.join('|')});`,
+			String.raw`(?:height|min-height|width|min-width):\s*(?:${tokenValues.control.join('|')});`,
 		),
 		message: 'literal control size; use var(--control-xs|sm|md|lg).',
 	},
