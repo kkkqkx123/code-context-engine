@@ -28,6 +28,8 @@ pub async fn execute_with_client(
             file_offset,
             entity_limit,
             entity_offset,
+            expected_data_epoch,
+            expected_relation_epoch,
             output,
         } => {
             if verbose {
@@ -44,6 +46,8 @@ pub async fn execute_with_client(
                 file_offset: *file_offset,
                 entity_limit: *entity_limit,
                 entity_offset: *entity_offset,
+                expected_data_epoch: *expected_data_epoch,
+                expected_relation_epoch: *expected_relation_epoch,
             };
             match client.wiki_context(*project_id, &query).await {
                 Ok(response) => {
@@ -163,6 +167,14 @@ pub enum WikiCommands {
         /// Entity entries skipped after filtering
         #[arg(long)]
         entity_offset: Option<usize>,
+
+        /// Pinned data generation from a previous response; fails fast on drift
+        #[arg(long)]
+        expected_data_epoch: Option<i64>,
+
+        /// Pinned relation snapshot epoch from a previous response
+        #[arg(long)]
+        expected_relation_epoch: Option<i64>,
 
         /// Write the package to this JSON file instead of stdout
         #[arg(long)]

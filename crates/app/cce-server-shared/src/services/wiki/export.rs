@@ -57,6 +57,32 @@ pub(crate) fn stable_id_of_record(path: &str, record: &EntityRecord) -> Option<S
 
 /// Whether the metadata generation and the relation snapshot came from the
 /// same publication. Mirrors the pairing stored on `ProjectIndexManifest`.
+///
+/// A pinned read fails fast when the served generation moved past the
+/// generation the caller paged before, so consecutive pages never silently
+/// mix two index generations. Absent expectations keep current behavior.
+pub(crate) fn check_expected_epochs(
+    data_epoch: i64,
+    relation_epoch: i64,
+    selection: &WikiSelection,
+) -> Result<(), RelationServiceError> {
+    if let Some(expected) = selection.expected_data_epoch
+        && expected != data_epoch
+    {
+        return Err(RelationServiceError::InvalidInput(format!(
+            "data epoch moved from {expected} to {data_epoch}; re-list before paging"
+        )));
+    }
+    if let Some(expected) = selection.expected_relation_epoch
+        && expected != relation_epoch
+    {
+        return Err(RelationServiceError::InvalidInput(format!(
+            "relation epoch moved from {expected} to {relation_epoch}; re-list before paging"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn export_context(
     state: &SharedContext,
     project_id: i64,
@@ -118,6 +144,11 @@ pub async fn export_context(
     // snapshot. A mismatch means the package spans two generations.
     let entity_epoch = manifest.data_epoch;
     let aligned = epochs_aligned(access.snapshot.relation_epoch, manifest.relation_epoch);
+    check_expected_epochs(
+        manifest.data_epoch,
+        access.snapshot.relation_epoch,
+        selection,
+    )?;
 
     let root_path = project_root(state, project_id).await?;
 
@@ -355,118 +386,138 @@ pub async fn export_context(
     // The key holds parameters only; the stored epoch tells whether the
     // entry matches the current snapshot. A newer snapshot recomputes and
     // remaps onto the stored assignment so community ids stay stable.
-    let graph = GraphService::new(access.searcher.clone());
-    let community_options = cce_orchestrator::query::GraphCommunityOptions {
-        resolution: config.community.resolution,
-        hub_percentile: config.community.hub_percentile,
-        inferred_scale: config.community.inferred_scale,
-        max_community_fraction: config.community.max_community_fraction,
-        cohesion_threshold: config.community.cohesion_threshold,
-    };
-    let cache_key = (
-        project_id,
-        community_options.resolution.to_bits(),
-        community_options
-            .hub_percentile
-            .map(f64::to_bits)
-            .unwrap_or(u64::MAX),
-        community_options.inferred_scale.to_bits() as u64,
-        community_options.max_community_fraction.to_bits(),
-        community_options.cohesion_threshold.to_bits(),
-    );
-    let cached = match state.wiki_graph_cache.get(&cache_key).await {
-        Some(hit) if hit.relation_epoch == access.snapshot.relation_epoch => hit,
-        previous => {
-            let entity_metrics = graph.compute_metrics();
-            let detailed = graph
-                .communities_detailed_with_options(
-                    &cce_orchestrator::query::GraphFilter::allow_all(),
-                    cce_orchestrator::query::GraphPagination::default(),
-                    community_options,
-                )
-                .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
-            let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
-                .communities
-                .iter()
-                .map(|community| community.members.clone())
-                .collect();
-            if let Some(previous) = previous.as_ref() {
-                let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
-                for (index, community) in previous.communities.iter().enumerate() {
-                    for member in &community.members {
-                        previous_map.insert(*member, index);
+    // Skipped entirely when no requested section needs graph data, so a
+    // files/entities/edges-only page never pays for PageRank and community
+    // detection. The cached entry stays complete whenever it is built, so
+    // a later page asking for more sections still hits a full entry.
+    let need_graph = want_metrics || want_clusters || want_reading;
+    let cached: Option<Arc<CachedGraphMetrics>> = if need_graph {
+        let graph = GraphService::new(access.searcher.clone());
+        let community_options = cce_orchestrator::query::GraphCommunityOptions {
+            resolution: config.community.resolution,
+            hub_percentile: config.community.hub_percentile,
+            inferred_scale: config.community.inferred_scale,
+            max_community_fraction: config.community.max_community_fraction,
+            cohesion_threshold: config.community.cohesion_threshold,
+        };
+        let cache_key = (
+            project_id,
+            community_options.resolution.to_bits(),
+            community_options
+                .hub_percentile
+                .map(f64::to_bits)
+                .unwrap_or(u64::MAX),
+            community_options.inferred_scale.to_bits() as u64,
+            community_options.max_community_fraction.to_bits(),
+            community_options.cohesion_threshold.to_bits(),
+        );
+        Some(match state.wiki_graph_cache.get(&cache_key).await {
+            Some(hit) if hit.relation_epoch == access.snapshot.relation_epoch => hit,
+            previous => {
+                let entity_metrics = graph.compute_metrics();
+                let detailed = graph
+                    .communities_detailed_with_options(
+                        &cce_orchestrator::query::GraphFilter::allow_all(),
+                        cce_orchestrator::query::GraphPagination::default(),
+                        community_options,
+                    )
+                    .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+                let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
+                    .communities
+                    .iter()
+                    .map(|community| community.members.clone())
+                    .collect();
+                if let Some(previous) = previous.as_ref() {
+                    let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
+                    for (index, community) in previous.communities.iter().enumerate() {
+                        for member in &community.members {
+                            previous_map.insert(*member, index);
+                        }
                     }
+                    groups = cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
                 }
-                groups = cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
-            }
-            let signatures = cce_codegraph::communities::community_fingerprints(&groups);
-            let mut by_members: HashMap<
-                Vec<cce_types::EntityId>,
-                (f64, Option<cce_types::EntityId>),
-            > = HashMap::new();
-            for community in &detailed.communities {
-                let mut members = community.members.clone();
-                members.sort();
-                by_members.insert(members, (community.cohesion, community.hub));
-            }
-            let communities = groups
-                .into_iter()
-                .zip(signatures)
-                .map(|(mut members, _signature)| {
+                let signatures = cce_codegraph::communities::community_fingerprints(&groups);
+                let mut by_members: HashMap<
+                    Vec<cce_types::EntityId>,
+                    (f64, Option<cce_types::EntityId>),
+                > = HashMap::new();
+                for community in &detailed.communities {
+                    let mut members = community.members.clone();
                     members.sort();
-                    let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
-                    crate::context::CachedCommunity {
-                        members,
-                        cohesion,
-                        hub,
-                    }
-                })
-                .collect::<Vec<_>>();
-            let _ = by_members;
-            let value = Arc::new(CachedGraphMetrics {
-                relation_epoch: access.snapshot.relation_epoch,
-                entity_metrics,
-                communities,
-            });
-            state
-                .wiki_graph_cache
-                .insert(cache_key, value.clone())
-                .await;
-            value
-        }
-    };
-    let entity_metrics = &cached.entity_metrics;
-
-    // Importance metrics aggregated per file from entity graph metrics.
-    let mut per_file: HashMap<String, (f64, f64, usize)> = HashMap::new();
-    for (id, metrics) in entity_metrics {
-        if let Some(file) = index.get_file_path_by_entity(*id) {
-            let slot = per_file.entry(file).or_insert((0.0, 0.0, 0));
-            slot.0 += metrics.pagerank;
-            slot.1 += metrics.degree_centrality;
-            slot.2 += 1;
-        }
-    }
-    let mut file_metrics: Vec<WikiFileMetrics> = per_file
-        .iter()
-        .map(|(path, (pagerank, degree, count))| WikiFileMetrics {
-            path: path.clone(),
-            pagerank: *pagerank,
-            degree_centrality: if *count > 0 {
-                degree / (*count as f64)
-            } else {
-                0.0
-            },
-            entity_count: *count,
+                    by_members.insert(members, (community.cohesion, community.hub));
+                }
+                let communities = groups
+                    .into_iter()
+                    .zip(signatures)
+                    .map(|(mut members, _signature)| {
+                        members.sort();
+                        let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
+                        crate::context::CachedCommunity {
+                            members,
+                            cohesion,
+                            hub,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let _ = by_members;
+                let value = Arc::new(CachedGraphMetrics {
+                    relation_epoch: access.snapshot.relation_epoch,
+                    entity_metrics,
+                    communities,
+                });
+                state
+                    .wiki_graph_cache
+                    .insert(cache_key, value.clone())
+                    .await;
+                value
+            }
         })
-        .collect();
-    file_metrics.sort_by(|left, right| left.path.cmp(&right.path));
+    } else {
+        None
+    };
+
+    // Importance metrics aggregated per file from entity graph metrics,
+    // then narrowed to the current file set so a module page or a file
+    // page never carries the whole-project table.
+    let mut file_metrics: Vec<WikiFileMetrics> = Vec::new();
+    if let Some(cached) = cached.as_ref() {
+        let mut per_file: HashMap<String, (f64, f64, usize)> = HashMap::new();
+        for (id, metrics) in cached.entity_metrics.iter() {
+            if let Some(file) = index.get_file_path_by_entity(*id) {
+                let slot = per_file.entry(file).or_insert((0.0, 0.0, 0));
+                slot.0 += metrics.pagerank;
+                slot.1 += metrics.degree_centrality;
+                slot.2 += 1;
+            }
+        }
+        file_metrics = per_file
+            .iter()
+            .map(|(path, (pagerank, degree, count))| WikiFileMetrics {
+                path: path.clone(),
+                pagerank: *pagerank,
+                degree_centrality: if *count > 0 {
+                    degree / (*count as f64)
+                } else {
+                    0.0
+                },
+                entity_count: *count,
+            })
+            .collect();
+        file_metrics.retain(|entry| selected_files.contains(&entry.path));
+        file_metrics.sort_by(|left, right| left.path.cmp(&right.path));
+    }
 
     // Communities: modular partition projected to files, largest first.
     // The projection may overlap: one file appears in every community
     // holding one of its entities. Ids are stable across snapshots via the
     // cached remap above, so downstream pages can track them incrementally.
-    let communities = &cached.communities;
+    // The partition stays project-global even for a sliced export; callers
+    // narrow with sections instead of receiving a re-cut partition.
+    let empty_communities: Vec<crate::context::CachedCommunity> = Vec::new();
+    let communities = cached
+        .as_ref()
+        .map(|cached| &cached.communities)
+        .unwrap_or(&empty_communities);
     let signatures = cce_codegraph::communities::community_fingerprints(
         &communities
             .iter()

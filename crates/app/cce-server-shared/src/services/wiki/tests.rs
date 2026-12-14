@@ -7,6 +7,7 @@ use cce_storage_common::metadb::EntityRecord;
 use cce_types::{EntityKind, ExternalCallType, StableSymbolKey, normalize_project_path};
 
 use super::baseline::{wiki_path_is_within, wiki_relative_accepted};
+use super::export::check_expected_epochs;
 use super::export::{parse_entity_kind, stable_id_of_record};
 use super::external::location_of;
 use super::mermaid::truncate_community_edges;
@@ -53,6 +54,8 @@ fn selection_parsing_and_matching_narrows_to_module_pages() {
         None,
         None,
         None,
+        None,
+        None,
     );
     assert!(section_enabled(&selection.sections, "files"));
     assert!(!section_enabled(&selection.sections, "metrics"));
@@ -61,6 +64,18 @@ fn selection_parsing_and_matching_narrows_to_module_pages() {
     assert!(!file_selected(&selection, "docs/a.rs"));
     assert!(!selection_covers_all(&selection));
     assert!(selection_covers_all(&WikiSelection::default()));
+}
+
+#[test]
+fn expected_epochs_pin_pages_and_fail_on_drift() {
+    let pinned = build_selection(None, None, None, None, None, None, None, Some(7), Some(9));
+    assert_eq!(pinned.expected_data_epoch, Some(7));
+    assert_eq!(pinned.expected_relation_epoch, Some(9));
+    assert!(check_expected_epochs(7, 9, &pinned).is_ok());
+    assert!(check_expected_epochs(8, 9, &pinned).is_err());
+    assert!(check_expected_epochs(7, 10, &pinned).is_err());
+    let unpinned = WikiSelection::default();
+    assert!(check_expected_epochs(8, 10, &unpinned).is_ok());
 }
 
 #[test]

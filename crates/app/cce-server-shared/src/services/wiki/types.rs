@@ -59,6 +59,8 @@ pub struct WikiSelection {
     pub file_offset: Option<usize>,
     pub entity_limit: Option<usize>,
     pub entity_offset: Option<usize>,
+    pub expected_data_epoch: Option<i64>,
+    pub expected_relation_epoch: Option<i64>,
 }
 
 /// Project metadata key holding the server-side wiki baseline hashes.

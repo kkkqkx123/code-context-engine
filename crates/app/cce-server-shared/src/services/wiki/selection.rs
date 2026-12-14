@@ -37,6 +37,8 @@ pub fn build_selection(
     file_offset: Option<usize>,
     entity_limit: Option<usize>,
     entity_offset: Option<usize>,
+    expected_data_epoch: Option<i64>,
+    expected_relation_epoch: Option<i64>,
 ) -> WikiSelection {
     let sections = sections
         .map(|raw| split_selector_list(&raw, true))
@@ -55,6 +57,8 @@ pub fn build_selection(
         file_offset,
         entity_limit,
         entity_offset,
+        expected_data_epoch,
+        expected_relation_epoch,
     }
 }
 

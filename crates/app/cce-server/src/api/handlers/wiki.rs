@@ -52,6 +52,8 @@ pub async fn handle_wiki_context(
         params.file_offset,
         params.entity_limit,
         params.entity_offset,
+        params.expected_data_epoch,
+        params.expected_relation_epoch,
     );
     match wiki::export_context(
         &state,

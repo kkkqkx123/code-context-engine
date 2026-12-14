@@ -53,6 +53,13 @@ pub struct WikiContextQuery {
     /// Entity entries skipped after filtering.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity_offset: Option<usize>,
+    /// Pinned data generation the caller read before; mismatches fail fast
+    /// so paged reads never silently span two index generations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_data_epoch: Option<i64>,
+    /// Pinned relation snapshot epoch; mismatches fail fast like above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_relation_epoch: Option<i64>,
 }
 
 /// One file's content hash as remembered by a previous export.
