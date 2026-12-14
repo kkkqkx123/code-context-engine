@@ -15,8 +15,10 @@
 //! cascade instead of in full.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use cce_api::models::{
     WikiClusters, WikiContextResponse, WikiDepEdge, WikiDepGraph, WikiDiffResponse,
@@ -95,6 +97,45 @@ pub struct WikiSelection {
 
 /// Project metadata key holding the server-side wiki baseline hashes.
 pub const WIKI_BASELINE_META_KEY: &str = "wiki.baseline";
+
+/// Version of the stored wiki baseline envelope.
+const STORED_WIKI_BASELINE_VERSION: u32 = 1;
+
+/// Versioned server-side wiki baseline persisted in project metadata.
+///
+/// The envelope carries the generation the entries were taken from so a
+/// later diff can report what it compared against. Unknown or corrupt
+/// payloads degrade to an empty entry list with unknown epochs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredWikiBaseline {
+    version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data_epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relation_epoch: Option<i64>,
+    saved_at: i64,
+    entries: Vec<WikiFileHash>,
+}
+
+impl Default for StoredWikiBaseline {
+    fn default() -> Self {
+        Self {
+            version: STORED_WIKI_BASELINE_VERSION,
+            data_epoch: None,
+            relation_epoch: None,
+            saved_at: 0,
+            entries: Vec::new(),
+        }
+    }
+}
+
+/// Current wall-clock time in seconds since the Unix epoch; zero on clock error.
+fn now_unix_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
 
 /// Whether a section is enabled under an optional section subset.
 ///
@@ -392,19 +433,23 @@ pub fn snippet_window(content: &str, start_row: usize, end_row: usize) -> Option
 }
 
 /// Deterministic Mermaid skeleton of a file-level dependency graph.
-pub fn mermaid_file_graph(nodes: &[String], edges: &[(String, String)]) -> String {
+///
+/// Returns the skeleton text and whether the edge cap was reached.
+pub fn mermaid_file_graph(nodes: &[String], edges: &[(String, String)]) -> (String, bool) {
     let mut ids: BTreeMap<&str, String> = BTreeMap::new();
     for (index, path) in nodes.iter().enumerate() {
         ids.insert(path.as_str(), format!("n{index}"));
     }
     let mut out = String::from("graph LR\n");
     let mut emitted = 0usize;
+    let mut truncated = false;
     for (from, to) in edges {
         let (Some(from_id), Some(to_id)) = (ids.get(from.as_str()), ids.get(to.as_str())) else {
             continue;
         };
         if emitted >= MAX_MERMAID_EDGES {
             out.push_str(&format!("%% edges truncated at {MAX_MERMAID_EDGES}\n"));
+            truncated = true;
             break;
         }
         out.push_str(&format!(
@@ -414,11 +459,13 @@ pub fn mermaid_file_graph(nodes: &[String], edges: &[(String, String)]) -> Strin
         ));
         emitted += 1;
     }
-    out
+    (out, truncated)
 }
 
 /// Deterministic Mermaid skeleton of a module-level dependency graph.
-pub fn mermaid_module_graph(edges: &[(String, String)]) -> String {
+///
+/// Returns the skeleton text and whether the edge cap was reached.
+pub fn mermaid_module_graph(edges: &[(String, String)]) -> (String, bool) {
     let mut modules: BTreeSet<String> = BTreeSet::new();
     let mut module_edges: BTreeSet<(String, String)> = BTreeSet::new();
     for (from, to) in edges {
@@ -441,9 +488,11 @@ pub fn mermaid_module_graph(edges: &[(String, String)]) -> String {
         out.push_str(&format!("  m{index}[\"{}\"]\n", name.replace('"', "'")));
     }
     let mut emitted = 0usize;
+    let mut truncated = false;
     for (from, to) in &module_edges {
         if emitted >= MAX_MERMAID_EDGES {
             out.push_str(&format!("%% edges truncated at {MAX_MERMAID_EDGES}\n"));
+            truncated = true;
             break;
         }
         let (Some(from_id), Some(to_id)) = (ids.get(from.as_str()), ids.get(to.as_str())) else {
@@ -452,7 +501,19 @@ pub fn mermaid_module_graph(edges: &[(String, String)]) -> String {
         out.push_str(&format!("  {from_id} --> {to_id}\n"));
         emitted += 1;
     }
-    out
+    (out, truncated)
+}
+
+/// Cap a weight-sorted cross-community edge list at the export limit.
+///
+/// Returns the kept edges and whether the cap was reached, so callers can
+/// report partial cross-community data instead of silently dropping it.
+fn truncate_community_edges(
+    mut edges: Vec<cce_api::models::WikiCommunityEdge>,
+) -> (Vec<cce_api::models::WikiCommunityEdge>, bool) {
+    let truncated = edges.len() > MAX_WCP_COMMUNITY_EDGES;
+    edges.truncate(MAX_WCP_COMMUNITY_EDGES);
+    (edges, truncated)
 }
 
 /// Parse a persisted entity-kind label back into `EntityKind`.
@@ -1031,7 +1092,8 @@ pub async fn export_context(
             .then_with(|| left.from_community.cmp(&right.from_community))
             .then_with(|| left.to_community.cmp(&right.to_community))
     });
-    community_edges.truncate(MAX_WCP_COMMUNITY_EDGES);
+    let (community_edges, community_edges_truncated) =
+        truncate_community_edges(community_edges);
     let low_cohesion: Vec<usize> = clusters
         .iter()
         .filter(|cluster| cluster.cohesion < 0.1 && cluster.entity_count >= 10)
@@ -1089,12 +1151,15 @@ pub async fn export_context(
             .filter(|edge| !edge.is_external && !edge.to_file.is_empty())
             .map(|edge| (edge.from_file.clone(), edge.to_file.clone()))
             .collect();
+        let (file_graph, file_truncated) = mermaid_file_graph(
+            &dep_nodes.iter().cloned().collect::<Vec<_>>(),
+            &file_pairs,
+        );
+        let (module_graph, module_truncated) = mermaid_module_graph(&file_pairs);
         Some(WikiMermaid {
-            file_graph: mermaid_file_graph(
-                &dep_nodes.iter().cloned().collect::<Vec<_>>(),
-                &file_pairs,
-            ),
-            module_graph: mermaid_module_graph(&file_pairs),
+            file_graph,
+            module_graph,
+            truncated: file_truncated || module_truncated || dep_truncated,
         })
     } else {
         None
@@ -1109,7 +1174,14 @@ pub async fn export_context(
                 content_hash: row.content_hash.clone(),
             })
             .collect();
-        save_server_baseline(&store, project_id, &baseline).await;
+        save_server_baseline(
+            &store,
+            project_id,
+            Some(manifest.data_epoch),
+            Some(stamp.relation_epoch),
+            &baseline,
+        )
+        .await;
     }
     let empty_nodes: Vec<String> = Vec::new();
     let (dep_nodes_out, dep_edges_out, exports_out, dep_truncated_out) = if want_dep_graph {
@@ -1122,23 +1194,37 @@ pub async fn export_context(
     } else {
         (empty_nodes, Vec::new(), BTreeMap::new(), false)
     };
-    let (metrics_out, clusters_out, community_edges_out, low_cohesion_out, clusters_truncated_out) =
-        if want_metrics || want_clusters {
-            let shown_metrics = if want_metrics {
-                file_metrics
-            } else {
-                Vec::new()
-            };
-            (
-                shown_metrics,
-                clusters,
-                community_edges,
-                low_cohesion,
-                clusters_truncated,
-            )
+    let (
+        metrics_out,
+        clusters_out,
+        community_edges_out,
+        community_edges_truncated_out,
+        low_cohesion_out,
+        clusters_truncated_out,
+    ) = if want_metrics || want_clusters {
+        let shown_metrics = if want_metrics {
+            file_metrics
         } else {
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), false)
+            Vec::new()
         };
+        (
+            shown_metrics,
+            clusters,
+            community_edges,
+            community_edges_truncated,
+            low_cohesion,
+            clusters_truncated,
+        )
+    } else {
+        (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+            Vec::new(),
+            false,
+        )
+    };
     Ok(WikiContextResponse {
         success: true,
         manifest: WikiManifest {
@@ -1183,6 +1269,7 @@ pub async fn export_context(
                 .collect(),
             truncated: clusters_truncated_out,
             edges: community_edges_out,
+            edges_truncated: community_edges_truncated_out,
             low_cohesion: low_cohesion_out,
         },
         reading_path,
@@ -1223,12 +1310,18 @@ pub async fn diff(
             content_hash: entry.content_hash,
         })
         .collect();
-    let effective_baseline: Vec<cce_api::models::WikiFileHash> = if baseline.is_empty() {
+    let baseline_document = if baseline.is_empty() {
         load_server_baseline(&store, project_id).await
     } else {
-        baseline.to_vec()
+        StoredWikiBaseline {
+            version: STORED_WIKI_BASELINE_VERSION,
+            data_epoch: None,
+            relation_epoch: None,
+            saved_at: 0,
+            entries: baseline.to_vec(),
+        }
     };
-    let changes = classify_changes(&effective_baseline, &current);
+    let changes = classify_changes(&baseline_document.entries, &current);
 
     let index = access.snapshot.index.as_ref();
     let mut affected: BTreeSet<String> = BTreeSet::new();
@@ -1244,13 +1337,28 @@ pub async fn diff(
     let affected_modules: BTreeSet<String> = affected.iter().map(|path| module_of(path)).collect();
 
     let stamp = access.stamp().await;
-    save_server_baseline(&store, project_id, &current).await;
+    let manifest_epoch = store
+        .manifest_active(project_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|manifest| manifest.data_epoch);
+    save_server_baseline(
+        &store,
+        project_id,
+        manifest_epoch,
+        Some(stamp.relation_epoch),
+        &current,
+    )
+    .await;
     Ok(WikiDiffResponse {
         success: true,
         relation_epoch: stamp.relation_epoch,
         changes,
         affected_files: affected.into_iter().collect(),
         affected_modules: affected_modules.into_iter().collect(),
+        baseline_data_epoch: baseline_document.data_epoch,
+        baseline_relation_epoch: baseline_document.relation_epoch,
         relation_info: stamp.stale,
     })
 }
@@ -1297,12 +1405,12 @@ async fn project_root(
 
 /// Load the server-side wiki baseline recorded by the last export or diff.
 ///
-/// Missing or corrupt baselines degrade to an empty list so a first run
-/// reports every visible file as added instead of failing.
+/// Missing or corrupt baselines degrade to an empty entry list with unknown
+/// epochs so a first run reports every visible file as added instead of failing.
 async fn load_server_baseline(
     store: &cce_orchestrator::index::MetadataStore,
     project_id: i64,
-) -> Vec<WikiFileHash> {
+) -> StoredWikiBaseline {
     let raw = store
         .project_meta_get_string_optional(project_id, WIKI_BASELINE_META_KEY)
         .await
@@ -1318,24 +1426,77 @@ async fn load_server_baseline(
 async fn save_server_baseline(
     store: &cce_orchestrator::index::MetadataStore,
     project_id: i64,
+    data_epoch: Option<i64>,
+    relation_epoch: Option<i64>,
     current: &[WikiFileHash],
 ) {
-    if let Ok(text) = serde_json::to_string(current) {
+    let document = StoredWikiBaseline {
+        version: STORED_WIKI_BASELINE_VERSION,
+        data_epoch,
+        relation_epoch,
+        saved_at: now_unix_secs(),
+        entries: current.to_vec(),
+    };
+    if let Ok(text) = serde_json::to_string(&document) {
         let _ = store
             .project_meta_set_string(project_id, WIKI_BASELINE_META_KEY, &text)
             .await;
     }
 }
 
+/// Whether a snippet request names a project-relative path.
+///
+/// Rejects empty input, absolute paths and parent-directory components
+/// before any filesystem access so indexed data can never drive reads
+/// outside the project root.
+fn wiki_relative_accepted(relative: &str) -> bool {
+    if relative.trim().is_empty() {
+        return false;
+    }
+    let path = Path::new(relative);
+    if path.is_absolute() {
+        return false;
+    }
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether a canonicalized path stays inside a canonicalized root.
+fn wiki_path_is_within(path: &Path, root: &Path) -> bool {
+    let mut path_parts = path.components();
+    let mut root_parts = root.components();
+    loop {
+        match root_parts.next() {
+            Some(root_part) => {
+                if path_parts.next() != Some(root_part) {
+                    return false;
+                }
+            }
+            None => return path_parts.next().is_some() || path == root,
+        }
+    }
+}
+
 /// Read one project source file for snippet extraction; `None` on any IO
-/// failure so export never breaks on a missing or unreadable file.
+/// failure or when the resolved path escapes the project root, so export
+/// never breaks on a missing or unreadable file and never follows a
+/// symlink outside the project.
 async fn read_project_file(root: &str, relative: &str) -> Option<String> {
-    let path = if Path::new(relative).is_absolute() {
-        Path::new(relative).to_path_buf()
-    } else {
-        Path::new(root).join(relative)
-    };
-    read_file_to_utf8_async(&path).await.ok()
+    if !wiki_relative_accepted(relative) {
+        return None;
+    }
+    let joined = Path::new(root).join(relative);
+    let canonical_root = tokio::fs::canonicalize(root).await.ok()?;
+    let canonical_target = tokio::fs::canonicalize(&joined).await.ok()?;
+    if !wiki_path_is_within(&canonical_target, &canonical_root) {
+        return None;
+    }
+    read_file_to_utf8_async(&canonical_target).await.ok()
 }
 
 /// Mutable output buffers shared while accumulating file-level dependency
@@ -1646,10 +1807,99 @@ mod tests {
     fn mermaid_graphs_are_deterministic() {
         let nodes = vec!["src/a.rs".to_string(), "src/b.rs".to_string()];
         let edges = vec![("src/a.rs".to_string(), "src/b.rs".to_string())];
-        let file_graph = mermaid_file_graph(&nodes, &edges);
+        let (file_graph, file_truncated) = mermaid_file_graph(&nodes, &edges);
         assert!(file_graph.contains("graph LR"));
         assert!(file_graph.contains("\"src/a.rs\"] --> n1"));
-        let module_graph = mermaid_module_graph(&edges);
+        assert!(!file_truncated);
+        let (module_graph, module_truncated) = mermaid_module_graph(&edges);
         assert!(module_graph.contains("graph LR"));
+        assert!(!module_truncated);
+    }
+
+    #[test]
+    fn community_edge_cap_reports_truncation() {
+        let edges: Vec<cce_api::models::WikiCommunityEdge> =
+            (0..(MAX_WCP_COMMUNITY_EDGES + 5))
+                .map(|index| cce_api::models::WikiCommunityEdge {
+                    from_community: 0,
+                    to_community: index + 1,
+                    weight: 1,
+                })
+                .collect();
+        let (kept, truncated) = truncate_community_edges(edges);
+        assert!(truncated);
+        assert_eq!(kept.len(), MAX_WCP_COMMUNITY_EDGES);
+        let single = vec![cce_api::models::WikiCommunityEdge {
+            from_community: 0,
+            to_community: 1,
+            weight: 3,
+        }];
+        let (kept, truncated) = truncate_community_edges(single);
+        assert!(!truncated);
+        assert_eq!(kept.len(), 1);
+        let (kept, truncated) = truncate_community_edges(Vec::new());
+        assert!(!truncated);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn mermaid_graphs_report_truncation() {
+        let nodes: Vec<String> = (0..(MAX_MERMAID_EDGES + 10))
+            .map(|index| format!("src/file{index}.rs"))
+            .collect();
+        let edges: Vec<(String, String)> = nodes
+            .windows(2)
+            .map(|pair| (pair[0].clone(), pair[1].clone()))
+            .collect();
+        let (file_graph, file_truncated) = mermaid_file_graph(&nodes, &edges);
+        assert!(file_truncated);
+        assert!(file_graph.contains("edges truncated"));
+        let module_edges: Vec<(String, String)> = (0..(MAX_MERMAID_EDGES + 10))
+            .map(|index| (format!("mod{index}/a.rs"), format!("mod{index}b/b.rs")))
+            .collect();
+        let (module_graph, module_truncated) = mermaid_module_graph(&module_edges);
+        assert!(module_truncated);
+        assert!(module_graph.contains("edges truncated"));
+    }
+
+    #[test]
+    fn stored_baseline_envelope_round_trips_epochs() {
+        let document = StoredWikiBaseline {
+            version: STORED_WIKI_BASELINE_VERSION,
+            data_epoch: Some(7),
+            relation_epoch: Some(9),
+            saved_at: 1_700_000_000,
+            entries: vec![WikiFileHash {
+                path: "src/a.rs".to_string(),
+                content_hash: Some("abc".to_string()),
+            }],
+        };
+        let text = serde_json::to_string(&document).expect("baseline serializes");
+        let restored: StoredWikiBaseline = serde_json::from_str(&text).expect("baseline deserializes");
+        assert_eq!(restored.version, STORED_WIKI_BASELINE_VERSION);
+        assert_eq!(restored.data_epoch, Some(7));
+        assert_eq!(restored.relation_epoch, Some(9));
+        assert_eq!(restored.entries.len(), 1);
+        let degraded: StoredWikiBaseline = serde_json::from_str("not json")
+            .unwrap_or_default();
+        assert!(degraded.entries.is_empty());
+        assert_eq!(degraded.data_epoch, None);
+    }
+
+    #[test]
+    fn wiki_relative_paths_reject_escape_shapes() {
+        assert!(!wiki_relative_accepted(""));
+        assert!(!wiki_relative_accepted("/etc/passwd"));
+        assert!(!wiki_relative_accepted("../secret.txt"));
+        assert!(!wiki_relative_accepted("src/../../secret.txt"));
+        assert!(wiki_relative_accepted("src/main.rs"));
+    }
+
+    #[test]
+    fn wiki_path_within_respects_component_boundaries() {
+        let root = Path::new("/a/project");
+        assert!(wiki_path_is_within(Path::new("/a/project/src/main.rs"), root));
+        assert!(!wiki_path_is_within(Path::new("/a/project2/src/main.rs"), root));
+        assert!(!wiki_path_is_within(Path::new("/a/project/../escape"), root));
     }
 }

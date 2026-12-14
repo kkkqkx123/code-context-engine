@@ -219,10 +219,14 @@ pub struct WikiCommunityEdge {
 pub struct WikiClusters {
     /// Largest community first.
     pub clusters: Vec<WikiCluster>,
+    /// Whether the community list hit its cap.
     pub truncated: bool,
     /// Cross-community dependencies, heaviest first.
     #[serde(default)]
     pub edges: Vec<WikiCommunityEdge>,
+    /// Whether the cross-community edge list hit its cap.
+    #[serde(default)]
+    pub edges_truncated: bool,
     /// Stable ids of low-cohesion communities needing attention.
     #[serde(default)]
     pub low_cohesion: Vec<usize>,
@@ -250,6 +254,9 @@ pub struct WikiMermaid {
     pub file_graph: String,
     /// Module-level (top directory) dependency graph.
     pub module_graph: String,
+    /// Whether either skeleton hit the edge cap or was built on truncated edges.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// The full Wiki Context Package export response.
@@ -303,6 +310,13 @@ pub struct WikiDiffResponse {
     pub affected_files: Vec<String>,
     /// Module labels of the affected files (wiki module pages).
     pub affected_modules: Vec<String>,
+    /// Data epoch of the baseline the diff was computed against, when known.
+    /// Explicit caller-supplied baselines carry no epoch and leave this empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_data_epoch: Option<i64>,
+    /// Relation epoch recorded with a server-side baseline, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_relation_epoch: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation_info: Option<serde_json::Value>,
 }
