@@ -1,41 +1,58 @@
 ---
 name: cce
-description: 'Use Code Context Engine for project-aware code understanding via CLI or MCP. Use when the task needs indexed search, symbol lookup, call chains, dependency graphs, file summaries, or project and index administration. For multi-page RepoWiki documentation from a bulk export, prefer repowiki-wcp instead.'
+description: 'Use Code Context Engine (CCE) for project-aware code understanding via CLI or MCP. Use when the task needs indexed search, symbol lookup, call chains, dependency graphs, contract queries, file summaries, or project and index administration. For multi-page RepoWiki documentation from a bulk export, prefer repowiki-wcp instead.'
 ---
 
-# CCE
+# CCE (Code Context Engine)
 
-Project-aware code index and query layer. Deterministic static analysis is the source of truth; narrative and judgment stay with the caller.
+CCE is a server + CLI application that indexes a codebase into entities (tree-sitter AST), builds a relation graph (calls, imports, dependencies, contract edges), and exposes it through two surfaces over one HTTP engine:
 
-Requires the `repowiki-wcp` skill only for bulk documentation generation. All other code questions stay here.
+- **CLI** (`cce-cli`) — batch work, automation, large payloads, structured/JSON output.
+- **MCP** (`cce-cli mcp stdio|http`) — interactive exploration with a read-only tool profile and server-side budgets.
 
-## Transport selection
+Deterministic static analysis is the source of truth; narrative and judgment stay with the caller.
 
-Two surfaces, one engine. Details in [transports](references/transports.md).
+## Quick start (one-time setup)
 
-- Interactive exploration uses MCP tools under the read-only profile with server-side budgets.
-- Batch work, automation, and large payloads use CLI subcommands with structured output and file output for large results.
-- Never call HTTP endpoints directly; they are internal transport for CLI.
-- Frontend is an operator console, not a machine contract; skills never consume it.
+```bash
+# 1. Start the engine (foreground; or use `server start` for background)
+cce-cli server start --config /path/to/config.toml
 
-## Project identity
+# 2. Register the project you want to query
+cce-cli project create --path /repo/under/analysis --name my-project
+# → returns a project id; pass it as --project-id (or global -P) everywhere
 
-Resolve the project identifier once per run via project listing and detail lookup, then reuse it for every scoped call. A global project option and a server URL environment override exist so per-call repetition is unnecessary. Requests without a project scope apply only to project-free utilities.
+# 3. Index it (full pass)
+cce-cli index run -P 1 --path /repo/under/analysis
 
-## Freshness before answers
+# 4. Verify before trusting any answer
+cce-cli storage stats -P 1
+```
 
-Ensure the project is indexed before trusting results. Empty file and entity counts mean index first, then query or export. Treat relation epoch markers as invalidation signals for cached graph answers.
+Every business command is an HTTP client call against `--server` (default `http://127.0.0.1:9000`, override with env `CCE_SERVER_URL`).
 
-## Query routing
+## Global CLI flags (apply to every command)
 
-Pick the narrowest primitive for the intent. Details in [query routing](references/query-routing.md).
+| Flag | Default | Purpose |
+|---|---|---|
+| `-s, --server <URL>` | `http://127.0.0.1:9000` (env `CCE_SERVER_URL`) | Engine address |
+| `-f, --format <table\|json\|plain>` | `table` | Output format; use `json` for parsing |
+| `-v, --verbose` | off | Extra progress output |
+| `-P, --project-id <i64>` | none | Global project scope; replaces per-command `--project-id` |
 
-- Semantic and keyword search for locating code.
-- Entity lookup for definition detail of one stable symbol.
-- Graph traversal for callers, callees, chains, ego neighborhoods, and module relations.
-- Fold and outline tools for skeletons; bounded file reads for source windows.
-- Summaries for file-level natural language, not for whole-project narration.
+## Which surface, which command
 
-## Shared contracts
+Resolve intent → command with [query routing](references/query-routing.md). Full parameter lists and examples:
 
-Stable symbol identifiers join entities, graph nodes, and relation tools. File paths are project-relative and normalized. Paginated and truncated responses carry explicit flags; a truncated answer is a sample, never a complete set. Write operations are explicit and never implied by a read.
+- [CLI reference](references/cli.md) — every subcommand, every flag, copy-paste examples.
+- [MCP reference](references/mcp.md) — all 18 tools, JSON input schemas, profiles, budgets.
+
+## Decision rules
+
+1. **Interactive exploration** → MCP tools under the read-only profile. **Batch/automation/large output** → CLI with `--format json` and `--output`-style file redirection.
+2. **Never call HTTP endpoints directly** — they are internal transport for the CLI. Never scrape the frontend; it is an operator console, not a machine contract.
+3. **Freshness before answers** — check `storage stats -P <id>` (or MCP `get_project`) before trusting results. Empty counts mean run `index run` first. Treat every `relation_epoch` field as an invalidation signal for cached graph answers.
+4. **One project identifier per run** — resolve it once via `project list` / `project get` (MCP `list_projects` / `get_project`), then reuse.
+5. **Write operations are explicit** — only `index run`/`index incremental` (CLI) and `index_project`/`incremental_index` (MCP, full profile) mutate state; a read never implies a write.
+6. **Truncated answers are samples** — offset/limit pagination and truncation flags mean the result is not the complete set; say so.
+7. **Stable symbol IDs are the join key** — `search`/`entity search` produce `sym_…` IDs; pass them into `entity`, `graph`, and MCP relation tools. CLI seeds also accept `file#name` or a bare name.
