@@ -30,7 +30,6 @@ pub enum FactKind {
     Channel,
     HttpCall,
     UiField,
-    Config,
 }
 
 /// A single file-scoped semantic fact.
@@ -79,7 +78,6 @@ pub enum FactPayload {
     Channel(ChannelFact),
     HttpCall(HttpCallFact),
     UiField(UiFieldFact),
-    Config(ConfigFact),
 }
 
 /// Spring MVC route contribution.
@@ -179,10 +177,12 @@ pub struct TableRefFact {
     pub access: String,
 }
 
-/// Implicit channel: event, MQ, cache, lock, permission or aspect.
+/// Implicit channel produced by framework annotations or call sites.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ChannelFact {
-    /// `event`, `mq`, `cache`, `lock`, `perm` or `aop`.
+    /// Channel family resolved by the project join. Only message and cache
+    /// channels produce graph edges today; any other family is reported as
+    /// a blind spot instead of being silently dropped.
     pub channel_kind: String,
     pub key: String,
     pub owner: String,
@@ -212,15 +212,6 @@ pub struct UiFieldFact {
     pub path: String,
     /// `v_model`, `binding`, `table_column` or `interpolation`.
     pub source_kind: String,
-}
-
-/// Project configuration value that participates in contract resolution.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct ConfigFact {
-    pub key: String,
-    pub value: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
 }
 
 /// Extraction configuration.

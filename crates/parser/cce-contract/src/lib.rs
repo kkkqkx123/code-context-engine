@@ -15,9 +15,9 @@ pub mod util;
 
 pub use extract::{extract_file, is_mybatis_mapper, normalize_language};
 pub use facts::{
-    ChannelFact, ConfigFact, DEFAULT_MAX_FACTS_PER_FILE, FactBatch, FactKind, FactPayload,
-    FieldFact, HttpCallFact, MapperFact, RouteFact, SEMANTIC_FACT_VERSION, SemanticConfig,
-    SemanticFact, SqlStatementFact, TableRefFact, TypeFact, UiFieldFact,
+    ChannelFact, DEFAULT_MAX_FACTS_PER_FILE, FactBatch, FactKind, FactPayload, FieldFact,
+    HttpCallFact, MapperFact, RouteFact, SEMANTIC_FACT_VERSION, SemanticConfig, SemanticFact,
+    SqlStatementFact, TableRefFact, TypeFact, UiFieldFact,
 };
 pub use resolve::{ContractGraph, ContractSnapshotError, Unresolved, resolve};
 

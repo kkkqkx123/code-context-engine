@@ -226,6 +226,8 @@ impl EdgeKind {
     /// SQL contract edges.
     pub const SQL_BINDS_XML: &'static str = "sql.binds_xml";
     pub const SQL_MANAGES_ENTITY: &'static str = "sql.manages_entity";
+    pub const SQL_ACCEPTS: &'static str = "sql.accepts";
+    pub const SQL_RETURNS: &'static str = "sql.returns";
     pub const SQL_READS_TABLE: &'static str = "sql.reads_table";
     pub const SQL_WRITES_TABLE: &'static str = "sql.writes_table";
     pub const SQL_LOCKS_TABLE: &'static str = "sql.locks_table";

@@ -151,6 +151,56 @@ fn node_id(namespace: &str, key: &str) -> Option<NodeId> {
     NodeId::new(namespace, key).ok()
 }
 
+/// Whether a MyBatis declared type can participate in contract edges.
+///
+/// Primitive and container style names never identify a project type, so
+/// linking them would only produce blind-spot noise. The resolver stays
+/// silent on these names and only reports genuinely missing project types.
+fn is_linkable_mybatis_type(raw: Option<&str>) -> bool {
+    let Some(raw) = raw else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let simple = trimmed
+        .rsplit('.')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .trim_end_matches("[]")
+        .to_ascii_lowercase();
+    if simple.is_empty() {
+        return false;
+    }
+    !matches!(
+        simple.as_str(),
+        "void"
+            | "string"
+            | "object"
+            | "integer"
+            | "int"
+            | "long"
+            | "short"
+            | "byte"
+            | "boolean"
+            | "double"
+            | "float"
+            | "char"
+            | "character"
+            | "bigdecimal"
+            | "biginteger"
+            | "date"
+            | "map"
+            | "hashmap"
+            | "list"
+            | "arraylist"
+            | "collection"
+            | "set"
+    )
+}
+
 fn normalize_table(raw: &str, prefixes: &[String]) -> String {
     let table = raw.trim().to_ascii_lowercase();
     let mut prefixes: Vec<String> = prefixes
@@ -473,6 +523,16 @@ impl<'a> Builder<'a> {
                     file: file.clone(),
                 }),
             }
+            for result_type in &mapper.result_map_types {
+                self.emit_dto_edge(
+                    &xml_id,
+                    file,
+                    Some(result_type),
+                    EdgeKind::SQL_RETURNS,
+                    "result mapping",
+                    namespace,
+                );
+            }
 
             for fragment in &mapper.sql_fragments {
                 let Some(fragment_id) = node_id("sql", &format!("{namespace}.{fragment}")) else {
@@ -546,6 +606,27 @@ impl<'a> Builder<'a> {
                 EdgeKind::SQL_INCLUDES,
                 Confidence::Extracted,
                 Evidence::file(fact.file.clone()).with_symbol(statement.id.clone()),
+            );
+        }
+        let subject = format!("{}.{}", statement.namespace, statement.id);
+        if is_linkable_mybatis_type(statement.parameter_type.as_deref()) {
+            self.emit_dto_edge(
+                &statement_id,
+                &fact.file,
+                statement.parameter_type.as_deref(),
+                EdgeKind::SQL_ACCEPTS,
+                "parameter type",
+                &subject,
+            );
+        }
+        if is_linkable_mybatis_type(statement.result_type.as_deref()) {
+            self.emit_dto_edge(
+                &statement_id,
+                &fact.file,
+                statement.result_type.as_deref(),
+                EdgeKind::SQL_RETURNS,
+                "result type",
+                &subject,
             );
         }
     }
@@ -928,7 +1009,15 @@ impl<'a> Builder<'a> {
                     };
                     (target, kind, format!("{detail} {key}"))
                 }
-                _ => continue,
+                _ => {
+                    self.unresolved.push(Unresolved {
+                        subject: format!("{}::{}", channel.owner, channel.method),
+                        kind: format!("channel.{}", channel.channel_kind.trim()),
+                        reason: "channel kind is not modeled by the contract resolver".to_string(),
+                        file: fact.file.clone(),
+                    });
+                    continue;
+                }
             };
             let node_kind = match channel.channel_kind.as_str() {
                 "mq" => NodeKind::EVENT,
@@ -1520,6 +1609,116 @@ class OrderVO {
                 .iter()
                 .any(|edge| edge.kind.as_str() == EdgeKind::UI_USES_FIELD),
             "unique field names produce a ui.uses_field edge"
+        );
+    }
+
+    #[test]
+    fn links_statement_types_to_dtos_and_skips_primitives() {
+        let java = r#"
+public class OrderItem {}
+public class OrderQuery {}
+"#;
+        let xml = r#"
+<mapper namespace="OrderMapper">
+    <select id="find" parameterType="OrderQuery" resultType="OrderItem">SELECT * FROM order_item</select>
+    <select id="count" resultType="int">SELECT COUNT(*) FROM order_item</select>
+</mapper>
+"#;
+        let mut facts = extract_file("Types.java", "java", java, &SemanticConfig::default());
+        facts.extend(extract_file(
+            "OrderMapper.xml",
+            "xml",
+            xml,
+            &SemanticConfig::default(),
+        ));
+        let graph = resolve(&facts, &SemanticConfig::default());
+        let statement = NodeId::new("sql", "OrderMapper.find").expect("statement id");
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|edge| edge.from == statement && edge.kind.as_str() == EdgeKind::SQL_ACCEPTS),
+            "parameter type links the statement to its DTO"
+        );
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|edge| edge.from == statement && edge.kind.as_str() == EdgeKind::SQL_RETURNS),
+            "result type links the statement to its DTO"
+        );
+        let count = NodeId::new("sql", "OrderMapper.count").expect("statement id");
+        assert!(
+            !graph
+                .edges
+                .iter()
+                .any(|edge| edge.from == count && edge.kind.as_str() == EdgeKind::SQL_RETURNS),
+            "primitive result types stay silent without blind-spot noise"
+        );
+    }
+
+    #[test]
+    fn links_mapper_result_mappings_to_dtos() {
+        let java = r#"
+public class OrderItem {}
+"#;
+        let xml = r#"
+<mapper namespace="OrderMapper">
+    <resultMap id="BaseResultMap" type="OrderItem">
+        <id column="id" property="id"/>
+    </resultMap>
+    <select id="list">SELECT * FROM order_item</select>
+</mapper>
+"#;
+        let mut facts = extract_file("Item.java", "java", java, &SemanticConfig::default());
+        facts.extend(extract_file(
+            "OrderMapper.xml",
+            "xml",
+            xml,
+            &SemanticConfig::default(),
+        ));
+        let graph = resolve(&facts, &SemanticConfig::default());
+        let mapper = NodeId::new("mapper", "OrderMapper").expect("mapper id");
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|edge| edge.from == mapper && edge.kind.as_str() == EdgeKind::SQL_RETURNS),
+            "mapper result mapping links the mapper to its DTO"
+        );
+    }
+
+    #[test]
+    fn unknown_channel_kinds_are_reported() {
+        use crate::facts::{ChannelFact, FactKind};
+        use cce_types::Confidence;
+        let mut facts = extract_file(
+            "OrderVO.java",
+            "java",
+            "class OrderVO { private String id; }",
+            &SemanticConfig::default(),
+        );
+        facts.push(SemanticFact::new(
+            "channel:OrderService::run:0",
+            FactKind::Channel,
+            "OrderService.java",
+            Default::default(),
+            Confidence::Extracted,
+            FactPayload::Channel(ChannelFact {
+                channel_kind: "perm".to_string(),
+                key: "order:read".to_string(),
+                owner: "OrderService".to_string(),
+                method: "run".to_string(),
+                detail: None,
+            }),
+        ));
+        let graph = resolve(&facts, &SemanticConfig::default());
+        assert!(
+            graph
+                .unresolved
+                .iter()
+                .any(|item| item.kind.contains("perm")),
+            "unmodeled channel kinds surface as blind spots"
         );
     }
 }
