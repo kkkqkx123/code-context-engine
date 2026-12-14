@@ -301,8 +301,11 @@ impl GraphService {
             max_community_fraction: options.max_community_fraction,
             cohesion_threshold: options.cohesion_threshold,
         };
-        let detailed =
-            cce_codegraph::communities::detect_communities_detailed(&nodes, &edges, codegraph_options);
+        let detailed = cce_codegraph::communities::detect_communities_detailed(
+            &nodes,
+            &edges,
+            codegraph_options,
+        );
         let total = detailed.len();
         let communities = detailed
             .into_iter()
@@ -1289,7 +1292,11 @@ mod tests {
 
         let base = cce_codegraph::RelationIndex::new();
         for id in 1u64..=6 {
-            base.add_function_with_path(EntityId(id), entity(id, &format!("fn{id}")), "src/lib.rs".into());
+            base.add_function_with_path(
+                EntityId(id),
+                entity(id, &format!("fn{id}")),
+                "src/lib.rs".into(),
+            );
         }
         for (from, to) in [(1, 2), (2, 3), (1, 3), (4, 5), (5, 6), (4, 6), (3, 4)] {
             base.add_resolved_relation(cce_types::ResolvedRelation {

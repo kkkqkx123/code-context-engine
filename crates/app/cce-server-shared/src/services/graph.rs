@@ -197,11 +197,7 @@ impl CommunityOptionsSpec {
                 1.0
             },
             hub_percentile: match self.hub_percentile {
-                Some(value)
-                    if value.is_finite() && value >= 0.0 && value < 100.0 =>
-                {
-                    Some(value)
-                }
+                Some(value) if value.is_finite() && value >= 0.0 && value < 100.0 => Some(value),
                 _ => None,
             },
             ..GraphCommunityOptions::default()
@@ -433,9 +429,9 @@ pub async fn communities(
                         .unwrap_or_else(|| format!("entity:{}", id.0))
                 })
                 .collect();
-            let hub = community.hub.and_then(|id| {
-                stable_id(access.snapshot.index.as_ref(), id)
-            });
+            let hub = community
+                .hub
+                .and_then(|id| stable_id(access.snapshot.index.as_ref(), id));
             CommunityView {
                 members,
                 cohesion: community.cohesion,

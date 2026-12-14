@@ -47,8 +47,7 @@ pub struct CachedGraphMetrics {
 /// MCP and CLI surfaces. Bounded and TTL-limited; correctness never depends
 /// on a hit. The key holds tuning knobs only, so a newer snapshot can reuse
 /// the previous assignment for stable community ids.
-pub type WikiGraphCache =
-    Cache<(i64, u64, u64, u64, u64, u64), Arc<CachedGraphMetrics>>;
+pub type WikiGraphCache = Cache<(i64, u64, u64, u64, u64, u64), Arc<CachedGraphMetrics>>;
 
 /// Build the WCP graph cache: small, short-lived, snapshot-keyed.
 fn new_wiki_graph_cache() -> WikiGraphCache {
