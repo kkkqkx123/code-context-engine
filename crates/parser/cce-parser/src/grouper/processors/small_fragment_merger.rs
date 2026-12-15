@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use compact_str::CompactString;
 use smallvec::SmallVec;
@@ -10,7 +10,9 @@ use cce_types::entity::{EntityId, EntityKind, GroupedEntity};
 ///
 /// Merges adjacent standalone groups into larger groups to reduce
 /// fragmentation. Operates on existing groups after all other processors
-/// have run.
+/// have run. Call-connected fragments additionally merge into related
+/// function groups, so file-local call edges guide clustering instead of
+/// position alone.
 ///
 /// # Merge Strategy
 ///
@@ -60,15 +62,19 @@ impl SmallFragmentMerger {
         )
     }
 
-    /// Process groups to merge small standalone fragments
+    /// Process groups to merge small standalone fragments with call affinity.
     ///
-    /// # Arguments
-    /// * `groups` - Mutable reference to the list of entity groups
-    /// * `file_source` - The full source code of the file (for span calculation)
-    ///
-    /// # Returns
-    /// Number of groups created by merging
-    pub fn process(&self, groups: &mut Vec<EntityGroup>, file_source: &str) -> usize {
+    /// Call edges are undirected caller-callee pairs from same-file
+    /// resolution. They only relax the kind and proximity barriers; import,
+    /// test, scope, budget and size barriers stay hard. Call-connected
+    /// function batches become related function groups, the rest stay
+    /// merged fragments.
+    pub fn process(
+        &self,
+        groups: &mut Vec<EntityGroup>,
+        file_source: &str,
+        call_edges: &[(EntityId, EntityId)],
+    ) -> usize {
         // Collect indices of standalone groups with their metadata
         let standalone_indices: Vec<usize> = groups
             .iter()
@@ -100,8 +106,11 @@ impl SmallFragmentMerger {
         // Sort by source position
         candidates.sort_by_key(|(_, g)| g.span.start_byte);
 
-        // Greedy merge adjacent fragments
-        let merged_groups = self.merge_adjacent_fragments(&candidates, groups);
+        // Greedy merge adjacent fragments with call affinity guiding
+        // related-function clustering.
+        let call_affinity = Self::normalize_call_affinity(call_edges);
+        let mut merged_groups = self.merge_adjacent_fragments(&candidates, groups, &call_affinity);
+        Self::retype_call_connected_groups(&mut merged_groups, &call_affinity);
 
         if merged_groups.is_empty() {
             return 0;
@@ -191,12 +200,14 @@ impl SmallFragmentMerger {
 
     /// Greedily merge adjacent fragments within proximity threshold
     ///
-    /// Groups that are adjacent or within `self.proximity_bytes` of each other will be merged,
-    /// unless a non-standalone group exists in the gap between them.
+    /// Call-connected function fragments may cross the kind and proximity
+    /// barriers when the span budget allows; import, test, scope, budget
+    /// and size barriers stay hard.
     fn merge_adjacent_fragments(
         &self,
         candidates: &[(usize, &EntityGroup)],
         all_groups: &[EntityGroup],
+        call_affinity: &HashSet<(EntityId, EntityId)>,
     ) -> Vec<EntityGroup> {
         let mut merged_groups = Vec::new();
         let mut current_batch: Vec<&EntityGroup> = Vec::new();
@@ -215,18 +226,25 @@ impl SmallFragmentMerger {
                 merged_groups.push(merged);
             }
 
-            // Fragments of different kinds must not merge. A merged group is
+            // Fragments of different kinds must not merge, except for
+            // call-connected functions. A merged group is
             // presented to the retriever as one unit under a single header, so
             // a function prototype that absorbs a run of enum constants
             // produces a unit whose title names the prototype while its text
             // is a list of unrelated constants. Merging peers of the same
             // kind keeps the unit coherent. Import-like fragments are
             // exempt: they are dropped as a whole, so the kinds they mix
-            // never reach a retriever.
+            // never reach a retriever. Two functions linked by a same-file
+            // call edge are related by behavior rather than position, so
+            // they may stay together as a related-function group.
             if let Some(prev) = current_batch.last() {
                 let both_import_like =
                     Self::is_import_like_group(prev) && Self::is_import_like_group(group);
+                let call_linked = Self::are_call_connected(prev, group, call_affinity)
+                    && Self::is_function_like_group(prev)
+                    && Self::is_function_like_group(group);
                 if !both_import_like
+                    && !call_linked
                     && Self::header_kind(prev) != Self::header_kind(group)
                     && !current_batch.is_empty()
                     && let Some(merged) = self.flush_batch(&mut current_batch)
@@ -238,8 +256,12 @@ impl SmallFragmentMerger {
             // Check gap from previous fragment
             if let Some(prev_end) = prev_end_byte {
                 let gap = group.span.start_byte.saturating_sub(prev_end);
-
-                if gap > self.proximity_bytes {
+                // Call-connected fragments may span a larger gap when the
+                // span budget allows; position alone no longer decides.
+                let gap_linked = current_batch
+                    .last()
+                    .is_some_and(|prev| Self::are_call_connected(prev, group, call_affinity));
+                if gap > self.proximity_bytes && !gap_linked {
                     // Gap exceeds proximity threshold: flush current batch
                     if !current_batch.is_empty()
                         && let Some(merged) = self.flush_batch(&mut current_batch)
@@ -339,6 +361,149 @@ impl SmallFragmentMerger {
         let merged = self.create_merged_group(batch.clone());
         batch.clear();
         merged
+    }
+
+    /// Normalize undirected call edges for affinity lookup.
+    ///
+    /// Self loops carry no inter-fragment signal and are dropped. Endpoints
+    /// are ordered so caller-callee direction does not matter during merge.
+    fn normalize_call_affinity(
+        call_edges: &[(EntityId, EntityId)],
+    ) -> HashSet<(EntityId, EntityId)> {
+        let mut affinity = HashSet::with_capacity(call_edges.len());
+        for (caller, callee) in call_edges {
+            if caller == callee {
+                continue;
+            }
+            let (low, high) = if caller.0 <= callee.0 {
+                (*caller, *callee)
+            } else {
+                (*callee, *caller)
+            };
+            affinity.insert((low, high));
+        }
+        affinity
+    }
+
+    /// Whether two groups share at least one call edge between their entities.
+    fn are_call_connected(
+        left: &EntityGroup,
+        right: &EntityGroup,
+        call_affinity: &HashSet<(EntityId, EntityId)>,
+    ) -> bool {
+        if call_affinity.is_empty() {
+            return false;
+        }
+        for left_id in Self::group_entity_ids(left) {
+            for right_id in Self::group_entity_ids(right) {
+                if left_id == right_id {
+                    continue;
+                }
+                let (low, high) = if left_id.0 <= right_id.0 {
+                    (left_id, right_id)
+                } else {
+                    (right_id, left_id)
+                };
+                if call_affinity.contains(&(low, high)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Entity ids owned by a group, header first.
+    fn group_entity_ids(group: &EntityGroup) -> Vec<EntityId> {
+        let mut ids = Vec::with_capacity(1 + group.member_ids.len());
+        if let Some(header_id) = group.header_id {
+            ids.push(header_id);
+        }
+        ids.extend(group.member_ids.iter().copied());
+        ids
+    }
+
+    /// Whether a group names a function-like entity.
+    fn is_function_like_group(group: &EntityGroup) -> bool {
+        group
+            .header
+            .as_ref()
+            .is_some_and(|header| header.kind.is_function_like())
+    }
+
+    /// Retype call-connected function batches as related functions.
+    ///
+    /// A merged group whose entities are all function-like and form one
+    /// connected component under call affinity describes related behavior
+    /// rather than positional rescue, so it keeps entity-boundary chunking
+    /// instead of paragraph chunking. Singletons and mixed-kind batches
+    /// stay untouched.
+    fn retype_call_connected_groups(
+        merged_groups: &mut [EntityGroup],
+        call_affinity: &HashSet<(EntityId, EntityId)>,
+    ) {
+        if call_affinity.is_empty() {
+            return;
+        }
+        for group in merged_groups.iter_mut() {
+            if group.group_type != crate::grouper::types::GroupType::MergedFragments {
+                continue;
+            }
+            if group.member_ids.is_empty() {
+                continue;
+            }
+            let header_function_like = group
+                .header
+                .as_ref()
+                .is_some_and(|header| header.kind.is_function_like());
+            if !header_function_like {
+                continue;
+            }
+            if !group
+                .members
+                .iter()
+                .all(|member| member.kind.is_function_like())
+            {
+                continue;
+            }
+            if !Self::batch_is_call_connected(group, call_affinity) {
+                continue;
+            }
+            group.group_type = crate::grouper::types::GroupType::RelatedFunctions;
+            if let Some(suffix) = group.group_id.strip_prefix("merged_") {
+                group.group_id = CompactString::from(format!("related_{suffix}"));
+            }
+        }
+    }
+
+    /// Whether every entity of a merged group connects through call edges.
+    fn batch_is_call_connected(
+        group: &EntityGroup,
+        call_affinity: &HashSet<(EntityId, EntityId)>,
+    ) -> bool {
+        let ids = Self::group_entity_ids(group);
+        if ids.len() < 2 {
+            return false;
+        }
+        let mut visited: HashSet<EntityId> = HashSet::new();
+        let mut stack = vec![ids[0]];
+        visited.insert(ids[0]);
+        while let Some(current) = stack.pop() {
+            for other in &ids {
+                if visited.contains(other) {
+                    continue;
+                }
+                let (low, high) = if current.0 <= other.0 {
+                    (current, *other)
+                } else {
+                    (*other, current)
+                };
+                if call_affinity.contains(&(low, high)) {
+                    visited.insert(*other);
+                    stack.push(*other);
+                }
+            }
+        }
+        visited.len() == ids.len()
     }
 
     /// Whether a group may join a merged group.
@@ -540,7 +705,7 @@ mod tests {
             group(EntityKind::Function, "fifth", 80, 100),
         ];
 
-        merger.process(&mut groups, &padded_source("fn a() {} fn b() {}"));
+        merger.process(&mut groups, &padded_source("fn a() {} fn b() {}"), &[]);
 
         assert!(
             groups.len() > 1,
@@ -572,6 +737,7 @@ mod tests {
         let merged = merger.process(
             &mut groups,
             &padded_source("use std::fmt;\n\nfn helper() {}"),
+            &[],
         );
 
         assert_eq!(
@@ -612,6 +778,7 @@ mod tests {
         let merged = merger.process(
             &mut groups,
             &padded_source("use std::fmt;\npub use crate::x;"),
+            &[],
         );
 
         assert_eq!(
@@ -642,6 +809,7 @@ mod tests {
         let merged = merger.process(
             &mut groups,
             &padded_source("fn helper_a() {}\nfn helper_b() {}"),
+            &[],
         );
 
         assert_eq!(
@@ -666,6 +834,7 @@ mod tests {
         merger.process(
             &mut groups,
             &padded_source("int prototype(void);\nTAG_A\nTAG_B"),
+            &[],
         );
 
         assert_eq!(
@@ -691,6 +860,51 @@ mod tests {
             enum_group.members.len(),
             1,
             "the enum constants of the same kind still merge with each other"
+        );
+    }
+
+    #[test]
+    fn test_call_connected_functions_become_related() {
+        let merger = SmallFragmentMerger::new(50, 0);
+        let mut groups = vec![
+            group(EntityKind::Function, "caller", 0, 1),
+            group(EntityKind::Function, "callee", 5, 6),
+        ];
+        let affinity = vec![(EntityId(1), EntityId(6))];
+
+        merger.process(
+            &mut groups,
+            &padded_source("fn caller() {}\nfn callee() {}"),
+            &affinity,
+        );
+
+        assert_eq!(groups.len(), 1, "call-connected fragments stay together");
+        assert_eq!(
+            groups[0].group_type,
+            crate::grouper::types::GroupType::RelatedFunctions,
+            "a call-connected function batch is related, not positional rescue"
+        );
+    }
+
+    #[test]
+    fn test_call_edge_does_not_cross_kind_barrier() {
+        let merger = SmallFragmentMerger::new(50, 0);
+        let mut groups = vec![
+            group(EntityKind::Function, "prototype", 0, 1),
+            group(EntityKind::EnumVariant, "TAG_A", 1, 2),
+        ];
+        let affinity = vec![(EntityId(1), EntityId(2))];
+
+        merger.process(
+            &mut groups,
+            &padded_source("int prototype(void);\nTAG_A"),
+            &affinity,
+        );
+
+        assert_eq!(
+            groups.len(),
+            2,
+            "call affinity never mixes functions with enum constants"
         );
     }
 }

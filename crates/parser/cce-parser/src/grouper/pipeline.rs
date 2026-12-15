@@ -465,16 +465,27 @@ impl PreprocessingPipeline {
         // Stage 7: Merge small adjacent standalone fragments (if enabled).
         // Test info is annotated BEFORE merging so the merger can respect
         // test boundaries (a test fragment must never be merged into a
-        // production fragment group, and vice versa).
+        // production fragment group, and vice versa). Call affinity from
+        // the shared same-file resolution guides related-function
+        // clustering; position alone no longer decides.
         if self.config.enable_small_fragment_merging {
             self.annotate_groups_test_info(&mut groups, parsed_file, &entities);
             let file_source = parsed_file.source.as_ref();
-            let merge_count = self.small_fragment_merger.process(&mut groups, file_source);
+            let affinity: Vec<(EntityId, EntityId)> = local_calls
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .filter(|call| call.caller != call.callee)
+                .map(|call| (call.caller, call.callee))
+                .collect();
+            let merge_count =
+                self.small_fragment_merger
+                    .process(&mut groups, file_source, &affinity);
             if merge_count > 0 {}
         }
 
         // Stage 8: Re-run test-info annotation after fragment merging so freshly
-        // created MergedFragments groups are covered.
+        // created merged and related groups are covered.
         //
         // AST-level detection (attribute adjacency + constrained conventions)
         // runs on the entity list and is merged per group with

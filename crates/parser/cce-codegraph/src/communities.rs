@@ -245,15 +245,18 @@ pub fn detect_communities_detailed(
     detailed
 }
 
-/// Cohesion of one group: intra-group pairs joined by at least one edge over
-/// all possible pairs. Singletons are fully cohesive by definition.
+/// Weighted cohesion of one group: per-pair summed edge weights capped at
+/// one per pair, over all possible pairs. Unit weights reproduce the plain
+/// pair density; weaker reference edges contribute less, parallel and hot
+/// edges never contribute more than one per pair. Singletons are fully
+/// cohesive by definition.
 pub fn cohesion_score(members: &[EntityId], edges: &[(EntityId, EntityId, f32)]) -> f64 {
     let n = members.len();
     if n <= 1 {
         return 1.0;
     }
     let member_set: BTreeSet<u64> = members.iter().map(|id| id.0).collect();
-    let mut pairs: BTreeSet<(u64, u64)> = BTreeSet::new();
+    let mut pair_weights: BTreeMap<(u64, u64), f64> = BTreeMap::new();
     for (from, to, weight) in edges {
         if !is_usable_weight(*weight) || from == to {
             continue;
@@ -264,17 +267,21 @@ pub fn cohesion_score(members: &[EntityId], edges: &[(EntityId, EntityId, f32)])
             } else {
                 (to.0, from.0)
             };
-            pairs.insert((low, high));
+            *pair_weights.entry((low, high)).or_insert(0.0) += *weight as f64;
         }
     }
     let possible = (n * (n - 1) / 2) as f64;
     if possible <= 0.0 {
         return 1.0;
     }
-    (pairs.len() as f64 / possible).min(1.0)
+    let mass: f64 = pair_weights.values().map(|mass| mass.min(1.0)).sum();
+    (mass / possible).min(1.0)
 }
 
-/// Cohesion for every group in a single pass over the edge list.
+/// Weighted cohesion for every group in a single pass over the edge list.
+///
+/// Per-pair summed weights are capped at one per pair before dividing by
+/// the possible pairs, so the result matches `cohesion_score` per group.
 pub fn score_all(groups: &[Vec<EntityId>], edges: &[(EntityId, EntityId, f32)]) -> Vec<f64> {
     let mut member_community: HashMap<EntityId, usize> = HashMap::new();
     for (index, group) in groups.iter().enumerate() {
@@ -282,7 +289,7 @@ pub fn score_all(groups: &[Vec<EntityId>], edges: &[(EntityId, EntityId, f32)]) 
             member_community.insert(*member, index);
         }
     }
-    let mut seen: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
+    let mut pair_masses: BTreeMap<(usize, u64, u64), f64> = BTreeMap::new();
     for (from, to, weight) in edges {
         if !is_usable_weight(*weight) || from == to {
             continue;
@@ -299,18 +306,18 @@ pub fn score_all(groups: &[Vec<EntityId>], edges: &[(EntityId, EntityId, f32)]) 
         } else {
             (to.0, from.0)
         };
-        seen.insert((*left, low, high));
+        *pair_masses.entry((*left, low, high)).or_insert(0.0) += *weight as f64;
     }
-    let mut counts = vec![0usize; groups.len()];
-    for (index, _, _) in seen {
-        if let Some(slot) = counts.get_mut(index) {
-            *slot += 1;
+    let mut masses = vec![0.0f64; groups.len()];
+    for ((index, _, _), mass) in pair_masses {
+        if let Some(slot) = masses.get_mut(index) {
+            *slot += mass.min(1.0);
         }
     }
     groups
         .iter()
-        .zip(counts)
-        .map(|(group, count)| {
+        .zip(masses)
+        .map(|(group, mass)| {
             let n = group.len();
             if n <= 1 {
                 return 1.0;
@@ -319,7 +326,7 @@ pub fn score_all(groups: &[Vec<EntityId>], edges: &[(EntityId, EntityId, f32)]) 
             if possible <= 0.0 {
                 1.0
             } else {
-                (count as f64 / possible).min(1.0)
+                (mass / possible).min(1.0)
             }
         })
         .collect()
@@ -1151,6 +1158,30 @@ mod tests {
         let edges = edges_of(&[(1, 2), (2, 3)]);
         let score = cohesion_score(&members, &edges);
         assert!((score - (2.0 / 3.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn weak_edges_lower_cohesion() {
+        let members = nodes_of(&[1, 2, 3]);
+        let edges = vec![
+            (EntityId(1), EntityId(2), 0.3),
+            (EntityId(2), EntityId(3), 0.3),
+            (EntityId(1), EntityId(3), 0.3),
+        ];
+        let score = cohesion_score(&members, &edges);
+        assert!((score - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hot_edges_never_exceed_one_per_pair() {
+        let members = nodes_of(&[1, 2]);
+        let edges = vec![(EntityId(1), EntityId(2), 2.0)];
+        assert!((cohesion_score(&members, &edges) - 1.0).abs() < 1e-9);
+        let parallel = vec![
+            (EntityId(1), EntityId(2), 0.6),
+            (EntityId(1), EntityId(2), 0.6),
+        ];
+        assert!((cohesion_score(&members, &parallel) - 1.0).abs() < 1e-9);
     }
 
     #[test]

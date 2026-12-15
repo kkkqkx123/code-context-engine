@@ -307,7 +307,10 @@ impl GraphService {
     /// Edge list backing community detection for one filter.
     ///
     /// Centralizes node collection and weight construction so the plain and
-    /// detailed partitions never diverge in input semantics.
+    /// detailed partitions never diverge in input semantics. Nodes cover
+    /// every indexed entity plus heterogeneous callees missing from the
+    /// entity scan; containment edges glue types to their members when the
+    /// filter allows structural relations.
     pub(crate) fn community_inputs(
         &self,
         filter: &GraphFilter,
@@ -319,7 +322,7 @@ impl GraphService {
             nodes.push(id);
         });
         nodes.sort();
-        let member_set: HashSet<EntityId> = nodes.iter().copied().collect();
+        let mut member_set: HashSet<EntityId> = nodes.iter().copied().collect();
         let mut edges: Vec<(EntityId, EntityId, f32)> = Vec::new();
         index.for_each_resolved_relation(|caller, relations| {
             if !member_set.contains(&caller) {
@@ -332,16 +335,41 @@ impl GraphService {
                 let Some(callee) = relation.callee_id else {
                     continue;
                 };
-                if callee == caller || !member_set.contains(&callee) {
+                if callee == caller {
                     continue;
                 }
                 let mut weight = edge_load(&relation.relation_type, relation.call_frequency);
                 weight *= options_scale(confidence_of(relation), inferred_scale);
-                if weight.is_finite() && weight > 0.0 {
-                    edges.push((caller, callee, weight));
+                if !weight.is_finite() || weight <= 0.0 {
+                    continue;
                 }
+                if !member_set.contains(&callee) {
+                    member_set.insert(callee);
+                    nodes.push(callee);
+                }
+                edges.push((caller, callee, weight));
             }
         });
+        let structural_allowed = filter.relation_domains.is_empty()
+            || filter.relation_domains.iter().any(|domain| domain == "structural");
+        if structural_allowed {
+            let containment_weight = edge_load(&cce_types::RelationType::Inheritance, 1);
+            if containment_weight.is_finite() && containment_weight > 0.0 {
+                index.for_each_function(|id, entity| {
+                    for child in &entity.children {
+                        if *child == id
+                            || !member_set.contains(&id)
+                            || !member_set.contains(child)
+                        {
+                            continue;
+                        }
+                        edges.push((id, *child, containment_weight));
+                    }
+                });
+            }
+        }
+        nodes.sort();
+        nodes.dedup();
         (nodes, edges)
     }
 
