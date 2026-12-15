@@ -83,6 +83,29 @@ pub(crate) fn check_expected_epochs(
     Ok(())
 }
 
+/// Language distribution over the selected file rows.
+///
+/// Counts every selected row regardless of the files payload switch, so a
+/// graph-only page still reports the slice scale. Counting is cheap; the
+/// per-file payload stays gated by the section switch to keep slices small.
+pub(crate) fn count_selected_languages<'a>(
+    languages: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, usize> {
+    let mut stats = BTreeMap::new();
+    for language in languages {
+        *stats.entry(language.to_string()).or_insert(0) += 1;
+    }
+    stats
+}
+
+/// Whether a community needs attention under the configured threshold.
+///
+/// The size floor keeps tiny fragments off the list; the cohesion bound
+/// comes from the community configuration so tuning and marking stay aligned.
+pub(crate) fn is_low_cohesion(cohesion: f64, entity_count: usize, threshold: f64) -> bool {
+    entity_count >= 10 && cohesion < threshold
+}
+
 pub async fn export_context(
     state: &SharedContext,
     project_id: i64,
@@ -602,7 +625,11 @@ pub async fn export_context(
     let low_cohesion: Vec<usize> = clusters
         .iter()
         .filter(|cluster| {
-            cluster.cohesion < config.community.cohesion_threshold && cluster.entity_count >= 10
+            is_low_cohesion(
+                cluster.cohesion,
+                cluster.entity_count,
+                config.community.cohesion_threshold,
+            )
         })
         .map(|cluster| cluster.id)
         .collect();
@@ -638,10 +665,8 @@ pub async fn export_context(
     // the files payload switch, so a dep_graph and clusters only page still
     // reports the selected scope size. Counting languages is cheap; the
     // per-file payload stays gated by the section switch to keep slices small.
-    let mut language_stats: BTreeMap<String, usize> = BTreeMap::new();
-    for row in &file_rows {
-        *language_stats.entry(row.language.clone()).or_insert(0usize) += 1;
-    }
+    let language_stats =
+        count_selected_languages(file_rows.iter().map(|row| row.language.as_str()));
     let mut files: Vec<WikiFileEntry> = Vec::with_capacity(file_rows.len());
     if want_files {
         for row in &file_rows {

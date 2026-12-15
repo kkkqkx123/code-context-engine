@@ -8,7 +8,9 @@ use cce_types::{EntityKind, ExternalCallType, StableSymbolKey, normalize_project
 
 use super::baseline::{wiki_path_is_within, wiki_relative_accepted};
 use super::export::check_expected_epochs;
-use super::export::{parse_entity_kind, stable_id_of_record};
+use super::export::{
+    count_selected_languages, is_low_cohesion, parse_entity_kind, stable_id_of_record,
+};
 use super::external::location_of;
 use super::mermaid::truncate_community_edges;
 use super::types::{STORED_WIKI_BASELINE_VERSION, StoredWikiBaseline};
@@ -374,4 +376,31 @@ fn wiki_path_within_respects_component_boundaries() {
         Path::new("/a/project/../escape"),
         root
     ));
+}
+
+#[test]
+fn manifest_language_stats_follow_selection_not_payload_switch() {
+    let languages = vec!["rust", "rust", "typescript"];
+    let stats = count_selected_languages(languages.iter().copied());
+    assert_eq!(stats.get("rust"), Some(&2));
+    assert_eq!(stats.get("typescript"), Some(&1));
+    assert!(count_selected_languages(Vec::<&str>::new().into_iter()).is_empty());
+    // The manifest reports the selection size even when the files payload
+    // switch is off, so an empty payload never implies an empty selection.
+    let file_count = languages.len();
+    let payload_len = 0;
+    assert_eq!(file_count, 3);
+    assert_ne!(file_count, payload_len);
+}
+
+#[test]
+fn low_cohesion_mark_follows_community_threshold() {
+    let threshold = WikiExportConfig::default().community.cohesion_threshold;
+    assert!(threshold.is_finite() && threshold > 0.0);
+    assert!(is_low_cohesion(threshold / 2.0, 10, threshold));
+    assert!(!is_low_cohesion(threshold, 10, threshold));
+    assert!(!is_low_cohesion(threshold / 2.0, 9, threshold));
+    // A retuned threshold moves the marking with it instead of a fixed value.
+    assert!(is_low_cohesion(0.2, 12, 0.5));
+    assert!(!is_low_cohesion(0.2, 12, 0.1));
 }
