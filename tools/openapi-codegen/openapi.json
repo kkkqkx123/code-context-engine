@@ -5422,6 +5422,32 @@
             }
           },
           {
+            "name": "expected_data_epoch",
+            "in": "path",
+            "description": "Pinned data generation the caller read before; mismatches fail fast\nso paged reads never silently span two index generations.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_relation_epoch",
+            "in": "path",
+            "description": "Pinned relation snapshot epoch; mismatches fail fast like above.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
             "name": "project_id",
             "in": "path",
             "description": "Project id",
@@ -14410,6 +14436,10 @@
     {
       "name": "Graph",
       "description": "Graph traversal over the relation snapshot"
+    },
+    {
+      "name": "Wiki",
+      "description": "Wiki context export and invalidation"
     },
     {
       "name": "Metrics",

@@ -601,7 +601,9 @@ pub async fn export_context(
     let (community_edges, community_edges_truncated) = truncate_community_edges(community_edges);
     let low_cohesion: Vec<usize> = clusters
         .iter()
-        .filter(|cluster| cluster.cohesion < 0.1 && cluster.entity_count >= 10)
+        .filter(|cluster| {
+            cluster.cohesion < config.community.cohesion_threshold && cluster.entity_count >= 10
+        })
         .map(|cluster| cluster.id)
         .collect();
 
@@ -632,14 +634,17 @@ pub async fn export_context(
         WikiReadingPath::default()
     };
 
-    // Language statistics and file inventory.
-    // Empty when the caller asked for other sections only, so an
-    // architecture page fetching dep_graph and clusters pays no file payload.
+    // Manifest statistics stay coupled to the file selection rather than
+    // the files payload switch, so a dep_graph and clusters only page still
+    // reports the selected scope size. Counting languages is cheap; the
+    // per-file payload stays gated by the section switch to keep slices small.
     let mut language_stats: BTreeMap<String, usize> = BTreeMap::new();
+    for row in &file_rows {
+        *language_stats.entry(row.language.clone()).or_insert(0usize) += 1;
+    }
     let mut files: Vec<WikiFileEntry> = Vec::with_capacity(file_rows.len());
     if want_files {
         for row in &file_rows {
-            *language_stats.entry(row.language.clone()).or_insert(0usize) += 1;
             files.push(WikiFileEntry {
                 path: row.path.clone(),
                 language: row.language.clone(),
@@ -731,7 +736,7 @@ pub async fn export_context(
             entity_epoch,
             epoch_aligned: aligned,
             language_stats,
-            file_count: files.len(),
+            file_count: file_rows.len(),
             entity_count: entities.len(),
             external_deps_mode: options.external_deps_mode.as_str().to_string(),
             include_snippets: options.include_snippets,

@@ -5641,6 +5641,120 @@
             }
           },
           {
+            "name": "sections",
+            "in": "path",
+            "description": "Comma-separated section subset: files, entities, dep_graph,\nexternal_deps, metrics, clusters, reading_path, mermaid.\nAbsent means every section.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "description": "Module label filter: only files in this module are exported.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "files",
+            "in": "path",
+            "description": "Comma-separated exact file paths limiting the export scope.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "file_limit",
+            "in": "path",
+            "description": "Maximum file entries returned after filtering.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "file_offset",
+            "in": "path",
+            "description": "File entries skipped after filtering.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "entity_limit",
+            "in": "path",
+            "description": "Maximum entity entries returned after filtering.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "entity_offset",
+            "in": "path",
+            "description": "Entity entries skipped after filtering.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "expected_data_epoch",
+            "in": "path",
+            "description": "Pinned data generation the caller read before; mismatches fail fast\nso paged reads never silently span two index generations.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_relation_epoch",
+            "in": "path",
+            "description": "Pinned relation snapshot epoch; mismatches fail fast like above.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
             "name": "project_id",
             "in": "path",
             "description": "Project id",
@@ -14526,6 +14640,10 @@
             },
             "description": "Cross-community dependencies, heaviest first."
           },
+          "edges_truncated": {
+            "type": "boolean",
+            "description": "Whether the cross-community edge list hit its cap."
+          },
           "low_cohesion": {
             "type": "array",
             "items": {
@@ -14535,7 +14653,8 @@
             "description": "Stable ids of low-cohesion communities needing attention."
           },
           "truncated": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the community list hit its cap."
           }
         }
       },
@@ -14718,10 +14837,7 @@
       },
       "WikiDiffRequest": {
         "type": "object",
-        "description": "Baseline hashes for an incremental invalidation diff.",
-        "required": [
-          "baseline"
-        ],
+        "description": "Baseline hashes for an incremental invalidation diff.\n\nAn empty baseline means the server-side baseline recorded by the last\nexport or diff; callers pass an explicit list only for one-off compares.",
         "properties": {
           "baseline": {
             "type": "array",
@@ -14756,6 +14872,22 @@
               "type": "string"
             },
             "description": "Module labels of the affected files (wiki module pages)."
+          },
+          "baseline_data_epoch": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Data epoch of the baseline the diff was computed against, when known.\nExplicit caller-supplied baselines carry no epoch and leave this empty."
+          },
+          "baseline_relation_epoch": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Relation epoch recorded with a server-side baseline, when known."
           },
           "changes": {
             "type": "array",
@@ -15070,6 +15202,10 @@
           "module_graph": {
             "type": "string",
             "description": "Module-level (top directory) dependency graph."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether either skeleton hit the edge cap or was built on truncated edges."
           }
         }
       },
@@ -15136,6 +15272,10 @@
     {
       "name": "Graph",
       "description": "Graph traversal over the relation snapshot"
+    },
+    {
+      "name": "Wiki",
+      "description": "Wiki context export and invalidation"
     },
     {
       "name": "Metrics",

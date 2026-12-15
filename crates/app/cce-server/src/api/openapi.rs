@@ -122,6 +122,7 @@ use super::handlers;
         (name = "Project", description = "Project registry and project-scoped indexing"),
         (name = "Entity", description = "Entity detail and relation queries"),
         (name = "Graph", description = "Graph traversal over the relation snapshot"),
+        (name = "Wiki", description = "Wiki context export and invalidation"),
         (name = "Metrics", description = "Metrics export and retention"),
         (name = "Logs", description = "Console log buffer, files and logger settings"),
         (name = "Watch", description = "Hot-reload file watching"),
