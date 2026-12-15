@@ -128,6 +128,14 @@ fn default_vector_commit_points() -> u64 {
     20_000
 }
 
+fn default_batch_stage_overlap() -> bool {
+    true
+}
+
+fn default_embedding_microbatch_concurrency() -> usize {
+    1
+}
+
 fn default_metadata_size_warn_bytes_per_file() -> u64 {
     1024 * 1024
 }
@@ -261,6 +269,26 @@ pub struct BatchConfig {
     /// with a force-commit overflow policy.
     #[serde(default = "default_vector_commit_points")]
     pub vector_commit_points: u64,
+    /// Overlap the vector, fulltext and summary stages of one batch.
+    ///
+    /// The three stages only share read-only inputs once entity rows and
+    /// the entity-id map are ready, so their heavy work (embedding calls,
+    /// fulltext staging, summary generation) can run concurrently while
+    /// state marking, error accounting and commit boundaries stay
+    /// sequential. Disabled keeps the historical strictly sequential order.
+    #[serde(default = "default_batch_stage_overlap")]
+    pub batch_stage_overlap: bool,
+    /// Maximum embedding microbatches in flight within one vector stage.
+    ///
+    /// 1 keeps the historical sequential microbatch loop with an
+    /// inter-batch delay between calls. Higher values dispatch microbatch
+    /// embedding calls concurrently (bounded by this number) while
+    /// persistence and the deferred retry pass stay ordered, so work-unit
+    /// bookkeeping and commit boundaries are unchanged. Effective call
+    /// rate scales with this value; keep it modest against provider
+    /// rate limits.
+    #[serde(default = "default_embedding_microbatch_concurrency")]
+    pub embedding_microbatch_concurrency: usize,
 }
 
 impl Default for BatchConfig {
@@ -281,6 +309,8 @@ impl Default for BatchConfig {
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
             vector_commit_points: default_vector_commit_points(),
+            batch_stage_overlap: default_batch_stage_overlap(),
+            embedding_microbatch_concurrency: default_embedding_microbatch_concurrency(),
         }
     }
 }
@@ -327,6 +357,12 @@ impl Validate for BatchConfig {
                 "must be greater than 0",
             ));
         }
+        if self.embedding_microbatch_concurrency == 0 {
+            errors.push(ConfigValidationError::invalid_field(
+                "embedding_microbatch_concurrency",
+                "must be greater than 0",
+            ));
+        }
         if self.embedding_batch_size == 0 {
             errors.push(ConfigValidationError::invalid_field(
                 "embedding_batch_size",
@@ -361,6 +397,8 @@ impl BatchConfig {
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
             vector_commit_points: default_vector_commit_points(),
+            batch_stage_overlap: default_batch_stage_overlap(),
+            embedding_microbatch_concurrency: default_embedding_microbatch_concurrency(),
         }
     }
 
@@ -382,6 +420,8 @@ impl BatchConfig {
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
             vector_commit_points: default_vector_commit_points(),
+            batch_stage_overlap: default_batch_stage_overlap(),
+            embedding_microbatch_concurrency: default_embedding_microbatch_concurrency(),
         }
     }
 
@@ -403,6 +443,8 @@ impl BatchConfig {
             bm25_commit_documents: default_bm25_commit_documents(),
             rss_ceiling_kb: 0,
             vector_commit_points: 5_000,
+            batch_stage_overlap: false,
+            embedding_microbatch_concurrency: 1,
         }
     }
 

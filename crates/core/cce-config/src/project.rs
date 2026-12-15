@@ -333,6 +333,8 @@ pub struct ProjectBatchPatch {
     pub bm25_commit_documents: Option<usize>,
     pub rss_ceiling_kb: Option<u64>,
     pub vector_commit_points: Option<u64>,
+    pub batch_stage_overlap: Option<bool>,
+    pub embedding_microbatch_concurrency: Option<usize>,
 }
 
 /// Project-level debounce patch.
@@ -867,6 +869,9 @@ impl Validate for ProjectBatchPatch {
         }
         if let Some(value) = self.embedding_batch_size {
             require_positive("embedding_batch_size", value, &mut errors);
+        }
+        if let Some(value) = self.embedding_microbatch_concurrency {
+            require_positive("embedding_microbatch_concurrency", value, &mut errors);
         }
         if errors.is_empty() {
             Ok(())

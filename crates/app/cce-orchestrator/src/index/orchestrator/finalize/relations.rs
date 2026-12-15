@@ -242,6 +242,9 @@ impl IndexOrchestrator {
         }
         let t1 = Instant::now();
         let mut resolution_files = 0usize;
+        // Relation paths are collected during the resolve pass so the
+        // post-publish state marking reuses them without another spool replay.
+        let mut relation_paths: Vec<std::path::PathBuf> = Vec::with_capacity(spool.entry_count());
         // Sub-phase split of the resolve pass: per-file type-context
         // install, local table build, relation matching, and teardown are
         // timed separately so the next optimization cut can aim at the
@@ -255,6 +258,7 @@ impl IndexOrchestrator {
         let resolved_files = spool
             .for_each(|parsed| {
                 resolution_files += 1;
+                relation_paths.push(std::path::PathBuf::from(parsed.path.clone()));
                 if rss_trace && resolution_files.is_multiple_of(10000) {
                     eprintln!("[relation-rss] pass=relation_resolution files={resolution_files}");
                 }
@@ -540,16 +544,6 @@ impl IndexOrchestrator {
                                 // phase was skipped entirely (batch failure).
                                 let state_mark_started = Instant::now();
                                 trace_rss("state_mark_start");
-                                let mut relation_paths: Vec<std::path::PathBuf> = Vec::new();
-                                if let Err(error) = spool.for_each(|parsed| {
-                                    relation_paths
-                                        .push(std::path::PathBuf::from(parsed.path.clone()));
-                                }) {
-                                    tracing::warn!(
-                                        error = %error,
-                                        "Failed to replay spool paths for relation state marking"
-                                    );
-                                }
                                 self.state_tracker
                                 .mark_phase_complete(
                                     &relation_paths,

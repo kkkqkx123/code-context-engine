@@ -1,7 +1,9 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use futures::future::join_all;
 
 use super::change::compute::compute_entity_changes;
 use super::change::{EntityChange, EntityChangeType, FileChangeType, ParseResultWithChanges};
@@ -14,8 +16,16 @@ use cce_types::Span;
 use cce_types::entity::{Entity, EntityId, EntityKind};
 use cce_types::{LanguageInfo, ParsedFile};
 
-/// File processor for reading files, routing them by content type and
-/// recording entity changes.
+/// Entity-ID interval between files parsed in one parallel batch.
+///
+/// Parallel hot-update parsing seeds file `i` (in input order) at
+/// `base + i * STRIDE`, so per-file coordinators never share a counter yet
+/// produce globally disjoint IDs. The stride sits far above the parser's
+/// per-file node cap (entities are a subset of nodes), and a file that
+/// still overflows its interval is re-parsed sequentially with a fresh
+/// overflow seed, so the stride is performance-only and can never cause
+/// ID collisions.
+const PARALLEL_ENTITY_ID_STRIDE: u64 = 1 << 24;
 ///
 /// This is the hot-update parse stage only: it reads file content, routes
 /// document-like paths away from tree-sitter and diffs entities against the
@@ -110,6 +120,180 @@ impl FileProcessor {
             project_id,
         )
         .await
+    }
+
+    /// Parse a batch of changed files with bounded parallelism.
+    ///
+    /// Files run in waves sized by the host parallelism: reads overlap
+    /// first, then tree-sitter parsing runs on the blocking pool (as in the
+    /// full-index pipeline, so heavy files cannot starve async workers).
+    /// Each code file gets a fresh coordinator seeded at its own interval,
+    /// keeping entity IDs disjoint without a shared counter. Document-like
+    /// files skip parsing exactly like the sequential path. Returned
+    /// outcomes align with the input order; failure attribution stays with
+    /// the caller, which keeps its own report paths.
+    pub async fn process_files_parallel(
+        &self,
+        files: &[(PathBuf, String, FileChangeType)],
+        metadata_store: &Option<MetadataStore>,
+        project_id: i64,
+    ) -> Vec<Result<ParseResultWithChanges>> {
+        let mut outcomes = Vec::with_capacity(files.len());
+        if files.is_empty() {
+            return outcomes;
+        }
+        let base = self.entity_id_seed;
+        let parallelism = cce_config::BatchConfig::default_file_concurrency().max(1);
+        // Overflow seeds start past every interval so a fallback re-parse
+        // can never collide with the batch's own intervals.
+        let mut overflow_next =
+            base.saturating_add((files.len() as u64).saturating_mul(PARALLEL_ENTITY_ID_STRIDE));
+        let mut processed = 0usize;
+        for wave in files.chunks(parallelism) {
+            // Overlap the reads first: async IO with no CPU involved.
+            let contents: Vec<Result<String>> =
+                join_all(wave.iter().map(|(read_path, _, _)| async move {
+                    cce_scanner::read_verified_utf8(read_path, None)
+                        .await
+                        .map_err(|e| {
+                            HotUpdateError::file(format!(
+                                "Failed to read file {}: {}",
+                                read_path.display(),
+                                e
+                            ))
+                        })
+                }))
+                .await;
+            // Parse code files on the blocking pool; document-like files
+            // need no parsing and are assembled inline below.
+            let mut tasks = Vec::with_capacity(wave.len());
+            for (slot, (_, parse_path, _)) in wave.iter().enumerate() {
+                let global_idx = processed + slot;
+                let seed = base
+                    .saturating_add((global_idx as u64).saturating_mul(PARALLEL_ENTITY_ID_STRIDE));
+                match &contents[slot] {
+                    Err(_) => tasks.push(None),
+                    Ok(text) if LanguageInfo::detect_from_path(parse_path).is_document_like() => {
+                        tasks.push(None);
+                    }
+                    Ok(text) => {
+                        tasks.push(Some(self.parse_with_seed(
+                            seed,
+                            parse_path.clone(),
+                            text.clone(),
+                        )));
+                    }
+                }
+            }
+            let parsed: Vec<Option<Result<ParsedFile>>> =
+                join_all(tasks.into_iter().map(|task| async move {
+                    match task {
+                        Some(future) => Some(future.await),
+                        None => None,
+                    }
+                }))
+                .await;
+            for ((_, parse_path, change_type), content, parsed) in wave
+                .iter()
+                .zip(contents)
+                .zip(parsed)
+                .map(|((input, content), parsed)| (input, content, parsed))
+            {
+                let global_idx = processed;
+                processed += 1;
+                let seed = base
+                    .saturating_add((global_idx as u64).saturating_mul(PARALLEL_ENTITY_ID_STRIDE));
+                // The task list above stores `Some` for exactly the
+                // successfully-read code files; anything else is a read
+                // failure or a document file handled without parsing.
+                let outcome = match (content, parsed) {
+                    (Err(error), _) => Err(error),
+                    (Ok(text), _)
+                        if LanguageInfo::detect_from_path(parse_path).is_document_like() =>
+                    {
+                        Ok(self.process_document_content(parse_path, &text, *change_type))
+                    }
+                    (Ok(text), Some(Ok(parsed_file))) => {
+                        let mut parsed_file = parsed_file;
+                        let overflowed = parsed_file
+                            .entities
+                            .iter()
+                            .map(|entity| entity.id.0)
+                            .max()
+                            .is_some_and(|max| {
+                                max >= seed.saturating_add(PARALLEL_ENTITY_ID_STRIDE)
+                            });
+                        if overflowed {
+                            let fallback_seed = overflow_next;
+                            overflow_next = overflow_next.saturating_add(PARALLEL_ENTITY_ID_STRIDE);
+                            match self
+                                .parse_with_seed(fallback_seed, parse_path.clone(), text)
+                                .await
+                            {
+                                Ok(reparsed) => parsed_file = reparsed,
+                                Err(error) => {
+                                    outcomes.push(Err(error));
+                                    continue;
+                                }
+                            }
+                        }
+                        let mut result = ParseResultWithChanges::new(
+                            parse_path.clone().into(),
+                            parsed_file.clone(),
+                            *change_type,
+                            *change_type == FileChangeType::Added,
+                        );
+                        result.content_hash = parsed_file.file_hash.clone();
+                        populate_entity_changes(
+                            &mut result,
+                            &parsed_file,
+                            metadata_store,
+                            parse_path,
+                            project_id,
+                            *change_type,
+                        )
+                        .await;
+                        Ok(result)
+                    }
+                    (Ok(_), Some(Err(error))) => Err(error),
+                    (Ok(_), None) => Err(HotUpdateError::hot_update(format!(
+                        "parse outcome missing for file {parse_path}"
+                    ))),
+                };
+                match outcome {
+                    Ok(result) => outcomes.push(Ok(result)),
+                    Err(error) => outcomes.push(Err(error)),
+                }
+            }
+        }
+        outcomes
+    }
+
+    /// Parse one content string with an explicit entity-ID seed on the
+    /// blocking pool. Shared by the parallel batch path and its overflow
+    /// fallback; mirrors the sequential parse including the test counter.
+    async fn parse_with_seed(
+        &self,
+        seed: u64,
+        parse_path: String,
+        content: String,
+    ) -> Result<ParsedFile> {
+        let license = self.license_header.clone();
+        let counter = self.parse_counter.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let mut coordinator =
+                ParseCoordinator::with_entity_id_seed(seed).with_license_config(license);
+            let parsed = coordinator
+                .parse(&parse_path, &content)
+                .map_err(|e| HotUpdateError::parse(parse_path.clone(), e.to_string()))?;
+            if let Some(counter) = counter.as_ref() {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok::<_, HotUpdateError>(parsed)
+        })
+        .await
+        .map_err(|e| HotUpdateError::hot_update(format!("parse worker failed: {e}")))?;
+        outcome
     }
 
     /// Parse a file read from `read_path` while recording `parse_path` (the
@@ -727,5 +911,73 @@ mod tests {
             false,
         );
         assert_eq!(code_result.content_route, cce_types::ContentRoute::Ast);
+    }
+
+    /// The parallel batch path must produce the same entities per file as
+    /// the sequential path, with globally disjoint IDs and document files
+    /// bypassing parsing in both.
+    #[tokio::test]
+    async fn parallel_parse_matches_sequential_entities() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let sources = [
+            ("src/alpha.rs", "pub fn alpha() -> u64 { 1 }\n"),
+            ("src/beta.rs", "pub fn beta(x: u64) -> u64 { x + 2 }\n"),
+            ("docs/guide.md", "# guide\n\nSome text.\n"),
+        ];
+        for (name, content) in &sources {
+            let path = dir.path().join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent");
+            }
+            std::fs::write(&path, content).expect("write file");
+        }
+
+        let mut sequential = FileProcessor::new();
+        let mut expected = Vec::new();
+        for (name, _) in &sources {
+            let path = dir.path().join(name);
+            let parsed = sequential
+                .process_file_change_at(&path, name, FileChangeType::Modified, &None, 1)
+                .await
+                .expect("sequential parse");
+            expected.push(parsed);
+        }
+
+        let parallel = FileProcessor::new();
+        let inputs: Vec<(PathBuf, String, FileChangeType)> = sources
+            .iter()
+            .map(|(name, _)| {
+                (
+                    dir.path().join(name),
+                    (*name).to_string(),
+                    FileChangeType::Modified,
+                )
+            })
+            .collect();
+        let outcomes = parallel.process_files_parallel(&inputs, &None, 1).await;
+        assert_eq!(outcomes.len(), sources.len());
+        let mut seen_ids = std::collections::HashSet::new();
+        for (parsed, outcome) in expected.iter().zip(outcomes) {
+            let parallel = outcome.expect("parallel parse");
+            let sequential_ids: Vec<u64> =
+                parsed.parsed_file.entities.iter().map(|e| e.id.0).collect();
+            let parallel_ids: Vec<u64> = parallel
+                .parsed_file
+                .entities
+                .iter()
+                .map(|e| e.id.0)
+                .collect();
+            assert_eq!(
+                sequential_ids.len(),
+                parallel_ids.len(),
+                "parallel and sequential parses must yield the same entity count"
+            );
+            for id in &parallel_ids {
+                assert!(
+                    seen_ids.insert(*id),
+                    "parallel parse entity IDs must be globally disjoint"
+                );
+            }
+        }
     }
 }

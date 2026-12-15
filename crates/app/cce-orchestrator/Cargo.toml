@@ -101,3 +101,19 @@ harness = false
 [[bench]]
 name = "hot_update_scope"
 harness = false
+
+[[bench]]
+name = "batch_stage_overlap"
+harness = false
+
+[[bench]]
+name = "embedding_microbatch"
+harness = false
+
+[[bench]]
+name = "relation_replay"
+harness = false
+
+[[bench]]
+name = "hot_update_parse"
+harness = false

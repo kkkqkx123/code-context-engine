@@ -306,55 +306,82 @@ impl StorageCoordinator {
             }
         };
 
-        for (batch_idx, (batch, hash)) in pending_batches.iter().enumerate() {
-            // Prepare texts for this batch
-            let texts: Vec<&str> = batch.iter().map(|c| c.text.as_str()).collect();
-
-            if texts.is_empty() {
-                tracing::warn!("No embedding text found in batch {}", batch_idx);
-                continue;
-            }
-
-            // Generate embeddings for this batch; rate-limited or transiently
-            // failed (5xx) batches are deferred to the retry pass at the end
-            // of the loop.
-            let embed_started = Instant::now();
-            let embed_result = embedder.embed(&texts).await;
-            self.vector_stage.add_embed(embed_started.elapsed());
-            self.vector_stage.add_microbatch();
-            let embeddings = match embed_result {
-                Ok(embeddings) => embeddings,
-                Err(err) if is_retryable_llm_error(&err) => {
-                    if let cce_llm::LlmError::RateLimitExceeded(retry_after) = &err {
-                        deferred_retry_after_ms = deferred_retry_after_ms.max(*retry_after);
-                    }
-                    deferred_reason = Some(err.to_string());
-                    tracing::warn!(
-                        batch = batch_idx,
-                        error = %err,
-                        "Embedding batch failed transiently, deferring retry to batch end"
-                    );
-                    deferred_retries.push((*batch, hash.clone()));
-                    continue;
-                }
-                Err(e) => return Err(e.into()),
-            };
-
-            total_stored += self
-                .persist_embedding_batch(
-                    batch,
-                    &embeddings,
-                    staged,
+        // A concurrency above 1 dispatches microbatch embedding calls with
+        // bounded overlap; persistence and the deferred retry pass below stay
+        // ordered so work-unit bookkeeping and commit boundaries match the
+        // sequential loop exactly.
+        let microbatch_concurrency = self.embedding_microbatch_concurrency.max(1);
+        if microbatch_concurrency > 1 {
+            let (stored, deferred, retry_after, reason) = self
+                .embed_microbatches_concurrent(
+                    &pending_batches,
+                    embedder,
+                    batch_delay_ms,
+                    microbatch_concurrency,
+                    &mut *staged,
                     source_entity_ids,
-                    hash.clone(),
                 )
                 .await?;
+            total_stored += stored;
+            for idx in deferred {
+                let (batch, hash) = &pending_batches[idx];
+                deferred_retries.push((*batch, hash.clone()));
+            }
+            deferred_retry_after_ms = deferred_retry_after_ms.max(retry_after);
+            if reason.is_some() {
+                deferred_reason = reason;
+            }
+        } else {
+            for (batch_idx, (batch, hash)) in pending_batches.iter().enumerate() {
+                // Prepare texts for this batch
+                let texts: Vec<&str> = batch.iter().map(|c| c.text.as_str()).collect();
 
-            // Sleep between batches to avoid rate limits (skip last batch)
-            if batch_delay_ms > 0 && batch_idx + 1 < pending_count {
-                let delay_started = Instant::now();
-                tokio::time::sleep(tokio::time::Duration::from_millis(batch_delay_ms)).await;
-                self.vector_stage.add_delay(delay_started.elapsed());
+                if texts.is_empty() {
+                    tracing::warn!("No embedding text found in batch {}", batch_idx);
+                    continue;
+                }
+
+                // Generate embeddings for this batch; rate-limited or transiently
+                // failed (5xx) batches are deferred to the retry pass at the end
+                // of the loop.
+                let embed_started = Instant::now();
+                let embed_result = embedder.embed(&texts).await;
+                self.vector_stage.add_embed(embed_started.elapsed());
+                self.vector_stage.add_microbatch();
+                let embeddings = match embed_result {
+                    Ok(embeddings) => embeddings,
+                    Err(err) if is_retryable_llm_error(&err) => {
+                        if let cce_llm::LlmError::RateLimitExceeded(retry_after) = &err {
+                            deferred_retry_after_ms = deferred_retry_after_ms.max(*retry_after);
+                        }
+                        deferred_reason = Some(err.to_string());
+                        tracing::warn!(
+                            batch = batch_idx,
+                            error = %err,
+                            "Embedding batch failed transiently, deferring retry to batch end"
+                        );
+                        deferred_retries.push((*batch, hash.clone()));
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+
+                total_stored += self
+                    .persist_embedding_batch(
+                        batch,
+                        &embeddings,
+                        staged,
+                        source_entity_ids,
+                        hash.clone(),
+                    )
+                    .await?;
+
+                // Sleep between batches to avoid rate limits (skip last batch)
+                if batch_delay_ms > 0 && batch_idx + 1 < pending_count {
+                    let delay_started = Instant::now();
+                    tokio::time::sleep(tokio::time::Duration::from_millis(batch_delay_ms)).await;
+                    self.vector_stage.add_delay(delay_started.elapsed());
+                }
             }
         }
 
@@ -424,5 +451,134 @@ impl StorageCoordinator {
         }
 
         Ok(total_stored)
+    }
+
+    /// Embed microbatches with bounded concurrent dispatch.
+    ///
+    /// Only the embedding calls overlap: tasks own their inputs (texts,
+    /// embedder handle, delay) and report back in completion order, then
+    /// persistence runs in index order (so staged commits and work-unit
+    /// hashes follow the historical sequence) and the deferred retry pass
+    /// stays sequential. Returns stored points, deferred microbatch indexes
+    /// in order, the longest retry-after hint seen, and the last transient
+    /// reason.
+    async fn embed_microbatches_concurrent(
+        &self,
+        pending_batches: &[(&[&ChunkedResult], Option<String>)],
+        embedder: &std::sync::Arc<cce_llm_client::OpenAICompatibleProvider>,
+        batch_delay_ms: u64,
+        concurrency: usize,
+        staged: &mut StagedVectorWrite,
+        source_entity_ids: &std::collections::HashMap<(String, i64), i64>,
+    ) -> Result<(usize, Vec<usize>, u64, Option<String>), OrchestratorError> {
+        // Each task owns everything it touches, so dispatch needs no shared
+        // borrows: texts, the embedder handle, the pacing delay and the
+        // work-unit hash are all moved in. Metrics and persistence stay on
+        // this task in index order below.
+        //
+        // (index, outcome, embed latency, pacing delay slept, work-unit hash).
+        type Attempt = (
+            usize,
+            Option<Result<cce_llm::EmbeddingResult, cce_llm::LlmError>>,
+            std::time::Duration,
+            std::time::Duration,
+            Option<String>,
+        );
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut ordered: Vec<Attempt> = Vec::with_capacity(pending_batches.len());
+        for (idx, (batch, hash)) in pending_batches.iter().enumerate() {
+            // Bound in-flight tasks: wait for a slot before dispatching the
+            // next microbatch, so at most `concurrency` calls overlap.
+            while tasks.len() >= concurrency.max(1) {
+                match tasks.join_next().await {
+                    Some(Ok(attempt)) => ordered.push(attempt),
+                    Some(Err(join)) => {
+                        return Err(OrchestratorError::index(
+                            "file_task_join",
+                            format!("embedding worker failed: {join}"),
+                        ));
+                    }
+                    None => break,
+                }
+            }
+            let texts: Vec<String> =
+                batch.iter().map(|chunk| chunk.text.clone()).collect();
+            if texts.is_empty() {
+                tracing::warn!("No embedding text found in batch {}", idx);
+                continue;
+            }
+            let worker = embedder.clone();
+            let worker_hash = hash.clone();
+            let pacing = if batch_delay_ms > 0 && idx > 0 {
+                batch_delay_ms
+            } else {
+                0
+            };
+            tasks.spawn(async move {
+                let mut slept = std::time::Duration::ZERO;
+                if pacing > 0 {
+                    let delay_started = Instant::now();
+                    tokio::time::sleep(tokio::time::Duration::from_millis(pacing)).await;
+                    slept = delay_started.elapsed();
+                }
+                let refs: Vec<&str> =
+                    texts.iter().map(|text| text.as_str()).collect();
+                let embed_started = Instant::now();
+                let result = worker.embed(&refs).await;
+                (idx, Some(result), embed_started.elapsed(), slept, worker_hash)
+            });
+        }
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok(attempt) => ordered.push(attempt),
+                Err(join) => {
+                    return Err(OrchestratorError::index(
+                        "file_task_join",
+                        format!("embedding worker failed: {join}"),
+                    ));
+                }
+            }
+        }
+        // Persist in index order so staged commits, work-unit hashes and
+        // deferred bookkeeping match the sequential loop exactly.
+        ordered.sort_by_key(|(idx, _, _, _, _)| *idx);
+        let mut total_stored = 0;
+        let mut deferred = Vec::new();
+        let mut retry_after_ms = 0u64;
+        let mut reason = None;
+        for (idx, attempt, embed_elapsed, slept, hash) in ordered {
+            self.vector_stage.add_delay(slept);
+            let Some(result) = attempt else { continue };
+            self.vector_stage.add_embed(embed_elapsed);
+            self.vector_stage.add_microbatch();
+            match result {
+                Ok(embeddings) => {
+                    let (batch, _) = &pending_batches[idx];
+                    total_stored += self
+                        .persist_embedding_batch(
+                            batch,
+                            &embeddings,
+                            &mut *staged,
+                            source_entity_ids,
+                            hash,
+                        )
+                        .await?;
+                }
+                Err(err) if is_retryable_llm_error(&err) => {
+                    if let cce_llm::LlmError::RateLimitExceeded(retry_after) = &err {
+                        retry_after_ms = retry_after_ms.max(*retry_after);
+                    }
+                    reason = Some(err.to_string());
+                    tracing::warn!(
+                        batch = idx,
+                        error = %err,
+                        "Embedding batch failed transiently, deferring retry to batch end"
+                    );
+                    deferred.push(idx);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok((total_stored, deferred, retry_after_ms, reason))
     }
 }

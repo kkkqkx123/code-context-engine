@@ -386,36 +386,122 @@ impl IndexOrchestrator {
                             });
                     }
                     ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
+                }
+                if options.store_bm25 {
+                    let state_started = Instant::now();
+                    for path in &success_paths {
+                        self.state_tracker
+                            .update_module_state(
+                                path,
+                                ModuleType::Bm25,
+                                ModuleUpdateState::Updating,
+                            )
+                            .await
+                            .unwrap_or_else(|e| {
+                                tracing::warn!(error = %e, "State tracking operation failed");
+                            });
+                    }
+                    ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
+                }
 
-                    // Only send Embedding-path chunks to vector store
-                    let embedding_chunks: Vec<_> = batch_result
+                // Only send Embedding-path chunks to vector store
+                let embedding_chunks: Vec<_> = if options.store_vectors {
+                    batch_result
                         .chunks
                         .iter()
                         .filter(|c| c.path == cce_parser::ast_to_nl::chunker::ChunkPath::Embedding)
                         .cloned()
-                        .collect();
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                // Only send Bm25-path chunks to the fulltext store
+                let bm25_chunks: Vec<_> = if options.store_bm25 {
+                    batch_result
+                        .chunks
+                        .iter()
+                        .filter(|c| c.path == cce_parser::ast_to_nl::chunker::ChunkPath::Bm25)
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let documents_before = staged_bm25.documents;
+
+                // Vector and fulltext staging only share read-only inputs once
+                // the entity-id map above is ready, so their waits overlap
+                // here while marking, accounting and commit boundaries below
+                // stay sequential in the historical order.
+                let storage = &self.storage;
+                let embedding_batch_size = self.batch_config.embedding_batch_size;
+                let embedding_batch_delay_ms = self.batch_config.embedding_batch_delay_ms;
+                let stage_overlap = self.batch_config.batch_stage_overlap;
+                let vector_future = async {
                     let stage_started = Instant::now();
-                    let vector_result = if let Some(staged) = vector_staged.as_mut() {
-                        self.storage
+                    let result = if !options.store_vectors {
+                        // Vector storage disabled for this run: chunk rows and
+                        // entity mappings are still persisted (metadata only) so
+                        // downstream incremental flows keep their identity
+                        // guarantees across epochs. Bm25-only runs produce no
+                        // Embedding-path chunks, so every chunk of the batch is
+                        // persisted here.
+                        let all_chunks: Vec<_> = batch_result.chunks.to_vec();
+                        storage
+                            .persist_chunks_without_vectors(
+                                &all_chunks.iter().collect::<Vec<_>>(),
+                            )
+                            .await
+                            .map(|_| 0usize)
+                    } else if let Some(staged) = vector_staged.as_mut() {
+                        storage
                             .stage_vectors_batched(
                                 &embedding_chunks,
-                                self.batch_config.embedding_batch_size,
-                                self.batch_config.embedding_batch_delay_ms,
+                                embedding_batch_size,
+                                embedding_batch_delay_ms,
                                 Some(staged),
                                 Some(&source_entity_ids),
                             )
                             .await
                     } else {
-                        self.storage
+                        storage
                             .store_vectors_batched(
                                 &embedding_chunks,
-                                self.batch_config.embedding_batch_size,
-                                self.batch_config.embedding_batch_delay_ms,
+                                embedding_batch_size,
+                                embedding_batch_delay_ms,
                             )
                             .await
                     };
-                    ctx.stages.vector_store_ms += stage_started.elapsed().as_millis() as u64;
+                    (stage_started.elapsed(), result)
+                };
+                let bm25_future = async {
+                    let stage_started = Instant::now();
+                    let result = if !options.store_bm25 {
+                        Ok(StagedBm25Write::default())
+                    } else {
+                        storage
+                            .stage_bm25(&bm25_chunks, 100, Some(&source_entity_ids))
+                            .await
+                    };
+                    (stage_started.elapsed(), result)
+                };
+                let ((vector_elapsed, vector_result), (bm25_elapsed, bm25_result)) =
+                    if stage_overlap {
+                        tokio::join!(vector_future, bm25_future)
+                    } else {
+                        (vector_future.await, bm25_future.await)
+                    };
+                if options.store_vectors {
+                    ctx.stages.vector_store_ms += vector_elapsed.as_millis() as u64;
                     ctx.stages.vector_store_calls += 1;
+                }
+                if options.store_bm25 {
+                    ctx.stages.bm25_store_ms += bm25_elapsed.as_millis() as u64;
+                    ctx.stages.bm25_store_calls += 1;
+                }
+
+                if options.store_vectors {
+                    // Vector staging ran in the shared join above; the
+                    // historical application below is unchanged.
                     match vector_result {
                         Ok(stored) => {
                             ctx.total_vectors += stored;
@@ -500,61 +586,25 @@ impl IndexOrchestrator {
                         ctx.stages.vector_forced_commits += 1;
                     }
                 } else {
-                    // Vector storage disabled for this run: chunk rows and
-                    // entity mappings are still persisted (metadata only) so
-                    // downstream incremental flows keep their identity
-                    // guarantees across epochs. Bm25-only runs produce no
-                    // Embedding-path chunks, so every chunk of the batch is
-                    // persisted here.
-                    let all_chunks: Vec<_> = batch_result.chunks.to_vec();
-                    if let Err(e) = self
-                        .storage
-                        .persist_chunks_without_vectors(&all_chunks.iter().collect::<Vec<_>>())
-                        .await
-                    {
-                        embedding_store_ok = false;
-                        tracing::error!(
-                            error = %e,
-                            "Failed to persist chunk metadata for batch {}",
-                            batch_num
-                        );
-                        ctx.errors.push(format!(
-                            "Chunk metadata persistence failed for batch {}: {}",
-                            batch_num, e
-                        ));
+                    match vector_result {
+                        Ok(_) => {}
+                        Err(e) => {
+                            embedding_store_ok = false;
+                            tracing::error!(
+                                error = %e,
+                                "Failed to persist chunk metadata for batch {}",
+                                batch_num
+                            );
+                            ctx.errors.push(format!(
+                                "Chunk metadata persistence failed for batch {}: {}",
+                                batch_num, e
+                            ));
+                        }
                     }
                 }
 
                 if options.store_bm25 {
-                    let state_started = Instant::now();
-                    for path in &success_paths {
-                        self.state_tracker
-                            .update_module_state(
-                                path,
-                                ModuleType::Bm25,
-                                ModuleUpdateState::Updating,
-                            )
-                            .await
-                            .unwrap_or_else(|e| {
-                                tracing::warn!(error = %e, "State tracking operation failed");
-                            });
-                    }
-                    ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
-
-                    let bm25_chunks: Vec<_> = batch_result
-                        .chunks
-                        .iter()
-                        .filter(|c| c.path == cce_parser::ast_to_nl::chunker::ChunkPath::Bm25)
-                        .cloned()
-                        .collect();
-                    let documents_before = staged_bm25.documents;
-                    let stage_started = Instant::now();
-                    let bm25_result = self
-                        .storage
-                        .stage_bm25(&bm25_chunks, 100, Some(&source_entity_ids))
-                        .await;
-                    ctx.stages.bm25_store_ms += stage_started.elapsed().as_millis() as u64;
-                    ctx.stages.bm25_store_calls += 1;
+                    // BM25 staging ran in the shared join above.
                     match bm25_result {
                         Ok(staged) => {
                             staged_bm25.merge(staged);

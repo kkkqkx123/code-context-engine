@@ -118,6 +118,10 @@ pub struct StorageCoordinator {
     /// Wall-clock deadline for one `store_vectors_batched` pass, in seconds.
     /// 0 means derive: microbatch count x per-request retry budget factor.
     embedding_stage_timeout_secs: u64,
+    /// Maximum embedding microbatches dispatched concurrently (1 keeps the
+    /// historical sequential loop). Persistence and the deferred retry pass
+    /// stay ordered regardless of this value.
+    embedding_microbatch_concurrency: usize,
     /// Per-run vector stage counters, reset by each full-index execution.
     vector_stage: VectorStageCounters,
     /// Test-only write failures; never populated by production assembly.
@@ -149,6 +153,7 @@ impl StorageCoordinator {
             candidate_relation_epoch: Arc::new(AtomicI64::new(0)),
             quality_metrics: None,
             embedding_stage_timeout_secs: 0,
+            embedding_microbatch_concurrency: 1,
             vector_stage: VectorStageCounters::default(),
             test_write_failure: None,
         })
@@ -222,6 +227,19 @@ impl StorageCoordinator {
     /// Set the embedding stage wall-clock deadline in seconds (0 = no deadline).
     pub fn set_embedding_stage_timeout(&mut self, secs: u64) {
         self.embedding_stage_timeout_secs = secs;
+    }
+
+    /// Set the maximum embedding microbatches dispatched concurrently.
+    ///
+    /// Values below 1 are raised to 1 (the historical sequential loop).
+    pub fn set_embedding_microbatch_concurrency(&mut self, concurrency: usize) {
+        self.embedding_microbatch_concurrency = concurrency.max(1);
+    }
+
+    /// Builder form of [`Self::set_embedding_microbatch_concurrency`].
+    pub fn with_embedding_microbatch_concurrency(mut self, concurrency: usize) -> Self {
+        self.set_embedding_microbatch_concurrency(concurrency);
+        self
     }
 
     /// Set metadata store through the backend enum.

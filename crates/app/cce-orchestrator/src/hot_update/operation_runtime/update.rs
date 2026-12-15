@@ -45,9 +45,12 @@ impl HotUpdateOperationRuntime {
             ));
         }
 
-        // Parse the added and modified files. Sequential processing is used
-        // because process_file_change requires &mut self and cannot be shared
-        // across concurrent tasks.
+        // Parse the added and modified files in parallel. One shared seed
+        // base is split into per-file intervals inside the processor, so
+        // groups produced for different files never collide without
+        // sharing a counter across tasks. Attribution paths stay aligned
+        // with the parse inputs so failures map to the same paths as the
+        // historical sequential loop.
         let changed_paths: Vec<_> = cache_result
             .added
             .iter()
@@ -55,12 +58,9 @@ impl HotUpdateOperationRuntime {
             .cloned()
             .collect();
 
-        // Process files sequentially. One shared FileProcessor keeps the raw
-        // entity-id counter monotonically increasing across the batch, so
-        // groups produced for different files never collide (a per-file
-        // processor would re-seed the counter at the same value and generate
-        // duplicate group/chunk ids).
-        let mut file_processor = self.new_file_processor().await;
+        let file_processor = self.new_file_processor().await;
+        let mut parse_inputs = Vec::with_capacity(changed_paths.len());
+        let mut report_paths = Vec::with_capacity(changed_paths.len());
         for path in changed_paths {
             // Skip non-text files (e.g., binary, images) silently
             if !cce_utils::file::is_text_file(&path) {
@@ -75,22 +75,21 @@ impl HotUpdateOperationRuntime {
 
             let parse_path = path.to_string_lossy().into_owned();
             let read_path = self.resolve_scan_path(&path);
-            match file_processor
-                .process_file_change_at(
-                    &read_path,
-                    &parse_path,
-                    change_type,
-                    &self.metadata_store,
-                    self.project_id,
-                )
-                .await
-            {
+            report_paths.push(path);
+            parse_inputs.push((read_path, parse_path, change_type));
+        }
+        for (report, outcome) in report_paths.into_iter().zip(
+            file_processor
+                .process_files_parallel(&parse_inputs, &self.metadata_store, self.project_id)
+                .await,
+        ) {
+            match outcome {
                 Ok(parse_result) => {
                     result.add_parse_result(parse_result);
                 }
                 Err(e) => {
-                    tracing::error!(path = %path.display(), error = %e, "Failed to process file");
-                    result.add_failed(path, e.to_string());
+                    tracing::error!(path = %report.display(), error = %e, "Failed to process file");
+                    result.add_failed(report, e.to_string());
                 }
             }
         }
@@ -116,12 +115,17 @@ impl HotUpdateOperationRuntime {
     }
 
     /// Process accumulated watch event paths into a BatchChangeResult.
+    ///
+    /// Deletions are recorded inline; content changes share one parallel
+    /// parse batch so a burst of watch events does not serialize parsing.
     pub(crate) async fn process_watch_paths(
         &self,
         pending: &[(PathBuf, bool)],
     ) -> Result<BatchChangeResult> {
         let mut result = BatchChangeResult::new();
-        let mut file_processor = self.new_file_processor().await;
+        let file_processor = self.new_file_processor().await;
+        let mut parse_inputs = Vec::new();
+        let mut report_paths = Vec::new();
 
         for (path, is_deletion) in pending {
             if *is_deletion {
@@ -144,21 +148,24 @@ impl HotUpdateOperationRuntime {
                     continue;
                 }
                 let parse_path = self.relativize_scan_path(path);
-                match file_processor
-                    .process_file_change_at(
-                        path,
-                        &parse_path.to_string_lossy(),
-                        FileChangeType::Modified,
-                        &self.metadata_store,
-                        self.project_id,
-                    )
-                    .await
-                {
-                    Ok(parse_result) => result.add_parse_result(parse_result),
-                    Err(e) => {
-                        tracing::error!(path = %path.display(), error = %e, "Failed to process watch event file");
-                        result.add_failed(path.clone(), e.to_string());
-                    }
+                report_paths.push(path.clone());
+                parse_inputs.push((
+                    path.clone(),
+                    parse_path.to_string_lossy().into_owned(),
+                    FileChangeType::Modified,
+                ));
+            }
+        }
+        for (report, outcome) in report_paths.into_iter().zip(
+            file_processor
+                .process_files_parallel(&parse_inputs, &self.metadata_store, self.project_id)
+                .await,
+        ) {
+            match outcome {
+                Ok(parse_result) => result.add_parse_result(parse_result),
+                Err(e) => {
+                    tracing::error!(path = %report.display(), error = %e, "Failed to process watch event file");
+                    result.add_failed(report, e.to_string());
                 }
             }
         }

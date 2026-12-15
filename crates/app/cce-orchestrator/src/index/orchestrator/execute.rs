@@ -99,6 +99,11 @@ impl IndexOrchestrator {
         // loop past its checkpoint-resume window (0 keeps auto-derivation).
         self.storage
             .set_embedding_stage_timeout(self.batch_config.embedding_stage_timeout_secs);
+        // Microbatch dispatch overlap for the embedding stage (1 keeps the
+        // historical sequential loop).
+        self.storage.set_embedding_microbatch_concurrency(
+            self.batch_config.embedding_microbatch_concurrency,
+        );
 
         // ===== CHECKPOINT RECOVERY (before creating new operation) =====
         // Check if we can resume from a previous checkpoint FIRST,

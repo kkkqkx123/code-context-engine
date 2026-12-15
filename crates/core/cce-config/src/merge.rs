@@ -169,6 +169,12 @@ impl Mergeable for BatchConfig {
         if let Some(value) = patch.vector_commit_points {
             self.vector_commit_points = value;
         }
+        if let Some(value) = patch.batch_stage_overlap {
+            self.batch_stage_overlap = value;
+        }
+        if let Some(value) = patch.embedding_microbatch_concurrency {
+            self.embedding_microbatch_concurrency = value;
+        }
     }
 }
 
