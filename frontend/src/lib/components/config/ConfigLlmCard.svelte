@@ -77,8 +77,8 @@
 </script>
 
 <Card
-	title="Project LLM Models"
-	subtitle="Masked overview; chat/rerank edits apply in memory"
+	title="Project LLM Overview"
+	subtitle="Providers and embedding state, read-only"
 >
 	{#if loading && !loaded}
 		<p class="empty-hint">Loading model overview...</p>
@@ -228,7 +228,12 @@
 				</tbody>
 			</table>
 		</div>
+</Card>
 
+<Card
+	title="Chat and Rerank Editing"
+	subtitle="Project-effective defaults, edits apply in memory"
+>
 		<h3 class="section-title">
 			Chat defaults and parameters (project-effective)
 		</h3>

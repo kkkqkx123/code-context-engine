@@ -1,6 +1,5 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
-	import Card from '$lib/components/ui/Card.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import LazyPanel from '$lib/components/ui/LazyPanel.svelte';
 
@@ -52,46 +51,42 @@
 		/>
 
 		{#if activeTab === 'compress'}
-			<Card
-				title="Code Compression"
-				subtitle="Reduce token count for LLM efficiency"
-			>
+			<div class="tool-panel surface">
+				<p class="tool-desc">Reduce token count for LLM efficiency</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/CompressionTool.svelte')}
 					loadingMessage="Loading compression tool..."
 				/>
-			</Card>
+			</div>
 		{:else if activeTab === 'diagnose'}
-			<Card title="Code Diagnosis" subtitle="Analyze code for potential issues">
+			<div class="tool-panel surface">
+				<p class="tool-desc">Analyze code for potential issues</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/DiagnosisTool.svelte')}
 					componentProps={{ language: diagnoseLanguage }}
 					loadingMessage="Loading diagnosis tool..."
 				/>
-			</Card>
+			</div>
 		{:else if activeTab === 'fold'}
-			<Card
-				title="File Fold"
-				subtitle="Extract a symbol skeleton from raw text"
-			>
+			<div class="tool-panel surface">
+				<p class="tool-desc">Extract a symbol skeleton from raw text</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/FoldTool.svelte')}
 					componentProps={{ language: foldLanguage }}
 					loadingMessage="Loading fold tool..."
 				/>
-			</Card>
+			</div>
 		{:else if activeTab === 'fold-batch'}
-			<Card
-				title="Batch Fold"
-				subtitle="Fold multiple raw texts in one request"
-			>
+			<div class="tool-panel surface">
+				<p class="tool-desc">Fold multiple raw texts in one request</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/FoldBatchTool.svelte')}
 					loadingMessage="Loading batch fold tool..."
 				/>
-			</Card>
+			</div>
 		{:else if activeTab === 'symbols'}
-			<Card title="Symbol Lookup" subtitle="Extract and analyze code symbols">
+			<div class="tool-panel surface">
+				<p class="tool-desc">Extract and analyze code symbols</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/SymbolLookupTool.svelte')}
 					componentProps={{
@@ -100,38 +95,44 @@
 					}}
 					loadingMessage="Loading symbol lookup tool..."
 				/>
-			</Card>
+			</div>
 		{:else if activeTab === 'references'}
-			<Card
-				title="Find References"
-				subtitle="Position-based reference lookup across the project"
-			>
+			<div class="tool-panel surface">
+				<p class="tool-desc">Position-based reference lookup across the project</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/ReferencesTool.svelte')}
 					loadingMessage="Loading references tool..."
 				/>
-			</Card>
+			</div>
 		{:else if activeTab === 'definition'}
-			<Card
-				title="Goto Definition"
-				subtitle="Resolve the symbol under a position"
-			>
+			<div class="tool-panel surface">
+				<p class="tool-desc">Resolve the symbol under a position</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/DefinitionTool.svelte')}
 					loadingMessage="Loading definition tool..."
 				/>
-			</Card>
+			</div>
 		{:else}
-			<Card
-				title="Batch Compress"
-				subtitle="Compress multiple files in one request"
-			>
+			<div class="tool-panel surface">
+				<p class="tool-desc">Compress multiple files in one request</p>
 				<LazyPanel
 					loader={() =>
 						import('$lib/components/tools/BatchCompressTool.svelte')}
 					loadingMessage="Loading batch compress tool..."
 				/>
-			</Card>
+			</div>
 		{/if}
 	</div>
 </div>
+
+<style>
+	.tool-panel {
+		padding: var(--space-xl);
+	}
+
+	.tool-desc {
+		font-size: var(--text-code);
+		color: var(--gray-600);
+		margin-bottom: var(--space-md);
+	}
+</style>

@@ -195,6 +195,7 @@
 </svelte:head>
 
 <div class="page">
+	<div class="container">
 	<PageHeader
 		title="Project Workbench"
 		subtitle="Create and manage projects, then run indexing, parsing and index maintenance"
@@ -217,7 +218,7 @@
 							handleSubmit();
 						}}
 					>
-						<div class="form-grid">
+						<div class="project-form-grid">
 							<Input
 								label="Project Name"
 								type="text"
@@ -365,6 +366,7 @@
 			{/if}
 		</div>
 	</div>
+	</div>
 </div>
 
 {#if deleteTarget}
@@ -390,6 +392,13 @@
 		grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr);
 		gap: var(--space-xl);
 		align-items: start;
+	}
+
+	.project-form-grid {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-md);
+		margin-bottom: var(--space-md);
 	}
 
 	.list-column,

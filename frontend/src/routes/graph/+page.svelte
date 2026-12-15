@@ -584,7 +584,7 @@
 			</Notice>
 		{/if}
 
-		<div class="workspace">
+		<div class="workspace-grid">
 			<div class="filter-column">
 				{#if GraphFilterPanel}
 					<GraphFilterPanel
@@ -715,16 +715,6 @@
 </div>
 
 <style>
-	.workspace {
-		display: grid;
-		grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(
-				240px,
-				300px
-			);
-		gap: var(--space-md);
-		align-items: start;
-	}
-
 	.filter-column {
 		display: flex;
 		flex-direction: column;
@@ -819,10 +809,6 @@
 	}
 
 	@media (max-width: 1200px) {
-		.workspace {
-			grid-template-columns: 1fr;
-		}
-
 		.canvas-column {
 			position: sticky;
 			top: 0;

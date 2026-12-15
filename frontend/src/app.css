@@ -1035,6 +1035,21 @@ input[type='range'] {
 	margin-bottom: var(--space-lg);
 }
 
+/* Workspace grid — single source for canvas-heavy pages (graph, workbench).
+   Filter rail + fluid canvas + inspector rail; collapses to one column. */
+.workspace-grid {
+	display: grid;
+	grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(240px, 300px);
+	gap: var(--space-md);
+	align-items: start;
+}
+
+@media (max-width: 1200px) {
+	.workspace-grid {
+		grid-template-columns: 1fr;
+	}
+}
+
 /* Text-link button — single source for inline file and entity links
    (replaces per-page file-link copies). */
 .link-btn {

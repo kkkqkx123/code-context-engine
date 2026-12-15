@@ -160,7 +160,7 @@
 						placeholder="/path/to/project"
 					/>
 				</div>
-				<div class="input-row">
+				<div class="form-grid">
 					<div class="input-group">
 						<label class="form-label" for="dir-ext"
 							>Extensions (comma-separated)</label
@@ -202,15 +202,15 @@
 
 		<!-- Results -->
 		{#if result}
-			<Card
-				title="Summary Results"
-				subtitle={`${result.success_count} of ${result.total_files} files succeeded`}
-			>
-				<div class="kpi-grid">
+			<div class="kpi-grid">
 					<KpiCard label="Success" value={String(result.success_count)} />
 					<KpiCard label="Failed" value={String(result.failed_count)} />
 					<KpiCard label="Time" value={formatMs(result.elapsed_ms)} />
 				</div>
+			<Card
+				title="Summaries"
+				subtitle={`${result.success_count} of ${result.total_files} files succeeded`}
+			>
 
 				{#if (result.warnings ?? []).length > 0}
 					{#each result.warnings ?? [] as warn (warn)}
@@ -281,12 +281,6 @@
 <style>
 	.input-group {
 		margin-bottom: var(--space-md);
-	}
-
-	.input-row {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: var(--space-md);
 	}
 
 	.field-hint {
@@ -382,9 +376,4 @@
 		border-style: dashed;
 	}
 
-	@media (max-width: 768px) {
-		.input-row {
-			grid-template-columns: 1fr;
-		}
-	}
 </style>

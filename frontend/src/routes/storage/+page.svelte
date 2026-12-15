@@ -103,8 +103,8 @@
 			/>
 		{/if}
 
-		<!-- Storage Status Overview -->
-		<Card title="Storage Components" subtitle="Health status overview">
+		<!-- Storage status overview: KPI row stays outside any Card -->
+		<h2 class="section-heading">Storage Components</h2>
 			<p class="backend-note">
 				Active backends are read-only. Switching backends requires editing the
 				server configuration file, then restarting and performing a full
@@ -183,7 +183,6 @@
 					>
 				</div>
 			{/if}
-		</Card>
 
 		<!-- Qdrant Process Management -->
 		{#if qdrantManaged}

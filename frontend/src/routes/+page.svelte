@@ -69,6 +69,7 @@
 </svelte:head>
 
 <div class="page">
+	<div class="container">
 	<PageHeader
 		title="Dashboard"
 		subtitle="Code indexing, search, and analysis console"
@@ -202,6 +203,7 @@
 			<h3>Manage Storage</h3>
 			<p>View statistics and clean up indexes</p>
 		</a>
+	</div>
 	</div>
 </div>
 

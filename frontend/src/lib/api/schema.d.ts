@@ -761,6 +761,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/{project_id}/graph/communities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle community partition request. */
+        get: operations["handle_graph_communities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/{project_id}/graph/components": {
         parameters: {
             query?: never;
@@ -770,6 +787,74 @@ export interface paths {
         };
         /** Handle connected components request. */
         get: operations["handle_graph_components"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/graph/contract/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle forward contract impact analysis. */
+        get: operations["handle_graph_contract_impact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/graph/contract/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle one contract node with its incident edges. */
+        get: operations["handle_graph_contract_node"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/graph/contract/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle contract node listing. */
+        get: operations["handle_graph_contract_nodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/graph/contract/unresolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle unresolved contract reference listing. */
+        get: operations["handle_graph_contract_unresolved"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2014,6 +2099,59 @@ export interface components {
          * @enum {string}
          */
         ContentStateDto: "full" | "reference_over_limit" | "reference_file_missing" | "reference_file_level" | "reference_chunk_missing";
+        /** @description One edge of the contract graph. */
+        ContractEdge: {
+            attrs?: {
+                [key: string]: string;
+            };
+            /** @description `extracted`, `inferred`, or `heuristic`. */
+            confidence: string;
+            evidence?: components["schemas"]["ContractEvidence"][];
+            /** @description Domain-prefixed edge kind (`http.handled_by`, `sql.reads_table`, ...). */
+            kind: string;
+            source: string;
+            target: string;
+        };
+        /** @description Where one edge was derived from. */
+        ContractEvidence: {
+            detail?: string | null;
+            file: string;
+            symbol?: string | null;
+        };
+        /**
+         * @description One node of the contract graph.
+         *
+         *     `kind` is the published node kind (`http_endpoint`, `dto`, `table`,
+         *     `sql_statement`, `mapper`, ...). `attrs` carries framework details such as
+         *     the HTTP method or the statement category.
+         */
+        ContractNode: {
+            attrs?: {
+                [key: string]: string;
+            };
+            file?: string | null;
+            id: string;
+            kind: string;
+            name: string;
+            /** @description Parent node id, when the node is nested (a field inside a DTO, ...). */
+            parent?: string | null;
+            /** @description Source location (`L<line>`), when the node was extracted from source. */
+            source_location?: string | null;
+            /** @description Cross-generation identity used by findings and acknowledgements. */
+            stable_id: string;
+            subtype?: string | null;
+        };
+        /** @description A reference the resolver could not bind. */
+        ContractUnresolved: {
+            /** @description File that produced the reference. */
+            file: string;
+            /** @description Reference family (`route`, `dto`, `table`, `sql`, ...). */
+            kind: string;
+            /** @description Why the reference stayed unbound. */
+            reason: string;
+            /** @description What the resolver tried to bind (a path, a type name, an SQL id, ...). */
+            subject: string;
+        };
         /** @description Create project request */
         CreateProjectRequest: {
             /** @description Directories to exclude */
@@ -2477,6 +2615,28 @@ export interface components {
             /** @description Symbol name (if provided) */
             symbol?: string | null;
         };
+        /** @description Community partition response (stable id groups with metadata). */
+        GraphCommunitiesResponse: {
+            communities: components["schemas"]["GraphCommunityView"][];
+            /** Format: int64 */
+            relation_epoch: number;
+            relation_info?: unknown;
+            success: boolean;
+            /** @description Community count before pagination. */
+            total_communities?: number;
+        };
+        /** @description One community in a response. */
+        GraphCommunityView: {
+            /**
+             * Format: double
+             * @description Intra-community edge density in `0.0..=1.0`.
+             */
+            cohesion?: number;
+            /** @description Stable id of the highest-degree member, when known. */
+            hub?: string | null;
+            /** @description Stable ids of members in ascending order. */
+            members: string[];
+        };
         /** @description Connected components response (stable id groups). */
         GraphComponentsResponse: {
             components: string[][];
@@ -2486,6 +2646,49 @@ export interface components {
             success: boolean;
             /** @description Component count before pagination. */
             total_components?: number;
+        };
+        /** @description Contract impact response. */
+        GraphContractImpactResponse: {
+            /** @description Reachable nodes including the start node. */
+            nodes: components["schemas"]["ContractNode"][];
+            /** Format: int64 */
+            relation_epoch: number;
+            relation_info?: unknown;
+            start: components["schemas"]["ContractNode"];
+            success: boolean;
+            /** @description Whether the node budget stopped the walk early. */
+            truncated: boolean;
+        };
+        /** @description Contract neighborhood response. */
+        GraphContractNeighborhoodResponse: {
+            incoming: components["schemas"]["ContractEdge"][];
+            node: components["schemas"]["ContractNode"];
+            outgoing: components["schemas"]["ContractEdge"][];
+            /** Format: int64 */
+            relation_epoch: number;
+            relation_info?: unknown;
+            success: boolean;
+            /** @description Whether the per-direction edge limit dropped any edge. */
+            truncated: boolean;
+        };
+        /** @description Contract node listing response. */
+        GraphContractNodesResponse: {
+            nodes: components["schemas"]["ContractNode"][];
+            /** Format: int64 */
+            relation_epoch: number;
+            relation_info?: unknown;
+            success: boolean;
+            /** @description Matching nodes before pagination. */
+            total_nodes: number;
+        };
+        /** @description Unresolved reference listing response. */
+        GraphContractUnresolvedResponse: {
+            /** Format: int64 */
+            relation_epoch: number;
+            relation_info?: unknown;
+            success: boolean;
+            total: number;
+            unresolved: components["schemas"]["ContractUnresolved"][];
         };
         /**
          * @description One dependency cycle: the members in traversal order, last member calling
@@ -3960,16 +4163,46 @@ export interface components {
             status: components["schemas"]["WatchStatus"];
             success: boolean;
         };
-        /** @description One connected component of the relation graph, projected to files. */
+        /**
+         * @description One community of the relation graph, projected to files.
+         *
+         *     The projection may overlap: one file appears in every community holding
+         *     one of its entities. Consumers must not assume a file partition.
+         */
         WikiCluster: {
+            /**
+             * Format: double
+             * @description Intra-community edge density in `0.0..=1.0`.
+             */
+            cohesion?: number;
             entity_count: number;
             files: string[];
+            /** @description File holding the hub member, empty when unknown. */
+            hub?: string;
+            /** @description Stable community id within the export, largest community first. */
+            id?: number;
+            /** @description Membership fingerprint, stable for identical membership. */
+            signature?: string;
         };
-        /** @description Connected-component clusters of the relation graph. */
+        /** @description Community partition of the relation graph. */
         WikiClusters: {
-            /** @description Largest component first. */
+            /** @description Largest community first. */
             clusters: components["schemas"]["WikiCluster"][];
+            /** @description Cross-community dependencies, heaviest first. */
+            edges?: components["schemas"]["WikiCommunityEdge"][];
+            /** @description Whether the cross-community edge list hit its cap. */
+            edges_truncated?: boolean;
+            /** @description Stable ids of low-cohesion communities needing attention. */
+            low_cohesion?: number[];
+            /** @description Whether the community list hit its cap. */
             truncated: boolean;
+        };
+        /** @description One cross-community dependency: file edges crossing two communities. */
+        WikiCommunityEdge: {
+            from_community: number;
+            to_community: number;
+            /** @description Number of file-level dependency edges crossing the pair. */
+            weight: number;
         };
         /** @description The full Wiki Context Package export response. */
         WikiContextResponse: {
@@ -4014,10 +4247,15 @@ export interface components {
             nodes: string[];
             truncated: boolean;
         };
-        /** @description Baseline hashes for an incremental invalidation diff. */
+        /**
+         * @description Baseline hashes for an incremental invalidation diff.
+         *
+         *     An empty baseline means the server-side baseline recorded by the last
+         *     export or diff; callers pass an explicit list only for one-off compares.
+         */
         WikiDiffRequest: {
             /** @description File hashes as recorded by a previous export or diff. */
-            baseline: components["schemas"]["WikiFileHash"][];
+            baseline?: components["schemas"]["WikiFileHash"][];
         };
         /** @description Incremental invalidation result for wiki page regeneration. */
         WikiDiffResponse: {
@@ -4025,6 +4263,17 @@ export interface components {
             affected_files: string[];
             /** @description Module labels of the affected files (wiki module pages). */
             affected_modules: string[];
+            /**
+             * Format: int64
+             * @description Data epoch of the baseline the diff was computed against, when known.
+             *     Explicit caller-supplied baselines carry no epoch and leave this empty.
+             */
+            baseline_data_epoch?: number | null;
+            /**
+             * Format: int64
+             * @description Relation epoch recorded with a server-side baseline, when known.
+             */
+            baseline_relation_epoch?: number | null;
             changes: components["schemas"]["WikiFileChange"][];
             /** Format: int64 */
             relation_epoch: number;
@@ -4143,6 +4392,8 @@ export interface components {
             file_graph: string;
             /** @description Module-level (top directory) dependency graph. */
             module_graph: string;
+            /** @description Whether either skeleton hit the edge cap or was built on truncated edges. */
+            truncated?: boolean;
         };
         /** @description One reading-path recommendation. */
         WikiReadingEntry: {
@@ -6381,6 +6632,76 @@ export interface operations {
             };
         };
     };
+    handle_graph_communities: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                domains?: string;
+                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
+                relation_types?: string;
+                include_external?: boolean;
+                /** @description Modularity resolution; larger values yield more communities. */
+                resolution?: number;
+                /** @description Optional hub-exclusion percentile in `0.0..100.0`; empty disables. */
+                hub_percentile?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphCommunitiesResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Index unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     handle_graph_components: {
         parameters: {
             query?: {
@@ -6437,6 +6758,245 @@ export interface operations {
                 };
             };
             /** @description Index unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_graph_contract_impact: {
+        parameters: {
+            query: {
+                /** @description Contract node id to start from. */
+                node: string;
+                /** @description Maximum forward reachability depth. */
+                depth?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphContractImpactResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown contract node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Contract graph unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_graph_contract_node: {
+        parameters: {
+            query: {
+                /** @description Contract node id. */
+                node: string;
+                /** @description Maximum edges returned per direction. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphContractNeighborhoodResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown contract node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Contract graph unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_graph_contract_nodes: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Restrict to one node kind (`http_endpoint`, `dto`, `table`, ...);
+                 *     empty lists every kind.
+                 */
+                kind?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphContractNodesResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Contract graph unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_graph_contract_unresolved: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphContractUnresolvedResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Contract graph unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7584,6 +8144,31 @@ export interface operations {
                 include_snippets: boolean | null;
                 /** @description Whether the package carries deterministic Mermaid graph skeletons. */
                 include_mermaid: boolean | null;
+                /**
+                 * @description Comma-separated section subset: files, entities, dep_graph,
+                 *     external_deps, metrics, clusters, reading_path, mermaid.
+                 *     Absent means every section.
+                 */
+                sections: string | null;
+                /** @description Module label filter: only files in this module are exported. */
+                module: string | null;
+                /** @description Comma-separated exact file paths limiting the export scope. */
+                files: string | null;
+                /** @description Maximum file entries returned after filtering. */
+                file_limit: number | null;
+                /** @description File entries skipped after filtering. */
+                file_offset: number | null;
+                /** @description Maximum entity entries returned after filtering. */
+                entity_limit: number | null;
+                /** @description Entity entries skipped after filtering. */
+                entity_offset: number | null;
+                /**
+                 * @description Pinned data generation the caller read before; mismatches fail fast
+                 *     so paged reads never silently span two index generations.
+                 */
+                expected_data_epoch: number | null;
+                /** @description Pinned relation snapshot epoch; mismatches fail fast like above. */
+                expected_relation_epoch: number | null;
                 /** @description Project id */
                 project_id: number;
             };

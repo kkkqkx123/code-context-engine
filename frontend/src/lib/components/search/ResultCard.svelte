@@ -95,20 +95,13 @@
 			{#if result.sources && result.sources.length > 0}
 				<Badge variant="default">{result.sources.join('+')}</Badge>
 			{/if}
-			{#if entityNames}
-				<Badge variant="default">{entityNames}</Badge>
-			{/if}
-			{#if expansion}
-				<Badge variant="default">{expansion}</Badge>
-			{/if}
-			{#if extraEntities}
-				<Badge variant="default">{extraEntities}</Badge>
-			{/if}
-			{#if result.content_state && result.content_state !== 'full'}
-				<Badge variant="default">{result.content_state}</Badge>
-			{/if}
 		</div>
 	</div>
+	{#if entityNames || expansion || extraEntities || (result.content_state && result.content_state !== 'full')}
+		<div class="list-count">
+			{[entityNames, expansion, extraEntities, result.content_state && result.content_state !== 'full' ? result.content_state : null].filter(Boolean).join(' · ')}
+		</div>
+	{/if}
 
 	{#if result.code_chunk}
 		<div class="code-preview">
