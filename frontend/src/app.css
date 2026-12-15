@@ -179,15 +179,15 @@ h6 {
 }
 
 h1 {
-	font-size: clamp(2.5rem, 5vw, 4rem);
+	font-size: clamp(1.5rem, 3vw, 2rem);
 }
 
 h2 {
-	font-size: clamp(2rem, 4vw, 3rem);
+	font-size: var(--text-title);
 }
 
 h3 {
-	font-size: clamp(1.5rem, 3vw, 2rem);
+	font-size: var(--text-body);
 }
 
 p {
@@ -452,18 +452,12 @@ pre code {
 	min-width: 200px;
 }
 
-.text-input--strong {
-	padding: var(--space-sm);
-	border-color: var(--black);
-	font-size: var(--text-xl);
-}
-
-/* Hero search input — large single-query entry, distinct from compact .text-input. */
+/* Primary query input — body text so it stays below page and card titles, distinct from compact .text-input. */
 .search-hero {
 	width: 100%;
 	font-family: var(--font-sans);
-	font-size: var(--text-title);
-	padding: var(--space-md) var(--space-lg);
+	font-size: var(--text-body);
+	padding: var(--space-sm) var(--space-md);
 	border: var(--border-strong);
 	background: var(--white);
 	color: var(--black);
@@ -577,14 +571,6 @@ pre code {
 		padding: 0 var(--space-md);
 	}
 
-	h1 {
-		font-size: 2rem;
-	}
-
-	h2 {
-		font-size: 1.75rem;
-	}
-
 	/* Touch target optimization - WCAG 2.5.5. Dense control sizes drop their
 	   fixed height so the touch minimum wins. */
 	button,
@@ -681,7 +667,7 @@ input[type='range'] {
 
 .kpi-value {
 	font-family: var(--font-sans);
-	font-size: 2rem;
+	font-size: 1.5rem;
 	font-weight: 700;
 	line-height: 1;
 	letter-spacing: var(--tracking-tight);
@@ -725,7 +711,7 @@ input[type='range'] {
 }
 
 .quick-tile h3 {
-	font-size: 1.1rem;
+	font-size: var(--text-body);
 	margin-bottom: 0.4rem;
 }
 
@@ -917,7 +903,7 @@ input[type='range'] {
 
 .stat-value {
 	font-family: var(--font-sans);
-	font-size: 1.5rem;
+	font-size: var(--text-title);
 	font-weight: 700;
 	letter-spacing: var(--tracking-tight);
 	line-height: 1;
@@ -1099,11 +1085,13 @@ dashboard. Full-width list selection keeps using SelectChip. */
 	background: var(--gray-100);
 }
 
-/* Page section heading — mono uppercase page-level heading. Card-level
-   headings use .section-title, panel headings use .eyebrow-title. */
+/* Page section heading — mono uppercase page-level heading, strengthened
+   with weight and ink so CJK text keeps a clear step above panel labels.
+   Card-level headings use .section-title, panel headings use .eyebrow-title. */
 .section-heading {
-	font-size: var(--text-lg);
-	color: var(--gray-600);
+	font-size: var(--text-xl);
+	font-weight: 700;
+	color: var(--black);
 	margin-bottom: var(--space-md);
 }
 
@@ -1135,7 +1123,7 @@ dashboard. Full-width list selection keeps using SelectChip. */
 
 .desc-value-mono {
 	font-family: var(--font-mono);
-	font-size: var(--text-lg);
+	font-size: var(--text-code);
 	word-break: break-all;
 }
 
@@ -1272,7 +1260,7 @@ dashboard. Full-width list selection keeps using SelectChip. */
 	border: var(--border-soft);
 	background: var(--white);
 	font-family: var(--font-mono);
-	font-size: var(--text-lg);
+	font-size: var(--text-md);
 	color: var(--black);
 }
 

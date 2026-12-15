@@ -100,7 +100,7 @@
 						min="100"
 						max="5000"
 						step="100"
-						class="text-input text-input--strong"
+						class="text-input"
 						disabled={watchStore.isWatching}
 					/>
 				</div>

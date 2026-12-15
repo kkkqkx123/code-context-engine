@@ -147,7 +147,7 @@
 
 	.entity-name {
 		font-family: var(--font-sans);
-		font-size: 1.75rem;
+		font-size: var(--text-title);
 		font-weight: 700;
 		letter-spacing: var(--tracking-tight);
 		line-height: var(--leading-tight);

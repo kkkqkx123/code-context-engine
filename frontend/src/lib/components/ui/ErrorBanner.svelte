@@ -65,7 +65,7 @@
 		border: none;
 		color: var(--white);
 		cursor: pointer;
-		font-size: 1.1rem;
+		font-size: var(--text-body);
 		line-height: 1;
 		flex-shrink: 0;
 	}

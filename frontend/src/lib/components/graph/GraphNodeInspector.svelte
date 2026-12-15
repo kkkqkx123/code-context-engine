@@ -300,7 +300,7 @@
 	}
 
 	.inspector-title {
-		font-size: 1.1rem;
+		font-size: var(--text-body);
 		margin: 0 0 var(--space-sm);
 		word-break: break-word;
 	}
@@ -404,7 +404,7 @@
 	.structural-controls .text-input {
 		min-width: 0;
 		height: 26px;
-		font-size: var(--text-sm);
+		font-size: var(--text-md);
 	}
 
 	.structural-hint {

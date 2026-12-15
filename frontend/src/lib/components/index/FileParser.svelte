@@ -229,7 +229,7 @@
 	.entity-name {
 		font-family: var(--font-sans);
 		font-weight: 700;
-		font-size: 1.1rem;
+		font-size: var(--text-body);
 	}
 
 	.entity-description {

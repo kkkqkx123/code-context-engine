@@ -87,6 +87,7 @@
 		/>
 		<Button
 			variant="primary"
+			size="lg"
 			onclick={() => runSearch(homeQuery)}
 			disabled={!homeQuery.trim()}
 		>
@@ -210,6 +211,7 @@
 		grid-template-columns: 1fr auto;
 		gap: var(--space-md);
 		margin-bottom: var(--space-sm);
+		align-items: center;
 	}
 
 	.home-suggestions {

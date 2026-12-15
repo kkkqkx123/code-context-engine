@@ -167,7 +167,7 @@
 		text-align: center;
 		padding: 3rem;
 		color: var(--gray-600);
-		font-size: 1.1rem;
+		font-size: var(--text-body);
 	}
 
 	.issues-list {

@@ -65,7 +65,7 @@
 
 	.modal-title {
 		margin: 0 0 var(--space-xs);
-		font-size: 1.1rem;
+		font-size: var(--text-body);
 	}
 
 	.modal-body {

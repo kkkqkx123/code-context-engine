@@ -30,7 +30,7 @@
 		bind:value={query}
 		onkeydown={handleKeydown}
 	/>
-	<Button variant="primary" onclick={submit} disabled={!query.trim()}>
+	<Button variant="primary" size="lg" onclick={submit} disabled={!query.trim()}>
 		Search
 	</Button>
 </div>
@@ -41,5 +41,6 @@
 		grid-template-columns: 1fr auto;
 		gap: var(--space-md);
 		margin-bottom: var(--space-lg);
+		align-items: center;
 	}
 </style>

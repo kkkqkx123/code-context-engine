@@ -304,7 +304,7 @@
 	}
 
 	.results-title {
-		font-size: var(--text-title);
+		font-size: var(--text-body);
 		font-weight: 700;
 		letter-spacing: var(--tracking-tight);
 	}

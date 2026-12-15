@@ -97,7 +97,7 @@
 		background: none;
 		border: none;
 		color: var(--white);
-		font-size: 1.5rem;
+		font-size: var(--text-title);
 		cursor: pointer;
 		padding: 0;
 		width: 44px;

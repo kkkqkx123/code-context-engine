@@ -456,7 +456,7 @@
 
 	.brand {
 		font-family: var(--font-sans);
-		font-size: 1.35rem;
+		font-size: var(--text-title);
 		font-weight: 700;
 		letter-spacing: var(--tracking-tight);
 		color: var(--chrome-fg);
