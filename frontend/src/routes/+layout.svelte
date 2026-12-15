@@ -255,11 +255,12 @@
 			>
 			<button
 				type="button"
-				class="collapse-btn mono-label"
+				class="collapse-btn"
 				onclick={() => displayStore.toggleSidebar()}
+				title="Collapse navigation"
 				aria-label="Collapse navigation"
 			>
-				Collapse
+				<Icon name="arrow-left" />
 			</button>
 		</div>
 
@@ -348,6 +349,17 @@
 			>
 				<span class="hamburger"></span>
 			</button>
+			{#if displayStore.sidebarCollapsed}
+				<button
+					type="button"
+					class="expand-btn"
+					onclick={toggleSidebar}
+					title="Expand navigation"
+					aria-label="Expand navigation"
+				>
+					<Icon name="arrow-right" />
+				</button>
+			{/if}
 
 			<nav class="breadcrumb mono-label" aria-label="Breadcrumb">
 				<span class="crumb-group">{crumb.group}</span>
@@ -374,15 +386,6 @@
 						aria-label="Toggle dark theme"
 					>
 						{displayStore.theme === 'dark' ? 'Light' : 'Dark'}
-					</Button>
-					<Button
-						variant="ghost"
-						size="xs"
-						onclick={() => displayStore.toggleDensity()}
-						title="Toggle dense mode"
-						aria-label="Toggle dense mode"
-					>
-						{displayStore.density === 'dense' ? 'Comfort' : 'Dense'}
 					</Button>
 				</div>
 				<div class="topbar-project">
@@ -472,11 +475,15 @@
 	}
 
 	.collapse-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--control-sm);
+		height: var(--control-sm);
 		background: none;
 		border: var(--border-chrome);
 		color: var(--chrome-fg);
-		font-size: var(--text-xs);
-		padding: var(--space-3xs) var(--space-xs);
+		font-size: var(--text-body);
 		cursor: pointer;
 		transition:
 			color var(--duration-fast),
@@ -487,6 +494,32 @@
 	.collapse-btn:hover {
 		color: var(--accent);
 		border-color: var(--accent);
+	}
+
+	.expand-btn {
+		display: none;
+		align-items: center;
+		justify-content: center;
+		width: var(--control-sm);
+		height: var(--control-sm);
+		background: none;
+		border: var(--border-strong);
+		color: var(--black);
+		font-size: var(--text-body);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast),
+			border-color var(--duration-fast),
+			background-color var(--duration-fast);
+	}
+
+	.expand-btn:hover {
+		color: var(--accent);
+		border-color: var(--accent);
+	}
+
+	.app.sidebar-collapsed .expand-btn {
+		display: inline-flex;
 	}
 
 	.status-row {
@@ -587,10 +620,6 @@
 
 	.app.sidebar-collapsed .sidebar {
 		display: none;
-	}
-
-	.app.sidebar-collapsed .menu-toggle {
-		display: flex;
 	}
 
 	/* ─── Main ────────────────────────────────────────────────── */
@@ -744,6 +773,10 @@
 
 		.app.sidebar-collapsed .sidebar {
 			display: flex;
+		}
+
+		.app.sidebar-collapsed .expand-btn {
+			display: none;
 		}
 
 		.collapse-btn,

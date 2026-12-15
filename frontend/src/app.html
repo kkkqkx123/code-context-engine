@@ -9,12 +9,8 @@
 				var displayTheme = localStorage.getItem('cce.displayTheme');
 				document.documentElement.dataset.theme =
 					displayTheme === 'dark' ? 'dark' : 'light';
-				var displayDensity = localStorage.getItem('cce.displayDensity');
-				document.documentElement.dataset.density =
-					displayDensity === 'dense' ? 'dense' : 'comfortable';
 			} catch (e) {
 				document.documentElement.dataset.theme = 'light';
-				document.documentElement.dataset.density = 'comfortable';
 			}
 		</script>
 		%sveltekit.head%

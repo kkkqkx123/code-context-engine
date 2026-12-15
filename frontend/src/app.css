@@ -1355,7 +1355,7 @@ kbd {
 }
 
 /* ─── Display preferences ────────────────────────────────────
-   Dark theme and dense mode are attribute overrides. The :root block stays
+   Dark theme is an attribute override. The :root block stays
    the single source of truth for the shared token catalogue; these blocks
    only remap existing variables so the desktop client keeps reading light
    values. */
@@ -1389,6 +1389,59 @@ kbd {
 	--accent-bg: #3a1a14;
 }
 
+/* Sidebar follows the theme. These rules live in the global stylesheet
+   (component styles cannot hold hex values, and Svelte discards html-rooted
+   selectors as unused). The html ancestor plus the .sidebar scope lift
+   specificity above the scoped sidebar rules regardless of load order, so
+   light text can never leak into the light sidebar. The chrome remap stays
+   web-only; tokens.json keeps the desktop dark-chrome contract untouched. */
+[data-theme='light'] {
+	--chrome-bg: #ffffff;
+	--chrome-fg: #171717;
+	--chrome-input-bg: #f5f5f5;
+	--chrome-input-fg: #171717;
+	--chrome-input-border: #d4d4d4;
+	--chrome-muted: #737373;
+}
+
+html[data-theme='light'] .sidebar {
+	border-right: var(--border-strong);
+}
+
+html[data-theme='light'] .sidebar .nav-item {
+	color: var(--gray-600);
+}
+
+html[data-theme='light'] .sidebar .nav-item:hover {
+	color: var(--black);
+	background: var(--gray-100);
+}
+
+html[data-theme='light'] .sidebar .nav-item.active {
+	color: var(--black);
+	border-left-color: var(--accent);
+	background: var(--gray-100);
+}
+
+html[data-theme='light'] .sidebar .status-text {
+	color: var(--gray-600);
+}
+
+/* Dark sidebar keeps the brand black, with an explicit edge so it separates
+   from the dark page background. Navigation also takes near-white steps:
+   the inverted gray scale would otherwise render it dim on black. */
+html[data-theme='dark'] .sidebar {
+	border-right: 1px solid var(--ops-border);
+}
+
+html[data-theme='dark'] .sidebar .nav-item {
+	color: var(--gray-700);
+}
+
+html[data-theme='dark'] .sidebar .status-text {
+	color: var(--gray-600);
+}
+
 /* Code surfaces stay dark in both themes so token colours keep working. */
 [data-theme='dark'] pre,
 [data-theme='dark'] .code-textarea {
@@ -1405,21 +1458,4 @@ kbd {
 [data-theme='dark'] .badge-danger,
 [data-theme='dark'] .skip-link {
 	color: #fafafa;
-}
-
-/* Dense mode tightens card padding and table rows for ops-heavy pages. */
-[data-density='dense'] {
-	--space-card: 0.75rem;
-	--space-lg: 1rem;
-	--space-xl: 1.25rem;
-}
-
-[data-density='dense'] .table th,
-[data-density='dense'] .table td {
-	padding: var(--space-xs) var(--space-sm);
-}
-
-[data-density='dense'] .tool-input,
-[data-density='dense'] .tool-output {
-	padding: var(--space-sm);
 }

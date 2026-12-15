@@ -1,10 +1,8 @@
 import { browser } from '$app/environment';
 
 export type DisplayTheme = 'light' | 'dark';
-export type DisplayDensity = 'comfortable' | 'dense';
 
 const THEME_KEY = 'cce.displayTheme';
-const DENSITY_KEY = 'cce.displayDensity';
 const SIDEBAR_WIDTH_KEY = 'cce.sidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'cce.sidebarCollapsed';
 
@@ -21,15 +19,6 @@ function readTheme(): DisplayTheme {
 		return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
 	} catch {
 		return 'light';
-	}
-}
-
-function readDensity(): DisplayDensity {
-	if (!browser) return 'comfortable';
-	try {
-		return localStorage.getItem(DENSITY_KEY) === 'dense' ? 'dense' : 'comfortable';
-	} catch {
-		return 'comfortable';
 	}
 }
 
@@ -55,13 +44,11 @@ function readSidebarCollapsed(): boolean {
 
 class DisplayStore {
 	theme = $state<DisplayTheme>('light');
-	density = $state<DisplayDensity>('comfortable');
 	sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	sidebarCollapsed = $state(false);
 
 	init(): void {
 		this.theme = readTheme();
-		this.density = readDensity();
 		this.sidebarWidth = readSidebarWidth();
 		this.sidebarCollapsed = readSidebarCollapsed();
 		this.apply();
@@ -81,22 +68,6 @@ class DisplayStore {
 
 	toggleTheme(): void {
 		this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
-	}
-
-	setDensity(density: DisplayDensity): void {
-		this.density = density;
-		if (browser) {
-			try {
-				localStorage.setItem(DENSITY_KEY, density);
-			} catch {
-				// Storage may be unavailable; the in-memory state still applies.
-			}
-		}
-		this.apply();
-	}
-
-	toggleDensity(): void {
-		this.setDensity(this.density === 'dense' ? 'comfortable' : 'dense');
 	}
 
 	setSidebarWidth(width: number, persist = true): void {
@@ -149,7 +120,6 @@ class DisplayStore {
 		if (!browser) return;
 		try {
 			document.documentElement.dataset.theme = this.theme;
-			document.documentElement.dataset.density = this.density;
 		} catch {
 			// Document may be unavailable during teardown; state stays in memory.
 		}

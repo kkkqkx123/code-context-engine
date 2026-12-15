@@ -13,6 +13,7 @@
 		| 'warning'
 		| 'info'
 		| 'close'
+		| 'arrow-left'
 		| 'arrow-right'
 		| 'arrow-up'
 		| 'arrow-down'
@@ -35,6 +36,7 @@
 		warning: '⚠',
 		info: 'ℹ',
 		close: '×',
+		'arrow-left': '←',
 		'arrow-right': '→',
 		'arrow-up': '▲',
 		'arrow-down': '▼',
