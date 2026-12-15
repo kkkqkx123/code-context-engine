@@ -21,7 +21,6 @@ pub mod actions {
             ToggleCloseToTray,
             ThemeLight,
             ThemeSystem,
-            ToggleDensity,
             ToggleLocale
         ]
     );
@@ -83,7 +82,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-shift-l", ThemeLight, None),
         KeyBinding::new("secondary-shift-s", ThemeSystem, None),
-        KeyBinding::new("secondary-d", ToggleDensity, None),
         KeyBinding::new("secondary-l", ToggleLocale, None),
     ]);
     cx.on_action(|_: &ThemeLight, cx| {
@@ -97,13 +95,6 @@ fn bind_keys(cx: &mut App) {
             settings.theme_mode = crate::settings::ThemeModeSetting::System;
         });
         crate::theme::set_mode(crate::settings::ThemeModeSetting::System, None, cx);
-    });
-    cx.on_action(|_: &ToggleDensity, cx| {
-        let next = crate::settings::global(cx).density.toggled();
-        crate::settings::update(cx, |settings| {
-            settings.density = next;
-        });
-        state::AppState::global(cx).update(cx, |state, cx| state.set_density(next, cx));
     });
     cx.on_action(|_: &ToggleLocale, cx| {
         let next = match crate::i18n::locale(cx) {

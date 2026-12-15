@@ -9,26 +9,27 @@
 pub const PAGE_PAD_X: f32 = 24.0;
 /// Vertical page padding inside a panel body.
 pub const PAGE_PAD_Y: f32 = 32.0;
-/// Card inner padding at comfortable density, matching `--space-xl`.
+/// Card inner padding, matching `--space-xl`.
 pub const CARD_PAD: f32 = 32.0;
-/// Card inner padding at dense density, matching `--space-md`.
-pub const CARD_PAD_DENSE: f32 = 16.0;
 /// Card corner radius, matching `--radius-sm`.
 pub const CARD_RADIUS: f32 = 4.0;
 /// Card header height.
 pub const CARD_HEAD_H: f32 = 52.0;
-/// Default expanded sidebar width.
-pub const SIDEBAR_W: f32 = 200.0;
+/// Default expanded sidebar width, matching the web studio default.
+pub const SIDEBAR_DEFAULT_W: f32 = 240.0;
+/// Minimum sidebar width, matching the web studio drag floor.
+pub const SIDEBAR_MIN_W: f32 = 176.0;
+/// Maximum sidebar width, matching the web studio drag ceiling.
+pub const SIDEBAR_MAX_W: f32 = 320.0;
+/// Clamp a sidebar width into the draggable range.
+pub fn clamp_sidebar_width(width: f32) -> f32 {
+    width.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+}
 /// Maximum content width for document-style pages, matching the web
 /// `.container` cap.
 pub const CONTENT_MAX_W: f32 = 1400.0;
 /// Gap between stacked cards, matching `--space-md`.
 pub const SECTION_GAP: f32 = 16.0;
-
-/// Card inner padding for the active density.
-pub fn card_pad(dense: bool) -> f32 {
-    if dense { CARD_PAD_DENSE } else { CARD_PAD }
-}
 
 #[cfg(test)]
 mod tests {
@@ -44,8 +45,14 @@ mod tests {
     }
 
     #[test]
-    fn card_padding_follows_density() {
-        assert_eq!(card_pad(false), CARD_PAD);
-        assert_eq!(card_pad(true), CARD_PAD_DENSE);
+    fn card_padding_matches_web_studio() {
+        assert_eq!(CARD_PAD, 32.0);
+    }
+
+    #[test]
+    fn sidebar_width_clamps_into_range() {
+        assert_eq!(clamp_sidebar_width(240.0), SIDEBAR_DEFAULT_W);
+        assert_eq!(clamp_sidebar_width(0.0), SIDEBAR_MIN_W);
+        assert_eq!(clamp_sidebar_width(9999.0), SIDEBAR_MAX_W);
     }
 }

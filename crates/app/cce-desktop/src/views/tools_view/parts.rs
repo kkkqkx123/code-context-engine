@@ -5,7 +5,6 @@ use super::*;
 impl ToolsView {
     pub(crate) fn render_answer(&self, answer: &ToolAnswer, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match answer {
             ToolAnswer::Fold(response) => v_flex()
                 .gap_2()
@@ -46,7 +45,7 @@ impl ToolsView {
                         ]
                     })
                     .collect();
-                surface(dense, cx)
+                surface(cx)
                     .child(hint(
                         SharedString::from(format!(
                             "{} -> {} tokens",
@@ -59,7 +58,6 @@ impl ToolsView {
                         PanelKind::Tools,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -91,12 +89,11 @@ impl ToolsView {
                     Column::fixed(t("tools.colOutcome", locale), 90.0),
                     Column::grow(t("tools.colDetail", locale)),
                 ];
-                surface(dense, cx)
+                surface(cx)
                     .child(data_grid(
                         PanelKind::Tools,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -167,13 +164,12 @@ impl ToolsView {
                     )
                     .into_any_element();
                 }
-                surface(dense, cx)
+                surface(cx)
                     .child(hint(SharedString::from(summary), cx))
                     .child(data_grid(
                         PanelKind::Tools,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -204,7 +200,7 @@ impl ToolsView {
                     return empty_state(t("tools.noResults", locale), None, None, cx)
                         .into_any_element();
                 }
-                surface(dense, cx)
+                surface(cx)
                     .child(hint(
                         SharedString::from(format!("{} {}", result.total, t("tools.hits", locale))),
                         cx,
@@ -213,7 +209,6 @@ impl ToolsView {
                         PanelKind::Tools,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -248,12 +243,11 @@ impl ToolsView {
                     return empty_state(t("tools.noSymbols", locale), None, None, cx)
                         .into_any_element();
                 }
-                surface(dense, cx)
+                surface(cx)
                     .child(data_grid(
                         PanelKind::Tools,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -290,7 +284,7 @@ impl ToolsView {
                     return empty_state(t("tools.noReferences", locale), None, None, cx)
                         .into_any_element();
                 }
-                surface(dense, cx)
+                surface(cx)
                     .child(hint(
                         SharedString::from(format!(
                             "{} · {} {}",
@@ -304,7 +298,6 @@ impl ToolsView {
                         PanelKind::Tools,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()

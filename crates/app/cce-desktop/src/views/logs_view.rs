@@ -25,7 +25,6 @@ use crate::i18n::{locale, t};
 use crate::services::logs_service::{self, LogsInput};
 use crate::services::refresh;
 use crate::services::request::{self, Load};
-use crate::state::AppState;
 use crate::views::PanelKind;
 
 const CONFIRM_DELETE: usize = 0;
@@ -221,7 +220,6 @@ impl LogsView {
 
     fn render_entries(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let response = match &self.entries {
             Load::Ready(value) => value,
             Load::Idle => {
@@ -286,15 +284,14 @@ impl LogsView {
                         this.go_to_page(page, cx);
                     })),
             );
-        surface(dense, cx)
-            .child(data_grid(PanelKind::Logs, &columns, &rows, dense, &mut *cx))
+        surface(cx)
+            .child(data_grid(PanelKind::Logs, &columns, &rows, &mut *cx))
             .child(pager)
             .into_any_element()
     }
 
     fn render_files(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let files = match &self.files {
             Load::Ready(value) => value.as_slice(),
             Load::Idle | Load::Loading => &[],
@@ -320,7 +317,7 @@ impl LogsView {
             })
             .collect();
         let mut block =
-            surface(dense, cx).child(data_grid(PanelKind::Logs, &columns, &rows, dense, &mut *cx));
+            surface(cx).child(data_grid(PanelKind::Logs, &columns, &rows, &mut *cx));
         if let Some(client) = ClientStore::client(cx) {
             for file in files {
                 block = block.child(hint(
@@ -338,12 +335,11 @@ impl LogsView {
 
     fn render_config(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let config = match &self.config {
             Load::Ready(value) => Some(value),
             _ => None,
         };
-        let mut block = surface(dense, cx);
+        let mut block = surface(cx);
         if let Some(config) = config {
             block = block
                 .child(stat_line(

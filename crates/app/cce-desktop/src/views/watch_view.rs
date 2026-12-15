@@ -150,7 +150,6 @@ impl WatchView {
 
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match &self.status {
             Load::Idle => hint(t("watch.statusIdle", locale), cx).into_any_element(),
             Load::Loading => loading_row(t("watch.loading", locale), cx).into_any_element(),
@@ -163,7 +162,7 @@ impl WatchView {
                     .iter()
                     .map(|dir| vec![Cell::new(SharedString::from(dir.clone()))])
                     .collect();
-                let mut block = surface(dense, cx).child(stat_line(
+                let mut block = surface(cx).child(stat_line(
                     t("watch.active", locale),
                     if status.active {
                         t("common.yes", locale).to_string()
@@ -189,7 +188,6 @@ impl WatchView {
                         PanelKind::Watch,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()

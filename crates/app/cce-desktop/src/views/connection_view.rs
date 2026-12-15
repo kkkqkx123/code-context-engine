@@ -18,7 +18,7 @@ use gpui_kit::{
 use crate::components::page_body;
 use crate::connection::{ClientStore, DEFAULT_BASE_URL};
 use crate::i18n::{locale, t};
-use crate::metrics::{CARD_RADIUS, CONTENT_MAX_W, card_pad};
+use crate::metrics::{CARD_PAD, CARD_RADIUS, CONTENT_MAX_W};
 use crate::services::connection_service;
 use crate::state::AppState;
 
@@ -101,7 +101,6 @@ impl Render for ConnectionView {
         let locale = locale(cx);
         let theme = cx.theme();
         let busy = self.busy;
-        let dense = AppState::global(cx).read(cx).density.is_dense();
 
         page_body("connection").child(
             div()
@@ -111,7 +110,7 @@ impl Render for ConnectionView {
                 .child(
                     v_flex()
                         .gap_4()
-                        .p(gpui_kit::px(card_pad(dense)))
+                        .p(gpui_kit::px(CARD_PAD))
                         .border_1()
                         .border_color(theme.border)
                         .rounded(gpui_kit::px(CARD_RADIUS))

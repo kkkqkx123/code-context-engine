@@ -21,7 +21,6 @@ use crate::i18n::{locale, t};
 use crate::services::ops_service;
 use crate::services::refresh;
 use crate::services::request::{self, Load};
-use crate::state::AppState;
 
 /// The four health payloads the panel shows.
 struct Answer {
@@ -93,9 +92,8 @@ impl HealthView {
 
     fn render_answer(&self, answer: &Answer, cx: &Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
 
-        let mut block = surface(dense, cx).child(stat_line(
+        let mut block = surface(cx).child(stat_line(
             t("health.overall", locale),
             if answer.health.healthy {
                 t("health.healthy", locale).to_string()

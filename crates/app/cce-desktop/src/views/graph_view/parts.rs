@@ -183,7 +183,6 @@ impl GraphView {
         summary: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let locale = locale(cx);
         if rows.is_empty() {
             return empty_state(
@@ -194,12 +193,12 @@ impl GraphView {
             )
             .into_any_element();
         }
-        let mut block = surface(dense, cx);
+        let mut block = surface(cx);
         if let Some(summary) = summary {
             block = block.child(hint(SharedString::from(summary), cx));
         }
         block
-            .child(data_grid(PanelKind::Graph, columns, rows, dense, &mut *cx))
+            .child(data_grid(PanelKind::Graph, columns, rows, &mut *cx))
             .into_any_element()
     }
 
@@ -240,7 +239,6 @@ impl GraphView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let node_columns = [
             Column::grow(t("graph.colLabel", locale)),
             Column::fixed(t("graph.colKind", locale), 100.0),
@@ -287,18 +285,16 @@ impl GraphView {
             .gap_3()
             .w_full()
             .child(hint(SharedString::from(summary), cx))
-            .child(surface(dense, cx).child(data_grid(
+            .child(surface(cx).child(data_grid(
                 PanelKind::Graph,
                 &node_columns,
                 &node_rows,
-                dense,
                 &mut *cx,
             )))
-            .child(surface(dense, cx).child(data_grid(
+            .child(surface(cx).child(data_grid(
                 PanelKind::Graph,
                 &edge_columns,
                 &edge_rows,
-                dense,
                 &mut *cx,
             )))
             .into_any_element()
@@ -545,9 +541,8 @@ impl GraphView {
             )
             .into_any_element();
         }
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let theme = cx.theme();
-        surface(dense, cx)
+        surface(cx)
             .child(
                 div()
                     .h(px(CANVAS_HEIGHT))

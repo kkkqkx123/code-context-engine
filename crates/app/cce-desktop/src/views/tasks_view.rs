@@ -328,7 +328,6 @@ impl TasksView {
 
     fn render_dead(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match &self.dead {
             Load::Idle => hint(t("tasks.deadIdle", locale), cx).into_any_element(),
             Load::Loading => loading_row(t("tasks.loading", locale), cx).into_any_element(),
@@ -404,7 +403,7 @@ impl TasksView {
                             .label(t("tasks.acknowledgeSelected", locale))
                             .on_click(cx.listener(|this, _, _, cx| this.acknowledge_selected(cx))),
                     );
-                surface(dense, cx)
+                surface(cx)
                     .child(stat_line(
                         t("tasks.selected", locale),
                         self.selected.len().to_string(),
@@ -419,13 +418,12 @@ impl TasksView {
 
     fn render_queue(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match &self.queue {
             Load::Idle => hint(t("tasks.queueIdle", locale), cx).into_any_element(),
             Load::Loading => loading_row(t("tasks.loading", locale), cx).into_any_element(),
             Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
             Load::Ready(response) => {
-                let mut block = surface(dense, cx)
+                let mut block = surface(cx)
                     .child(stat_line(
                         t("tasks.pending", locale),
                         response.pending_count.to_string(),
@@ -457,7 +455,6 @@ impl TasksView {
                         PanelKind::Tasks,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ));
                 }

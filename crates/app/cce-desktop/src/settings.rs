@@ -1,6 +1,6 @@
 //! Persisted desktop settings.
 //!
-//! Window geometry, theme, density, interface language and the most recent
+//! Window geometry, theme, interface language and the most recent
 //! base URL survive restarts. Credentials never touch disk: an explicit token
 //! lives only in the running process, and the environment fallback is read at
 //! client construction time.
@@ -21,28 +21,6 @@ pub enum ThemeModeSetting {
     #[default]
     System,
     Light,
-}
-
-/// Row density for future tables and cards, mirroring the web spacing scale.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Density {
-    #[default]
-    Comfortable,
-    Dense,
-}
-
-impl Density {
-    pub fn is_dense(self) -> bool {
-        matches!(self, Self::Dense)
-    }
-
-    pub fn toggled(self) -> Self {
-        match self {
-            Self::Comfortable => Self::Dense,
-            Self::Dense => Self::Comfortable,
-        }
-    }
 }
 
 /// Interface language persisted across runs. English is the default;
@@ -80,9 +58,13 @@ pub struct Settings {
     #[serde(default)]
     pub theme_mode: ThemeModeSetting,
     #[serde(default)]
-    pub density: Density,
-    #[serde(default)]
     pub locale: Locale,
+    /// Sidebar width in logical pixels, clamped into the draggable range.
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: f32,
+    /// Whether the sidebar is folded out of the layout.
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
     #[serde(default)]
     pub window: Option<WindowGeometry>,
     #[serde(default)]
@@ -106,12 +88,17 @@ fn default_graph_max_nodes() -> usize {
     crate::graph::model::DEFAULT_MAX_NODES
 }
 
+fn default_sidebar_width() -> f32 {
+    crate::metrics::SIDEBAR_DEFAULT_W
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme_mode: ThemeModeSetting::default(),
-            density: Density::default(),
             locale: Locale::default(),
+            sidebar_width: default_sidebar_width(),
+            sidebar_collapsed: false,
             window: None,
             close_behavior: CloseBehavior::default(),
             last_base_url: None,
@@ -217,11 +204,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_select_light_comfortable_english() {
+    fn defaults_select_light_english() {
         let settings = Settings::default();
         assert_eq!(settings.theme_mode, ThemeModeSetting::System);
-        assert_eq!(settings.density, Density::Comfortable);
         assert_eq!(settings.locale, Locale::En);
+        assert_eq!(settings.sidebar_width, default_sidebar_width());
+        assert!(!settings.sidebar_collapsed);
         assert_eq!(settings.window, None);
         assert_eq!(settings.close_behavior, CloseBehavior::MinimizeToTray);
         assert_eq!(settings.last_base_url, None);
@@ -230,19 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn density_toggles() {
-        assert_eq!(Density::Comfortable.toggled(), Density::Dense);
-        assert_eq!(Density::Dense.toggled(), Density::Comfortable);
-        assert!(Density::Dense.is_dense());
-        assert!(!Density::Comfortable.is_dense());
-    }
-
-    #[test]
     fn settings_round_trip_through_toml() {
         let settings = Settings {
             theme_mode: ThemeModeSetting::Light,
-            density: Density::Dense,
             locale: Locale::Zh,
+            sidebar_width: 260.0,
+            sidebar_collapsed: true,
             window: Some(WindowGeometry {
                 x: 10.0,
                 y: 20.0,

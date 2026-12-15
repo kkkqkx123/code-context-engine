@@ -10,7 +10,7 @@
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 
 use crate::navigator::{NavRequest, Target};
-use crate::settings::{Density, Locale};
+use crate::settings::Locale;
 
 /// Connection lifecycle as displayed in the status bar and by view switching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +57,8 @@ pub struct AppState {
     pub base_url: Option<SharedString>,
     pub health: Option<HealthSummary>,
     pub locale: Locale,
-    pub density: Density,
+    pub sidebar_width: f32,
+    pub sidebar_collapsed: bool,
     projects: Vec<ProjectEntry>,
     active_project: Option<i64>,
     nav: Option<NavRequest>,
@@ -73,13 +74,15 @@ impl AppState {
     pub fn init(cx: &mut App) {
         let settings = crate::settings::global(cx);
         let locale = settings.locale;
-        let density = settings.density;
+        let sidebar_width = crate::metrics::clamp_sidebar_width(settings.sidebar_width);
+        let sidebar_collapsed = settings.sidebar_collapsed;
         let entity = cx.new(|_| Self {
             status: ConnectionStatus::Disconnected,
             base_url: None,
             health: None,
             locale,
-            density,
+            sidebar_width,
+            sidebar_collapsed,
             projects: Vec::new(),
             active_project: None,
             nav: None,
@@ -100,9 +103,15 @@ impl AppState {
         cx.notify();
     }
 
-    /// Switch the row density and notify observers.
-    pub fn set_density(&mut self, density: Density, cx: &mut gpui_kit::Context<Self>) {
-        self.density = density;
+    /// Persist a sidebar width and notify observers so the layout re-renders.
+    pub fn set_sidebar_width(&mut self, width: f32, cx: &mut gpui_kit::Context<Self>) {
+        self.sidebar_width = crate::metrics::clamp_sidebar_width(width);
+        cx.notify();
+    }
+
+    /// Fold the sidebar out of the layout and notify observers.
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut gpui_kit::Context<Self>) {
+        self.sidebar_collapsed = collapsed;
         cx.notify();
     }
 

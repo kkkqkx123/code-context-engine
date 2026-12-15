@@ -333,12 +333,11 @@ impl StorageView {
     /// its own shows up without a manual refresh.
     fn render_qdrant(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let body = match &self.qdrant {
             Load::Idle => hint(t("storage.qdrantIdle", locale), cx).into_any_element(),
             Load::Loading => loading_row(t("storage.qdrantLoading", locale), cx).into_any_element(),
             Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
-            Load::Ready(response) => surface(dense, cx)
+            Load::Ready(response) => surface(cx)
                 .child(stat_line(
                     t("storage.qdrantState", locale),
                     response.status.to_string(),
@@ -407,7 +406,6 @@ impl StorageView {
 
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match &self.status {
             Load::Idle => hint(t("storage.statusIdle", locale), cx).into_any_element(),
             Load::Loading => loading_row(t("storage.loading", locale), cx).into_any_element(),
@@ -450,7 +448,7 @@ impl StorageView {
                         ]
                     })
                     .collect();
-                surface(dense, cx)
+                surface(cx)
                     .child(stat_line(
                         t("storage.totalDisk", locale),
                         format!("{:.1} MB", status.total_disk_usage_mb),
@@ -460,7 +458,6 @@ impl StorageView {
                         PanelKind::Storage,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -470,12 +467,11 @@ impl StorageView {
 
     fn render_stats(&self, cx: &Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match &self.stats {
             Load::Idle => hint(t("storage.statsIdle", locale), cx).into_any_element(),
             Load::Loading => loading_row(t("storage.loading", locale), cx).into_any_element(),
             Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
-            Load::Ready(response) => surface(dense, cx)
+            Load::Ready(response) => surface(cx)
                 .child(stat_line(
                     t("storage.files", locale),
                     response.statistics.total_files.to_string(),

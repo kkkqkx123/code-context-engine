@@ -68,7 +68,6 @@ mod tests {
             "status.connected",
             "health.title",
             "theme.light",
-            "density.dense",
             "search.title",
             "graph.title",
             "entity.title",

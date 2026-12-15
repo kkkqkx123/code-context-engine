@@ -9,7 +9,7 @@
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, px};
 
-use crate::metrics::{CARD_RADIUS, SECTION_GAP, card_pad};
+use crate::metrics::{CARD_PAD, CARD_RADIUS, SECTION_GAP};
 use crate::services::export_service;
 use crate::views::PanelKind;
 
@@ -116,12 +116,11 @@ pub fn data_grid(
     kind: PanelKind,
     columns: &[Column],
     rows: &[Vec<Cell>],
-    dense: bool,
     cx: &mut App,
 ) -> Div {
     export_service::capture(kind, columns, rows, cx);
     let theme = cx.theme();
-    let row_pad = if dense { 4.0 } else { 8.0 };
+    let row_pad = 8.0;
 
     let header = h_flex()
         .gap_3()
@@ -162,11 +161,11 @@ pub fn data_grid(
 }
 
 /// Bordered surface a panel result sits on.
-pub fn surface(dense: bool, cx: &App) -> Div {
+pub fn surface(cx: &App) -> Div {
     v_flex()
         .w_full()
         .gap(px(SECTION_GAP))
-        .p(px(card_pad(dense) / 2.0))
+        .p(px(CARD_PAD / 2.0))
         .border_1()
         .border_color(cx.theme().border)
         .rounded(px(CARD_RADIUS))

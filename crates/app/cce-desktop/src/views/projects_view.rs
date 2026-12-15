@@ -331,7 +331,6 @@ impl ProjectsView {
 
     fn render_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let active = AppState::global(cx).read(cx).active_project_id();
         let columns = [
             Column::grow(t("projects.colName", locale)),
@@ -363,12 +362,11 @@ impl ProjectsView {
                 ]
             })
             .collect();
-        surface(dense, cx)
+        surface(cx)
             .child(data_grid(
                 PanelKind::Projects,
                 &columns,
                 &rows,
-                dense,
                 &mut *cx,
             ))
             .into_any_element()

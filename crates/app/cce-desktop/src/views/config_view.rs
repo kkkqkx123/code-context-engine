@@ -335,11 +335,10 @@ impl ConfigView {
 
     fn render_answer(&self, answer: &ConfigAnswer, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let theme = cx.theme().colors;
         match answer {
             ConfigAnswer::Info(response) => {
-                let mut block = surface(dense, cx)
+                let mut block = surface(cx)
                     .child(stat_line(
                         t("config.initialized", locale),
                         if response.initialized {
@@ -414,7 +413,7 @@ impl ConfigView {
                         Cell::new(SharedString::from(warning.suggestion.clone())),
                     ]);
                 }
-                let mut block = surface(dense, cx).child(stat_line(
+                let mut block = surface(cx).child(stat_line(
                     t("config.valid", locale),
                     if response.valid {
                         t("common.yes", locale).to_string()
@@ -432,7 +431,6 @@ impl ConfigView {
                     PanelKind::Config,
                     &columns,
                     &rows,
-                    dense,
                     &mut *cx,
                 ));
                 block.into_any_element()
@@ -442,13 +440,12 @@ impl ConfigView {
 
     fn render_project(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let version = match &self.project {
             Load::Ready(value) => value.config_version.to_string(),
             _ => "-".to_string(),
         };
         let mut block =
-            surface(dense, cx).child(stat_line(t("config.profileVersion", locale), version, cx));
+            surface(cx).child(stat_line(t("config.profileVersion", locale), version, cx));
         if let Load::Failed(failure) = &self.project {
             block = block.child(failure_block(failure, locale, cx));
         }
@@ -463,8 +460,7 @@ impl ConfigView {
 
     fn render_llm(&self, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
-        let mut block = surface(dense, cx);
+        let mut block = surface(cx);
         match &self.llm {
             Load::Ready(overview) => {
                 let columns = [
@@ -518,7 +514,6 @@ impl ConfigView {
                         PanelKind::Config,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ));
                 if !overview.missing_api_key_providers.is_empty() {

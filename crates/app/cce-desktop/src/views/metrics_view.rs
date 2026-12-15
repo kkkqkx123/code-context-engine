@@ -192,7 +192,6 @@ impl MetricsView {
 
     fn render_answer(&self, answer: &MetricsAnswer, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match answer {
             MetricsAnswer::Text(text) => self.mono_block(text.clone(), cx),
             MetricsAnswer::Json(value) => {
@@ -232,12 +231,11 @@ impl MetricsView {
                         ]
                     })
                     .collect();
-                surface(dense, cx)
+                surface(cx)
                     .child(data_grid(
                         PanelKind::Metrics,
                         &columns,
                         &cells,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()

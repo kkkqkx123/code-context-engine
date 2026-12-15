@@ -14,7 +14,7 @@ use gpui_kit::component::{
     h_flex,
     sidebar::{
         Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
-        SidebarMenuItem,
+        SidebarMenuItem, SidebarToggleButton,
     },
     status_bar::StatusBar,
     v_flex,
@@ -23,19 +23,21 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
+use gpui_kit::base::{ResizableState, h_resizable, resizable_panel};
 
 use crate::dock_layout::{self, LAYOUT_VERSION};
 use crate::i18n::{locale, set_locale, t};
-use crate::metrics::SIDEBAR_W;
+use crate::metrics::{SIDEBAR_MAX_W, SIDEBAR_MIN_W, clamp_sidebar_width};
 use crate::navigator::Applied;
 use crate::services::connection_service;
-use crate::settings::{Density, Locale, ThemeModeSetting};
+use crate::settings::{Locale, ThemeModeSetting};
 use crate::state::{AppState, ConnectionStatus};
 use crate::views::PanelKind;
 
 /// One active dock layout, held for the lifetime of the window.
 pub struct MainWindow {
     dock_area: Entity<DockArea>,
+    resize_state: Entity<ResizableState>,
     _skin: Rc<DockSkin>,
     selected: PanelKind,
     scope: Option<i64>,
@@ -92,6 +94,7 @@ impl MainWindow {
 
         let mut this = Self {
             dock_area,
+            resize_state: cx.new(|_| ResizableState::default()),
             _skin: skin,
             selected,
             scope,
@@ -248,14 +251,37 @@ impl MainWindow {
     fn render_sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
         let locale = locale(cx);
         let theme = cx.theme();
+        let snapshot = AppState::global(cx).read(cx);
+        let collapsed = snapshot.sidebar_collapsed;
+        let width = snapshot.sidebar_width;
         Sidebar::new("cce-nav")
-            .collapsible(SidebarCollapsible::None)
-            .w(px(SIDEBAR_W))
+            .collapsible(SidebarCollapsible::Offcanvas)
+            .collapsed(collapsed)
+            .w(px(width))
             .header(
                 SidebarHeader::new().child(
-                    div()
-                        .text_sm()
-                        .child(SharedString::from(t("app.name", locale))),
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .child(
+                            div()
+                                .text_sm()
+                                .child(SharedString::from(t("app.name", locale))),
+                        )
+                        .child(
+                            SidebarToggleButton::new()
+                                .collapsed(collapsed)
+                                .accessibility_label(t("sidebar.collapse", locale))
+                                .on_click(move |_, _, cx| {
+                                    crate::settings::update(cx, |settings| {
+                                        settings.sidebar_collapsed = !collapsed;
+                                    });
+                                    AppState::global(cx).update(cx, |state, cx| {
+                                        state.set_sidebar_collapsed(!collapsed, cx);
+                                    });
+                                }),
+                        ),
                 ),
             )
             .child(
@@ -353,6 +379,7 @@ impl MainWindow {
         let locale = locale(cx);
         let theme = cx.theme();
         let state = AppState::global(cx).read(cx);
+        let collapsed = state.sidebar_collapsed;
         let (status_key, status_color) = match state.status {
             ConnectionStatus::Connected => ("status.connected", theme.success),
             ConnectionStatus::Connecting => ("status.connecting", theme.warning),
@@ -366,10 +393,6 @@ impl MainWindow {
         let theme_label = match crate::settings::global(cx).theme_mode {
             ThemeModeSetting::System => t("theme.system", locale),
             ThemeModeSetting::Light => t("theme.light", locale),
-        };
-        let density_label = match state.density {
-            Density::Comfortable => t("density.comfortable", locale),
-            Density::Dense => t("density.dense", locale),
         };
         let locale_label = match locale {
             Locale::En => "中文",
@@ -392,7 +415,23 @@ impl MainWindow {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(project),
-                    ),
+                    )
+                    .when(collapsed, |this| {
+                        this.child(
+                            Button::new("status-sidebar")
+                                .ghost()
+                                .small()
+                                .label(t("sidebar.expand", locale))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    crate::settings::update(cx, |settings| {
+                                        settings.sidebar_collapsed = false;
+                                    });
+                                    AppState::global(cx).update(cx, |state, cx| {
+                                        state.set_sidebar_collapsed(false, cx);
+                                    });
+                                })),
+                        )
+                    }),
             )
             .right(
                 h_flex()
@@ -426,21 +465,6 @@ impl MainWindow {
                                     settings.theme_mode = next;
                                 });
                                 crate::theme::set_mode(next, Some(window), cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("status-density")
-                            .ghost()
-                            .small()
-                            .label(density_label)
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                let next = crate::settings::global(cx).density.toggled();
-                                crate::settings::update(cx, |settings| {
-                                    settings.density = next;
-                                });
-                                AppState::global(cx).update(cx, |state, cx| {
-                                    state.set_density(next, cx);
-                                });
                             })),
                     )
                     .child(
@@ -481,17 +505,45 @@ impl Render for MainWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.dock_area.clone().into_any_element();
         let palette = self.render_palette(cx);
+        let (collapsed, width) = {
+            let snapshot = AppState::global(cx).read(cx);
+            (snapshot.sidebar_collapsed, snapshot.sidebar_width)
+        };
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.render_sidebar(cx))
-                    .child(v_flex().flex_1().min_w_0().min_h_0().child(content)),
+                h_resizable("cce-main-layout")
+                    .with_state(&self.resize_state)
+                    .on_resize(|state, _, cx| {
+                        let width = state
+                            .read(cx)
+                            .sizes()
+                            .first()
+                            .map(|size| f32::from(*size))
+                            .unwrap_or(crate::metrics::SIDEBAR_DEFAULT_W);
+                        let width = clamp_sidebar_width(width);
+                        crate::settings::update(cx, |settings| {
+                            settings.sidebar_width = width;
+                        });
+                        AppState::global(cx).update(cx, |state, cx| {
+                            state.set_sidebar_width(width, cx);
+                        });
+                    })
+                    .child(
+                        resizable_panel()
+                            .size(px(width))
+                            .size_range(px(SIDEBAR_MIN_W)..px(SIDEBAR_MAX_W))
+                            .fixed()
+                            .flex_none()
+                            .visible(!collapsed)
+                            .child(self.render_sidebar(cx).into_any_element()),
+                    )
+                    .child(
+                        resizable_panel()
+                            .child(v_flex().flex_1().min_w_0().min_h_0().child(content)),
+                    ),
             )
             .child(self.render_status_bar(cx))
             .child(palette)

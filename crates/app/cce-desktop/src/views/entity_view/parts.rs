@@ -38,11 +38,10 @@ impl EntityView {
 
     pub(crate) fn render_answer(&self, answer: &EntityAnswer, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match answer {
             EntityAnswer::Detail(response) => {
                 let function = &response.function;
-                let mut block = surface(dense, cx)
+                let mut block = surface(cx)
                     .child(
                         div()
                             .text_sm()
@@ -248,19 +247,17 @@ impl EntityView {
         summary: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         let locale = locale(cx);
         if rows.is_empty() {
             return empty_state(t("entity.noRows", locale), Some(summary.into()), None, cx)
                 .into_any_element();
         }
-        surface(dense, cx)
+        surface(cx)
             .child(hint(SharedString::from(summary), cx))
             .child(data_grid(
                 PanelKind::Entities,
                 columns,
                 rows,
-                dense,
                 &mut *cx,
             ))
             .into_any_element()

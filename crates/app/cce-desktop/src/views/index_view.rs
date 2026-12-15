@@ -224,9 +224,8 @@ impl IndexView {
 
     fn render_answer(&self, answer: &IndexAnswer, cx: &mut Context<Self>) -> AnyElement {
         let locale = locale(cx);
-        let dense = AppState::global(cx).read(cx).density.is_dense();
         match answer {
-            IndexAnswer::Full(response) => surface(dense, cx)
+            IndexAnswer::Full(response) => surface(cx)
                 .child(stat_line(
                     t("index.filesIndexed", locale),
                     response.files_indexed.to_string(),
@@ -264,7 +263,7 @@ impl IndexView {
                 ))
                 .child(hint(SharedString::from(response.message.clone()), cx))
                 .into_any_element(),
-            IndexAnswer::Incremental(response) => surface(dense, cx)
+            IndexAnswer::Incremental(response) => surface(cx)
                 .child(stat_line(
                     t("index.filesIndexed", locale),
                     response.files_indexed.to_string(),
@@ -315,7 +314,7 @@ impl IndexView {
                     )
                     .into_any_element();
                 }
-                surface(dense, cx)
+                surface(cx)
                     .child(hint(
                         SharedString::from(format!(
                             "{} · {} · {} {}",
@@ -330,7 +329,6 @@ impl IndexView {
                         PanelKind::Index,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
@@ -368,7 +366,7 @@ impl IndexView {
                     )
                     .into_any_element();
                 }
-                surface(dense, cx)
+                surface(cx)
                     .child(hint(
                         SharedString::from(format!(
                             "{} / {} · {} ms",
@@ -380,12 +378,11 @@ impl IndexView {
                         PanelKind::Index,
                         &columns,
                         &rows,
-                        dense,
                         &mut *cx,
                     ))
                     .into_any_element()
             }
-            IndexAnswer::Stats(response) => surface(dense, cx)
+            IndexAnswer::Stats(response) => surface(cx)
                 .child(stat_line(
                     t("index.files", locale),
                     response.statistics.total_files.to_string(),
