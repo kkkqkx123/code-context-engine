@@ -383,13 +383,6 @@
 		word-break: break-all;
 	}
 
-	.relation-meta {
-		margin: 0.15rem 0 0;
-		font-family: var(--font-mono);
-		font-size: var(--text-micro);
-		color: var(--gray-500);
-	}
-
 	.kind-note {
 		display: block;
 		color: var(--gray-500);

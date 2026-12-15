@@ -162,10 +162,4 @@
 		padding-left: var(--space-xs);
 		word-break: break-all;
 	}
-
-	.relation-meta {
-		font-family: var(--font-mono);
-		font-size: var(--text-micro);
-		color: var(--gray-500);
-	}
 </style>

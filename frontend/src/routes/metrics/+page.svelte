@@ -7,6 +7,8 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import ListShell from '$lib/components/ui/ListShell.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import FieldCheck from '$lib/components/ui/FieldCheck.svelte';
 	import { onMount } from 'svelte';
@@ -182,51 +184,58 @@
 
 			{#if historyError}
 				<InlineError message={historyError} />
-			{:else if historyRows.length === 0}
-				<LoadingState
-					message={historyLoaded
-						? 'No metric records in the selected range'
-						: 'Loading metric history...'}
-				/>
 			{:else}
-				<div class="table-wrap">
-					<table class="table">
-						<thead>
-							<tr>
-								<th>Metric</th>
-								<th>Type</th>
-								<th>Operation</th>
-								<th>Count</th>
-								<th>Avg</th>
-								<th>Median</th>
-								<th>P90</th>
-								<th>P99</th>
-								<th>Max</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each historyRows as row (row.metric_name + row.timestamp + row.operation_type)}
+				<ListShell
+					loading={historyLoading}
+					loadingMessage="Loading metric history..."
+					empty={historyRows.length === 0}
+					emptyMessage="No metric records in the selected range."
+				>
+					{#snippet header()}
+						{#if historyRows.length > 0}
+							<span class="list-count"
+								>{historyRows.length} aggregated rows</span
+							>
+						{/if}
+					{/snippet}
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
 								<tr>
-									<td class="font-mono">{row.metric_name}</td>
-									<td
-										><Badge
-											label={row.metric_type}
-											variant={typeBadgeVariant(row.metric_type)}
-										/></td
-									>
-									<td class="font-mono">{row.operation_type ?? '-'}</td>
-									<td>{row.count}</td>
-									<td>{formatNumber(row.avg)}</td>
-									<td>{formatNumber(row.median)}</td>
-									<td>{formatNumber(row.p90)}</td>
-									<td>{formatNumber(row.p99)}</td>
-									<td>{formatNumber(row.max)}</td>
+									<th>Metric</th>
+									<th>Type</th>
+									<th>Operation</th>
+									<th>Count</th>
+									<th>Avg</th>
+									<th>Median</th>
+									<th>P90</th>
+									<th>P99</th>
+									<th>Max</th>
 								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-				<div class="result-count">{historyRows.length} aggregated rows</div>
+							</thead>
+							<tbody>
+								{#each historyRows as row (row.metric_name + row.timestamp + row.operation_type)}
+									<tr>
+										<td class="font-mono">{row.metric_name}</td>
+										<td
+											><Badge
+												label={row.metric_type}
+												variant={typeBadgeVariant(row.metric_type)}
+											/></td
+										>
+										<td class="font-mono">{row.operation_type ?? '-'}</td>
+										<td>{row.count}</td>
+										<td>{formatNumber(row.avg)}</td>
+										<td>{formatNumber(row.median)}</td>
+										<td>{formatNumber(row.p90)}</td>
+										<td>{formatNumber(row.p99)}</td>
+										<td>{formatNumber(row.max)}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</ListShell>
 			{/if}
 		</Card>
 
@@ -258,7 +267,7 @@
 		</Card>
 
 		<Card title="Retention Cleanup" subtitle="Delete historical metric records">
-			<p class="cleanup-warning">
+			<p class="reload-description">
 				Deleted metric history cannot be recovered. Live system metrics are
 				unaffected.
 			</p>
@@ -282,7 +291,7 @@
 				</Button>
 			</div>
 			{#if cleanupMessage}
-				<div class="inline-success">{cleanupMessage}</div>
+				<Notice variant="info" message={cleanupMessage} />
 			{/if}
 			{#if cleanupError}
 				<InlineError message={cleanupError} />
@@ -313,39 +322,6 @@
 {/if}
 
 <style>
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: var(--text-code);
-	}
-
-	th {
-		font-size: var(--text-xs);
-		color: var(--gray-600);
-		text-align: left;
-		padding: 0.6rem var(--space-sm);
-		border-bottom: var(--border-muted);
-		background: var(--gray-50);
-		white-space: nowrap;
-	}
-
-	td {
-		padding: 0.55rem var(--space-sm);
-		border-bottom: var(--border-muted);
-		white-space: nowrap;
-	}
-
-	tr:last-child td {
-		border-bottom: none;
-	}
-
-	.result-count {
-		margin-top: var(--space-sm);
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		color: var(--gray-500);
-	}
-
 	.prom-output {
 		background: var(--gray-900);
 		color: var(--gray-200);
@@ -355,20 +331,5 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		line-height: var(--leading-normal);
-	}
-
-	.cleanup-warning {
-		color: var(--gray-600);
-		margin-bottom: var(--space-md);
-		line-height: var(--leading-relaxed);
-	}
-
-	.inline-success {
-		margin-top: var(--space-md);
-		padding: 0.6rem var(--space-sm);
-		border: 1px solid var(--success);
-		color: var(--success);
-		font-family: var(--font-mono);
-		font-size: var(--text-md);
 	}
 </style>

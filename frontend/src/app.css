@@ -906,13 +906,9 @@ input[type='range'] {
 	padding: var(--space-lg);
 }
 
-/* Statistic group — single source for KPI-like numbers outside .kpi-card. */
-.stat-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-	gap: var(--space-md);
-}
-
+/* Statistic group — label/value typography for KPI-like numbers rendered
+   without a card box (index stats, retry queues). Boxed metrics use
+   .kpi-grid with the KpiCard component. */
 .stat-label {
 	font-size: var(--text-xs);
 	color: var(--gray-600);
@@ -1170,6 +1166,44 @@ dashboard. Full-width list selection keeps using SelectChip. */
 	margin: 0;
 	padding: 0;
 	list-style: none;
+}
+
+/* Unified list shell — single source for the toolbar → count → body →
+   pagination order. Card grids keep .card-grid, selectable rows keep
+   .scroll-list + .selectable-row, tables keep .table-wrap + .table; every
+   other vertical result collection uses .list-stack. */
+.list-shell {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-md);
+	min-width: 0;
+}
+
+/* Mono count line above a list body (totals, page position). */
+.list-count {
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	color: var(--gray-600);
+}
+
+/* Relation meta note under graph labels and search counts. */
+.relation-meta {
+	font-family: var(--font-mono);
+	font-size: var(--text-micro);
+	color: var(--gray-500);
+}
+
+/* Vertical card/row stack for heterogeneous results (search cards,
+   disclosure rows). Replaces per-page .results-list/.summary-list copies. */
+.list-stack {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-md);
+	margin-bottom: var(--space-xl);
+}
+
+.list-stack--compact {
+	gap: var(--space-xs);
 }
 
 /* Status dot — single source for online/offline and health indicators.

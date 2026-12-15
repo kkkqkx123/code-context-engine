@@ -2,6 +2,7 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import ToolShell from '$lib/components/tools/ToolShell.svelte';
 	import ToolField from '$lib/components/tools/ToolField.svelte';
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
@@ -97,7 +98,7 @@
 			<Badge label={`${result.total} matches`} variant="info" />
 		</div>
 		{#if result.results.length === 0}
-			<p class="empty-hint">No BM25 hits for the query.</p>
+			<EmptyState message="No BM25 hits for the query." />
 		{:else}
 			{#each result.results as item (item.chunk_id)}
 				<div class="hit">
@@ -105,7 +106,7 @@
 						<span class="hit-title">{item.title || item.file_path}</span>
 						<Badge label={item.score.toFixed(3)} variant="default" />
 					</div>
-					<p class="hit-location mono">
+					<p class="hit-location font-mono">
 						{item.file_path}:{item.start_line}-{item.end_line}
 					</p>
 					<p class="hit-snippet">{item.snippet}</p>

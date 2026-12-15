@@ -247,7 +247,7 @@
 					</div>
 				{/if}
 
-				<div class="results-list" class:compact>
+				<div class="list-stack" class:list-stack--compact={compact}>
 					{#each paginatedResults as result, i ((result.entity_ids ?? []).join(',') + '-' + i)}
 						<ResultCard
 							{result}
@@ -260,6 +260,7 @@
 
 				{#if hasMore || searchStore.pagination.page > 1}
 					<Pagination
+						mode="cumulative"
 						page={searchStore.pagination.page}
 						total={null}
 						nextLabel="Load more"
@@ -267,7 +268,6 @@
 						onNext={nextPage}
 						prevDisabled={searchStore.pagination.page === 1}
 						nextDisabled={!hasMore}
-						hint="Results are cumulative: Load more expands the query range and keeps already loaded pages; it does not jump to a precomputed page."
 					/>
 				{/if}
 			{:else if searchStore.query && !searchStore.error}
@@ -314,23 +314,5 @@
 		font-size: var(--text-md);
 		font-weight: 400;
 		color: var(--gray-500);
-	}
-
-	.results-list {
-		display: grid;
-		gap: var(--space-md);
-		margin-bottom: var(--space-xl);
-	}
-
-	.results-list.compact {
-		gap: var(--space-xs);
-	}
-
-	.results-list.compact :global(.result-card) {
-		padding: var(--space-sm);
-	}
-
-	.results-list.compact :global(.code-preview) {
-		margin-top: var(--space-xs);
 	}
 </style>

@@ -75,7 +75,7 @@
 <!-- The card is no longer a giant button: code must stay selectable/copyable. -->
 <div class="result-card surface" class:selected role="group">
 	<div class="result-header">
-		<div class="result-meta">
+		<div class="result-file">
 			<span class="file-path">{result.file_path}</span>
 			<span class="line-numbers"
 				>:{result.start_line}{result.end_line
@@ -155,7 +155,7 @@
 		align-items: start;
 	}
 
-	.result-meta {
+	.result-file {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2xs);

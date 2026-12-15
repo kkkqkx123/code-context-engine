@@ -82,7 +82,7 @@
 		<div class="results-section">
 			<div class="result-header">
 				<h3>Parse Results</h3>
-				<div class="result-meta">
+				<div class="tool-form-row">
 					<Badge variant="active">{parseResult.language}</Badge>
 					<span class="entity-count mono-label"
 						>{parseResult.entities.length} entities found</span
@@ -172,12 +172,6 @@
 	.result-header h3 {
 		font-size: var(--text-title);
 		margin: 0;
-	}
-
-	.result-meta {
-		display: flex;
-		align-items: center;
-		gap: var(--space-md);
 	}
 
 	.entity-count {

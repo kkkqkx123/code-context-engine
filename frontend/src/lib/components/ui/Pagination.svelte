@@ -1,14 +1,21 @@
 <script lang="ts">
 	/**
 	 * Previous/next page row. Renders the global .pagination pattern.
-	 * A null total means the page count is unknown (cumulative fetch), in
-	 * which case only the current page is shown.
+	 * Paging semantics are explicit: offset jumps between precomputed
+	 * pages over a known total, cumulative grows one query range (the
+	 * backend has no offset, so Next refetches with a larger limit and
+	 * keeps already loaded rows).
 	 */
 	import Button from './Button.svelte';
 
+	/** Offset pages a known total; cumulative extends a single range. */
+	export type PageMode = 'offset' | 'cumulative';
+
 	interface Props {
 		page: number;
-		total?: number | null;
+		/** Known page count for offset; always null for cumulative. */
+		total: number | null;
+		mode: PageMode;
 		onPrev: () => void;
 		onNext: () => void;
 		prevDisabled?: boolean;
@@ -17,13 +24,12 @@
 		nextLabel?: string;
 		size?: 'xs' | 'sm' | 'md' | 'lg';
 		label?: string;
-		/** Optional note clarifying what Next does (paging vs. cumulative load). */
-		hint?: string;
 	}
 
 	let {
 		page,
-		total = null,
+		total,
+		mode,
 		onPrev,
 		onNext,
 		prevDisabled = false,
@@ -32,11 +38,10 @@
 		nextLabel = 'Next',
 		size = 'md',
 		label = 'Pagination',
-		hint = '',
 	}: Props = $props();
 
 	let info = $derived(
-		total === null ? `Page ${page}` : `Page ${page} of ${total}`,
+		mode === 'offset' ? `Page ${page} of ${total}` : `Page ${page}`,
 	);
 </script>
 
@@ -50,8 +55,11 @@
 			{nextLabel}
 		</Button>
 	</div>
-	{#if hint}
-		<p class="pagination-hint">{hint}</p>
+	{#if mode === 'cumulative'}
+		<p class="pagination-hint">
+			Results are cumulative: Load more expands the query range and keeps
+			already loaded pages; it does not jump to a precomputed page.
+		</p>
 	{/if}
 </div>
 

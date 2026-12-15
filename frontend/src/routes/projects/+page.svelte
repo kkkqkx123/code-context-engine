@@ -284,7 +284,7 @@
 							message="No projects found. Create your first project to get started."
 						/>
 					{:else}
-						<div class="project-list">
+						<div class="scroll-list">
 							{#each projectStore.projects as project (project.id)}
 								<button
 									type="button"
@@ -402,12 +402,6 @@
 
 	.header-actions {
 		margin-bottom: var(--space-lg);
-	}
-
-	.project-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-xs);
 	}
 
 	.project-info {

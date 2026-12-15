@@ -2,12 +2,11 @@
 	import { onMount } from 'svelte';
 	import { logsApi, type LogEntry } from '$lib/api/logs';
 	import Button from '$lib/components/ui/Button.svelte';
-	import Pagination from '$lib/components/ui/Pagination.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import ListShell from '$lib/components/ui/ListShell.svelte';
 
 	let entries = $state<LogEntry[]>([]);
 	let total = $state(0);
@@ -41,6 +40,18 @@
 		} finally {
 			loading = false;
 		}
+	}
+
+	function prevPage() {
+		if (page > 1) {
+			page--;
+			search();
+		}
+	}
+
+	function nextPage() {
+		page++;
+		search();
 	}
 
 	onMount(search);
@@ -126,7 +137,7 @@
 		<InlineError message={error} />
 	{/if}
 	<Toolbar>
-		<span class="total">Total: {total}</span>
+		<span class="list-count">Total: {total}</span>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={exportCsv}>Export CSV</Button>
 			<Button onclick={() => search()} disabled={loading}>
@@ -137,9 +148,24 @@
 </Card>
 
 <Card title="Results" subtitle={`${entries.length} entries on page ${page}`}>
-	{#if entries.length === 0}
-		<EmptyState message="No log entries match the current filters." />
-	{:else}
+	<ListShell
+		{loading}
+		loadingMessage="Searching logs..."
+		empty={entries.length === 0}
+		emptyMessage="No log entries match the current filters."
+		paging={{
+			mode: 'offset',
+			page,
+			total: Math.max(1, Math.ceil(total / pageSize)),
+			onPrev: prevPage,
+			onNext: nextPage,
+			prevLabel: 'Prev',
+			nextLabel: 'Next',
+			size: 'xs',
+			prevDisabled: page <= 1,
+			nextDisabled: entries.length < pageSize,
+		}}
+	>
 		<div class="table-wrap">
 			<table class="table">
 				<thead>
@@ -162,32 +188,5 @@
 				</tbody>
 			</table>
 		</div>
-	{/if}
-	<Pagination
-		{page}
-		total={Math.max(1, Math.ceil(total / pageSize))}
-		size="xs"
-		prevLabel="Prev"
-		nextLabel="Next"
-		onPrev={() => {
-			if (page > 1) {
-				page--;
-				search();
-			}
-		}}
-		onNext={() => {
-			page++;
-			search();
-		}}
-		prevDisabled={page <= 1}
-		nextDisabled={entries.length < pageSize}
-	/>
+	</ListShell>
 </Card>
-
-<style>
-	.total {
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		color: var(--gray-600);
-	}
-</style>

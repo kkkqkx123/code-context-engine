@@ -13,6 +13,8 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import ListShell from '$lib/components/ui/ListShell.svelte';
 	import SymbolCandidatePanel from '$lib/components/ui/SymbolCandidatePanel.svelte';
 	import { searchApi, type EntitySearchResultItem } from '$lib/api/search';
 	import { entityStore } from '$lib/stores/entities.svelte';
@@ -202,100 +204,109 @@
 				}}
 			/>
 		{/if}
-	{:else if searched && results.length === 0}
-		<p class="empty-hint">No entities matched the query.</p>
-	{:else if results.length > 0}
-		<div class="table-wrap">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>Name</th>
-						<th>Kind</th>
-						<th>Signature</th>
-						<th>File</th>
-						<th>Lines</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each results as entity (entity.id)}
-						<tr>
-							<td>
-								<a
-									class="entity-link"
-									href={resolve(`/entities/${entity.id}`)}
-									onclick={(e) => {
-										e.preventDefault();
-										goto(resolve(`/entities/${entity.id}`));
-									}}
-								>
-									{entity.name}
-								</a>
-							</td>
-							<td>
-								<Badge
-									label={entity.kind}
-									variant={kindBadgeVariant(entity.kind)}
-								/>
-							</td>
-							<td class="cell-signature">
-								{truncateSignature(entity.signature)}
-							</td>
-							<td class="cell-mono">#{entity.file_id}</td>
-							<td class="cell-mono">
-								{#if entity.span_start_row !== null && entity.span_start_row !== undefined}
-									{entity.span_start_row}{entity.span_end_row !== null &&
-									entity.span_end_row !== undefined
-										? `-${entity.span_end_row}`
-										: ''}
-								{:else}
-									-
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		{#if entityStore.classificationRelations.length > 0}
-			<div class="detail-heading">
-				{entityStore.classificationCategory} · {entityStore
-					.classificationRelations.length} relations
-			</div>
+	{:else}
+		<ListShell
+			{loading}
+			loadingMessage="Searching entities..."
+			empty={results.length === 0}
+			emptyMessage={searched
+				? 'No entities matched the query.'
+				: 'Search the entity index by name.'}
+			emptyHint={searched
+				? ''
+				: 'Results link to entity details with call chains and relationships.'}
+		>
+			{#snippet header()}
+				{#if results.length > 0}
+					<span class="list-count"
+						>{results.length} of {total} matches · {elapsedMs} ms</span
+					>
+				{/if}
+			{/snippet}
 			<div class="table-wrap">
 				<table class="table">
 					<thead>
 						<tr>
-							<th>Caller</th>
-							<th>Callee</th>
-							<th>Type</th>
-							<th>Target</th>
-							<th>Call site</th>
+							<th>Name</th>
+							<th>Kind</th>
+							<th>Signature</th>
+							<th>File</th>
+							<th>Lines</th>
 						</tr>
 					</thead>
 					<tbody>
-						{#each entityStore.classificationRelations as relation (relation.caller_id + ':' + relation.callee_name + ':' + relation.call_row)}
+						{#each results as entity (entity.id)}
 							<tr>
-								<td class="cell-mono">{relation.caller_name}</td>
-								<td class="cell-mono">{relation.callee_name}</td>
-								<td class="cell-mono">{relation.relation_type}</td>
-								<td class="cell-mono">{relation.external_target ?? '—'}</td>
+								<td>
+									<a
+										class="entity-link"
+										href={resolve(`/entities/${entity.id}`)}
+										onclick={(e) => {
+											e.preventDefault();
+											goto(resolve(`/entities/${entity.id}`));
+										}}
+									>
+										{entity.name}
+									</a>
+								</td>
+								<td>
+									<Badge
+										label={entity.kind}
+										variant={kindBadgeVariant(entity.kind)}
+									/>
+								</td>
 								<td class="cell-signature">
-									{relation.caller_file_path}:{relation.call_row + 1}
+									{truncateSignature(entity.signature)}
+								</td>
+								<td class="cell-mono">#{entity.file_id}</td>
+								<td class="cell-mono">
+									{#if entity.span_start_row !== null && entity.span_start_row !== undefined}
+										{entity.span_start_row}{entity.span_end_row !== null &&
+										entity.span_end_row !== undefined
+											? `-${entity.span_end_row}`
+											: ''}
+									{:else}
+										-
+									{/if}
 								</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-		{/if}
-		<div class="result-meta">
-			{results.length} of {total} matches · {elapsedMs} ms
-		</div>
-	{:else}
-		<p class="empty-hint">
-			Search the entity index by name. Results link to entity details with call
-			chains and relationships.
-		</p>
+			{#if entityStore.classificationRelations.length > 0}
+				<div class="list-count">
+					{entityStore.classificationCategory} · {entityStore
+						.classificationRelations.length} relations
+				</div>
+				<div class="table-wrap">
+					<table class="table">
+						<thead>
+							<tr>
+								<th>Caller</th>
+								<th>Callee</th>
+								<th>Type</th>
+								<th>Target</th>
+								<th>Call site</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each entityStore.classificationRelations as relation (relation.caller_id + ':' + relation.callee_name + ':' + relation.call_row)}
+								<tr>
+									<td class="cell-mono">{relation.caller_name}</td>
+									<td class="cell-mono">{relation.callee_name}</td>
+									<td class="cell-mono">{relation.relation_type}</td>
+									<td class="cell-mono">{relation.external_target ?? '—'}</td>
+									<td class="cell-signature">
+										{relation.caller_file_path}:{relation.call_row + 1}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</ListShell>
 	{/if}
 </Card>
 
@@ -326,46 +337,53 @@
 
 	{#if entityStore.error}
 		<InlineError message={entityStore.error.message} />
-	{:else if entityStore.classificationStats}
-		<div class="table-wrap">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>Category</th>
-						<th>Count</th>
-						<th></th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each Object.entries(entityStore.classificationStats.stats) as [category, count] (category)}
-						<tr>
-							<td class="cell-mono">{category}</td>
-							<td class="cell-mono">{count}</td>
-							<td>
-								<Button
-									variant="secondary"
-									onclick={() => runClassificationDetail(category)}
-									disabled={classificationBusy}
-								>
-									Detail
-								</Button>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		<div class="result-meta">
-			{entityStore.classificationStats.total} classified relations
-			{#if entityStore.classificationCategory}
-				· showing {entityStore.classificationRelations.length} in
-				{entityStore.classificationCategory}
-			{/if}
-		</div>
 	{:else}
-		<p class="empty-hint">
-			Load per-category counts, then drill into one category.
-		</p>
+		<ListShell
+			loading={classificationBusy && !entityStore.classificationStats}
+			loadingMessage="Loading classification..."
+			empty={!entityStore.classificationStats}
+			emptyMessage="Load per-category counts, then drill into one category."
+		>
+			{#snippet header()}
+				{#if entityStore.classificationStats}
+					<span class="list-count">
+						{entityStore.classificationStats.total} classified relations
+						{#if entityStore.classificationCategory}
+							· showing {entityStore.classificationRelations.length} in
+							{entityStore.classificationCategory}
+						{/if}
+					</span>
+				{/if}
+			{/snippet}
+			<div class="table-wrap">
+				<table class="table">
+					<thead>
+						<tr>
+							<th>Category</th>
+							<th>Count</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each Object.entries(entityStore.classificationStats!.stats) as [category, count] (category)}
+							<tr>
+								<td class="cell-mono">{category}</td>
+								<td class="cell-mono">{count}</td>
+								<td>
+									<Button
+										variant="secondary"
+										onclick={() => runClassificationDetail(category)}
+										disabled={classificationBusy}
+									>
+										Detail
+									</Button>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</ListShell>
 	{/if}
 </Card>
 
@@ -398,12 +416,5 @@
 		font-size: var(--text-sm);
 		color: var(--gray-600);
 		white-space: nowrap;
-	}
-
-	.result-meta {
-		margin-top: var(--space-sm);
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		color: var(--gray-500);
 	}
 </style>

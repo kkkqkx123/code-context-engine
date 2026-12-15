@@ -6,6 +6,7 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import KpiCard from '$lib/components/ui/KpiCard.svelte';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { storageStore } from '$lib/stores/storage.svelte';
@@ -109,75 +110,66 @@
 				server configuration file, then restarting and performing a full
 				reindex.
 			</p>
-			<div class="stat-grid">
+			<div class="kpi-grid">
 				{#if storageStore.status}
-					<div class="spec-item">
-						<div class="form-label">
-							Vector DB ({backendName(storageStore.status.vector_storage)})
-						</div>
-						<div class="spec-value">
-							<Badge
-								label={storageStore.status.vector_storage.connected
-									? 'Connected'
-									: 'Disconnected'}
-								variant={storageStore.status.vector_storage.connected
-									? 'success'
-									: 'danger'}
-							/>
-						</div>
+					<KpiCard
+						label={`Vector DB (${backendName(storageStore.status.vector_storage)})`}
+					>
+						<Badge
+							label={storageStore.status.vector_storage.connected
+								? 'Connected'
+								: 'Disconnected'}
+							variant={storageStore.status.vector_storage.connected
+								? 'success'
+								: 'danger'}
+						/>
 						{#if storageStore.status.vector_storage.item_count > 0}
-							<div class="spec-detail">
+							<span class="kpi-meta">
 								{storageStore.status.vector_storage.item_count} items
-							</div>
+							</span>
 						{/if}
 						{#if storageStore.status.vector_storage.version}
-							<div class="spec-detail version">
+							<span class="kpi-meta">
 								v{storageStore.status.vector_storage.version}
-							</div>
+							</span>
 						{/if}
-					</div>
+					</KpiCard>
 
-					<div class="spec-item">
-						<div class="form-label">
-							BM25 Index ({backendName(storageStore.status.bm25_storage)})
-						</div>
-						<div class="spec-value">
-							<Badge
-								label={storageStore.status.bm25_storage.connected
-									? 'Connected'
-									: 'Disconnected'}
-								variant={storageStore.status.bm25_storage.connected
-									? 'success'
-									: 'danger'}
-							/>
-						</div>
+					<KpiCard
+						label={`BM25 Index (${backendName(storageStore.status.bm25_storage)})`}
+					>
+						<Badge
+							label={storageStore.status.bm25_storage.connected
+								? 'Connected'
+								: 'Disconnected'}
+							variant={storageStore.status.bm25_storage.connected
+								? 'success'
+								: 'danger'}
+						/>
 						{#if storageStore.status.bm25_storage.item_count > 0}
-							<div class="spec-detail">
+							<span class="kpi-meta">
 								{storageStore.status.bm25_storage.item_count} items
-							</div>
+							</span>
 						{/if}
-					</div>
+					</KpiCard>
 
-					<div class="spec-item">
-						<div class="form-label">
-							Relations ({backendName(storageStore.status.relation_storage)})
-						</div>
-						<div class="spec-value">
-							<Badge
-								label={storageStore.status.relation_storage.connected
-									? 'Connected'
-									: 'Disconnected'}
-								variant={storageStore.status.relation_storage.connected
-									? 'success'
-									: 'danger'}
-							/>
-						</div>
+					<KpiCard
+						label={`Relations (${backendName(storageStore.status.relation_storage)})`}
+					>
+						<Badge
+							label={storageStore.status.relation_storage.connected
+								? 'Connected'
+								: 'Disconnected'}
+							variant={storageStore.status.relation_storage.connected
+								? 'success'
+								: 'danger'}
+						/>
 						{#if storageStore.status.relation_storage.item_count > 0}
-							<div class="spec-detail">
+							<span class="kpi-meta">
 								{storageStore.status.relation_storage.item_count} relations
-							</div>
+							</span>
 						{/if}
-					</div>
+					</KpiCard>
 				{:else}
 					<LoadingState message="Loading storage status..." />
 				{/if}
@@ -281,20 +273,6 @@
 		line-height: var(--leading-relaxed);
 	}
 
-	.spec-item {
-		padding: var(--space-md);
-		border: var(--border-muted);
-	}
-
-	.spec-value {
-		margin-bottom: var(--space-xs);
-	}
-
-	.spec-detail {
-		font-size: var(--text-code);
-		color: var(--gray-600);
-	}
-
 	.disk-usage {
 		margin-top: var(--space-md);
 		padding-top: var(--space-md);
@@ -336,11 +314,6 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-md);
 		margin-top: var(--space-xs);
-	}
-
-	.version {
-		font-size: var(--text-md);
-		color: var(--gray-500);
 	}
 
 	.clear-warning {

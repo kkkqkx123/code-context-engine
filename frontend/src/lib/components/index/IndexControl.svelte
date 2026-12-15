@@ -131,7 +131,7 @@
 					</div>
 				</form>
 			{:else}
-				<EmptyState card>
+				<EmptyState>
 					<p>No project selected. Create a project to start indexing.</p>
 					<Button variant="primary" onclick={goToProjects}>
 						Go to Projects

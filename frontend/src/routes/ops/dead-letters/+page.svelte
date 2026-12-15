@@ -9,7 +9,7 @@
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import LoadingState from '$lib/components/ui/LoadingState.svelte';
+	import ListShell from '$lib/components/ui/ListShell.svelte';
 	import {
 		deadLetterApi,
 		type DeadLetterFileEntry,
@@ -186,127 +186,136 @@
 			<Card>
 				<EmptyState message="Select a project to inspect its dead letters." />
 			</Card>
-		{:else if loading && files.length === 0}
-			<Card><LoadingState message="Loading dead letters…" /></Card>
-		{:else if files.length === 0}
-			<Card>
-				<EmptyState message="No dead letters. All index modules are healthy." />
-			</Card>
 		{:else}
 			<Card subtitle="Full table, no paging — select rows for bulk actions">
-				<Toolbar>
-					<label class="check-row">
-						<input
-							type="checkbox"
-							checked={selected.size === files.length}
-							onchange={toggleSelectAll}
-						/>
-						<span>Select all ({files.length})</span>
-					</label>
-					{#snippet actions()}
-						<Button
-							variant="primary"
-							disabled={busy || selected.size === 0}
-							onclick={() => runRetry([...selected])}
-						>
-							Retry Selected ({selected.size})
-						</Button>
-						<Button
-							variant="danger"
-							disabled={busy || selected.size === 0}
-							onclick={acknowledgeSelected}
-						>
-							Acknowledge Selected
-						</Button>
+				<ListShell
+					loading={loading && files.length === 0}
+					loadingMessage="Loading dead letters…"
+					empty={files.length === 0}
+					emptyMessage="No dead letters. All index modules are healthy."
+				>
+					{#snippet toolbar()}
+						{#if files.length > 0}
+							<Toolbar>
+								<label class="check-row">
+									<input
+										type="checkbox"
+										checked={selected.size === files.length}
+										onchange={toggleSelectAll}
+									/>
+									<span>Select all ({files.length})</span>
+								</label>
+								{#snippet actions()}
+									<Button
+										variant="primary"
+										disabled={busy || selected.size === 0}
+										onclick={() => runRetry([...selected])}
+									>
+										Retry Selected ({selected.size})
+									</Button>
+									<Button
+										variant="danger"
+										disabled={busy || selected.size === 0}
+										onclick={acknowledgeSelected}
+									>
+										Acknowledge Selected
+									</Button>
+								{/snippet}
+							</Toolbar>
+						{/if}
 					{/snippet}
-				</Toolbar>
-
-				<div class="table-wrap">
-					<table class="table">
-						<thead>
-							<tr>
-								<th></th>
-								<th>File</th>
-								<th>Modules</th>
-								<th>Guidance</th>
-								<th>Actions</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each files as file (file.file_path)}
-								{@const pending = file.modules.filter((m) => !m.acknowledged)}
-								{@const firstCode = pending[0]?.error_code}
-								{@const guidance = deadLetterGuidance(firstCode)}
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
 								<tr>
-									<td>
-										<input
-											type="checkbox"
-											checked={selected.has(file.file_path)}
-											onchange={() => toggleSelect(file.file_path)}
-										/>
-									</td>
-									<td>
-										<button
-											type="button"
-											class="link-btn"
-											onclick={() => toggleExpand(file.file_path)}
-										>
-											{file.file_path}
-										</button>
-										<span class="version">v{file.version}</span>
-									</td>
-									<td class="modules">
-										{#each file.modules as m (m.module)}
-											<Badge variant={m.acknowledged ? 'inactive' : 'warning'}>
-												{m.module} ×{m.retry_count}
-												{#if m.truncated}
-													(truncated){/if}
-												{#if m.acknowledged}
-													(acked){/if}
-											</Badge>
-										{/each}
-									</td>
-									<td class="guidance">{guidance.hint}</td>
-									<td class="actions">
-										<Button
-											variant={guidance.primary === 'retry'
-												? 'primary'
-												: 'secondary'}
-											disabled={busy || pending.length === 0}
-											onclick={() => runRetry([file.file_path])}
-										>
-											Retry
-										</Button>
-										<Button
-											variant="secondary"
-											disabled={busy || pending.length === 0}
-											onclick={() => (ackTarget = file)}
-										>
-											Acknowledge
-										</Button>
-									</td>
+									<th></th>
+									<th>File</th>
+									<th>Modules</th>
+									<th>Guidance</th>
+									<th>Actions</th>
 								</tr>
-								{#if expanded.has(file.file_path)}
-									<tr class="detail-row">
-										<td></td>
-										<td colspan="4">
+							</thead>
+							<tbody>
+								{#each files as file (file.file_path)}
+									{@const pending = file.modules.filter((m) => !m.acknowledged)}
+									{@const firstCode = pending[0]?.error_code}
+									{@const guidance = deadLetterGuidance(firstCode)}
+									<tr>
+										<td>
+											<input
+												type="checkbox"
+												checked={selected.has(file.file_path)}
+												onchange={() => toggleSelect(file.file_path)}
+											/>
+										</td>
+										<td>
+											<button
+												type="button"
+												class="link-btn"
+												onclick={() => toggleExpand(file.file_path)}
+											>
+												{file.file_path}
+											</button>
+											<span class="version">v{file.version}</span>
+										</td>
+										<td class="modules">
 											{#each file.modules as m (m.module)}
-												<div class="module-detail">
-													<strong>{m.module}</strong>
-													<span class="code">{m.error_code ?? 'NO_CODE'}</span>
-													<span class="acked-flag"
-														>{m.acknowledged ? 'acknowledged' : 'pending'}</span
-													>
-													<p>{m.error_message ?? '(no message)'}</p>
-												</div>
+												<Badge
+													variant={m.acknowledged ? 'inactive' : 'warning'}
+												>
+													{m.module} ×{m.retry_count}
+													{#if m.truncated}
+														(truncated){/if}
+													{#if m.acknowledged}
+														(acked){/if}
+												</Badge>
 											{/each}
 										</td>
+										<td class="guidance">{guidance.hint}</td>
+										<td class="actions">
+											<Button
+												variant={guidance.primary === 'retry'
+													? 'primary'
+													: 'secondary'}
+												disabled={busy || pending.length === 0}
+												onclick={() => runRetry([file.file_path])}
+											>
+												Retry
+											</Button>
+											<Button
+												variant="secondary"
+												disabled={busy || pending.length === 0}
+												onclick={() => (ackTarget = file)}
+											>
+												Acknowledge
+											</Button>
+										</td>
 									</tr>
-								{/if}
-							{/each}
-						</tbody>
-					</table>
-				</div>
+									{#if expanded.has(file.file_path)}
+										<tr class="detail-row">
+											<td></td>
+											<td colspan="4">
+												{#each file.modules as m (m.module)}
+													<div class="module-detail">
+														<strong>{m.module}</strong>
+														<span class="code">{m.error_code ?? 'NO_CODE'}</span
+														>
+														<span class="acked-flag"
+															>{m.acknowledged
+																? 'acknowledged'
+																: 'pending'}</span
+														>
+														<p>{m.error_message ?? '(no message)'}</p>
+													</div>
+												{/each}
+											</td>
+										</tr>
+									{/if}
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</ListShell>
 			</Card>
 		{/if}
 	</div>

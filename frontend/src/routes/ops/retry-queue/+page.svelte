@@ -4,6 +4,10 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
+	import Toolbar from '$lib/components/ui/Toolbar.svelte';
+	import ListShell from '$lib/components/ui/ListShell.svelte';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import KpiCard from '$lib/components/ui/KpiCard.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import {
 		retryQueueApi,
@@ -86,11 +90,13 @@
 			<ErrorBanner message={error.message} code={error.code} />
 		{/if}
 
-		<div class="filter-row">
-			<label for="retry-project-scope">Project scope</label>
+		<div class="graph-inline-field">
+			<label class="graph-inline-label" for="retry-project-scope"
+				>Project scope</label
+			>
 			<select
 				id="retry-project-scope"
-				class="text-input"
+				class="select"
 				onchange={(e) => {
 					const value = (e.currentTarget as HTMLSelectElement).value;
 					selectedProjectId = value === 'all' ? null : Number(value);
@@ -112,43 +118,42 @@
 		</div>
 
 		{#if status}
-			<div class="stats-row">
-				<Card>
-					<div class="stat">
-						<span class="stat-value">{status.pending_count}</span>
-						<span class="stat-label">Pending replay</span>
-					</div>
-				</Card>
-				<Card>
-					<div class="stat">
-						<span class="stat-value">{status.dead_count}</span>
-						<span class="stat-label">Dead queries</span>
-						<Badge {...deadBadge(status.dead_count)} />
-					</div>
-				</Card>
+			<div class="kpi-grid">
+				<KpiCard label="Pending replay" value={String(status.pending_count)} />
+				<KpiCard label="Dead queries">
+					<span class="kpi-value">{status.dead_count}</span>
+					<Badge {...deadBadge(status.dead_count)} />
+				</KpiCard>
 			</div>
 		{/if}
 
-		<Card>
-			<div class="toolbar">
-				<h2>Dead-lettered queries</h2>
-				<span class="spacer"></span>
-				<Button
-					variant="danger"
-					disabled={busy || deadEntries.length === 0}
-					onclick={() => (clearConfirmOpen = true)}
-				>
-					Clear Dead List
-				</Button>
-			</div>
-			<p class="note">
-				Dead queries exceeded the maximum retry count and are never replayed
-				automatically. Re-issue them manually once the backend service has
-				recovered.
-			</p>
-			{#if deadEntries.length === 0}
-				<p class="empty-hint">No dead-lettered queries.</p>
-			{:else}
+		<Card title="Dead-lettered queries">
+			<ListShell
+				empty={deadEntries.length === 0}
+				emptyMessage="No dead-lettered queries."
+			>
+				{#snippet toolbar()}
+					{#if deadEntries.length > 0}
+						<Toolbar>
+							{#snippet actions()}
+								<Button
+									variant="danger"
+									disabled={busy}
+									onclick={() => (clearConfirmOpen = true)}
+								>
+									Clear Dead List
+								</Button>
+							{/snippet}
+						</Toolbar>
+					{/if}
+				{/snippet}
+				{#snippet header()}
+					<p class="panel-hint">
+						Dead queries exceeded the maximum retry count and are never replayed
+						automatically. Re-issue them manually once the backend service has
+						recovered.
+					</p>
+				{/snippet}
 				<div class="table-wrap">
 					<table class="table">
 						<thead>
@@ -167,7 +172,7 @@
 						</tbody>
 					</table>
 				</div>
-			{/if}
+			</ListShell>
 		</Card>
 	</div>
 </div>
@@ -192,51 +197,6 @@
 {/if}
 
 <style>
-	.filter-row {
-		display: flex;
-		align-items: center;
-		gap: var(--space-xs);
-		margin-bottom: var(--space-md);
-	}
-	.filter-row label {
-		font-size: var(--text-lg);
-		color: var(--ops-text-muted);
-	}
-	.filter-row select {
-		padding: 0.35rem var(--space-xs);
-	}
-	.stats-row {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: var(--space-md);
-		margin-bottom: var(--space-md);
-	}
-	.stat {
-		display: flex;
-		align-items: baseline;
-		gap: var(--space-xs);
-	}
-	.stat .stat-label {
-		color: var(--ops-text-muted);
-	}
-	.toolbar {
-		display: flex;
-		align-items: center;
-		gap: var(--space-xs);
-		margin-bottom: var(--space-xs);
-	}
-	.toolbar h2 {
-		margin: 0;
-		font-size: var(--text-body);
-	}
-	.toolbar .spacer {
-		flex: 1;
-	}
-	.note {
-		color: var(--ops-text-muted);
-		font-size: var(--text-lg);
-		margin: 0 0 var(--space-md);
-	}
 	.query {
 		word-break: break-all;
 	}

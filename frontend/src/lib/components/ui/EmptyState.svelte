@@ -6,7 +6,6 @@
 		hint?: string;
 		fill?: boolean;
 		padded?: boolean;
-		card?: boolean;
 		children?: Snippet;
 	}
 
@@ -15,7 +14,6 @@
 		hint = '',
 		fill = false,
 		padded = false,
-		card = false,
 		children,
 	}: Props = $props();
 </script>
@@ -24,7 +22,6 @@
 	class="empty-state"
 	class:empty-state-fill={fill}
 	class:empty-state-padded={padded}
-	class:empty-state-card={card}
 >
 	{#if children}
 		{@render children()}
@@ -60,17 +57,5 @@
 
 	.empty-state-padded {
 		padding: var(--space-xl);
-	}
-
-	.empty-state-card {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: var(--space-md);
-		padding: var(--space-lg);
-		border: var(--border-dashed);
-		background: var(--gray-100);
-		color: var(--gray-600);
-		font-style: normal;
 	}
 </style>

@@ -248,6 +248,60 @@ const rules = [
 		allow: [],
 	},
 	{
+		pattern: /class="[^"]*\bresults-list\b/,
+		message:
+			'results-list is retired; use the global .list-stack class (.list-stack--compact for dense mode).',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bproject-list\b/,
+		message: 'project-list is retired; use the global .scroll-list class.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bsummary-list\b/,
+		message: 'summary-list is retired; use the global .list-stack class.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bspec-item\b/,
+		message:
+			'spec-item is retired; use the KpiCard component (metrics) or DescriptionList (facts).',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bresult-(summary|stat)\b/,
+		message:
+			'result-summary/result-stat are retired; use .kpi-grid with the KpiCard component.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bresult-meta\b/,
+		message: 'result-meta is retired; use the global .list-count class.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bresult-count\b/,
+		message: 'result-count is retired; use the global .list-count class.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bdetail-heading\b/,
+		message: 'detail-heading is retired; use the global .list-count class.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bfilter-row\b/,
+		message:
+			'filter-row is retired; use .tool-form-row or .graph-inline-field.',
+		allow: [],
+	},
+	{
+		pattern: /class="[^"]*\bstats-row\b/,
+		message: 'stats-row is retired; use .kpi-grid with the KpiCard component.',
+		allow: [],
+	},
+	{
 		pattern: /class="[^"]*\bselect-all\b/,
 		message: 'select-all is retired; use the FieldCheck component.',
 		allow: [],
@@ -380,6 +434,16 @@ const scopedRules = [
 	{
 		pattern: /\.scroll-list\s*\{/,
 		message: 'scoped .scroll-list redefinition; use the global class.',
+	},
+	{
+		pattern: /\.toolbar\s*\{/,
+		message: 'scoped .toolbar redefinition; use the Toolbar component.',
+		owner: 'lib/components/ui/Toolbar.svelte',
+	},
+	{
+		pattern: /\.list-(shell|stack|count)\s*\{/,
+		message:
+			'scoped .list-* redefinition; use the global classes from app.css.',
 	},
 	{
 		pattern: /\.pagination\s*\{/,

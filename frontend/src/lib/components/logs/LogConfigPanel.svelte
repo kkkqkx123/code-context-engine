@@ -3,6 +3,9 @@
 	import { logsApi, type LogConfig } from '$lib/api/logs';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
+	import DescriptionList, {
+		type DescriptionItem,
+	} from '$lib/components/ui/DescriptionList.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -14,6 +17,40 @@
 	let saving = $state(false);
 	let error = $state<string | null>(null);
 	let message = $state<string | null>(null);
+
+	let configItems = $derived<DescriptionItem[]>(
+		config
+			? [
+					{ term: 'Output', value: config.output, mono: true },
+					{ term: 'File', value: config.file ?? '-', mono: true },
+					{
+						term: 'Max file size (MB)',
+						value: String(config.max_file_size_mb ?? '-'),
+						mono: true,
+					},
+					{
+						term: 'Max files',
+						value: String(config.max_files ?? '-'),
+						mono: true,
+					},
+					{
+						term: 'Max total size (MB)',
+						value: String(config.max_total_size_mb ?? '-'),
+						mono: true,
+					},
+					{
+						term: 'WS capacity',
+						value: String(config.ws_capacity),
+						mono: true,
+					},
+					{
+						term: 'Buffer size',
+						value: String(config.memory_buffer_size),
+						mono: true,
+					},
+				]
+			: [],
+	);
 
 	async function load() {
 		try {
@@ -50,36 +87,10 @@
 
 {#if config}
 	<Card title="Current Configuration" subtitle="Read-only runtime values">
-		<div class="form-grid">
-			<div class="spec-item">
-				<span class="form-label">Output</span>
-				<span class="spec-value">{config.output}</span>
-			</div>
-			<div class="spec-item">
-				<span class="form-label">File</span>
-				<span class="spec-value">{config.file ?? '-'}</span>
-			</div>
-			<div class="spec-item">
-				<span class="form-label">Max file size (MB)</span>
-				<span class="spec-value">{config.max_file_size_mb ?? '-'}</span>
-			</div>
-			<div class="spec-item">
-				<span class="form-label">Max files</span>
-				<span class="spec-value">{config.max_files ?? '-'}</span>
-			</div>
-			<div class="spec-item">
-				<span class="form-label">Max total size (MB)</span>
-				<span class="spec-value">{config.max_total_size_mb ?? '-'}</span>
-			</div>
-			<div class="spec-item">
-				<span class="form-label">WS capacity</span>
-				<span class="spec-value">{config.ws_capacity}</span>
-			</div>
-			<div class="spec-item">
-				<span class="form-label">Buffer size</span>
-				<span class="spec-value">{config.memory_buffer_size}</span>
-			</div>
-		</div>
+		<DescriptionList
+			label="Current logging configuration"
+			items={configItems}
+		/>
 	</Card>
 {/if}
 
@@ -129,20 +140,6 @@
 </Card>
 
 <style>
-	.spec-item {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2xs);
-		padding: var(--space-sm);
-		border: var(--border-muted);
-	}
-
-	.spec-value {
-		font-family: var(--font-mono);
-		font-size: var(--text-lg);
-		word-break: break-all;
-	}
-
 	.success-note {
 		display: flex;
 		align-items: center;

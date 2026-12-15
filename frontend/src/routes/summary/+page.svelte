@@ -8,6 +8,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import KpiCard from '$lib/components/ui/KpiCard.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
 	import {
@@ -205,19 +206,10 @@
 				title="Summary Results"
 				subtitle={`${result.success_count} of ${result.total_files} files succeeded`}
 			>
-				<div class="result-summary">
-					<div class="result-stat">
-						<span class="stat-label">Success</span>
-						<span class="stat-value">{result.success_count}</span>
-					</div>
-					<div class="result-stat">
-						<span class="stat-label">Failed</span>
-						<span class="stat-value">{result.failed_count}</span>
-					</div>
-					<div class="result-stat">
-						<span class="stat-label">Time</span>
-						<span class="stat-value">{formatMs(result.elapsed_ms)}</span>
-					</div>
+				<div class="kpi-grid">
+					<KpiCard label="Success" value={String(result.success_count)} />
+					<KpiCard label="Failed" value={String(result.failed_count)} />
+					<KpiCard label="Time" value={formatMs(result.elapsed_ms)} />
 				</div>
 
 				{#if (result.warnings ?? []).length > 0}
@@ -227,7 +219,7 @@
 				{/if}
 
 				{#if result.summaries.length > 0}
-					<div class="summary-list">
+					<div class="list-stack">
 						{#each result.summaries as item (item.file_path)}
 							<details class="summary-item">
 								<summary class="summary-header">
@@ -317,28 +309,6 @@
 		border-top: var(--border-muted);
 	}
 
-	.result-summary {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		gap: var(--space-md);
-		margin-bottom: var(--space-lg);
-	}
-
-	.result-stat {
-		padding: var(--space-sm);
-		border: var(--border-muted);
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: var(--space-2xs);
-	}
-
-	.summary-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-sm);
-	}
-
 	.summary-item {
 		border: var(--border-muted);
 		overflow: hidden;
@@ -414,10 +384,6 @@
 
 	@media (max-width: 768px) {
 		.input-row {
-			grid-template-columns: 1fr;
-		}
-
-		.result-summary {
 			grid-template-columns: 1fr;
 		}
 	}
