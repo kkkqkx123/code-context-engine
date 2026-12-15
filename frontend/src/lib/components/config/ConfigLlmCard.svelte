@@ -228,12 +228,14 @@
 				</tbody>
 			</table>
 		</div>
+	{/if}
 </Card>
 
 <Card
 	title="Chat and Rerank Editing"
 	subtitle="Project-effective defaults, edits apply in memory"
 >
+	{#if overview}
 		<h3 class="section-title">
 			Chat defaults and parameters (project-effective)
 		</h3>

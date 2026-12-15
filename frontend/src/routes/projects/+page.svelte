@@ -196,176 +196,181 @@
 
 <div class="page">
 	<div class="container">
-	<PageHeader
-		title="Project Workbench"
-		subtitle="Create and manage projects, then run indexing, parsing and index maintenance"
-	/>
+		<PageHeader
+			title="Project Workbench"
+			subtitle="Create and manage projects, then run indexing, parsing and index maintenance"
+		/>
 
-	{#if pageError}
-		<ErrorBanner message={pageError.message} code={pageError.code} />
-	{/if}
+		{#if pageError}
+			<ErrorBanner message={pageError.message} code={pageError.code} />
+		{/if}
 
-	<div class="workbench">
-		<div class="list-column">
-			<Card
-				title="Projects"
-				subtitle={`${projectStore.projects.length} project(s)`}
-			>
-				{#if showForm}
-					<form
-						onsubmit={(e) => {
-							e.preventDefault();
-							handleSubmit();
-						}}
-					>
-						<div class="project-form-grid">
-							<Input
-								label="Project Name"
-								type="text"
-								bind:value={formName}
-								required={true}
-								placeholder="my-project"
-							/>
-							<Input
-								label="Root Path"
-								type="text"
-								bind:value={formPath}
-								required={true}
-								placeholder="/path/to/project"
-							/>
-							<Input
-								label="File Extensions (comma-separated)"
-								type="text"
-								bind:value={formExtensions}
-								placeholder="rs, ts, js, py"
-							/>
-							<Input
-								label="Exclude Directories (comma-separated)"
-								type="text"
-								bind:value={formExcludeDirs}
-								placeholder="node_modules, target, .git"
-							/>
-							<Input
-								label="Ignore Patterns (comma-separated)"
-								type="text"
-								bind:value={formIgnorePatterns}
-								placeholder="*.log, *.tmp"
-							/>
-							<FieldCheck
-								label="Respect .gitignore"
-								bind:checked={formRespectGitignore}
-							/>
+		<div class="workbench">
+			<div class="list-column">
+				<Card
+					title="Projects"
+					subtitle={`${projectStore.projects.length} project(s)`}
+				>
+					{#if showForm}
+						<form
+							onsubmit={(e) => {
+								e.preventDefault();
+								handleSubmit();
+							}}
+						>
+							<div class="project-form-grid">
+								<Input
+									label="Project Name"
+									type="text"
+									bind:value={formName}
+									required={true}
+									placeholder="my-project"
+								/>
+								<Input
+									label="Root Path"
+									type="text"
+									bind:value={formPath}
+									required={true}
+									placeholder="/path/to/project"
+								/>
+								<Input
+									label="File Extensions (comma-separated)"
+									type="text"
+									bind:value={formExtensions}
+									placeholder="rs, ts, js, py"
+								/>
+								<Input
+									label="Exclude Directories (comma-separated)"
+									type="text"
+									bind:value={formExcludeDirs}
+									placeholder="node_modules, target, .git"
+								/>
+								<Input
+									label="Ignore Patterns (comma-separated)"
+									type="text"
+									bind:value={formIgnorePatterns}
+									placeholder="*.log, *.tmp"
+								/>
+								<FieldCheck
+									label="Respect .gitignore"
+									bind:checked={formRespectGitignore}
+								/>
+							</div>
+
+							{#if formError}
+								<InlineError message={formError} />
+							{/if}
+
+							<div class="tool-actions">
+								<Button type="submit" disabled={loading}>
+									{editingProject ? 'Update' : 'Create'}
+								</Button>
+								<Button
+									variant="secondary"
+									onclick={resetForm}
+									disabled={loading}
+								>
+									Cancel
+								</Button>
+							</div>
+						</form>
+					{:else}
+						<div class="header-actions">
+							<Button onclick={openCreateForm}>+ New Project</Button>
 						</div>
 
-						{#if formError}
-							<InlineError message={formError} />
+						{#if projectStore.projects.length === 0}
+							<EmptyState
+								padded
+								message="No projects found. Create your first project to get started."
+							/>
+						{:else}
+							<div class="scroll-list">
+								{#each projectStore.projects as project (project.id)}
+									<button
+										type="button"
+										class="selectable-row"
+										class:selected={currentProject?.id === project.id}
+										aria-pressed={currentProject?.id === project.id}
+										onclick={() => selectProject(project)}
+									>
+										<div class="project-info">
+											<strong>{project.name}</strong>
+											<span class="project-path">{project.root_path}</span>
+										</div>
+										{#if project.last_indexed}
+											<span class="project-indexed">{project.last_indexed}</span
+											>
+										{/if}
+									</button>
+								{/each}
+							</div>
 						{/if}
+					{/if}
+				</Card>
 
-						<div class="tool-actions">
-							<Button type="submit" disabled={loading}>
-								{editingProject ? 'Update' : 'Create'}
+				{#if currentProject && !showForm}
+					<Card
+						title={currentProject.name}
+						subtitle="Project lifecycle actions"
+					>
+						<DescriptionList items={detailItems} label="Project details" />
+
+						<div class="tool-form-row">
+							<Button
+								variant="secondary"
+								onclick={() => handleReload(currentProject!)}
+								disabled={loading}
+							>
+								Reload Config
 							</Button>
 							<Button
 								variant="secondary"
-								onclick={resetForm}
+								onclick={() => openEditForm(currentProject!)}
 								disabled={loading}
 							>
-								Cancel
+								Edit
+							</Button>
+							<Button
+								variant="danger"
+								onclick={() => askDelete(currentProject!)}
+								disabled={loading}
+							>
+								Delete
 							</Button>
 						</div>
-					</form>
-				{:else}
-					<div class="header-actions">
-						<Button onclick={openCreateForm}>+ New Project</Button>
-					</div>
-
-					{#if projectStore.projects.length === 0}
-						<EmptyState
-							padded
-							message="No projects found. Create your first project to get started."
-						/>
-					{:else}
-						<div class="scroll-list">
-							{#each projectStore.projects as project (project.id)}
-								<button
-									type="button"
-									class="selectable-row"
-									class:selected={currentProject?.id === project.id}
-									aria-pressed={currentProject?.id === project.id}
-									onclick={() => selectProject(project)}
-								>
-									<div class="project-info">
-										<strong>{project.name}</strong>
-										<span class="project-path">{project.root_path}</span>
-									</div>
-									{#if project.last_indexed}
-										<span class="project-indexed">{project.last_indexed}</span>
-									{/if}
-								</button>
-							{/each}
-						</div>
-					{/if}
+					</Card>
 				{/if}
-			</Card>
+			</div>
 
-			{#if currentProject && !showForm}
-				<Card title={currentProject.name} subtitle="Project lifecycle actions">
-					<DescriptionList items={detailItems} label="Project details" />
-
-					<div class="tool-form-row">
-						<Button
-							variant="secondary"
-							onclick={() => handleReload(currentProject!)}
-							disabled={loading}
-						>
-							Reload Config
-						</Button>
-						<Button
-							variant="secondary"
-							onclick={() => openEditForm(currentProject!)}
-							disabled={loading}
-						>
-							Edit
-						</Button>
-						<Button
-							variant="danger"
-							onclick={() => askDelete(currentProject!)}
-							disabled={loading}
-						>
-							Delete
-						</Button>
-					</div>
-				</Card>
-			{/if}
+			<div class="index-column">
+				{#if currentProject}
+					<LazyPanel
+						loader={() => import('$lib/components/index/IndexControl.svelte')}
+						loadingMessage="Loading index control..."
+					/>
+					<LazyPanel
+						loader={() => import('$lib/components/index/FileParser.svelte')}
+						loadingMessage="Loading file parser..."
+					/>
+					<LazyPanel
+						loader={() =>
+							import('$lib/components/index/IndexMaintenance.svelte')}
+						loadingMessage="Loading index maintenance..."
+					/>
+				{:else}
+					<Card
+						title="Select a Project"
+						subtitle="Choose a project from the list to manage its index"
+					>
+						<p class="empty-hint">
+							Select a project on the left to control indexing, parse files and
+							maintain its index data.
+						</p>
+					</Card>
+				{/if}
+			</div>
 		</div>
-
-		<div class="index-column">
-			{#if currentProject}
-				<LazyPanel
-					loader={() => import('$lib/components/index/IndexControl.svelte')}
-					loadingMessage="Loading index control..."
-				/>
-				<LazyPanel
-					loader={() => import('$lib/components/index/FileParser.svelte')}
-					loadingMessage="Loading file parser..."
-				/>
-				<LazyPanel
-					loader={() => import('$lib/components/index/IndexMaintenance.svelte')}
-					loadingMessage="Loading index maintenance..."
-				/>
-			{:else}
-				<Card
-					title="Select a Project"
-					subtitle="Choose a project from the list to manage its index"
-				>
-					<p class="empty-hint">
-						Select a project on the left to control indexing, parse files and
-						maintain its index data.
-					</p>
-				</Card>
-			{/if}
-		</div>
-	</div>
 	</div>
 </div>
 

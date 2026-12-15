@@ -99,7 +99,16 @@
 	</div>
 	{#if entityNames || expansion || extraEntities || (result.content_state && result.content_state !== 'full')}
 		<div class="list-count">
-			{[entityNames, expansion, extraEntities, result.content_state && result.content_state !== 'full' ? result.content_state : null].filter(Boolean).join(' · ')}
+			{[
+				entityNames,
+				expansion,
+				extraEntities,
+				result.content_state && result.content_state !== 'full'
+					? result.content_state
+					: null,
+			]
+				.filter(Boolean)
+				.join(' · ')}
 		</div>
 	{/if}
 

@@ -9,7 +9,10 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import ProjectSelector from '$lib/components/ui/ProjectSelector.svelte';
-	import { displayStore, SIDEBAR_KEYBOARD_STEP } from '$lib/stores/display.svelte';
+	import {
+		displayStore,
+		SIDEBAR_KEYBOARD_STEP,
+	} from '$lib/stores/display.svelte';
 	import { networkStore } from '$lib/stores/network.svelte';
 	import { healthStore } from '$lib/stores/health.svelte';
 	import { metricsStore } from '$lib/stores/metrics.svelte';
@@ -163,7 +166,10 @@
 
 	function moveResize(event: PointerEvent) {
 		if (!resizing) return;
-		displayStore.setSidebarWidth(resizeStartWidth + event.clientX - resizeStartX, false);
+		displayStore.setSidebarWidth(
+			resizeStartWidth + event.clientX - resizeStartX,
+			false,
+		);
 	}
 
 	function endResize() {
@@ -176,7 +182,9 @@
 		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 			event.preventDefault();
 			displayStore.nudgeSidebarWidth(
-				event.key === 'ArrowRight' ? SIDEBAR_KEYBOARD_STEP : -SIDEBAR_KEYBOARD_STEP,
+				event.key === 'ArrowRight'
+					? SIDEBAR_KEYBOARD_STEP
+					: -SIDEBAR_KEYBOARD_STEP,
 			);
 		} else if (event.key === 'Home') {
 			event.preventDefault();
@@ -241,7 +249,11 @@
 	<meta name="description" content="Web interface for Code Context Engine" />
 </svelte:head>
 
-<div class="app" class:nav-open={mobileOpen} class:sidebar-collapsed={displayStore.sidebarCollapsed}>
+<div
+	class="app"
+	class:nav-open={mobileOpen}
+	class:sidebar-collapsed={displayStore.sidebarCollapsed}
+>
 	<aside class="sidebar" style:width={`${displayStore.sidebarWidth}px`}>
 		<div class="brand-row">
 			<a

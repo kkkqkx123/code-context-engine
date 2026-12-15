@@ -27,7 +27,10 @@ function readSidebarWidth(): number {
 	try {
 		const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
 		if (!Number.isFinite(raw)) return SIDEBAR_DEFAULT_WIDTH;
-		return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(raw)));
+		return Math.min(
+			SIDEBAR_MAX_WIDTH,
+			Math.max(SIDEBAR_MIN_WIDTH, Math.round(raw)),
+		);
 	} catch {
 		return SIDEBAR_DEFAULT_WIDTH;
 	}

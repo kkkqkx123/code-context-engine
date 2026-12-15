@@ -121,7 +121,10 @@
 	--node-container-border: #334155;
 
 	/* Typography tokens — single source for font family, scale, tracking, leading */
-	--font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+	--font-sans:
+		'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+		'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC',
+		sans-serif;
 	--font-mono: 'Space Mono', monospace;
 	--text-micro: 0.6rem;
 	--text-xs: 0.65rem;
@@ -1039,7 +1042,10 @@ input[type='range'] {
    Filter rail + fluid canvas + inspector rail; collapses to one column. */
 .workspace-grid {
 	display: grid;
-	grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(240px, 300px);
+	grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(
+			240px,
+			300px
+		);
 	gap: var(--space-md);
 	align-items: start;
 }

@@ -105,84 +105,83 @@
 
 		<!-- Storage status overview: KPI row stays outside any Card -->
 		<h2 class="section-heading">Storage Components</h2>
-			<p class="backend-note">
-				Active backends are read-only. Switching backends requires editing the
-				server configuration file, then restarting and performing a full
-				reindex.
-			</p>
-			<div class="kpi-grid">
-				{#if storageStore.status}
-					<KpiCard
-						label={`Vector DB (${backendName(storageStore.status.vector_storage)})`}
-					>
-						<Badge
-							label={storageStore.status.vector_storage.connected
-								? 'Connected'
-								: 'Disconnected'}
-							variant={storageStore.status.vector_storage.connected
-								? 'success'
-								: 'danger'}
-						/>
-						{#if storageStore.status.vector_storage.item_count > 0}
-							<span class="kpi-meta">
-								{storageStore.status.vector_storage.item_count} items
-							</span>
-						{/if}
-						{#if storageStore.status.vector_storage.version}
-							<span class="kpi-meta">
-								v{storageStore.status.vector_storage.version}
-							</span>
-						{/if}
-					</KpiCard>
+		<p class="backend-note">
+			Active backends are read-only. Switching backends requires editing the
+			server configuration file, then restarting and performing a full reindex.
+		</p>
+		<div class="kpi-grid">
+			{#if storageStore.status}
+				<KpiCard
+					label={`Vector DB (${backendName(storageStore.status.vector_storage)})`}
+				>
+					<Badge
+						label={storageStore.status.vector_storage.connected
+							? 'Connected'
+							: 'Disconnected'}
+						variant={storageStore.status.vector_storage.connected
+							? 'success'
+							: 'danger'}
+					/>
+					{#if storageStore.status.vector_storage.item_count > 0}
+						<span class="kpi-meta">
+							{storageStore.status.vector_storage.item_count} items
+						</span>
+					{/if}
+					{#if storageStore.status.vector_storage.version}
+						<span class="kpi-meta">
+							v{storageStore.status.vector_storage.version}
+						</span>
+					{/if}
+				</KpiCard>
 
-					<KpiCard
-						label={`BM25 Index (${backendName(storageStore.status.bm25_storage)})`}
-					>
-						<Badge
-							label={storageStore.status.bm25_storage.connected
-								? 'Connected'
-								: 'Disconnected'}
-							variant={storageStore.status.bm25_storage.connected
-								? 'success'
-								: 'danger'}
-						/>
-						{#if storageStore.status.bm25_storage.item_count > 0}
-							<span class="kpi-meta">
-								{storageStore.status.bm25_storage.item_count} items
-							</span>
-						{/if}
-					</KpiCard>
+				<KpiCard
+					label={`BM25 Index (${backendName(storageStore.status.bm25_storage)})`}
+				>
+					<Badge
+						label={storageStore.status.bm25_storage.connected
+							? 'Connected'
+							: 'Disconnected'}
+						variant={storageStore.status.bm25_storage.connected
+							? 'success'
+							: 'danger'}
+					/>
+					{#if storageStore.status.bm25_storage.item_count > 0}
+						<span class="kpi-meta">
+							{storageStore.status.bm25_storage.item_count} items
+						</span>
+					{/if}
+				</KpiCard>
 
-					<KpiCard
-						label={`Relations (${backendName(storageStore.status.relation_storage)})`}
-					>
-						<Badge
-							label={storageStore.status.relation_storage.connected
-								? 'Connected'
-								: 'Disconnected'}
-							variant={storageStore.status.relation_storage.connected
-								? 'success'
-								: 'danger'}
-						/>
-						{#if storageStore.status.relation_storage.item_count > 0}
-							<span class="kpi-meta">
-								{storageStore.status.relation_storage.item_count} relations
-							</span>
-						{/if}
-					</KpiCard>
-				{:else}
-					<LoadingState message="Loading storage status..." />
-				{/if}
-			</div>
-
-			{#if storageStore.status && storageStore.status.total_disk_usage_mb > 0}
-				<div class="disk-usage">
-					<span class="label">Total Disk Usage:</span>
-					<span class="value"
-						>{storageStore.status.total_disk_usage_mb.toFixed(1)} MB</span
-					>
-				</div>
+				<KpiCard
+					label={`Relations (${backendName(storageStore.status.relation_storage)})`}
+				>
+					<Badge
+						label={storageStore.status.relation_storage.connected
+							? 'Connected'
+							: 'Disconnected'}
+						variant={storageStore.status.relation_storage.connected
+							? 'success'
+							: 'danger'}
+					/>
+					{#if storageStore.status.relation_storage.item_count > 0}
+						<span class="kpi-meta">
+							{storageStore.status.relation_storage.item_count} relations
+						</span>
+					{/if}
+				</KpiCard>
+			{:else}
+				<LoadingState message="Loading storage status..." />
 			{/if}
+		</div>
+
+		{#if storageStore.status && storageStore.status.total_disk_usage_mb > 0}
+			<div class="disk-usage">
+				<span class="label">Total Disk Usage:</span>
+				<span class="value"
+					>{storageStore.status.total_disk_usage_mb.toFixed(1)} MB</span
+				>
+			</div>
+		{/if}
 
 		<!-- Qdrant Process Management -->
 		{#if qdrantManaged}

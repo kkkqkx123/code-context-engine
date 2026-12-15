@@ -203,15 +203,14 @@
 		<!-- Results -->
 		{#if result}
 			<div class="kpi-grid">
-					<KpiCard label="Success" value={String(result.success_count)} />
-					<KpiCard label="Failed" value={String(result.failed_count)} />
-					<KpiCard label="Time" value={formatMs(result.elapsed_ms)} />
-				</div>
+				<KpiCard label="Success" value={String(result.success_count)} />
+				<KpiCard label="Failed" value={String(result.failed_count)} />
+				<KpiCard label="Time" value={formatMs(result.elapsed_ms)} />
+			</div>
 			<Card
 				title="Summaries"
 				subtitle={`${result.success_count} of ${result.total_files} files succeeded`}
 			>
-
 				{#if (result.warnings ?? []).length > 0}
 					{#each result.warnings ?? [] as warn (warn)}
 						<Notice variant="warning" message={warn} />
@@ -375,5 +374,4 @@
 		font-style: italic;
 		border-style: dashed;
 	}
-
 </style>

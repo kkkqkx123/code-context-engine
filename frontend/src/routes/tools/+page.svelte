@@ -98,7 +98,9 @@
 			</div>
 		{:else if activeTab === 'references'}
 			<div class="tool-panel surface">
-				<p class="tool-desc">Position-based reference lookup across the project</p>
+				<p class="tool-desc">
+					Position-based reference lookup across the project
+				</p>
 				<LazyPanel
 					loader={() => import('$lib/components/tools/ReferencesTool.svelte')}
 					loadingMessage="Loading references tool..."

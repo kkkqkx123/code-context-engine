@@ -187,7 +187,10 @@
 				<EmptyState message="Select a project to inspect its dead letters." />
 			</Card>
 		{:else}
-			<Card title="Dead Letters" subtitle="Full table, no paging — select rows for bulk actions">
+			<Card
+				title="Dead Letters"
+				subtitle="Full table, no paging — select rows for bulk actions"
+			>
 				<ListShell
 					loading={loading && files.length === 0}
 					loadingMessage="Loading dead letters…"

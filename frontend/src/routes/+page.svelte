@@ -70,140 +70,140 @@
 
 <div class="page">
 	<div class="container">
-	<PageHeader
-		title="Dashboard"
-		subtitle="Code indexing, search, and analysis console"
-	/>
-
-	<div class="home-search">
-		<input
-			class="search-hero"
-			type="text"
-			placeholder="Search the indexed codebase…"
-			aria-label="Search the indexed codebase"
-			bind:value={homeQuery}
-			onkeydown={(e) => {
-				if (e.key === 'Enter') runSearch(homeQuery);
-			}}
+		<PageHeader
+			title="Dashboard"
+			subtitle="Code indexing, search, and analysis console"
 		/>
-		<Button
-			variant="primary"
-			size="lg"
-			onclick={() => runSearch(homeQuery)}
-			disabled={!homeQuery.trim()}
-		>
-			Search
-		</Button>
-	</div>
 
-	<div class="home-suggestions">
-		{#if recentQueries.length > 0}
-			<span class="suggest-label">Recent:</span>
-			{#each recentQueries as query (query)}
+		<div class="home-search">
+			<input
+				class="search-hero"
+				type="text"
+				placeholder="Search the indexed codebase…"
+				aria-label="Search the indexed codebase"
+				bind:value={homeQuery}
+				onkeydown={(e) => {
+					if (e.key === 'Enter') runSearch(homeQuery);
+				}}
+			/>
+			<Button
+				variant="primary"
+				size="lg"
+				onclick={() => runSearch(homeQuery)}
+				disabled={!homeQuery.trim()}
+			>
+				Search
+			</Button>
+		</div>
+
+		<div class="home-suggestions">
+			{#if recentQueries.length > 0}
+				<span class="suggest-label">Recent:</span>
+				{#each recentQueries as query (query)}
+					<button
+						type="button"
+						class="suggest-chip"
+						onclick={() => runSearch(query)}
+					>
+						{query}
+					</button>
+				{/each}
+			{/if}
+			<span class="suggest-label">Try:</span>
+			{#each EXAMPLES as example (example)}
 				<button
 					type="button"
 					class="suggest-chip"
-					onclick={() => runSearch(query)}
+					onclick={() => runSearch(example)}
 				>
-					{query}
+					{example}
 				</button>
 			{/each}
-		{/if}
-		<span class="suggest-label">Try:</span>
-		{#each EXAMPLES as example (example)}
-			<button
-				type="button"
-				class="suggest-chip"
-				onclick={() => runSearch(example)}
-			>
-				{example}
-			</button>
-		{/each}
-	</div>
+		</div>
 
-	<h2 class="section-heading">System status</h2>
+		<h2 class="section-heading">System status</h2>
 
-	<div class="kpi-grid">
-		<KpiCard
-			label="Projects"
-			value={String(projectStore.projects.length)}
-			meta="indexed codebases"
-		/>
-		<KpiCard
-			label="Vectors"
-			value={String(vectorCount)}
-			meta="embeddings stored"
-		/>
-		<KpiCard
-			label="BM25 Docs"
-			value={String(bm25Count)}
-			meta="full-text index"
-		/>
-		<KpiCard label="Server" meta={`updated ${lastUpdatedText}`}>
-			<Badge
-				label={serverOk ? 'OK' : 'DOWN'}
-				variant={serverOk ? 'success' : 'danger'}
+		<div class="kpi-grid">
+			<KpiCard
+				label="Projects"
+				value={String(projectStore.projects.length)}
+				meta="indexed codebases"
 			/>
-		</KpiCard>
-	</div>
+			<KpiCard
+				label="Vectors"
+				value={String(vectorCount)}
+				meta="embeddings stored"
+			/>
+			<KpiCard
+				label="BM25 Docs"
+				value={String(bm25Count)}
+				meta="full-text index"
+			/>
+			<KpiCard label="Server" meta={`updated ${lastUpdatedText}`}>
+				<Badge
+					label={serverOk ? 'OK' : 'DOWN'}
+					variant={serverOk ? 'success' : 'danger'}
+				/>
+			</KpiCard>
+		</div>
 
-	<div class="quick-grid">
-		<a
-			class="quick-tile"
-			href={resolve('/projects')}
-			onclick={(e) => {
-				e.preventDefault();
-				goto(resolve('/projects'));
-			}}
-		>
-			<h3>Project Workbench</h3>
-			<p>Create projects, trigger indexing, maintain the index</p>
-		</a>
-		<a
-			class="quick-tile"
-			href={resolve('/search')}
-			onclick={(e) => {
-				e.preventDefault();
-				goto(resolve('/search'));
-			}}
-		>
-			<h3>Search Code</h3>
-			<p>Semantic and keyword-based code search</p>
-		</a>
-		<a
-			class="quick-tile"
-			href={resolve('/search?view=entities')}
-			onclick={(e) => {
-				e.preventDefault();
-				goto(resolve('/search?view=entities'));
-			}}
-		>
-			<h3>Explore Entities</h3>
-			<p>Browse functions, classes, and relationships</p>
-		</a>
-		<a
-			class="quick-tile"
-			href={resolve('/graph')}
-			onclick={(e) => {
-				e.preventDefault();
-				goto(resolve('/graph'));
-			}}
-		>
-			<h3>Graph Explorer</h3>
-			<p>Visualize calls, dependencies, and impact analysis</p>
-		</a>
-		<a
-			class="quick-tile"
-			href={resolve('/storage')}
-			onclick={(e) => {
-				e.preventDefault();
-				goto(resolve('/storage'));
-			}}
-		>
-			<h3>Manage Storage</h3>
-			<p>View statistics and clean up indexes</p>
-		</a>
-	</div>
+		<div class="quick-grid">
+			<a
+				class="quick-tile"
+				href={resolve('/projects')}
+				onclick={(e) => {
+					e.preventDefault();
+					goto(resolve('/projects'));
+				}}
+			>
+				<h3>Project Workbench</h3>
+				<p>Create projects, trigger indexing, maintain the index</p>
+			</a>
+			<a
+				class="quick-tile"
+				href={resolve('/search')}
+				onclick={(e) => {
+					e.preventDefault();
+					goto(resolve('/search'));
+				}}
+			>
+				<h3>Search Code</h3>
+				<p>Semantic and keyword-based code search</p>
+			</a>
+			<a
+				class="quick-tile"
+				href={resolve('/search?view=entities')}
+				onclick={(e) => {
+					e.preventDefault();
+					goto(resolve('/search?view=entities'));
+				}}
+			>
+				<h3>Explore Entities</h3>
+				<p>Browse functions, classes, and relationships</p>
+			</a>
+			<a
+				class="quick-tile"
+				href={resolve('/graph')}
+				onclick={(e) => {
+					e.preventDefault();
+					goto(resolve('/graph'));
+				}}
+			>
+				<h3>Graph Explorer</h3>
+				<p>Visualize calls, dependencies, and impact analysis</p>
+			</a>
+			<a
+				class="quick-tile"
+				href={resolve('/storage')}
+				onclick={(e) => {
+					e.preventDefault();
+					goto(resolve('/storage'));
+				}}
+			>
+				<h3>Manage Storage</h3>
+				<p>View statistics and clean up indexes</p>
+			</a>
+		</div>
 	</div>
 </div>
 
