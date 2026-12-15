@@ -7,7 +7,9 @@
 	import ToastContainer from '$lib/components/ui/ToastContainer.svelte';
 	import StatusDot from '$lib/components/ui/StatusDot.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import Button from '$lib/components/ui/Button.svelte';
 	import ProjectSelector from '$lib/components/ui/ProjectSelector.svelte';
+	import { displayStore, SIDEBAR_KEYBOARD_STEP } from '$lib/stores/display.svelte';
 	import { networkStore } from '$lib/stores/network.svelte';
 	import { healthStore } from '$lib/stores/health.svelte';
 	import { metricsStore } from '$lib/stores/metrics.svelte';
@@ -135,6 +137,52 @@
 	let mobileOpen = $state(false);
 	let clock = $state('');
 	let clockTimer: ReturnType<typeof setInterval> | null = null;
+	let resizing = $state(false);
+	let resizeStartX = 0;
+	let resizeStartWidth = 0;
+
+	function toggleSidebar() {
+		if (
+			typeof window !== 'undefined' &&
+			window.matchMedia('(max-width: 900px)').matches
+		) {
+			toggleMobile();
+		} else {
+			displayStore.toggleSidebar();
+		}
+	}
+
+	function startResize(event: PointerEvent) {
+		if (event.button !== 0) return;
+		resizing = true;
+		resizeStartX = event.clientX;
+		resizeStartWidth = displayStore.sidebarWidth;
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		event.preventDefault();
+	}
+
+	function moveResize(event: PointerEvent) {
+		if (!resizing) return;
+		displayStore.setSidebarWidth(resizeStartWidth + event.clientX - resizeStartX, false);
+	}
+
+	function endResize() {
+		if (!resizing) return;
+		resizing = false;
+		displayStore.persistSidebarWidth();
+	}
+
+	function handleResizeKey(event: KeyboardEvent) {
+		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+			event.preventDefault();
+			displayStore.nudgeSidebarWidth(
+				event.key === 'ArrowRight' ? SIDEBAR_KEYBOARD_STEP : -SIDEBAR_KEYBOARD_STEP,
+			);
+		} else if (event.key === 'Home') {
+			event.preventDefault();
+			displayStore.resetSidebarWidth();
+		}
+	}
 
 	let serverOk = $derived(
 		metricsStore.lastUpdated != null && !metricsStore.error,
@@ -157,6 +205,7 @@
 	}
 
 	onMount(() => {
+		displayStore.init();
 		projectStore.loadProjects();
 		// The three singleton stores own their own polling beats; pages only
 		// subscribe to their state.
@@ -167,6 +216,17 @@
 		clockTimer = setInterval(() => {
 			clock = new Date().toLocaleTimeString();
 		}, 1000);
+		const onKeydown = (event: KeyboardEvent) => {
+			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+				event.preventDefault();
+				closeMobile();
+				goto(resolve('/search'));
+			}
+		};
+		window.addEventListener('keydown', onKeydown);
+		return () => {
+			window.removeEventListener('keydown', onKeydown);
+		};
 	});
 
 	onDestroy(() => {
@@ -181,57 +241,60 @@
 	<meta name="description" content="Web interface for Code Context Engine" />
 </svelte:head>
 
-<div class="app" class:nav-open={mobileOpen}>
-	<aside class="sidebar">
-		<a
-			href={resolve('/')}
-			class="brand"
-			onclick={(e) => {
-				e.preventDefault();
-				goto(resolve('/'));
-				closeMobile();
-			}}>CCE<span>Console</span></a
-		>
-
-		<div class="status-block">
-			<div class="status-row">
-				<StatusDot
-					state={serverOk ? 'ok' : 'bad'}
-					title={serverOk ? 'Server Online' : 'Server Offline'}
-				/>
-				<span class="status-text mono-label"
-					>{serverOk ? 'Server Online' : 'Server Offline'}</span
-				>
-			</div>
-			<ProjectSelector />
+<div class="app" class:nav-open={mobileOpen} class:sidebar-collapsed={displayStore.sidebarCollapsed}>
+	<aside class="sidebar" style:width={`${displayStore.sidebarWidth}px`}>
+		<div class="brand-row">
+			<a
+				href={resolve('/')}
+				class="brand"
+				onclick={(e) => {
+					e.preventDefault();
+					goto(resolve('/'));
+					closeMobile();
+				}}>CCE<span>Console</span></a
+			>
+			<button
+				type="button"
+				class="collapse-btn mono-label"
+				onclick={() => displayStore.toggleSidebar()}
+				aria-label="Collapse navigation"
+			>
+				Collapse
+			</button>
 		</div>
 
+		<div class="status-row">
+			<StatusDot
+				state={serverOk ? 'ok' : 'bad'}
+				title={serverOk ? 'Server Online' : 'Server Offline'}
+			/>
+			<span class="status-text mono-label"
+				>{serverOk ? 'Server Online' : 'Server Offline'}</span
+			>
+		</div>
+		<ProjectSelector />
+
 		<nav class="nav" aria-label="Main navigation">
-			{#each navDomains as domain (domain.title)}
-				<div class="nav-domain">
-					<div class="nav-domain-title mono-label">{domain.title}</div>
-					{#each domain.groups as group (group.title)}
-						<div class="nav-group">
-							<div class="nav-title mono-label">{group.title}</div>
-							{#each group.items as item (item.href)}
-								<a
-									href={resolve(item.href)}
-									class="nav-item"
-									class:active={item.href === '/'
-										? currentPage === '/'
-										: currentPage.startsWith(item.href) ||
-											(item.href === '/search' &&
-												currentPage.startsWith('/entities'))}
-									onclick={(e) => {
-										e.preventDefault();
-										goto(resolve(item.href));
-										closeMobile();
-									}}
-								>
-									{item.label}
-								</a>
-							{/each}
-						</div>
+			{#each navGroups as group (group.title)}
+				<div class="nav-group">
+					<div class="nav-title mono-label">{group.title}</div>
+					{#each group.items as item (item.href)}
+						<a
+							href={resolve(item.href)}
+							class="nav-item"
+							class:active={item.href === '/'
+								? currentPage === '/'
+								: currentPage.startsWith(item.href) ||
+									(item.href === '/search' &&
+										currentPage.startsWith('/entities'))}
+							onclick={(e) => {
+								e.preventDefault();
+								goto(resolve(item.href));
+								closeMobile();
+							}}
+						>
+							{item.label}
+						</a>
 					{/each}
 				</div>
 			{/each}
@@ -243,6 +306,22 @@
 				<span class="offline"><Icon name="warning" /> Offline</span>
 			{/if}
 		</div>
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			class="resize-handle"
+			class:dragging={resizing}
+			role="separator"
+			aria-orientation="vertical"
+			aria-label="Resize sidebar"
+			tabindex="0"
+			onpointerdown={startResize}
+			onpointermove={moveResize}
+			onpointerup={endResize}
+			onpointercancel={endResize}
+			onkeydown={handleResizeKey}
+			ondblclick={() => displayStore.resetSidebarWidth()}
+		></div>
 	</aside>
 
 	{#if mobileOpen}
@@ -263,9 +342,9 @@
 			<button
 				type="button"
 				class="menu-toggle"
-				onclick={toggleMobile}
+				onclick={toggleSidebar}
 				aria-label="Toggle navigation menu"
-				aria-expanded={mobileOpen}
+				aria-expanded={mobileOpen || !displayStore.sidebarCollapsed}
 			>
 				<span class="hamburger"></span>
 			</button>
@@ -277,6 +356,35 @@
 			</nav>
 
 			<div class="topbar-right">
+				<div class="display-controls">
+					<Button
+						variant="ghost"
+						size="xs"
+						onclick={() => goto(resolve('/search'))}
+						title="Go to search (Ctrl+K)"
+						aria-label="Go to search"
+					>
+						Search <kbd>Ctrl K</kbd>
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
+						onclick={() => displayStore.toggleTheme()}
+						title="Toggle dark theme"
+						aria-label="Toggle dark theme"
+					>
+						{displayStore.theme === 'dark' ? 'Light' : 'Dark'}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
+						onclick={() => displayStore.toggleDensity()}
+						title="Toggle dense mode"
+						aria-label="Toggle dense mode"
+					>
+						{displayStore.density === 'dense' ? 'Comfort' : 'Dense'}
+					</Button>
+				</div>
 				<div class="topbar-project">
 					<ProjectSelector />
 				</div>
@@ -356,12 +464,29 @@
 		color: var(--accent);
 	}
 
-	.status-block {
-		border: var(--border-chrome);
-		padding: var(--space-md);
+	.brand-row {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-xs);
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-sm);
+	}
+
+	.collapse-btn {
+		background: none;
+		border: var(--border-chrome);
+		color: var(--chrome-fg);
+		font-size: var(--text-xs);
+		padding: var(--space-3xs) var(--space-xs);
+		cursor: pointer;
+		transition:
+			color var(--duration-fast),
+			border-color var(--duration-fast),
+			background-color var(--duration-fast);
+	}
+
+	.collapse-btn:hover {
+		color: var(--accent);
+		border-color: var(--accent);
 	}
 
 	.status-row {
@@ -442,6 +567,32 @@
 		color: var(--danger);
 	}
 
+	.resize-handle {
+		position: absolute;
+		top: 0;
+		right: 0;
+		width: var(--space-xs);
+		height: 100%;
+		cursor: ew-resize;
+		touch-action: none;
+		background: transparent;
+		transition: background-color var(--duration-fast);
+	}
+
+	.resize-handle:hover,
+	.resize-handle.dragging,
+	.resize-handle:focus-visible {
+		background: color-mix(in srgb, var(--accent) 45%, transparent);
+	}
+
+	.app.sidebar-collapsed .sidebar {
+		display: none;
+	}
+
+	.app.sidebar-collapsed .menu-toggle {
+		display: flex;
+	}
+
 	/* ─── Main ────────────────────────────────────────────────── */
 	.main {
 		flex: 1;
@@ -499,6 +650,12 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-sm);
 		color: var(--gray-600);
+	}
+
+	.display-controls {
+		display: flex;
+		align-items: center;
+		gap: var(--space-xs);
 	}
 
 	.content {
@@ -585,6 +742,15 @@
 			display: flex;
 		}
 
+		.app.sidebar-collapsed .sidebar {
+			display: flex;
+		}
+
+		.collapse-btn,
+		.resize-handle {
+			display: none;
+		}
+
 		/* The sidebar is a drawer here, so the project selector moves to the
 		   topbar; secondary readouts give up their space for it. */
 		.topbar-project {
@@ -595,16 +761,5 @@
 		.clock {
 			display: none;
 		}
-	}
-	.nav-domain + .nav-domain {
-		margin-top: var(--space-lg);
-		padding-top: var(--space-lg);
-		border-top: var(--border-chrome);
-	}
-
-	.nav-domain-title {
-		font-size: var(--text-xs);
-		color: var(--chrome-muted);
-		margin-bottom: var(--space-sm);
 	}
 </style>

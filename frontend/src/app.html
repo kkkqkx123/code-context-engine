@@ -4,6 +4,19 @@
 		<meta charset="utf-8" />
 		<link rel="icon" href="%sveltekit.assets%/favicon.png" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<script>
+			try {
+				var displayTheme = localStorage.getItem('cce.displayTheme');
+				document.documentElement.dataset.theme =
+					displayTheme === 'dark' ? 'dark' : 'light';
+				var displayDensity = localStorage.getItem('cce.displayDensity');
+				document.documentElement.dataset.density =
+					displayDensity === 'dense' ? 'dense' : 'comfortable';
+			} catch (e) {
+				document.documentElement.dataset.theme = 'light';
+				document.documentElement.dataset.density = 'comfortable';
+			}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

@@ -23,8 +23,6 @@
 </script>
 
 <div class="project-selector">
-	<label class="project-label mono-label" for={selectId}>Current Project</label>
-
 	{#if projectStore.projects.length === 0}
 		<a class="empty-link" href={resolve('/projects')} onclick={goToProjects}>
 			Create a project
@@ -46,11 +44,6 @@
 				</option>
 			{/each}
 		</select>
-		{#if projectStore.currentProject}
-			<p class="project-path" title={projectStore.currentProject.root_path}>
-				{projectStore.currentProject.root_path}
-			</p>
-		{/if}
 	{/if}
 </div>
 
@@ -60,11 +53,6 @@
 		flex-direction: column;
 		gap: var(--space-xs);
 		min-width: 0;
-	}
-
-	.project-label {
-		font-size: var(--text-xs);
-		color: var(--chrome-muted);
 	}
 
 	.project-select {
@@ -79,16 +67,6 @@
 
 	.project-select:focus {
 		border-color: var(--accent);
-	}
-
-	.project-path {
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		color: var(--chrome-muted);
-		margin: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	.empty-link {

@@ -121,7 +121,7 @@
 	--node-container-border: #334155;
 
 	/* Typography tokens — single source for font family, scale, tracking, leading */
-	--font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+	--font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
 	--font-mono: 'Space Mono', monospace;
 	--text-micro: 0.6rem;
 	--text-xs: 0.65rem;
@@ -512,6 +512,7 @@ pre code {
 .table th {
 	font-size: var(--text-sm);
 	color: var(--gray-600);
+	background: var(--gray-100);
 }
 
 /* Badges */
@@ -1351,4 +1352,74 @@ kbd {
 	background: color-mix(in srgb, var(--accent) 38%, transparent);
 	color: var(--white);
 	border-radius: var(--radius-none);
+}
+
+/* ─── Display preferences ────────────────────────────────────
+   Dark theme and dense mode are attribute overrides. The :root block stays
+   the single source of truth for the shared token catalogue; these blocks
+   only remap existing variables so the desktop client keeps reading light
+   values. */
+[data-theme='dark'] {
+	--ops-surface: #171717;
+	--ops-surface-raised: #262626;
+	--ops-border: #404040;
+	--ops-text: #e5e5e5;
+	--ops-text-muted: #b0b0b0;
+	--ops-link: #8aa8ff;
+	--black: #fafafa;
+	--white: #111111;
+	--gray-50: #171717;
+	--gray-100: #262626;
+	--gray-200: #404040;
+	--gray-300: #525252;
+	--gray-400: #b0b0b0;
+	--gray-500: #b0b0b0;
+	--gray-600: #d4d4d4;
+	--gray-700: #e5e5e5;
+	--gray-800: #f5f5f5;
+	--gray-900: #fafafa;
+	--info: #8aa8ff;
+	--success: #4cc08a;
+	--warning: #f0a44a;
+	--danger: #ef8a80;
+	--info-bg: #1a2a4d;
+	--success-bg: #16302a;
+	--warning-bg: #3d2a14;
+	--danger-bg: #3d1d1b;
+	--accent-bg: #3a1a14;
+}
+
+/* Code surfaces stay dark in both themes so token colours keep working. */
+[data-theme='dark'] pre,
+[data-theme='dark'] .code-textarea {
+	background: #0a0a0a;
+	color: #fafafa;
+	border-color: #404040;
+}
+
+/* Saturated badges and the skip link keep light text on dark surfaces. */
+[data-theme='dark'] .badge-active,
+[data-theme='dark'] .badge-info,
+[data-theme='dark'] .badge-success,
+[data-theme='dark'] .badge-warning,
+[data-theme='dark'] .badge-danger,
+[data-theme='dark'] .skip-link {
+	color: #fafafa;
+}
+
+/* Dense mode tightens card padding and table rows for ops-heavy pages. */
+[data-density='dense'] {
+	--space-card: 0.75rem;
+	--space-lg: 1rem;
+	--space-xl: 1.25rem;
+}
+
+[data-density='dense'] .table th,
+[data-density='dense'] .table td {
+	padding: var(--space-xs) var(--space-sm);
+}
+
+[data-density='dense'] .tool-input,
+[data-density='dense'] .tool-output {
+	padding: var(--space-sm);
 }
