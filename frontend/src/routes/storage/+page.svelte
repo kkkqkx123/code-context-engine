@@ -110,6 +110,7 @@
 			{#if storageStore.status}
 				<KpiCard
 					label={`${t('layout.vectorDb')} (${backendName(storageStore.status.vector_storage)})`}
+					density="compact"
 				>
 					<Badge
 						label={storageStore.status.vector_storage.connected
@@ -135,6 +136,7 @@
 
 				<KpiCard
 					label={`BM25 (${backendName(storageStore.status.bm25_storage)})`}
+					density="compact"
 				>
 					<Badge
 						label={storageStore.status.bm25_storage.connected
@@ -155,6 +157,7 @@
 
 				<KpiCard
 					label={`${t('layout.relations')} (${backendName(storageStore.status.relation_storage)})`}
+					density="compact"
 				>
 					<Badge
 						label={storageStore.status.relation_storage.connected
@@ -188,7 +191,11 @@
 
 		<!-- Qdrant Process Management -->
 		{#if qdrantManaged}
-			<Card title={t('storage.qdrant')} subtitle={t('storage.qdrantSubtitle')}>
+			<Card
+				title={t('storage.qdrant')}
+				subtitle={t('storage.qdrantSubtitle')}
+				density="compact"
+			>
 				<div class="process-info">
 					<div class="process-row">
 						<span class="form-label">{t('storage.status')}</span>
@@ -210,6 +217,7 @@
 				<div class="tool-actions">
 					<Button
 						variant="secondary"
+						size="sm"
 						onclick={() => handleQdrantAction('start')}
 						disabled={qdrantLoading || qdrantIsRunning() || qdrantIsBusy()}
 					>
@@ -217,6 +225,7 @@
 					</Button>
 					<Button
 						variant="secondary"
+						size="sm"
 						onclick={() => handleQdrantAction('stop')}
 						disabled={qdrantLoading || !qdrantIsRunning() || qdrantIsBusy()}
 					>
@@ -224,6 +233,7 @@
 					</Button>
 					<Button
 						variant="secondary"
+						size="sm"
 						onclick={() => handleQdrantAction('restart')}
 						disabled={qdrantLoading || qdrantIsBusy()}
 					>
@@ -234,12 +244,20 @@
 		{/if}
 
 		<!-- Clear Index -->
-		<Card title={t('storage.clearTitle')} subtitle={t('storage.clearSubtitle')}>
+		<Card
+			title={t('storage.clearTitle')}
+			subtitle={t('storage.clearSubtitle')}
+			density="compact"
+		>
 			<p class="clear-warning">
 				{t('storage.clearWarning')}
 			</p>
 			<div class="reload-actions">
-				<Button onclick={handleClearIndex} disabled={storageStore.isLoading}>
+				<Button
+					size="sm"
+					onclick={handleClearIndex}
+					disabled={storageStore.isLoading}
+				>
 					{#if storageStore.isLoading}{t('storage.clearing')}{:else}{t(
 							'storage.clearAll',
 						)}{/if}
@@ -321,7 +339,8 @@
 
 	.clear-warning {
 		color: var(--gray-600);
-		margin-bottom: var(--space-lg);
-		line-height: var(--leading-relaxed);
+		font-size: var(--text-code);
+		margin-bottom: var(--space-sm);
+		line-height: var(--leading-normal);
 	}
 </style>

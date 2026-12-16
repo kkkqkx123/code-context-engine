@@ -38,9 +38,18 @@
 </script>
 
 <div class="maintenance">
-	<Card title={t('index.statsTitle')} subtitle={t('index.statsSubtitle')}>
+	<Card
+		title={t('index.statsTitle')}
+		subtitle={t('index.statsSubtitle')}
+		density="compact"
+	>
 		<div class="stats-actions">
-			<Button variant="secondary" onclick={loadStats} disabled={statsLoading}>
+			<Button
+				variant="secondary"
+				size="sm"
+				onclick={loadStats}
+				disabled={statsLoading}
+			>
 				{statsLoading ? t('common.loading') : t('index.refreshStats')}
 			</Button>
 		</div>

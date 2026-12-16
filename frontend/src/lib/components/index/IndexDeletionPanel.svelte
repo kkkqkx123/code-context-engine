@@ -155,6 +155,7 @@
 		/>
 		<Button
 			variant="danger"
+			size="sm"
 			onclick={requestDeleteFile}
 			disabled={busy || !deleteFilePath.trim()}
 		>
@@ -193,6 +194,7 @@
 		/>
 		<Button
 			variant="danger"
+			size="sm"
 			onclick={requestDeleteEntity}
 			disabled={busy || !deleteEntityId.trim()}
 		>

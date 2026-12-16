@@ -25,7 +25,11 @@
 	}
 </script>
 
-<Card title={t('health.retryQueue')} subtitle={t('health.retrySubtitle')}>
+<Card
+	title={t('health.retryQueue')}
+	subtitle={t('health.retrySubtitle')}
+	density="compact"
+>
 	{#if healthStore.retryQueue}
 		<div class="retry-row">
 			<div class="retry-stat">
@@ -42,6 +46,7 @@
 		<div class="retry-actions">
 			<Button
 				variant="secondary"
+				size="sm"
 				onclick={() => runAction(() => healthStore.processRetryQueue())}
 				disabled={actionBusy || healthStore.retryQueue?.is_empty}
 			>
@@ -49,6 +54,7 @@
 			</Button>
 			<Button
 				variant="danger"
+				size="sm"
 				onclick={() => (clearConfirmOpen = true)}
 				disabled={actionBusy || healthStore.retryQueue?.is_empty}
 			>

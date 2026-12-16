@@ -14,7 +14,11 @@
 	collected by the health store.
 -->
 <div class="card-grid">
-	<Card title={t('health.qdrantDiag')} subtitle={t('health.qdrantSubtitle')}>
+	<Card
+		title={t('health.qdrantDiag')}
+		subtitle={t('health.qdrantSubtitle')}
+		density="compact"
+	>
 		{#if healthStore.qdrant}
 			<div class="desc-list">
 				<div class="desc-row">
@@ -74,6 +78,7 @@
 	<Card
 		title={t('health.embeddingService')}
 		subtitle={t('health.embeddingSubtitle')}
+		density="compact"
 	>
 		{#if healthStore.embedding}
 			<div class="desc-list">
@@ -102,7 +107,11 @@
 		{/if}
 	</Card>
 
-	<Card title={t('health.bm25index')} subtitle={t('health.bm25Subtitle')}>
+	<Card
+		title={t('health.bm25index')}
+		subtitle={t('health.bm25Subtitle')}
+		density="compact"
+	>
 		{#if healthStore.bm25}
 			<div class="desc-list">
 				<div class="desc-row">

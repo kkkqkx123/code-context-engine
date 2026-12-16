@@ -368,6 +368,7 @@
 					<Card
 						title={t('project.selectTitle')}
 						subtitle={t('project.selectSubtitle')}
+						density="compact"
 					>
 						<p class="empty-hint">
 							{t('project.selectHint')}
