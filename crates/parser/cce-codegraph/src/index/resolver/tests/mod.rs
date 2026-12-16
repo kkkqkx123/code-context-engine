@@ -58,6 +58,8 @@ fn resolve_bare_call(
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
 
     let files = [&file];
@@ -116,6 +118,8 @@ fn resolve_funcref_across_files() -> (
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
     let mut def_file = ParsedFile::new(Language::C, "def.c".to_string(), "");
     let mut def_entity = create_test_entity(2, "foo", EntityKind::Function);
@@ -168,6 +172,8 @@ fn go_engine_project() -> (ParsedFile, ParsedFile) {
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
     let mut router_file = ParsedFile::new(Language::Go, "router.go".to_string(), "");
     router_file.add_entity(create_test_entity(20, "RouterGroup", EntityKind::Struct));
@@ -207,6 +213,8 @@ fn cpp_single_owner_project() -> (ParsedFile, ParsedFile) {
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
     let mut def_file = ParsedFile::new(Language::Cpp, "s.cpp".to_string(), "");
     let mut class_s = create_test_entity(50, "S", EntityKind::Class);
@@ -259,6 +267,8 @@ fn resolve_this_call_against_foreign_file(with_local_get: bool) -> cce_types::Re
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
     let mut def_file = ParsedFile::new(Language::JavaScript, "response.js".to_string(), "");
     def_file.add_entity(create_test_entity(200, "get", EntityKind::Method));

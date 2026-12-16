@@ -179,6 +179,21 @@ pub struct Relation {
     /// re-scanning source text in `local_call_resolver`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub argument_count: Option<usize>,
+
+    /// Receiver expression text at the call site, captured from the AST
+    /// during extraction. Carrying it explicitly prevents the receiver
+    /// fact from being lost when a query captures only the callee
+    /// property name, which downstream would otherwise recover by
+    /// re-scanning source text before the span.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<String>,
+
+    /// Argument source texts at the call site, captured from the AST
+    /// argument list during extraction. Downstream type inference
+    /// consumes these directly instead of re-splitting source text by
+    /// span, which diverges from the parser on nested calls and strings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_texts: Option<Vec<String>>,
 }
 
 impl Relation {
@@ -197,6 +212,8 @@ impl Relation {
             span,
             stdlib_category: None,
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         }
     }
 
@@ -215,6 +232,8 @@ impl Relation {
             span,
             stdlib_category: None,
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         }
     }
 
@@ -234,6 +253,8 @@ impl Relation {
             span,
             stdlib_category: None,
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         }
     }
 
@@ -466,6 +487,18 @@ impl Relation {
     /// Check if this is a standard library call
     pub fn is_stdlib_call(&self) -> bool {
         self.stdlib_category.is_some()
+    }
+
+    /// Set the extracted receiver expression for this call relation.
+    pub fn with_receiver(mut self, receiver: Option<String>) -> Self {
+        self.receiver = receiver;
+        self
+    }
+
+    /// Set the extracted argument texts for this call relation.
+    pub fn with_argument_texts(mut self, texts: Option<Vec<String>>) -> Self {
+        self.argument_texts = texts;
+        self
     }
 
     /// Set the pre-computed argument count for this call relation.

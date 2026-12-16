@@ -82,6 +82,8 @@ fn test_repeated_call_sites_report_shared_call_frequency() {
             stdlib_category: None,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         });
     }
 
@@ -135,6 +137,8 @@ fn test_unguarded_caller_reports_no_cfg_condition() {
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
 
     let files = [&callee_file, &caller];
@@ -187,6 +191,8 @@ fn test_conditional_caller_propagates_its_cfg_guard_to_the_edge() {
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
 
     let files = [&callee_file, &caller];

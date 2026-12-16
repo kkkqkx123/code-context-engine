@@ -17,7 +17,6 @@ use crate::symbol_table::{
 use crate::type_inference::overload::ParamArity;
 use crate::type_inference::{InferenceContext, TypeInferenceEngine};
 use cce_metrics::domain::pipeline::RelationMetrics;
-use cce_parser_core::determine_module_path;
 use cce_types::entity::EntityId;
 use cce_types::language::Language;
 use cce_types::{Entity, ParsedFile, normalize_project_path};
@@ -112,8 +111,14 @@ fn overload_info_from_ctx(
 }
 
 /// Module path used by the bulk symbol build for a parsed file.
+///
+/// Standalone variant for callers without a project symbol table at
+/// hand; production passes go through `ProjectSymbolTable`, whose
+/// cached resolver makes repeated manifest lookups free.
 pub fn file_module_path(file: &ParsedFile, project_root: &Path) -> String {
-    determine_module_path(Path::new(&file.path), project_root, file.language).unwrap_or_default()
+    cce_parser_core::ModulePathResolver::new(project_root.to_path_buf())
+        .module_path(Path::new(&file.path), file.language, Some(&file.source))
+        .unwrap_or_default()
 }
 
 /// Package name used by the bulk symbol build.
@@ -130,7 +135,7 @@ pub struct SymbolBuildSession<'a> {
     owner: &'a SymbolTableBuilder,
     project_root: PathBuf,
     metrics: Option<Arc<RelationMetrics>>,
-    package: Option<Arc<PackageSymbolTable>>,
+    packages: HashMap<String, Arc<PackageSymbolTable>>,
     flat_symbols: Vec<(String, EntityId, String, String, ParamArity)>,
     modules_elapsed: Duration,
     flat_elapsed: Duration,
@@ -155,7 +160,7 @@ impl<'a> SymbolBuildSession<'a> {
             owner,
             project_root,
             metrics,
-            package: None,
+            packages: HashMap::new(),
             flat_symbols: Vec::new(),
             modules_elapsed: Duration::ZERO,
             flat_elapsed: Duration::ZERO,
@@ -170,6 +175,32 @@ impl<'a> SymbolBuildSession<'a> {
         project_package_name(&self.project_root)
     }
 
+    /// Get or create the package table for a file's declared package.
+    ///
+    /// Packages are keyed by manifest-declared name (crate, Go module,
+    /// package.json), falling back to the root name; a workspace build
+    /// therefore registers one package per crate/module instead of
+    /// compressing the project into a single root-named package.
+    fn package_for(
+        &mut self,
+        project_symbols: &ProjectSymbolTable,
+        file: &ParsedFile,
+    ) -> Arc<PackageSymbolTable> {
+        let package_name = project_symbols.package_name_for(file);
+        if let Some(package) = self.packages.get(&package_name) {
+            return Arc::clone(package);
+        }
+        let package = Arc::new(PackageSymbolTable::new_with_view(
+            package_name.clone(),
+            package_name.clone(),
+            self.project_root.to_string_lossy().to_string(),
+            file.language,
+            self.owner.build_view.clone(),
+        ));
+        self.packages.insert(package_name, Arc::clone(&package));
+        package
+    }
+
     /// Register one decoded file and drop it when the call returns.
     pub fn add_file(
         &mut self,
@@ -178,22 +209,10 @@ impl<'a> SymbolBuildSession<'a> {
     ) -> Result<(), String> {
         let file_started = Instant::now();
         self.file_count += 1;
-        let package_name = self.package_name();
-        if self.package.is_none() {
-            self.package = Some(Arc::new(PackageSymbolTable::new_with_view(
-                package_name.clone(),
-                package_name.clone(),
-                self.project_root.to_string_lossy().to_string(),
-                file.language,
-                self.owner.build_view.clone(),
-            )));
-        }
-        let package = self
-            .package
-            .as_ref()
-            .expect("package created on first file");
+        let package_name = project_symbols.package_name_for(file);
+        let package = self.package_for(project_symbols, file);
 
-        let module_path = file_module_path(file, &self.project_root);
+        let module_path = project_symbols.module_path_for(file);
 
         let mut module_table = ModuleSymbolTable::new(
             module_path.clone(),
@@ -319,22 +338,30 @@ impl<'a> SymbolBuildSession<'a> {
 
     /// Finish global index rebuilds and return the accumulated timings.
     pub fn finish(mut self, project_symbols: &ProjectSymbolTable) -> SymbolBuildTimings {
-        let package = self.package.take().unwrap_or_else(|| {
-            Arc::new(PackageSymbolTable::new(
+        let packages: Vec<Arc<PackageSymbolTable>> = if self.packages.is_empty() {
+            vec![Arc::new(PackageSymbolTable::new(
                 self.package_name(),
                 self.package_name(),
                 self.project_root.to_string_lossy().to_string(),
                 Language::default(),
-            ))
-        });
+            ))]
+        } else {
+            self.packages.values().cloned().collect()
+        };
 
         let exports_started = Instant::now();
-        package.rebuild_exports();
+        for package in &packages {
+            package.rebuild_exports();
+        }
         let exports_ms = exports_started.elapsed().as_millis() as u64;
         let global_started = Instant::now();
-        project_symbols.add_package(Arc::clone(&package));
+        for package in &packages {
+            project_symbols.add_package(Arc::clone(package));
+        }
         project_symbols.rebuild_global_type_index();
-        package.clear_type_indexes();
+        for package in &packages {
+            package.clear_type_indexes();
+        }
         let type_index_ms = global_started.elapsed().as_millis() as u64;
         let overload_started = Instant::now();
         project_symbols.rebuild_overload_sets_with_infos(&self.overload_infos);
@@ -725,15 +752,9 @@ impl SymbolTableBuilder {
     /// each batch adds its files to the same project-level table, and
     /// subsequent batches resolve relations against the accumulated symbols.
     pub fn add_file_to_project(&self, file: &ParsedFile, project: &ProjectSymbolTable) {
-        let package_name = self
-            .project_root
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "default".to_string());
+        let package_name = project.package_name_for(file);
 
-        let module_path =
-            determine_module_path(Path::new(&file.path), &self.project_root, file.language)
-                .unwrap_or_default();
+        let module_path = project.module_path_for(file);
 
         let mut module_table = ModuleSymbolTable::new(
             module_path,
@@ -862,7 +883,11 @@ impl SymbolTableBuilder {
         file_path: &str,
         language: cce_types::language::Language,
     ) -> Option<String> {
-        determine_module_path(Path::new(file_path), &self.project_root, language)
+        cce_parser_core::ModulePathResolver::new(self.project_root.clone()).module_path(
+            Path::new(file_path),
+            language,
+            None,
+        )
     }
 
     /// Get the project root
@@ -969,6 +994,64 @@ mod tests {
             .expect("module loaded from view");
         assert!(module.has_export("a"));
         assert!(view.metrics().module_queries > 0);
+    }
+
+    #[test]
+    fn streaming_build_splits_workspace_into_manifest_packages() {
+        // Two workspace crates export the same name; the build must
+        // register one package per crate (by Cargo package name) and
+        // route each file to its own package.
+        let root = tempfile::tempdir().expect("temp dir");
+        for (dir, name) in [("crates/a", "crate-a"), ("crates/b", "crate-b")] {
+            let crate_dir = root.path().join(dir);
+            std::fs::create_dir_all(crate_dir.join("src")).expect("crate dirs");
+            std::fs::write(
+                crate_dir.join("Cargo.toml"),
+                format!("[package]\nname = \"{name}\"\n"),
+            )
+            .expect("crate manifest");
+        }
+        let file_for = |rel: &str| {
+            let mut entity = Entity {
+                id: EntityId(1),
+                kind: EntityKind::Function,
+                name: "run".to_string(),
+                ..Entity::default()
+            };
+            entity.modifiers.push("pub".to_string());
+            let mut file = ParsedFile::new(
+                Language::Rust,
+                root.path().join(rel).to_string_lossy().to_string(),
+                "",
+            );
+            file.add_entity(entity);
+            file
+        };
+        let project = ProjectSymbolTable::new(root.path().to_path_buf());
+        let builder = SymbolTableBuilder::new(root.path().to_path_buf());
+        let mut session = builder.begin_streaming_build();
+        session
+            .add_file(&file_for("crates/a/src/lib.rs"), &project)
+            .expect("crate a file");
+        session
+            .add_file(&file_for("crates/b/src/lib.rs"), &project)
+            .expect("crate b file");
+        session.finish(&project);
+
+        let pkg_a = project
+            .get_package_by_name("crate-a")
+            .expect("crate-a package registered");
+        let pkg_b = project
+            .get_package_by_name("crate-b")
+            .expect("crate-b package registered");
+        assert!(!Arc::ptr_eq(&pkg_a, &pkg_b));
+        let rel_a =
+            normalize_project_path(&root.path().join("crates/a/src/lib.rs").to_string_lossy());
+        let routed = project
+            .get_package_for_file(&rel_a)
+            .expect("file routed to a package");
+        assert_eq!(routed.package_name, "crate-a");
+        assert!(pkg_a.module_file_paths().contains(&rel_a));
     }
 
     #[test]

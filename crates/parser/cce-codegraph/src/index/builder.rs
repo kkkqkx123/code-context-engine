@@ -1148,6 +1148,8 @@ mod tests {
             stdlib_category: None,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         });
 
         let mut callee = ParsedFile::new(Language::Rust, "callee.rs".to_string(), "fn callee() {}");
@@ -1207,6 +1209,8 @@ mod tests {
             stdlib_category: None,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         });
 
         // Full build over both files.

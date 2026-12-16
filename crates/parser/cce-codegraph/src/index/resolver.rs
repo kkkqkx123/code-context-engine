@@ -374,7 +374,7 @@ impl RelationResolver {
         let receiver_type = self
             .extract_promoted_receiver_type(&raw_data.dst_name, symbol_table)
             .or_else(|| {
-                if has_overload || !is_bare {
+                if has_overload || !is_bare || raw_data.receiver.is_some() {
                     self.extract_receiver_type(raw_data, parsed, symbol_table, entity_index, cache)
                 } else {
                     None
@@ -387,8 +387,9 @@ impl RelationResolver {
                 // with the receiver lost. Recover it from the source text
                 // before the call span; only a bare name with no inferred
                 // receiver takes this path, so existing evidence is never
-                // overridden.
-                if is_bare {
+                // overridden. Relations carrying a structured receiver
+                // skip this recovery entirely.
+                if is_bare && raw_data.receiver.is_none() {
                     Self::recover_receiver_before_span(
                         parsed.source.as_ref(),
                         raw_data.span.start_byte,
@@ -1882,8 +1883,19 @@ impl RelationResolver {
         symbol_table: &ProjectSymbolTable,
         cache: Option<&FileResolutionCache>,
     ) -> Vec<Option<TypeShape>> {
-        let Some(arg_texts) = extract_call_arguments(parsed.source.as_ref(), raw_data.span) else {
-            return Vec::new();
+        // Structured argument texts captured at extraction win; the
+        // span-based source split is only for relations built without
+        // them (plugin-constructed or hand-built fixtures).
+        let structured;
+        let arg_texts: &[String] = match &raw_data.argument_texts {
+            Some(texts) => texts,
+            None => match extract_call_arguments(parsed.source.as_ref(), raw_data.span) {
+                Some(texts) => {
+                    structured = texts;
+                    &structured
+                }
+                None => return Vec::new(),
+            },
         };
         arg_texts
             .iter()
@@ -2055,10 +2067,21 @@ impl RelationResolver {
         entity_index: &impl BuildEntityView,
         cache: Option<&FileResolutionCache>,
     ) -> Option<String> {
-        if !raw_data.dst_name.contains('.') {
+        // The receiver root comes from the qualified callee name when
+        // present, else from the structured receiver captured at
+        // extraction (bare callee names whose receiver a query captured
+        // separately). Chains root at their first segment, matching the
+        // variable lookups below.
+        let receiver_name = if raw_data.dst_name.contains('.') {
+            raw_data.dst_name.split('.').next()?
+        } else if let Some(receiver) = &raw_data.receiver {
+            receiver.split(['.', ':']).next()?
+        } else {
+            return None;
+        };
+        if receiver_name.is_empty() {
             return None;
         }
-        let receiver_name = raw_data.dst_name.split('.').next()?;
         let mut fetched = None;
         let ctx = FileResolutionCache::inference_or_fetch(
             cache,
@@ -2107,6 +2130,9 @@ impl RelationResolver {
         // the callee name.
         if let Some(count) = raw_data.argument_count {
             return Some(count);
+        }
+        if let Some(texts) = &raw_data.argument_texts {
+            return Some(texts.len());
         }
         let source = &parsed.source;
         let span = &raw_data.span;

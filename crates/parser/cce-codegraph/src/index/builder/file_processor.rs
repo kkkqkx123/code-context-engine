@@ -611,6 +611,8 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                     stdlib_category: None,
 
                     argument_count: None,
+                    receiver: None,
+                    argument_texts: None,
                 };
                 if let Some(resolved) = resolver.resolve_with_scope_map(
                     &raw_data,

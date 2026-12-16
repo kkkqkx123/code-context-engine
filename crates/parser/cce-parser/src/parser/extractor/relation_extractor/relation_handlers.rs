@@ -199,6 +199,51 @@ pub(crate) fn build_full_callee_name(
     Some(format_method_callee(&receiver_name, &method_name, language))
 }
 
+/// Extract the structured receiver expression for a call match.
+///
+/// Mirrors the receiver-bearing branches of [`build_full_callee_name`]
+/// (method receiver captures, Rust associated type/path captures, and
+/// `Class::method` references) but returns the receiver on its own,
+/// including trivial receivers (`this`/`self`/`Self`) that the callee
+/// name formatter deliberately drops: downstream self-dispatch checks
+/// need them. Normalization matches the callee-name path so chained
+/// receivers (`a.b()`) collapse to their callee text.
+pub(crate) fn extract_receiver_name(
+    mat: &QueryMatch,
+    language: &Language,
+    tree: &tree_sitter::Tree,
+    source: &str,
+) -> Option<String> {
+    let receiver_capture = utils::find_capture_by_name(&mat.captures, |name| {
+        RECEIVER_CAPTURE_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+            || name.ends_with(".associated.nested.path")
+            || name.ends_with(".associated.type.name")
+    });
+    if let Some(capture) = receiver_capture {
+        let name = ast_name_from_capture(capture, tree, source)
+            .unwrap_or_else(|| normalize_callee_name(&capture.text));
+        let name = name.trim().to_string();
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+    // Method references (`ClassName::methodName`): the receiver is the
+    // part before the final separator of the qualified name.
+    if let Some(reference) = utils::find_capture_by_name(&mat.captures, |name| {
+        name.ends_with(".reference") || name.ends_with(".hof.callback")
+    }) && let Some(qualified) = parse_method_reference(&reference.text, language)
+    {
+        let cut = qualified.rfind("::").or_else(|| qualified.rfind('.'))?;
+        let receiver = qualified[..cut].trim();
+        if !receiver.is_empty() {
+            return Some(receiver.to_string());
+        }
+    }
+    None
+}
+
 /// Format a method callee name from receiver and method components.
 ///
 /// Handles trivial receiver skipping (`this`/`self`/`Self`) and Rust-specific

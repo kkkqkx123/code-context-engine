@@ -87,6 +87,14 @@ pub struct RawRelationData {
     /// callee name). `None` when extraction did not compute it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub argument_count: Option<usize>,
+    /// Receiver expression text captured at extraction; `None` when the
+    /// extractor did not capture one (plugin-constructed relations).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<String>,
+    /// Argument source texts captured at extraction; `None` when not
+    /// captured, in which case the resolver falls back to source text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_texts: Option<Vec<String>>,
 }
 
 /// Parsed file result (pure parsing output)

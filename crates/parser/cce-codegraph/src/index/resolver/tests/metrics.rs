@@ -29,6 +29,8 @@ fn test_unresolved_metric_buckets_by_reason() {
             stdlib_category: category,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         });
     }
 
@@ -105,6 +107,8 @@ fn test_build_metrics_ratio_and_avg_lookups_range() {
             stdlib_category: category,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         });
     }
 

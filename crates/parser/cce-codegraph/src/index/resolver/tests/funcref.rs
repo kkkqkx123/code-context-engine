@@ -32,6 +32,8 @@ fn test_funcref_prefers_same_file_static_over_larger_foreign() {
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
     let mut own_entity = create_test_entity(1, "foo", EntityKind::Function);
     own_entity.span = Span::new(0, 50, 0, 0, 2, 0);

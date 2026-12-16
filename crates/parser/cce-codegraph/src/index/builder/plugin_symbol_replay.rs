@@ -8,7 +8,6 @@ use cce_types::{
     EntityId, ParsedFile, PluginRelation, PluginSymbol, RelationType, normalize_project_path,
 };
 use std::collections::HashMap;
-use std::path::Path;
 
 impl IndexBuilder {
     pub fn register_file_plugin_symbols(&self, file: &ParsedFile, symbols: &ProjectSymbolTable) {
@@ -70,12 +69,7 @@ fn inject_plugin_symbols<I: BuildIndexSink>(
     symbols: &ProjectSymbolTable,
     plugin_symbols: &[PluginSymbol],
 ) -> usize {
-    let fallback_module = cce_parser_core::determine_module_path(
-        Path::new(&file.path),
-        &symbols.root_path,
-        file.language,
-    )
-    .unwrap_or_default();
+    let fallback_module = symbols.module_path_for(file);
     let mut count = 0;
     let mut queue: Vec<(&PluginSymbol, String)> = plugin_symbols
         .iter()

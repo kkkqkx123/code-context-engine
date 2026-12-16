@@ -687,6 +687,8 @@ fn test_stage9_injects_resolved_calls_for_internal_callee() {
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     });
 
     let pipeline = PreprocessingPipeline::new();

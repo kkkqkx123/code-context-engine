@@ -3,7 +3,7 @@ use crate::index::{ExportIndexOps, ImportIndexOps, RelationIndexView, RelationQu
 use crate::symbol_table::ProjectSymbolTable;
 use cce_types::{Entity, ParsedFile};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 impl IndexBuilder {
@@ -270,14 +270,9 @@ impl IndexBuilder {
     ) {
         use crate::symbol::{SymbolLocation, SymbolMetadata};
         use crate::symbol_table::{LocalSymbolTable, ModuleSymbolTable, PackageSymbolTable};
-        use cce_parser_core::determine_module_path;
         use cce_types::language::LanguageInfo;
         use rayon::prelude::*;
 
-        let package_name = Path::new(".")
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "default".to_string());
         let mut symbol_builder = super::symbol_table::SymbolTableBuilder::new(PathBuf::from("."));
         symbol_builder.with_metrics(self.metrics.clone());
 
@@ -311,14 +306,13 @@ impl IndexBuilder {
             Vec<Entity>,
             cce_types::language::Language,
             crate::type_inference::TypeInferenceContext,
+            String,
         );
 
         let build_entry = |file_path: &&String| -> PrecomputedEntry {
             let file_path: &String = file_path;
             let entities = &entities_by_file[file_path.as_str()];
             let language = LanguageInfo::detect_from_path(file_path).language;
-            let module_path = determine_module_path(Path::new(file_path), Path::new("."), language)
-                .unwrap_or_default();
             let synthetic = ParsedFile {
                 language,
                 path: file_path.clone(),
@@ -329,6 +323,8 @@ impl IndexBuilder {
                 import_table: import_tables.get(file_path).cloned().flatten(),
                 ..Default::default()
             };
+            let package_name = project_symbols.package_name_for(&synthetic);
+            let module_path = project_symbols.module_path_for(&synthetic);
             let mut module_table = ModuleSymbolTable::new(
                 module_path.clone(),
                 file_path.clone(),
@@ -367,6 +363,7 @@ impl IndexBuilder {
                 entities.clone(),
                 language,
                 type_ctx,
+                package_name,
             )
         };
 
@@ -376,19 +373,32 @@ impl IndexBuilder {
             file_paths.iter().map(&build_entry).collect()
         };
 
-        let package = if let Some(pkg) = project_symbols.get_package(&package_name) {
-            pkg
-        } else {
-            Arc::new(PackageSymbolTable::new(
-                package_name.clone(),
-                package_name.clone(),
-                ".".to_string(),
-                precomputed[0].4,
-            ))
-        };
+        // Packages are keyed by each file's declared package so a
+        // multi-crate/module workspace prepopulates into the same
+        // package layout a full build would produce.
+        let mut packages: HashMap<String, Arc<PackageSymbolTable>> = HashMap::new();
 
         let mut flat_symbols = Vec::new();
-        for (file_path, module_table, exports, entities, language, type_ctx) in precomputed {
+        for (file_path, module_table, exports, entities, language, type_ctx, package_name) in
+            precomputed
+        {
+            let package = match packages.get(&package_name) {
+                Some(pkg) => Arc::clone(pkg),
+                None => {
+                    let pkg = project_symbols
+                        .get_package(&package_name)
+                        .unwrap_or_else(|| {
+                            Arc::new(PackageSymbolTable::new(
+                                package_name.clone(),
+                                package_name.clone(),
+                                ".".to_string(),
+                                language,
+                            ))
+                        });
+                    packages.insert(package_name.clone(), Arc::clone(&pkg));
+                    pkg
+                }
+            };
             let type_index_clone = module_table.type_index().clone();
             let delta = package.add_module_incremental(module_table);
             if delta.path_collision
@@ -456,7 +466,9 @@ impl IndexBuilder {
             }
         }
 
-        project_symbols.add_package(Arc::clone(&package));
+        for package in packages.values() {
+            project_symbols.add_package(Arc::clone(package));
+        }
         project_symbols.insert_symbols_bulk_with_arity(flat_symbols);
     }
 

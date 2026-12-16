@@ -375,6 +375,8 @@ mod tests {
             stdlib_category: None,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         };
         let plugin = raw_relation_to_plugin_relation(&rel);
         assert_eq!(plugin.from, "1");

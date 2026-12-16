@@ -446,6 +446,8 @@ impl LocalCallResolver {
                 span: r.span,
                 stdlib_category: r.stdlib_category,
                 argument_count: r.argument_count,
+                receiver: r.receiver.clone(),
+                argument_texts: r.argument_texts.clone(),
             })
             .collect();
 
@@ -813,6 +815,8 @@ mod tests {
                 stdlib_category: None,
 
                 argument_count: None,
+                receiver: None,
+                argument_texts: None,
             },
             cce_types::RawRelationData {
                 src: EntityId(1),
@@ -823,6 +827,8 @@ mod tests {
                 stdlib_category: None,
 
                 argument_count: None,
+                receiver: None,
+                argument_texts: None,
             },
         ];
         let parsed = cce_types::ParsedFile {

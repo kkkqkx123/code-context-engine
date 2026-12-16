@@ -136,6 +136,8 @@ fn make_raw_relation(src: u64, dst_name: &str, relation_type: RelationType) -> R
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     }
 }
 

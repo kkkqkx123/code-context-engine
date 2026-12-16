@@ -191,6 +191,146 @@ impl RelationBuildSpool {
         Ok(self.entries.len())
     }
 
+    fn decode_entry(&self, index: usize) -> Result<ParsedFile, RelationBuildSpoolError> {
+        let encoded = fs::read(&self.entries[index])?;
+        let snapshot: RelBuildEntrySnapshot = deserialize_from_cache(&encoded)
+            .map_err(|e| RelationBuildSpoolError::Serialization(e.to_string()))?;
+        Ok(snapshot.to_parsed())
+    }
+
+    /// Replay entries with parallel decode but strictly ordered visit.
+    ///
+    /// Worker threads decode disjoint entries (read, decompress,
+    /// deserialize, rebuild) while the calling thread visits them in
+    /// insertion order, so passes that must stay deterministic —
+    /// symbol registration and entity registration, which allocate
+    /// global IDs in visit order — keep bit-identical outcomes to the
+    /// sequential replay. The reordering buffer is bounded by the
+    /// channel capacity plus the worker count.
+    pub(crate) fn for_each_parallel_decode(
+        &self,
+        workers: usize,
+        mut visit: impl FnMut(&ParsedFile),
+    ) -> Result<usize, RelationBuildSpoolError> {
+        if workers <= 1 || self.entries.len() < 2 {
+            return self.for_each(&mut visit);
+        }
+        use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc::sync_channel;
+        let workers = workers.min(self.entries.len());
+        let (sender, receiver) = sync_channel::<(usize, Result<ParsedFile, RelationBuildSpoolError>)>(
+            workers.saturating_mul(2),
+        );
+        let next = AtomicUsize::new(0);
+        let entries = &self.entries;
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let sender = sender.clone();
+                let next = &next;
+                scope.spawn(move || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= entries.len() {
+                            break;
+                        }
+                        let decoded = {
+                            let encoded = fs::read(&entries[index]);
+                            match encoded {
+                                Ok(encoded) => {
+                                    deserialize_from_cache::<RelBuildEntrySnapshot>(&encoded)
+                                        .map(|snapshot| snapshot.to_parsed())
+                                        .map_err(|e| {
+                                            RelationBuildSpoolError::Serialization(e.to_string())
+                                        })
+                                }
+                                Err(error) => Err(error.into()),
+                            }
+                        };
+                        if sender.send((index, decoded)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(sender);
+            let mut pending: BTreeMap<usize, Result<ParsedFile, RelationBuildSpoolError>> =
+                BTreeMap::new();
+            let mut expected = 0usize;
+            while expected < entries.len() {
+                if let Some(result) = pending.remove(&expected) {
+                    result.map(|parsed| visit(&parsed))?;
+                    expected += 1;
+                    continue;
+                }
+                match receiver.recv() {
+                    Ok((index, result)) => {
+                        pending.insert(index, result);
+                    }
+                    Err(_) => {
+                        return Err(RelationBuildSpoolError::Serialization(
+                            "spool decode workers terminated early".to_string(),
+                        ));
+                    }
+                }
+            }
+            Ok(entries.len())
+        })
+    }
+
+    /// Replay entries with parallel decode and parallel visit.
+    ///
+    /// For passes whose per-file work is independent once registration
+    /// is complete (relation resolution): files are decoded and
+    /// visited on worker threads in arbitrary order. The visitor must
+    /// synchronize any shared state it mutates; edge writes go
+    /// through the build store's own locking. Returns after every
+    /// entry is visited or the first decode error is observed.
+    pub(crate) fn for_each_parallel(
+        &self,
+        workers: usize,
+        visit: &(dyn Fn(&ParsedFile) + Sync),
+    ) -> Result<usize, RelationBuildSpoolError> {
+        if workers <= 1 || self.entries.len() < 2 {
+            return self.for_each(|parsed| visit(parsed));
+        }
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let workers = workers.min(self.entries.len());
+        let next = AtomicUsize::new(0);
+        let first_error: Mutex<Option<RelationBuildSpoolError>> = Mutex::new(None);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        if first_error.lock().map(|g| g.is_some()).unwrap_or(true) {
+                            break;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= self.entries.len() {
+                            break;
+                        }
+                        match self.decode_entry(index) {
+                            Ok(parsed) => visit(&parsed),
+                            Err(error) => {
+                                if let Ok(mut slot) = first_error.lock()
+                                    && slot.is_none()
+                                {
+                                    *slot = Some(error);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        match first_error.into_inner() {
+            Ok(Some(error)) => Err(error),
+            _ => Ok(self.entries.len()),
+        }
+    }
+
     /// Number of spooled entries.
     pub(crate) fn entry_count(&self) -> usize {
         self.entries.len()
@@ -264,6 +404,8 @@ mod tests {
                 stdlib_category: None,
 
                 argument_count: None,
+                receiver: None,
+                argument_texts: None,
             }],
             import_table: None,
             reexports: vec![ReexportRecord::new("beta", "alpha", "beta")],
@@ -364,6 +506,50 @@ mod tests {
         assert_eq!(paths, ["first.rs", "second.rs"]);
         drop(spool);
         assert!(!directory.exists());
+    }
+
+    #[test]
+    fn parallel_decode_visits_in_insertion_order_and_parallel_visit_covers_all() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let project_root = root.path().join("project");
+        let project_symbols = ProjectSymbolTable::new(PathBuf::from("."));
+        let mut spool = RelationBuildSpool::new(7, &project_root, project_symbols)
+            .expect("relation build spool should be created");
+        for name in [
+            "one.rs", "two.rs", "three.rs", "four.rs", "five.rs", "six.rs",
+        ] {
+            let mut parsed = sample_snapshot().to_parsed();
+            parsed.path = name.to_string();
+            spool.append(&parsed).expect("parsed file should spool");
+        }
+
+        let mut ordered = Vec::new();
+        let count = spool
+            .for_each_parallel_decode(4, |parsed| ordered.push(parsed.path.clone()))
+            .expect("parallel decode replay should succeed");
+        assert_eq!(count, 6);
+        assert_eq!(
+            ordered,
+            [
+                "one.rs", "two.rs", "three.rs", "four.rs", "five.rs", "six.rs"
+            ]
+        );
+
+        let seen = std::sync::Mutex::new(Vec::new());
+        let count = spool
+            .for_each_parallel(4, &|parsed| {
+                seen.lock().expect("seen lock").push(parsed.path.clone());
+            })
+            .expect("parallel visit replay should succeed");
+        assert_eq!(count, 6);
+        let mut seen = seen.into_inner().expect("seen lock");
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                "five.rs", "four.rs", "one.rs", "six.rs", "three.rs", "two.rs"
+            ]
+        );
     }
 
     #[test]

@@ -177,6 +177,8 @@ fn make_raw_relation(src: u64, dst_name: &str, relation_type: RelationType) -> R
         stdlib_category: None,
 
         argument_count: None,
+        receiver: None,
+        argument_texts: None,
     }
 }
 
@@ -2056,4 +2058,30 @@ fn test_ruby_cross_file_require_keeps_internal_call_resolvable() {
             .iter()
             .any(|import| import.source == "helper" && import.is_relative)
     }));
+}
+
+#[test]
+fn method_call_carries_structured_receiver_and_argument_texts() {
+    let code = r#"
+class Config {
+    String get(String key) { return key; }
+}
+class App {
+    String run(Config config) {
+        return config.get("env");
+    }
+}
+"#;
+    let parsed = parse_source_with_lang(code, "src/App.java", Language::Java, "java");
+    let call = parsed
+        .raw_relations
+        .iter()
+        .find(|relation| relation.dst_name.ends_with("get"))
+        .expect("get call extracted");
+    assert_eq!(call.receiver.as_deref(), Some("config"));
+    assert_eq!(
+        call.argument_texts.as_deref(),
+        Some(["\"env\"".to_string()].as_slice())
+    );
+    assert_eq!(call.argument_count, Some(1));
 }

@@ -144,7 +144,7 @@ impl IndexOrchestrator {
         let mut symbol_build_error = None;
         let mut symbol_files = 0usize;
         spool
-            .for_each(|parsed| {
+            .for_each_parallel_decode(spool_workers(spool.entry_count()), |parsed| {
                 if symbol_build_error.is_none() {
                     symbol_build_error = session.add_file(parsed, project_symbols).err();
                 }
@@ -206,7 +206,7 @@ impl IndexOrchestrator {
             .with_fingerprint_chunk_bytes(self.relation_config.artifact_chunk_bytes);
         let t0 = Instant::now();
         let registered_files = spool
-            .for_each(|parsed| {
+            .for_each_parallel_decode(spool_workers(spool.entry_count()), |parsed| {
                 builder.register_file_entities(parsed);
                 if plugin_enabled {
                     builder.register_file_plugin_symbols(parsed, project_symbols);
@@ -224,54 +224,83 @@ impl IndexOrchestrator {
             Self::inject_governance_edges(builder.store(), parser);
         }
         let t1 = Instant::now();
-        let mut resolution_files = 0usize;
+        // Files are visited in parallel when the spool is large enough
+        // to amortize thread startup and no plugin relations are
+        // injected (plugin extractors are not assumed thread-safe).
+        // Per-file state (type context, file cache) is keyed by path,
+        // and edge writes serialize through the build store lock, so
+        // the outcome matches the sequential pass as a relation set.
+        let workers = spool_workers(spool.entry_count());
+        let parallel_resolve = workers > 1 && !plugin_enabled;
         // Relation paths are collected during the resolve pass so the
-        // post-publish state marking reuses them without another spool replay.
-        let mut relation_paths: Vec<std::path::PathBuf> = Vec::with_capacity(spool.entry_count());
+        // post-publish state marking reuses them without another spool
+        // replay. Order is irrelevant to that marking.
+        let relation_paths = std::sync::Mutex::new(Vec::with_capacity(spool.entry_count()));
+        let resolution_counter = std::sync::atomic::AtomicUsize::new(0);
         // Sub-phase split of the resolve pass: per-file type-context
-        // install, local table build, relation matching, and teardown are
-        // timed separately so the next optimization cut can aim at the
-        // dominating segment. The four parts cover the per-file work; the
-        // pass total additionally spans the spool replay scaffolding
-        // between files, so a small gap is expected and reported below.
-        let mut resolve_infer = std::time::Duration::ZERO;
-        let resolve_local = std::time::Duration::ZERO;
-        let mut resolve_match = std::time::Duration::ZERO;
-        let mut resolve_cleanup = std::time::Duration::ZERO;
-        let resolved_files = spool
-            .for_each(|parsed| {
-                resolution_files += 1;
-                relation_paths.push(std::path::PathBuf::from(parsed.path.clone()));
-                if rss_trace && resolution_files.is_multiple_of(10000) {
-                    eprintln!("[relation-rss] pass=relation_resolution files={resolution_files}");
-                }
-                let infer_started = Instant::now();
-                install_type_context(parsed, project_symbols);
-                resolve_infer += infer_started.elapsed();
-                // The per-file local table now travels through the
-                // resolver's file cache instead of the symbol table's
-                // install/clear single-slot global.
-                let match_started = Instant::now();
-                builder.resolve_file_relations(parsed, project_symbols);
-                if plugin_enabled {
-                    builder.inject_plugin_relations(parsed, project_symbols);
-                }
-                resolve_match += match_started.elapsed();
-                let cleanup_started = Instant::now();
-                project_symbols.forget_type_inference_context(&parsed.path);
-                resolve_cleanup += cleanup_started.elapsed();
-            })
-            .map_err(|error| {
-                OrchestratorError::index(
-                    "relation_build_spool",
-                    format!("Failed to replay relation edges: {error}"),
-                )
-            })?;
+        // install, local table build, relation matching, and teardown
+        // are timed separately so the next optimization cut can aim at
+        // the dominating segment. Accumulators are atomic because the
+        // parallel pass adds from worker threads; local table build is
+        // inside the match span and reports zero as before.
+        let resolve_infer_ms = std::sync::atomic::AtomicU64::new(0);
+        let resolve_match_ms = std::sync::atomic::AtomicU64::new(0);
+        let resolve_cleanup_ms = std::sync::atomic::AtomicU64::new(0);
+        let visit_one = |parsed: &cce_types::ParsedFile| {
+            let seen = resolution_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if let Ok(mut paths) = relation_paths.lock() {
+                paths.push(std::path::PathBuf::from(parsed.path.clone()));
+            }
+            if rss_trace && seen.is_multiple_of(10000) {
+                eprintln!("[relation-rss] pass=relation_resolution files={seen}");
+            }
+            let infer_started = Instant::now();
+            install_type_context(parsed, project_symbols);
+            resolve_infer_ms.fetch_add(
+                infer_started.elapsed().as_millis() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            // The per-file local table travels through the resolver's
+            // file cache instead of the symbol table's install/clear
+            // single-slot global.
+            let match_started = Instant::now();
+            builder.resolve_file_relations(parsed, project_symbols);
+            if plugin_enabled {
+                builder.inject_plugin_relations(parsed, project_symbols);
+            }
+            resolve_match_ms.fetch_add(
+                match_started.elapsed().as_millis() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let cleanup_started = Instant::now();
+            project_symbols.forget_type_inference_context(&parsed.path);
+            resolve_cleanup_ms.fetch_add(
+                cleanup_started.elapsed().as_millis() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        };
+        let resolved_files = if parallel_resolve {
+            spool.for_each_parallel(workers, &visit_one)
+        } else {
+            spool.for_each_parallel_decode(workers, |parsed| visit_one(parsed))
+        }
+        .map_err(|error| {
+            OrchestratorError::index(
+                "relation_build_spool",
+                format!("Failed to replay relation edges: {error}"),
+            )
+        })?;
+        let relation_paths = relation_paths
+            .into_inner()
+            .unwrap_or_else(|err| err.into_inner());
         ctx.stages.relation_resolve_ms = t1.elapsed().as_millis() as u64;
-        ctx.stages.relation_resolve_infer_ms = resolve_infer.as_millis() as u64;
-        ctx.stages.relation_resolve_local_ms = resolve_local.as_millis() as u64;
-        ctx.stages.relation_resolve_match_ms = resolve_match.as_millis() as u64;
-        ctx.stages.relation_resolve_cleanup_ms = resolve_cleanup.as_millis() as u64;
+        ctx.stages.relation_resolve_infer_ms =
+            resolve_infer_ms.load(std::sync::atomic::Ordering::Relaxed);
+        ctx.stages.relation_resolve_local_ms = 0;
+        ctx.stages.relation_resolve_match_ms =
+            resolve_match_ms.load(std::sync::atomic::Ordering::Relaxed);
+        ctx.stages.relation_resolve_cleanup_ms =
+            resolve_cleanup_ms.load(std::sync::atomic::Ordering::Relaxed);
         // Replay scaffolding between the measured spans (spool iteration,
         // counters) lands in the gap; warn only when it dominates, which
         // would mean a fifth unmeasured segment worth splitting out.
@@ -586,4 +615,20 @@ impl IndexOrchestrator {
         trace_rss("overload_rebuild_done");
         Ok(())
     }
+}
+
+/// Worker count for spool replay parallelism.
+///
+/// Below a small entry-count threshold thread startup outweighs the
+/// decode/visit work, so those builds stay on the sequential path and
+/// keep byte-identical behavior. Larger builds use the available
+/// parallelism capped at eight workers.
+fn spool_workers(entry_count: usize) -> usize {
+    if entry_count < 64 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8)
 }

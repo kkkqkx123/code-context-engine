@@ -23,6 +23,7 @@ use crate::type_inference::overload::{OverloadCandidate, OverloadSet, ParamArity
 use crate::type_inference::types::binding::TypeBinding;
 use crate::type_inference::types::{TypeShape, parse_type_shape};
 use cce_metrics::domain::pipeline::RelationMetrics;
+use cce_parser_core::ModulePathResolver;
 use cce_types::entity::EntityId;
 use cce_types::language::Language;
 use cce_types::normalize_project_path;
@@ -155,6 +156,10 @@ pub(crate) struct OverloadCandidateTypes {
 pub struct ProjectSymbolTable {
     /// Project root path
     pub root_path: PathBuf,
+
+    /// Declaration-aware module-path/package resolution anchored at
+    /// the root; manifest lookups are cached inside the resolver.
+    module_resolver: Arc<ModulePathResolver>,
 
     /// Package symbol tables: package_id -> PackageSymbolTable
     ///
@@ -364,6 +369,7 @@ impl ProjectSymbolTable {
         let cache_capacity = NonZeroUsize::new(config.resolution_cache_size)
             .unwrap_or(NonZeroUsize::new(4096).expect("4096 is non-zero"));
         Self {
+            module_resolver: Arc::new(ModulePathResolver::new(root_path.clone())),
             root_path,
             packages: DashMap::new(),
             packages_by_name: DashMap::new(),
@@ -393,6 +399,31 @@ impl ProjectSymbolTable {
             symbol_resolution_config: Arc::new(std::sync::RwLock::new(config)),
             build_view: Mutex::new(None),
         }
+    }
+
+    /// Declaration-aware module path for a parsed file.
+    ///
+    /// Single entry point used by registration, incremental updates,
+    /// plugin replay, and resolution-time context installation so all
+    /// passes agree on a file's module identity.
+    pub fn module_path_for(&self, file: &cce_types::ParsedFile) -> String {
+        self.module_resolver
+            .module_path(Path::new(&file.path), file.language, Some(&file.source))
+            .unwrap_or_default()
+    }
+
+    /// Declared package owning a file (crate name, Go module,
+    /// package.json name), falling back to the root directory name
+    /// for single-package projects without manifests.
+    pub fn package_name_for(&self, file: &cce_types::ParsedFile) -> String {
+        self.module_resolver
+            .package_name(Path::new(&file.path), file.language)
+            .unwrap_or_else(|| {
+                self.root_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "default".to_string())
+            })
     }
 
     /// Attach the operation-local disk view before a full symbol build.

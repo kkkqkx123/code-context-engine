@@ -7,8 +7,8 @@
 
 use super::entity_index::EntityIndex;
 use super::relation_handlers::{
-    build_full_callee_name, determine_call_relation_type, find_callee_capture,
-    normalize_callee_name,
+    build_full_callee_name, determine_call_relation_type, extract_receiver_name,
+    find_callee_capture, normalize_callee_name,
 };
 use crate::parser::extractor::utils;
 use crate::parser::stdlib::StdlibDetector;
@@ -49,6 +49,16 @@ pub(crate) fn process_call_match(
     // Pre-compute argument count using AST when available.
     // This avoids re-scanning source text later in local_call_resolver.
     let argument_count = count_call_arguments(&relation_type, callee_capture, tree);
+    // Structured call-site facts: receiver expression and argument
+    // texts come from the same captures the callee name is built from,
+    // so downstream inference never needs to re-split source text.
+    let receiver = extract_receiver_name(mat, language, tree, source);
+    let argument_texts = extract_argument_texts(&relation_type, callee_capture, tree, source);
+    // Grammars whose call node is not a `call_expression` (Java
+    // method_invocation, Python call) yield no AST count above; the
+    // extracted texts are authoritative for those shapes.
+    let argument_count =
+        argument_count.or_else(|| argument_texts.as_ref().map(|texts| texts.len()));
 
     // Detect stdlib and set its category. This is the PRIMARY detection point for
     // relations (the single source of truth for RawRelationData.stdlib_category).
@@ -79,7 +89,9 @@ pub(crate) fn process_call_match(
             span,
         )
         .with_stdlib_category(stdlib_category)
-        .with_argument_count(argument_count),
+        .with_argument_count(argument_count)
+        .with_receiver(receiver.clone())
+        .with_argument_texts(argument_texts.clone()),
         // Module-level call: no containing entity. Keep the edge as a
         // file-level relation so it survives into the graph instead
         // of being silently dropped.
@@ -90,7 +102,9 @@ pub(crate) fn process_call_match(
             span,
         )
         .with_stdlib_category(stdlib_category)
-        .with_argument_count(argument_count),
+        .with_argument_count(argument_count)
+        .with_receiver(receiver)
+        .with_argument_texts(argument_texts),
     })
 }
 
@@ -108,6 +122,10 @@ pub(crate) fn process_call_match(
 /// higher-priority relation type and, on a tie, the shorter (more precise)
 /// span, so the call graph has no duplicate rows and downstream span
 /// matching stays consistent.
+/// Receiver, argument texts, and argument count harvested from a
+/// dropped duplicate call relation for rehoming onto the cluster keeper.
+type CallSiteFacts = (Option<String>, Option<Vec<String>>, Option<usize>);
+
 pub(crate) fn deduplicate_call_relations(relations: &mut Vec<Relation>) {
     use std::collections::{HashMap, HashSet};
     if relations.len() <= 1 {
@@ -154,6 +172,11 @@ pub(crate) fn deduplicate_call_relations(relations: &mut Vec<Relation>) {
     }
 
     let mut drop: HashSet<usize> = HashSet::new();
+    // Call-site facts rehomed onto the kept relation of each cluster:
+    // keeper index -> (receiver, argument_texts, argument_count) taken
+    // from dropped duplicates that carry them, so the surviving edge
+    // keeps the richest facts any capture of the site produced.
+    let mut inherit: HashMap<usize, CallSiteFacts> = HashMap::new();
     for idxs in groups.values() {
         if idxs.len() <= 1 {
             continue;
@@ -164,7 +187,7 @@ pub(crate) fn deduplicate_call_relations(relations: &mut Vec<Relation>) {
         // form one call site.
         let mut cluster: Vec<usize> = vec![sorted[0]];
         let mut cluster_end = relations[sorted[0]].span.end_byte;
-        let finish = |cluster: &mut Vec<usize>, drop: &mut HashSet<usize>| {
+        let mut finish = |cluster: &mut Vec<usize>, drop: &mut HashSet<usize>| {
             let mut best = cluster[0];
             for &i in &cluster[1..] {
                 let (pa, pb) = (
@@ -176,6 +199,16 @@ pub(crate) fn deduplicate_call_relations(relations: &mut Vec<Relation>) {
                 }
             }
             drop.extend(cluster.iter().copied().filter(|&i| i != best));
+            if cluster.len() > 1 {
+                let receiver = cluster.iter().find_map(|&i| relations[i].receiver.clone());
+                let texts = cluster
+                    .iter()
+                    .find_map(|&i| relations[i].argument_texts.clone());
+                let count = cluster.iter().find_map(|&i| relations[i].argument_count);
+                if receiver.is_some() || texts.is_some() || count.is_some() {
+                    inherit.insert(best, (receiver, texts, count));
+                }
+            }
             cluster.clear();
         };
         for &i in &sorted[1..] {
@@ -188,6 +221,18 @@ pub(crate) fn deduplicate_call_relations(relations: &mut Vec<Relation>) {
         finish(&mut cluster, &mut drop);
     }
 
+    for (idx, (receiver, texts, count)) in &inherit {
+        let rel = &mut relations[*idx];
+        if rel.receiver.is_none() {
+            rel.receiver = receiver.clone();
+        }
+        if rel.argument_texts.is_none() {
+            rel.argument_texts = texts.clone();
+        }
+        if rel.argument_count.is_none() {
+            rel.argument_count = *count;
+        }
+    }
     if drop.is_empty() {
         return;
     }
@@ -367,6 +412,52 @@ fn scan_call_idents(text: &str) -> Vec<(String, usize)> {
 /// Finds the `call_expression` ancestor of the callee capture and counts its
 /// arguments. Returns `None` for non-call relation types or when the AST
 /// node cannot be located.
+/// Extract argument source texts from the call node's `arguments` field.
+///
+/// Walks from the callee capture to the enclosing call node (same
+/// ancestor search as the argument count) and returns each named
+/// argument child's text. Node kinds cover the call shapes whose
+/// grammars expose an `arguments` field; shapes without one (macro
+/// invocations, special forms) return `None` and downstream falls
+/// back to source text.
+fn extract_argument_texts(
+    relation_type: &RelationType,
+    callee_capture: &crate::tree_sitter_query::executor::Capture,
+    tree: &Tree,
+    source: &str,
+) -> Option<Vec<String>> {
+    if !relation_type.is_call() {
+        return None;
+    }
+    let callee_node = tree
+        .root_node()
+        .descendant_for_byte_range(callee_capture.start_byte, callee_capture.end_byte)?;
+    let mut current = Some(callee_node);
+    while let Some(node) = current {
+        if matches!(
+            node.kind(),
+            "call_expression"
+                | "call"
+                | "method_invocation"
+                | "function_call"
+                | "invocation_expression"
+                | "object_creation_expression"
+        ) {
+            let args_node = node.child_by_field_name("arguments")?;
+            let mut cursor = args_node.walk();
+            let texts: Vec<String> = args_node
+                .children(&mut cursor)
+                .filter(|child| child.is_named())
+                .filter_map(|child| child.utf8_text(source.as_bytes()).ok())
+                .map(str::to_string)
+                .collect();
+            return Some(texts);
+        }
+        current = node.parent();
+    }
+    None
+}
+
 fn count_call_arguments(
     relation_type: &RelationType,
     callee_capture: &crate::tree_sitter_query::executor::Capture,
@@ -531,6 +622,41 @@ mod tests {
             ),
             Some(StdlibCategory::Collection),
             "built-in hit keeps the built-in category"
+        );
+    }
+
+    /// The bare duplicate wins on span length, but the qualified
+    /// duplicate carries the structured call-site facts; the keeper
+    /// must inherit them instead of losing the receiver entirely.
+    #[test]
+    fn dedup_keeper_inherits_facts_from_dropped_duplicate() {
+        use cce_types::{EntityId, Span};
+        let span = |start: usize, end: usize| Span {
+            start_byte: start,
+            end_byte: end,
+            ..Span::default()
+        };
+        let bare = Relation::new(
+            EntityId(1),
+            RelationTarget::unresolved("get".to_string()),
+            RelationType::DirectCall,
+            span(10, 13),
+        );
+        let qualified = Relation::new(
+            EntityId(1),
+            RelationTarget::unresolved("config.get".to_string()),
+            RelationType::DirectCall,
+            span(4, 20),
+        )
+        .with_receiver(Some("config".to_string()))
+        .with_argument_texts(Some(vec!["'env'".to_string()]));
+        let mut relations = vec![qualified, bare];
+        deduplicate_call_relations(&mut relations);
+        assert_eq!(relations.len(), 1);
+        assert_eq!(relations[0].receiver.as_deref(), Some("config"));
+        assert_eq!(
+            relations[0].argument_texts.as_deref(),
+            Some(["'env'".to_string()].as_slice())
         );
     }
 }

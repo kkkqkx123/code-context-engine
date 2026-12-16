@@ -230,6 +230,14 @@ pub fn create_context_with_package(
     if let Some(package) = extract_package_from_file(tree, source, language) {
         context.package_declaration = Some(package);
     }
+    // Declaration-aware module identity: source declarations (Java
+    // family) and manifests (Rust crates, Go modules) outrank the
+    // path-only derivation `from_file` started from.
+    if let Some(module) = cce_parser_core::ModulePathResolver::new(context.project_root.clone())
+        .module_path(&context.file_path, language, Some(source))
+    {
+        context.current_module = Some(module);
+    }
     context
 }
 

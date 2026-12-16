@@ -200,6 +200,8 @@ fn stdlib_caller(count: usize) -> ParsedFile {
             stdlib_category,
 
             argument_count: None,
+            receiver: None,
+            argument_texts: None,
         });
     }
     caller

@@ -627,6 +627,8 @@ impl BuildConfigParser {
                         stdlib_category: None,
 
                         argument_count: None,
+                        receiver: None,
+                        argument_texts: None,
                     });
                 }
             }

@@ -129,7 +129,10 @@ mod tests {
                 span: Span::default(),
                 stdlib_category: None,
             
-                argument_count: None,}],
+                argument_count: None,
+                receiver: None,
+                argument_texts: None,
+            }],
             import_table: None,
             reexports: vec![ReexportRecord::new("beta", "alpha", "beta")],
             file_hash: None,

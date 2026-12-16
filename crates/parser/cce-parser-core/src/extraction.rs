@@ -43,7 +43,8 @@ impl Default for ExtractionContext {
 impl ExtractionContext {
     /// Create extraction context for a file.
     pub fn from_file(file_path: PathBuf, project_root: PathBuf, language: Language) -> Self {
-        let current_module = determine_module_path(&file_path, &project_root, language);
+        let current_module =
+            ModulePathResolver::new(project_root.clone()).module_path(&file_path, language, None);
         let package_declaration = None;
         let config = ExtractionConfig::default();
 
@@ -466,6 +467,304 @@ pub fn determine_module_path(
     }
 }
 
+/// Declaration-aware module-path and package-name resolution.
+///
+/// [`determine_module_path`] derives everything from the file path.
+/// This resolver upgrades the languages whose projects declare their
+/// structure in manifests or source:
+///
+/// - Rust: the nearest ancestor `Cargo.toml` carrying `[package]`
+///   names the crate; the module path is relative to that crate's
+///   `src/` directory, so nested workspace crates no longer inherit a
+///   `crates/<name>/src/` prefix.
+/// - Go: the nearest ancestor `go.mod` gives the module import path;
+///   the module path is the module name joined with the file's
+///   project-relative-to-module-root path.
+/// - Java/Kotlin/Scala/Groovy: the source `package` declaration plus
+///   the file stem, independent of the on-disk directory layout.
+/// - JavaScript/TypeScript: the nearest `package.json` name is the
+///   package name (module paths stay file-relative).
+///
+/// Manifest lookups walk ancestors from the file's directory up to
+/// the project root and are cached per starting directory, so a build
+/// reads each manifest once. Anything undeclared falls back to
+/// [`determine_module_path`] unchanged.
+#[derive(Debug)]
+pub struct ModulePathResolver {
+    root: PathBuf,
+    cargo_cache: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<(PathBuf, String)>>>,
+    go_cache: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<(PathBuf, String)>>>,
+    package_json_cache:
+        std::sync::Mutex<std::collections::HashMap<PathBuf, Option<(PathBuf, String)>>>,
+}
+
+impl ModulePathResolver {
+    /// Create a resolver anchored at the project root.
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            cargo_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            go_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            package_json_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Absolute form of a file path under the root for ancestor walks.
+    fn absolute(&self, file_path: &Path) -> PathBuf {
+        if file_path.is_absolute() {
+            file_path.to_path_buf()
+        } else {
+            self.root.join(file_path)
+        }
+    }
+
+    /// Ancestor directories from the file's directory up to and
+    /// including the root, nearest first. Empty when the file lies
+    /// outside the root.
+    fn ancestors(&self, abs_file: &Path) -> Vec<PathBuf> {
+        let root_abs = if self.root.is_absolute() {
+            self.root.clone()
+        } else {
+            std::env::current_dir().unwrap_or_default().join(&self.root)
+        };
+        let mut dirs = Vec::new();
+        let mut current = abs_file.parent().map(Path::to_path_buf);
+        while let Some(dir) = current {
+            let inside = dir == root_abs || dir.starts_with(&root_abs);
+            if !inside {
+                break;
+            }
+            let is_root = dir == root_abs;
+            dirs.push(dir.clone());
+            if is_root {
+                break;
+            }
+            current = dir.parent().map(Path::to_path_buf);
+        }
+        dirs
+    }
+
+    fn nearest_cargo_crate(&self, abs_file: &Path) -> Option<(PathBuf, String)> {
+        let start = abs_file.parent()?.to_path_buf();
+        if let Ok(cache) = self.cargo_cache.lock()
+            && let Some(hit) = cache.get(&start)
+        {
+            return hit.clone();
+        }
+        let mut found = None;
+        for dir in self.ancestors(abs_file) {
+            if let Some(name) = read_cargo_package_name(&dir.join("Cargo.toml")) {
+                found = Some((dir, name));
+                break;
+            }
+        }
+        if let Ok(mut cache) = self.cargo_cache.lock() {
+            cache.insert(start, found.clone());
+        }
+        found
+    }
+
+    fn nearest_go_module(&self, abs_file: &Path) -> Option<(PathBuf, String)> {
+        let start = abs_file.parent()?.to_path_buf();
+        if let Ok(cache) = self.go_cache.lock()
+            && let Some(hit) = cache.get(&start)
+        {
+            return hit.clone();
+        }
+        let mut found = None;
+        for dir in self.ancestors(abs_file) {
+            if let Some(module) = read_go_module_name(&dir.join("go.mod")) {
+                found = Some((dir, module));
+                break;
+            }
+        }
+        if let Ok(mut cache) = self.go_cache.lock() {
+            cache.insert(start, found.clone());
+        }
+        found
+    }
+
+    fn nearest_package_json_name(&self, abs_file: &Path) -> Option<(PathBuf, String)> {
+        let start = abs_file.parent()?.to_path_buf();
+        if let Ok(cache) = self.package_json_cache.lock()
+            && let Some(hit) = cache.get(&start)
+        {
+            return hit.clone();
+        }
+        let mut found = None;
+        for dir in self.ancestors(abs_file) {
+            if let Some(name) = read_package_json_name(&dir.join("package.json")) {
+                found = Some((dir, name));
+                break;
+            }
+        }
+        if let Ok(mut cache) = self.package_json_cache.lock() {
+            cache.insert(start, found.clone());
+        }
+        found
+    }
+
+    /// Module path for a file, using declarations when available.
+    ///
+    /// `source` supplies the in-file declaration for languages whose
+    /// module identity lives in the source text (Java family); callers
+    /// without source text keep the path-based result for them.
+    pub fn module_path(
+        &self,
+        file_path: &Path,
+        language: Language,
+        source: Option<&str>,
+    ) -> Option<String> {
+        let abs = self.absolute(file_path);
+        match language {
+            Language::Rust => {
+                if let Some((crate_dir, _name)) = self.nearest_cargo_crate(&abs) {
+                    let src_dir = crate_dir.join("src");
+                    let base = if abs.starts_with(&src_dir) {
+                        src_dir
+                    } else {
+                        crate_dir
+                    };
+                    if let Ok(relative) = abs.strip_prefix(&base) {
+                        let text = relative.to_string_lossy().replace('\\', "/");
+                        let module = text.trim_end_matches(".rs").replace('/', "::");
+                        if !module.is_empty() {
+                            return Some(module);
+                        }
+                    }
+                }
+            }
+            Language::Go => {
+                if let Some((module_root, module_name)) = self.nearest_go_module(&abs)
+                    && let Ok(relative) = abs.strip_prefix(&module_root)
+                {
+                    let text = relative.to_string_lossy().replace('\\', "/");
+                    let module = text.trim_end_matches(".go").trim_end_matches('/');
+                    return Some(if module.is_empty() {
+                        module_name
+                    } else {
+                        format!("{module_name}/{module}")
+                    });
+                }
+            }
+            Language::Java | Language::Kotlin | Language::Scala | Language::Groovy => {
+                if let Some(source) = source
+                    && let Some(declared) = scan_package_declaration(source)
+                    && let Some(stem) = file_path.file_stem().map(|s| s.to_string_lossy())
+                    && !stem.is_empty()
+                {
+                    return Some(format!("{declared}.{stem}"));
+                }
+            }
+            _ => {}
+        }
+        determine_module_path(file_path, &self.root, language)
+    }
+
+    /// Declared package/crate/module name owning a file, when the
+    /// project's manifests declare one below the root.
+    pub fn package_name(&self, file_path: &Path, language: Language) -> Option<String> {
+        let abs = self.absolute(file_path);
+        match language {
+            Language::Rust => self.nearest_cargo_crate(&abs).map(|(_, name)| name),
+            Language::Go => self.nearest_go_module(&abs).map(|(_, name)| name),
+            Language::JavaScript
+            | Language::TypeScript
+            | Language::Jsx
+            | Language::Tsx
+            | Language::Vue
+            | Language::Svelte => self.nearest_package_json_name(&abs).map(|(_, name)| name),
+            _ => None,
+        }
+    }
+}
+
+/// First `package a.b.c` declaration in source text, if any.
+///
+/// Line-oriented: Java-family declarations precede all other code,
+/// so the first matching line is authoritative; comment lines are
+/// skipped only when they cannot match the `package` prefix.
+fn scan_package_declaration(source: &str) -> Option<String> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("package ") {
+            let declared = rest.trim().trim_end_matches(';').trim();
+            if !declared.is_empty()
+                && declared
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '$'))
+            {
+                return Some(declared.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// `[package] name` from a Cargo manifest, read line-wise: the
+/// workspace-wide dependency has no TOML parser, and the package
+/// name is the one scalar this resolver needs.
+fn read_cargo_package_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let mut in_package = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[package]";
+            continue;
+        }
+        if in_package && trimmed.starts_with("name") {
+            if let Some(value) = trimmed.split_once('=').map(|(_, v)| v.trim())
+                && let Some(name) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'))
+                && !name.is_empty()
+            {
+                return Some(name.to_string());
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// `module <path>` directive from a go.mod file.
+fn read_go_module_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("module ") {
+            let module = rest.split_whitespace().next().unwrap_or("");
+            if !module.is_empty() {
+                return Some(module.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// First `"name": "..."` value from a package.json file. The name
+/// field precedes dependency blocks in practice; taking the first
+/// match keeps this a scalar scan rather than a JSON parse.
+fn read_package_json_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("\"name\"") {
+            continue;
+        }
+        if let Some((_, value)) = trimmed.split_once(':')
+            && let Some(name) = value
+                .trim()
+                .trim_end_matches(',')
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+            && !name.is_empty()
+        {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
 fn strip_file_extension(path_str: &str) -> String {
     match path_str.rsplit_once('.') {
         Some((stem, _ext)) if !stem.is_empty() => stem.to_string(),
@@ -633,6 +932,95 @@ mod tests {
         assert_eq!(header, Some("librtsp/rtp.h".to_string()));
         assert_eq!(source, Some("librtsp/rtp.c".to_string()));
         assert_eq!(impl_file, Some("librtsp/rtp.cpp".to_string()));
+    }
+
+    fn temp_project(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("cce-mpresolver-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp project dir");
+        dir
+    }
+
+    #[test]
+    fn resolver_rust_nested_crate_uses_crate_src_root() {
+        let root = temp_project("rust");
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/foo\"]\n",
+        )
+        .expect("write workspace manifest");
+        let crate_dir = root.join("crates/foo");
+        std::fs::create_dir_all(crate_dir.join("src/bar")).expect("crate dirs");
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("write crate manifest");
+        let file = crate_dir.join("src/bar/baz.rs");
+        let resolver = ModulePathResolver::new(root.clone());
+        assert_eq!(
+            resolver.module_path(&file, Language::Rust, None),
+            Some("bar::baz".to_string())
+        );
+        assert_eq!(
+            resolver.package_name(&file, Language::Rust),
+            Some("foo".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolver_go_nested_module_wins() {
+        let root = temp_project("go");
+        std::fs::write(root.join("go.mod"), "module example.com/root\n").expect("root go.mod");
+        let sub = root.join("sub");
+        std::fs::create_dir_all(sub.join("pkg")).expect("sub dirs");
+        std::fs::write(sub.join("go.mod"), "module example.com/sub\n").expect("sub go.mod");
+        let file = sub.join("pkg/x.go");
+        let resolver = ModulePathResolver::new(root.clone());
+        assert_eq!(
+            resolver.module_path(&file, Language::Go, None),
+            Some("example.com/sub/pkg/x".to_string())
+        );
+        assert_eq!(
+            resolver.package_name(&file, Language::Go),
+            Some("example.com/sub".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolver_java_declaration_beats_directory_layout() {
+        let root = temp_project("java");
+        let file = root.join("src/other/Utils.java");
+        let resolver = ModulePathResolver::new(root.clone());
+        assert_eq!(
+            resolver.module_path(
+                &file,
+                Language::Java,
+                Some("package com.example.deep;\nclass Utils {}"),
+            ),
+            Some("com.example.deep.Utils".to_string())
+        );
+        assert_eq!(
+            resolver.module_path(&file, Language::Java, None),
+            Some("src.other.Utils".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolver_without_manifests_falls_back_to_path_logic() {
+        let root = temp_project("plain");
+        let file = root.join("src/a/b.rs");
+        let resolver = ModulePathResolver::new(root.clone());
+        assert_eq!(
+            resolver.module_path(&file, Language::Rust, None),
+            determine_module_path(&file, &root, Language::Rust)
+        );
+        assert_eq!(resolver.package_name(&file, Language::Rust), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -428,9 +428,7 @@ impl ProjectSymbolTable {
         for file in files {
             self.insert_cross_file_for_file(file);
         }
-        for file in files {
-            self.propagate_cross_file_variables_for_file(file);
-        }
+        self.propagate_cross_file_variables_fixpoint(files);
     }
 
     /// Insert one file's return types into the cross-file cache without
@@ -558,60 +556,29 @@ impl ProjectSymbolTable {
     }
 
     /// Propagate cross-file variable types for a single file.
+    ///
+    /// Delegates to the shared fixpoint propagation: it iterates until
+    /// no binding changes (bounded), so intra-file chains whose entities
+    /// appear in reverse dependency order still resolve, and it covers
+    /// Variable, Field, and Property entities alike.
     pub fn propagate_cross_file_variables_for_file(&self, file: &cce_types::ParsedFile) {
-        use crate::type_inference::InferenceOrigin;
-        use cce_types::entity::EntityKind;
+        crate::type_inference::propagate_variable_types(
+            &[file],
+            &self.cross_file_propagator,
+            &self.type_inference_contexts,
+        );
+    }
 
-        let normalized = normalize_project_path(&file.path);
-        let Some(mut ctx_ref) = self.type_inference_contexts.get_mut(&normalized) else {
-            return;
-        };
-        let ctx = ctx_ref.value_mut();
-
-        for entity in &file.entities {
-            if entity.kind != EntityKind::Variable {
-                continue;
-            }
-            if let Some(existing) = ctx.get_variable_type(&entity.name)
-                && crate::type_inference::origin_is_authoritative(existing.origin)
-            {
-                continue;
-            }
-            let call_target = entity
-                .metadata
-                .get("call_target")
-                .or_else(|| entity.metadata.get("constructor_type"))
-                .cloned();
-            if let Some(target) = call_target {
-                let language = file.language;
-                let resolved = crate::type_inference::cross_file::resolve_single_call_binding(
-                    &self.cross_file_propagator,
-                    language,
-                    &target,
-                    &mut |arg| {
-                        crate::type_inference::cross_file::infer_arg_shape(ctx, language, arg)
-                    },
-                );
-                if let Some((type_name, type_entity_id, shape)) = resolved {
-                    let propagated = crate::type_inference::TypeBinding {
-                        type_name,
-                        type_entity_id,
-                        span: entity.span,
-                        origin: Some(InferenceOrigin::CrossFilePropagation),
-                        shape,
-                    };
-                    let should_insert = ctx.get_variable_type(&entity.name).is_none_or(|e| {
-                        !crate::type_inference::cross_file::candidate_downgrades_existing(
-                            Some(e),
-                            propagated.shape.as_ref(),
-                        ) && crate::type_inference::binding_supersedes(propagated.origin, e.origin)
-                    });
-                    if should_insert {
-                        ctx.add_variable_type(entity.name.clone(), propagated);
-                    }
-                }
-            }
-        }
+    /// Propagate cross-file variable types for a set of files to a
+    /// fixpoint in one call. Used by the bulk rebuild (all contexts
+    /// resident) in place of per-file single passes whose outcome
+    /// depended on file order.
+    pub fn propagate_cross_file_variables_fixpoint(&self, files: &[&cce_types::ParsedFile]) {
+        crate::type_inference::propagate_variable_types(
+            files,
+            &self.cross_file_propagator,
+            &self.type_inference_contexts,
+        );
     }
 
     /// Remove cross-file entries for a file.

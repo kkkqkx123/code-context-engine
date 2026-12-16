@@ -738,3 +738,82 @@ fn disk_file_maps_stay_out_of_resident_memory() {
     );
     assert_eq!(table.capacity_counts().file_symbol_files, 1);
 }
+
+#[test]
+fn per_file_propagation_resolves_reverse_ordered_chain() {
+    // `w2` is scanned before `w`, but its chain root is `w`: only a
+    // fixpoint (second iteration) can bind `w2`, where the former
+    // single-pass propagation left it unbound.
+    use crate::type_inference::{ScopedTypeContext, TypeBinding};
+    use cce_types::entity::{Entity, EntityId};
+    use cce_types::language::Language;
+
+    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
+    let binding = |type_name: &str| TypeBinding {
+        type_name: type_name.to_string(),
+        type_entity_id: None,
+        span: Span::default(),
+        origin: None,
+        shape: None,
+    };
+    let mut ctx_a = ScopedTypeContext::new(Language::Rust);
+    ctx_a.add_return_type(EntityId(1), binding("Widget"));
+    ctx_a.add_return_type(EntityId(2), binding("Gadget"));
+    table.set_type_inference_context("src/a.rs", ctx_a);
+    let mut file_a = cce_types::ParsedFile::new(Language::Rust, "src/a.rs".to_string(), "");
+    file_a.add_entity(Entity::new(
+        EntityId(1),
+        EntityKind::Function,
+        "make".to_string(),
+        Span::default(),
+    ));
+    file_a.add_entity(Entity::new(
+        EntityId(2),
+        EntityKind::Function,
+        "spawn".to_string(),
+        Span::default(),
+    ));
+    table.insert_cross_file_for_file(&file_a);
+
+    table.set_type_inference_context("src/b.rs", ScopedTypeContext::new(Language::Rust));
+    let mut file_b = cce_types::ParsedFile::new(Language::Rust, "src/b.rs".to_string(), "");
+    // Reverse dependency order on purpose: w2 first, its root w second.
+    file_b.add_entity(
+        Entity::new(
+            EntityId(3),
+            EntityKind::Variable,
+            "w2".to_string(),
+            Span::default(),
+        )
+        .with_metadata("call_target", "w.spawn"),
+    );
+    file_b.add_entity(
+        Entity::new(
+            EntityId(2),
+            EntityKind::Variable,
+            "w".to_string(),
+            Span::default(),
+        )
+        .with_metadata("call_target", "make"),
+    );
+    table.propagate_cross_file_variables_for_file(&file_b);
+
+    let ctx_b = table
+        .type_inference_contexts
+        .get("src/b.rs")
+        .expect("file b context exists");
+    assert_eq!(
+        ctx_b
+            .get_variable_type("w")
+            .expect("w bound from make")
+            .type_name,
+        "Widget"
+    );
+    assert_eq!(
+        ctx_b
+            .get_variable_type("w2")
+            .expect("w2 bound through the w chain on a later iteration")
+            .type_name,
+        "Gadget"
+    );
+}

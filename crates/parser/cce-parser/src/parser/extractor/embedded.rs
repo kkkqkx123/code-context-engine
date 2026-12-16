@@ -316,6 +316,8 @@ impl EmbeddedParser {
                     stdlib_category: r.stdlib_category,
 
                     argument_count: r.argument_count,
+                    receiver: r.receiver.clone(),
+                    argument_texts: r.argument_texts.clone(),
                 }
             })
             .collect();
