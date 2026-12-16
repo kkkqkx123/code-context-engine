@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { metricsStore } from '$lib/stores/metrics.svelte';
+	import { localeStore, t } from '$lib/i18n/locale.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -59,28 +60,27 @@
 	);
 	let lastUpdatedText = $derived(
 		metricsStore.lastUpdated
-			? metricsStore.lastUpdated.toLocaleTimeString()
+			? metricsStore.lastUpdated.toLocaleTimeString(
+					localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+				)
 			: '—',
 	);
 </script>
 
 <svelte:head>
-	<title>Dashboard - Code Context Engine</title>
+	<title>{t('home.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Dashboard"
-			subtitle="Code indexing, search, and analysis console"
-		/>
+		<PageHeader title={t('home.title')} subtitle={t('home.subtitle')} />
 
 		<div class="home-search">
 			<input
 				class="search-hero"
 				type="text"
-				placeholder="Search the indexed codebase…"
-				aria-label="Search the indexed codebase"
+				placeholder={t('home.searchPlaceholder')}
+				aria-label={t('home.searchLabel')}
 				bind:value={homeQuery}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') runSearch(homeQuery);
@@ -92,13 +92,13 @@
 				onclick={() => runSearch(homeQuery)}
 				disabled={!homeQuery.trim()}
 			>
-				Search
+				{t('search.search')}
 			</Button>
 		</div>
 
 		<div class="home-suggestions">
 			{#if recentQueries.length > 0}
-				<span class="suggest-label">Recent:</span>
+				<span class="suggest-label">{t('home.recent')}</span>
 				{#each recentQueries as query (query)}
 					<button
 						type="button"
@@ -109,7 +109,7 @@
 					</button>
 				{/each}
 			{/if}
-			<span class="suggest-label">Try:</span>
+			<span class="suggest-label">{t('home.try')}</span>
 			{#each EXAMPLES as example (example)}
 				<button
 					type="button"
@@ -121,27 +121,30 @@
 			{/each}
 		</div>
 
-		<h2 class="section-heading">System status</h2>
+		<h2 class="section-heading">{t('home.systemStatus')}</h2>
 
 		<div class="kpi-grid">
 			<KpiCard
-				label="Projects"
+				label={t('home.projects')}
 				value={String(projectStore.projects.length)}
-				meta="indexed codebases"
+				meta={t('home.indexedCodebases')}
 			/>
 			<KpiCard
-				label="Vectors"
+				label={t('home.vectors')}
 				value={String(vectorCount)}
-				meta="embeddings stored"
+				meta={t('home.embeddingsStored')}
 			/>
 			<KpiCard
-				label="BM25 Docs"
+				label={t('home.bm25docs')}
 				value={String(bm25Count)}
-				meta="full-text index"
+				meta={t('home.fulltextIndex')}
 			/>
-			<KpiCard label="Server" meta={`updated ${lastUpdatedText}`}>
+			<KpiCard
+				label={t('home.server')}
+				meta={t('home.updated', { time: lastUpdatedText })}
+			>
 				<Badge
-					label={serverOk ? 'OK' : 'DOWN'}
+					label={serverOk ? t('home.ok') : t('home.down')}
 					variant={serverOk ? 'success' : 'danger'}
 				/>
 			</KpiCard>
@@ -156,8 +159,8 @@
 					goto(resolve('/projects'));
 				}}
 			>
-				<h3>Project Workbench</h3>
-				<p>Create projects, trigger indexing, maintain the index</p>
+				<h3>{t('home.projectWorkbench')}</h3>
+				<p>{t('home.projectWorkbenchDesc')}</p>
 			</a>
 			<a
 				class="quick-tile"
@@ -167,8 +170,8 @@
 					goto(resolve('/search'));
 				}}
 			>
-				<h3>Search Code</h3>
-				<p>Semantic and keyword-based code search</p>
+				<h3>{t('home.searchCode')}</h3>
+				<p>{t('home.searchCodeDesc')}</p>
 			</a>
 			<a
 				class="quick-tile"
@@ -178,8 +181,8 @@
 					goto(resolve('/search?view=entities'));
 				}}
 			>
-				<h3>Explore Entities</h3>
-				<p>Browse functions, classes, and relationships</p>
+				<h3>{t('home.exploreEntities')}</h3>
+				<p>{t('home.exploreEntitiesDesc')}</p>
 			</a>
 			<a
 				class="quick-tile"
@@ -189,8 +192,8 @@
 					goto(resolve('/graph'));
 				}}
 			>
-				<h3>Graph Explorer</h3>
-				<p>Visualize calls, dependencies, and impact analysis</p>
+				<h3>{t('home.graphExplorer')}</h3>
+				<p>{t('home.graphExplorerDesc')}</p>
 			</a>
 			<a
 				class="quick-tile"
@@ -200,8 +203,8 @@
 					goto(resolve('/storage'));
 				}}
 			>
-				<h3>Manage Storage</h3>
-				<p>View statistics and clean up indexes</p>
+				<h3>{t('home.manageStorage')}</h3>
+				<p>{t('home.manageStorageDesc')}</p>
 			</a>
 		</div>
 	</div>

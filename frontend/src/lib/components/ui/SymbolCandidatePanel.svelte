@@ -6,6 +6,7 @@
 	 */
 	import type { SymbolCandidate } from '$lib/api/client';
 	import SelectChip from '$lib/components/ui/SelectChip.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		candidates: SymbolCandidate[];
@@ -15,12 +16,12 @@
 	let { candidates, onPick }: Props = $props();
 </script>
 
-<div class="candidate-panel" aria-label="Symbol candidates">
+<div class="candidate-panel" aria-label={t('common.symbolCandidates')}>
 	<p class="candidate-hint mono-label">
-		Multiple symbols match this name — pick one:
+		{t('common.symbolHint')}
 	</p>
 	<p class="candidate-context">
-		The current view stays loaded until a candidate is chosen.
+		{t('common.symbolContext')}
 	</p>
 	<ul class="candidate-list">
 		{#each candidates as candidate (candidate.stable_id)}

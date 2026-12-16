@@ -12,6 +12,12 @@
 			} catch (e) {
 				document.documentElement.dataset.theme = 'light';
 			}
+			try {
+				document.documentElement.lang =
+					localStorage.getItem('cce.locale') === 'zh' ? 'zh-CN' : 'en';
+			} catch (e) {
+				document.documentElement.lang = 'en';
+			}
 		</script>
 		%sveltekit.head%
 	</head>

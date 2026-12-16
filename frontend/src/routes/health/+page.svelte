@@ -7,6 +7,7 @@
 	import RetryQueueCard from '$lib/components/health/RetryQueueCard.svelte';
 	import { onMount } from 'svelte';
 	import { healthStore } from '$lib/stores/health.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	onMount(() => {
 		// The layout owns the shared health beat. Only fetch the summary when the
@@ -19,21 +20,18 @@
 </script>
 
 <svelte:head>
-	<title>Health - Code Context Engine</title>
+	<title>{t('health.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Service Health"
-			subtitle="External service reachability and retry queue state"
-		>
+		<PageHeader title={t('health.title')} subtitle={t('health.subtitle')}>
 			<Button
 				variant="secondary"
 				onclick={() => healthStore.loadAll()}
 				disabled={healthStore.isLoading}
 			>
-				Refresh
+				{t('health.refresh')}
 			</Button>
 		</PageHeader>
 

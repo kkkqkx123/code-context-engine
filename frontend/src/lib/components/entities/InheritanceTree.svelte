@@ -7,6 +7,7 @@
 		ClassImplementationsResponse,
 	} from '$lib/api/entities';
 	import EntityGraphView from '$lib/components/graph/EntityGraphView.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import {
 		inheritanceFocusId,
 		inheritanceToElements,
@@ -59,22 +60,26 @@
 
 <div class="inheritance-tree">
 	{#if !hasData}
-		<EmptyState padded message="No inheritance data available" />
+		<EmptyState padded message={t('entities.noInheritance')} />
 	{:else}
-		<div class="view-toggle" role="tablist" aria-label="Inheritance view mode">
+		<div
+			class="view-toggle"
+			role="tablist"
+			aria-label={t('entities.inheritanceMode')}
+		>
 			<Button
 				variant="tab"
 				active={viewMode === 'graph'}
 				onclick={() => (viewMode = 'graph')}
 			>
-				Graph
+				{t('entities.graphTab')}
 			</Button>
 			<Button
 				variant="tab"
 				active={viewMode === 'list'}
 				onclick={() => (viewMode = 'list')}
 			>
-				List
+				{t('entities.listTab')}
 			</Button>
 		</div>
 
@@ -83,7 +88,7 @@
 		{:else}
 			{#if inheritance?.base_classes && inheritance.base_classes.length > 0}
 				<div class="tree-section">
-					<h3 class="eyebrow-title">Base Classes</h3>
+					<h3 class="eyebrow-title">{t('entities.baseClasses')}</h3>
 					<div class="tree-list">
 						{#each inheritance.base_classes as baseClass (baseClass.class_id)}
 							<div
@@ -106,7 +111,7 @@
 
 			{#if inheritance?.derived_classes && inheritance.derived_classes.length > 0}
 				<div class="tree-section">
-					<h3 class="eyebrow-title">Derived Classes</h3>
+					<h3 class="eyebrow-title">{t('entities.derivedClasses')}</h3>
 					<div class="tree-list">
 						{#each inheritance.derived_classes as derivedClass (derivedClass.class_id)}
 							<div
@@ -129,7 +134,7 @@
 
 			{#if implementations?.implemented_interfaces && implementations.implemented_interfaces.length > 0}
 				<div class="tree-section">
-					<h3 class="eyebrow-title">Implemented Interfaces</h3>
+					<h3 class="eyebrow-title">{t('entities.implInterfaces')}</h3>
 					<div class="tree-list">
 						{#each implementations.implemented_interfaces as iface (iface.interface_id)}
 							<div
@@ -152,7 +157,7 @@
 
 			{#if implementations?.implementing_classes && implementations.implementing_classes.length > 0}
 				<div class="tree-section">
-					<h3 class="eyebrow-title">Implementing Classes</h3>
+					<h3 class="eyebrow-title">{t('entities.implClasses')}</h3>
 					<div class="tree-list">
 						{#each implementations.implementing_classes as impl (impl.class_id)}
 							<div

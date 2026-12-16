@@ -11,6 +11,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		/** Called with a cycle's members to load them as an induced subgraph. */
@@ -38,37 +39,39 @@
 	}
 </script>
 
-<section class="panel-section surface" aria-label="Dependency cycles">
+<section class="panel-section surface" aria-label={t('graph.cycles')}>
 	<div class="panel-head">
-		<h2 class="panel-title">Dependency cycles</h2>
+		<h2 class="panel-title">{t('graph.cycles')}</h2>
 		{#if query.stale}
 			<Badge
 				variant="warning"
-				label={'Stale — index advanced to ' + watchStore.status?.relation_epoch}
+				label={t('graph.staleAdvanced', {
+					epoch: watchStore.status?.relation_epoch ?? 0,
+				})}
 			/>
 		{/if}
 	</div>
 	<div class="panel-controls">
 		<label class="graph-inline-field">
-			<span class="graph-inline-label">Level</span>
+			<span class="graph-inline-label">{t('graph.level')}</span>
 			<select
 				class="text-input text-input--narrow"
 				bind:value={cyclesLevel}
-				aria-label="Cycle detection level"
+				aria-label={t('graph.cycleLevel')}
 			>
 				<option value="entity">entity</option>
 				<option value="file">file</option>
 			</select>
 		</label>
 		<label class="graph-inline-field">
-			<span class="graph-inline-label">Limit</span>
+			<span class="graph-inline-label">{t('graph.limit')}</span>
 			<input
 				class="text-input text-input--narrow"
 				type="number"
 				min="1"
 				max="5000"
 				bind:value={cyclesLimit}
-				aria-label="Cycle result limit"
+				aria-label={t('graph.cycleLimit')}
 			/>
 		</label>
 		<Button
@@ -77,7 +80,7 @@
 			onclick={runCycles}
 			disabled={query.loading}
 		>
-			{query.loading ? 'Detecting…' : 'Detect'}
+			{query.loading ? t('graph.detecting') : t('graph.detect')}
 		</Button>
 	</div>
 	{#if query.error}
@@ -85,17 +88,20 @@
 	{:else if query.data !== null}
 		{#if sortedCycles.length === 0}
 			<p class="empty-hint empty-hint--compact">
-				No dependency cycles detected at {query.data.level} level.
+				{t('graph.noCycles', { level: query.data.level })}
 			</p>
 		{:else}
 			<p class="panel-hint">
-				{query.data.cycles.length} cycle{query.data.cycles.length === 1
-					? ''
-					: 's'} at
-				{query.data.level} level, largest first.
+				{query.data.cycles.length === 1
+					? t('graph.cycleOne', { level: query.data.level })
+					: t('graph.cycleMany', {
+							count: query.data.cycles.length,
+							level: query.data.level,
+						})}
 				{#if query.data.truncated}
-					More cycles exist beyond the limit (detected ≥
-					{query.data.total_cycles ?? query.data.cycles.length}).
+					{t('graph.truncated', {
+						total: query.data.total_cycles ?? query.data.cycles.length,
+					})}
 				{/if}
 			</p>
 			<ul class="cycle-list">
@@ -103,14 +109,16 @@
 					<li class="cycle-item">
 						<div class="cycle-head">
 							<span class="community-index">#{index}</span>
-							<span class="community-size">{cycle.members.length} members</span>
+							<span class="community-size"
+								>{t('graph.members', { count: cycle.members.length })}</span
+							>
 							{#if cyclesLevel === 'entity'}
 								<Button
 									variant="ghost"
 									size="xs"
 									onclick={() => onLoadSubgraph(cycle.members)}
 								>
-									Load as subgraph
+									{t('graph.loadAsSubgraph')}
 								</Button>
 							{/if}
 						</div>
@@ -125,7 +133,7 @@
 		{/if}
 	{:else}
 		<p class="empty-hint empty-hint--compact">
-			Not checked yet — pick a level and run detection.
+			{t('graph.notChecked')}
 		</p>
 	{/if}
 </section>

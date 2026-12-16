@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import SplitPane from '$lib/components/ui/SplitPane.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -42,31 +43,33 @@
 	<SplitPane leftWidth={50}>
 		{#snippet left()}
 			<div class="tool-input">
-				<ToolField label="File Path" wide>
+				<ToolField label={t('tools.filePath')} wide>
 					<input
 						id="file-path"
 						type="text"
 						bind:value={filePath}
-						placeholder="e.g., /path/to/file.ts"
+						placeholder={t('tools.compressPlaceholder')}
 						class="text-input"
 					/>
 				</ToolField>
 				<ToolActions>
 					<Toggle
 						checked={includeEntities}
-						label="Include entities"
+						label={t('tools.includeEntities')}
 						onchange={(e) => (includeEntities = e.checked)}
 					/>
 					<Toggle
 						checked={includeGroups}
-						label="Include groups"
+						label={t('tools.includeGroups')}
 						onchange={(e) => (includeGroups = e.checked)}
 					/>
 					<Button
 						onclick={handleCompress}
 						disabled={!filePath.trim() || loading}
 					>
-						{#if loading}Compressing...{:else}Compress{/if}
+						{#if loading}{t('tools.compressing')}{:else}{t(
+								'tools.compressBtn',
+							)}{/if}
 					</Button>
 				</ToolActions>
 			</div>
@@ -77,24 +80,24 @@
 				{#if result}
 					<div class="compression-info">
 						<div class="info-row">
-							<span class="form-label">Language:</span>
+							<span class="form-label">{t('tools.langLabel')}</span>
 							<span class="info-value">{result.language}</span>
 						</div>
 						<div class="info-row">
-							<span class="form-label">File Hash:</span>
+							<span class="form-label">{t('tools.hashLabel')}</span>
 							<span class="info-value hash">{result.file_hash}</span>
 						</div>
 						<div class="info-row">
-							<span class="form-label">From Cache:</span>
+							<span class="form-label">{t('tools.cacheLabel')}</span>
 							<span class="info-value">{result.from_cache ? 'Yes' : 'No'}</span>
 						</div>
 					</div>
 					<div class="semantic-text">
-						<h3 class="mono-label">Semantic Text</h3>
+						<h3 class="mono-label">{t('tools.semanticText')}</h3>
 						<div class="text-content">{result.semantic_text}</div>
 					</div>
 				{:else}
-					<EmptyState fill message="Results will appear here..." />
+					<EmptyState fill message={t('tools.resultsHere')} />
 				{/if}
 			</div>
 		{/snippet}

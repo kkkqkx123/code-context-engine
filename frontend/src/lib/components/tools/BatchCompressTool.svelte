@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -33,7 +34,7 @@
 				max_concurrency: maxConcurrency,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? 'Batch compress failed';
+			error = errorMessage(e) ?? t('tools.batchCompressFailed');
 		} finally {
 			loading = false;
 		}
@@ -41,27 +42,27 @@
 </script>
 
 <ToolShell {error}>
-	<ToolField label="File paths (one per line)" wide>
+	<ToolField label={t('tools.batchPaths')} wide>
 		<textarea
 			class="text-input"
 			rows="6"
 			bind:value={pathsText}
-			placeholder="src/auth/login.ts\nsrc/utils/token.ts"
+			placeholder={t('tools.batchPlaceholder')}
 			spellcheck="false"></textarea>
 	</ToolField>
 
 	<ToolFormRow>
 		<Toggle
 			checked={includeEntities}
-			label="Include entities"
+			label={t('tools.includeEntities')}
 			onchange={(e) => (includeEntities = e.checked)}
 		/>
 		<Toggle
 			checked={includeGroups}
-			label="Include groups"
+			label={t('tools.includeGroups')}
 			onchange={(e) => (includeGroups = e.checked)}
 		/>
-		<ToolField label="Max concurrency">
+		<ToolField label={t('tools.maxConcurrency')}>
 			<input
 				class="text-input"
 				type="number"
@@ -71,15 +72,20 @@
 			/>
 		</ToolField>
 		<Button onclick={handleBatch} disabled={loading || !pathsText.trim()}>
-			{#if loading}Compressing...{:else}Batch Compress{/if}
+			{#if loading}{t('tools.batchCompressing')}{:else}{t(
+					'tools.batchCompressBtn',
+				)}{/if}
 		</Button>
 	</ToolFormRow>
 
 	{#if result}
 		<div class="result-head">
-			<Badge label={`${result.successes.length} ok`} variant="success" />
 			<Badge
-				label={`${result.failures.length} failed`}
+				label={t('tools.okCount', { count: result.successes.length })}
+				variant="success"
+			/>
+			<Badge
+				label={t('tools.failedCount', { count: result.failures.length })}
 				variant={result.failures.length > 0 ? 'danger' : 'default'}
 			/>
 		</div>

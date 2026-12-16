@@ -8,6 +8,7 @@
 		RELATION_DOMAINS,
 		relationLineStyle,
 	} from '$lib/utils/graph-domains';
+	import { t } from '$lib/i18n/locale.svelte';
 </script>
 
 <div class="legend">
@@ -19,10 +20,10 @@
 					domain.domain,
 				)}"
 			></span>
-			<span class="legend-label mono-label">{domain.label}</span>
+			<span class="legend-label mono-label">{t(domain.labelKey)}</span>
 		</div>
 	{/each}
-	<div class="legend-separator mono-label">Nodes</div>
+	<div class="legend-separator mono-label">{t('graph.nodesLegend')}</div>
 	{#each NODE_SHAPE_LEGEND as entry (entry.label)}
 		<div class="legend-item">
 			<span
@@ -30,7 +31,7 @@
 				data-shape={entry.shape}
 				class:external={entry.external}
 			></span>
-			<span class="legend-label mono-label">{entry.label}</span>
+			<span class="legend-label mono-label">{t(entry.labelKey)}</span>
 		</div>
 	{/each}
 </div>

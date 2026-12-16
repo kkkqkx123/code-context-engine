@@ -8,6 +8,7 @@
 	 * section and reports actions back through callbacks.
 	 */
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import { onMount } from 'svelte';
@@ -213,7 +214,7 @@
 		const trimmedRerank = llmDefaultRerank.trim();
 		const maxCandidates = parseOptionalNumber(llmRerankMaxCandidates);
 		if (llmRerankMaxCandidates.trim() && maxCandidates === undefined) {
-			llmSaveError = 'Rerank max candidates must be a number';
+			llmSaveError = t('config.numRerank');
 			return;
 		}
 		const temperature = llmChatTemperature.trim()
@@ -226,19 +227,19 @@
 			llmChatTemperature.trim() &&
 			(temperature === undefined || !Number.isFinite(temperature))
 		) {
-			llmSaveError = 'Temperature must be a number';
+			llmSaveError = t('config.numTemp');
 			return;
 		}
 		if (llmChatMaxTokens.trim() && maxTokens === undefined) {
-			llmSaveError = 'Max tokens must be a number';
+			llmSaveError = t('config.numTokens');
 			return;
 		}
 		if (llmChatTopP.trim() && (topP === undefined || !Number.isFinite(topP))) {
-			llmSaveError = 'Top P must be a number';
+			llmSaveError = t('config.numTopP');
 			return;
 		}
 		if (llmChatMaxInputTokens.trim() && maxInputTokens === undefined) {
-			llmSaveError = 'Max input tokens must be a number';
+			llmSaveError = t('config.numInput');
 			return;
 		}
 		const chatModelParams =
@@ -306,7 +307,8 @@
 				Number(projectStore.currentProjectId),
 			);
 			reindexMessage =
-				response.message ?? `Clear finished (success=${response.success})`;
+				response.message ??
+				t('config.clearFinished', { success: response.success });
 		} catch (e) {
 			reindexMessage = errorMessage(e);
 		} finally {
@@ -321,7 +323,9 @@
 			const response = await projectApi.indexProject(
 				String(projectStore.currentProjectId),
 			);
-			reindexMessage = `Reindex started for project ${response.project_id ?? projectStore.currentProjectId}`;
+			reindexMessage = t('config.reindexStarted', {
+				id: response.project_id ?? projectStore.currentProjectId ?? '',
+			});
 		} catch (e) {
 			reindexMessage = errorMessage(e);
 		} finally {
@@ -422,10 +426,12 @@
 			tokenDraft = authStore.token;
 			await loadInfo();
 			tokenMessage = authStore.token
-				? 'Access token saved; requests now carry it.'
-				: 'Access token cleared; requests go token-free.';
+				? t('config.tokenSaved')
+				: t('config.tokenCleared');
 		} catch (e) {
-			tokenMessage = `Token saved locally, but the server rejected the check: ${errorMessage(e)}`;
+			tokenMessage = t('config.tokenRejected', {
+				message: errorMessage(e) ?? '',
+			});
 		} finally {
 			tokenSaving = false;
 		}
@@ -455,15 +461,12 @@
 </script>
 
 <svelte:head>
-	<title>Configuration - Code Context Engine</title>
+	<title>{t('config.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Configuration"
-			subtitle="Global state is read-only; project state is editable per project"
-		/>
+		<PageHeader title={t('config.title')} subtitle={t('config.subtitle')} />
 
 		{#if error}
 			<ErrorBanner message={error} onDismiss={() => (error = null)} />
@@ -471,11 +474,16 @@
 
 		<Tabs
 			variant="underline"
-			label="Configuration scope"
+			label={t('config.scope')}
 			active={activeScope}
 			tabs={[
-				{ id: 'global', label: 'Global' },
-				{ id: 'project', label: `Project #${projectStore.currentProjectId}` },
+				{ id: 'global', label: t('config.global') },
+				{
+					id: 'project',
+					label: t('config.project', {
+						id: projectStore.currentProjectId ?? '',
+					}),
+				},
 			]}
 			onSelect={(id) => {
 				activeScope = id as typeof activeScope;

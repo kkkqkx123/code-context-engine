@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		leftWidth?: number;
@@ -83,7 +84,7 @@
 		onpointercancel={onPointerUp}
 		role="separator"
 		aria-orientation="vertical"
-		aria-label="Resize panels"
+		aria-label={t('common.resizePanels')}
 		aria-valuenow={Math.round(leftWidth)}
 		aria-valuemin={minLeftWidth}
 		aria-valuemax={maxLeftWidth}

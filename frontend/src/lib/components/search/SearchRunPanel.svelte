@@ -9,6 +9,7 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { searchStore } from '$lib/stores/search.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	let open = $state(false);
 	let copied = $state(false);
@@ -61,11 +62,14 @@
 			active={open}
 			onclick={() => (open = !open)}
 		>
-			{open ? 'Hide run details' : 'Show run details'}
+			{open ? t('search.hideRunDetails') : t('search.runDetails')}
 		</Button>
 		{#if searchStore.elapsedMs !== null}
 			<span class="run-meta">
-				{searchStore.elapsedMs}ms · {searchStore.total} hits
+				{t('search.runMeta', {
+					elapsed: searchStore.elapsedMs,
+					total: searchStore.total,
+				})}
 			</span>
 		{/if}
 	</div>
@@ -74,7 +78,7 @@
 		<div class="run-body">
 			<div class="run-grid">
 				<div>
-					<h3 class="mono-label">Run snapshot</h3>
+					<h3 class="mono-label">{t('search.runSnapshot')}</h3>
 					<ul>
 						<li>query: <code>{searchStore.query || '—'}</code></li>
 						<li>mode: <Badge variant="default">{searchStore.mode}</Badge></li>
@@ -96,9 +100,9 @@
 					</ul>
 				</div>
 				<div>
-					<h3 class="mono-label">Active filters</h3>
+					<h3 class="mono-label">{t('search.activeFilters')}</h3>
 					{#if filterEntries.length === 0}
-						<p class="muted">None (server defaults)</p>
+						<p class="muted">{t('search.noFilters')}</p>
 					{:else}
 						<ul>
 							{#each filterEntries as [key, value] (key)}
@@ -111,7 +115,7 @@
 
 			<div class="run-actions">
 				<Button variant="ghost" size="xs" onclick={copyLink}>
-					{copied ? 'Link copied' : 'Copy reproducible link'}
+					{copied ? t('search.linkCopied') : t('search.copyLink')}
 				</Button>
 				<Button
 					variant="secondary"
@@ -119,7 +123,7 @@
 					onclick={pinBaseline}
 					disabled={searchStore.results.length === 0}
 				>
-					Pin top-10 as baseline
+					{t('search.pinBaseline')}
 				</Button>
 				<Button
 					variant="ghost"
@@ -127,23 +131,35 @@
 					onclick={() => (baseline = null)}
 					disabled={!baseline}
 				>
-					Clear baseline
+					{t('search.clearBaseline')}
 				</Button>
 			</div>
 
 			{#if baseline && diff}
 				<div class="diff">
-					<h3 class="mono-label">Compared with “{baseline.label}”</h3>
+					<h3 class="mono-label">
+						{t('search.comparedWith', { label: baseline.label })}
+					</h3>
 					<p>
-						+{diff.added.length} new · −{diff.removed.length} gone · {diff.kept
-							.length}
-						kept (top 10)
+						{t('search.diffSummary', {
+							added: diff.added.length,
+							removed: diff.removed.length,
+							kept: diff.kept.length,
+						})}
 					</p>
 					{#if diff.added.length > 0}
-						<p class="muted">New: {diff.added.slice(0, 3).join(', ')}</p>
+						<p class="muted">
+							{t('search.diffNew', {
+								items: diff.added.slice(0, 3).join(', '),
+							})}
+						</p>
 					{/if}
 					{#if diff.removed.length > 0}
-						<p class="muted">Gone: {diff.removed.slice(0, 3).join(', ')}</p>
+						<p class="muted">
+							{t('search.diffGone', {
+								items: diff.removed.slice(0, 3).join(', '),
+							})}
+						</p>
 					{/if}
 				</div>
 			{/if}

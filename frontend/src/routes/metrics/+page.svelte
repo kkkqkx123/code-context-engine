@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { Tone } from '$lib/utils/tone';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -42,7 +43,7 @@
 			});
 			historyLoaded = true;
 		} catch (e) {
-			historyError = errorMessage(e) ?? 'Failed to load metric history';
+			historyError = errorMessage(e) ?? t('metrics.historyFailed');
 		} finally {
 			historyLoading = false;
 		}
@@ -79,7 +80,7 @@
 		try {
 			prometheusText = await metricsApi.getPrometheusMetrics();
 		} catch (e) {
-			prometheusError = errorMessage(e) ?? 'Failed to load Prometheus metrics';
+			prometheusError = errorMessage(e) ?? t('metrics.prometheusFailed');
 		} finally {
 			prometheusLoading = false;
 		}
@@ -114,12 +115,12 @@
 						? new Date(cleanupBefore).toISOString()
 						: undefined,
 			});
-			cleanupMessage = `Deleted ${response.deleted_count} metric records`;
+			cleanupMessage = t('metrics.deleted', { count: response.deleted_count });
 			cleanupConfirmOpen = false;
 			historyLoaded = false;
 			historyRows = [];
 		} catch (e) {
-			cleanupError = errorMessage(e) ?? 'Failed to clean up metrics';
+			cleanupError = errorMessage(e) ?? t('metrics.cleanupFailed');
 		} finally {
 			cleanupBusy = false;
 		}
@@ -131,24 +132,21 @@
 </script>
 
 <svelte:head>
-	<title>Metrics - Code Context Engine</title>
+	<title>{t('metrics.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
 		<PageHeader
-			title="Metrics"
-			subtitle="Historical aggregates, Prometheus export and retention"
+			title={t('metrics.title')}
+			subtitle={t('metrics.subtitle')}
 			scope="global"
 		/>
 
-		<Card
-			title="Metric History"
-			subtitle="Aggregated metric windows over a time range"
-		>
+		<Card title={t('metrics.history')} subtitle={t('metrics.historySubtitle')}>
 			<div class="tool-form-row">
 				<label class="form-field">
-					<span class="form-label">From</span>
+					<span class="form-label">{t('metrics.from')}</span>
 					<input
 						class="text-input"
 						type="datetime-local"
@@ -156,7 +154,7 @@
 					/>
 				</label>
 				<label class="form-field">
-					<span class="form-label">To</span>
+					<span class="form-label">{t('metrics.to')}</span>
 					<input
 						class="text-input"
 						type="datetime-local"
@@ -164,21 +162,24 @@
 					/>
 				</label>
 				<label class="form-field">
-					<span class="form-label">Metric name</span>
+					<span class="form-label">{t('metrics.name')}</span>
 					<input
 						class="text-input"
 						type="text"
 						bind:value={metricFilter}
-						placeholder="e.g. index_duration"
+						placeholder={t('metrics.namePlaceholder')}
 					/>
 				</label>
-				<FieldCheck label="Current project only" bind:checked={scopeProject} />
+				<FieldCheck
+					label={t('metrics.projectOnly')}
+					bind:checked={scopeProject}
+				/>
 				<Button
 					variant="secondary"
 					onclick={loadHistory}
 					disabled={historyLoading}
 				>
-					{historyLoading ? 'Loading...' : 'Query'}
+					{historyLoading ? t('common.loading') : t('metrics.query')}
 				</Button>
 			</div>
 
@@ -187,14 +188,16 @@
 			{:else}
 				<ListShell
 					loading={historyLoading}
-					loadingMessage="Loading metric history..."
+					loadingMessage={t('metrics.loadingHistory')}
 					empty={historyRows.length === 0}
-					emptyMessage="No metric records in the selected range."
+					emptyMessage={t('metrics.noRecords')}
 				>
 					{#snippet header()}
 						{#if historyRows.length > 0}
 							<span class="list-count"
-								>{historyRows.length} aggregated rows</span
+								>{t('metrics.aggregatedRows', {
+									count: historyRows.length,
+								})}</span
 							>
 						{/if}
 					{/snippet}
@@ -202,15 +205,15 @@
 						<table class="table">
 							<thead>
 								<tr>
-									<th>Metric</th>
-									<th>Type</th>
-									<th>Operation</th>
-									<th>Count</th>
-									<th>Avg</th>
-									<th>Median</th>
-									<th>P90</th>
-									<th>P99</th>
-									<th>Max</th>
+									<th>{t('metrics.colMetric')}</th>
+									<th>{t('metrics.colType')}</th>
+									<th>{t('metrics.colOp')}</th>
+									<th>{t('metrics.colCount')}</th>
+									<th>{t('metrics.colAvg')}</th>
+									<th>{t('metrics.colMedian')}</th>
+									<th>{t('metrics.colP90')}</th>
+									<th>{t('metrics.colP99')}</th>
+									<th>{t('metrics.colMax')}</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -240,8 +243,8 @@
 		</Card>
 
 		<Card
-			title="Prometheus Export"
-			subtitle="Text exposition format for scraping"
+			title={t('metrics.prometheus')}
+			subtitle={t('metrics.prometheusSubtitle')}
 		>
 			<div class="tool-form-row">
 				<Button
@@ -249,10 +252,12 @@
 					onclick={loadPrometheus}
 					disabled={prometheusLoading}
 				>
-					{prometheusLoading ? 'Loading...' : 'Load Metrics'}
+					{prometheusLoading ? t('common.loading') : t('metrics.loadMetrics')}
 				</Button>
 				{#if prometheusText}
-					<Button variant="secondary" onclick={copyPrometheus}>Copy</Button>
+					<Button variant="secondary" onclick={copyPrometheus}
+						>{t('metrics.copy')}</Button
+					>
 				{/if}
 			</div>
 			{#if prometheusError}
@@ -260,21 +265,21 @@
 			{:else if prometheusText}
 				<pre class="prom-output">{prometheusText}</pre>
 			{:else}
-				<LoadingState
-					message="Load the current Prometheus payload to inspect or copy it."
-				/>
+				<LoadingState message={t('metrics.loadPayload')} />
 			{/if}
 		</Card>
 
-		<Card title="Retention Cleanup" subtitle="Delete historical metric records">
+		<Card
+			title={t('metrics.retention')}
+			subtitle={t('metrics.retentionSubtitle')}
+		>
 			<p class="reload-description">
-				Deleted metric history cannot be recovered. Live system metrics are
-				unaffected.
+				{t('metrics.retentionWarning')}
 			</p>
 			<div class="tool-form-row">
-				<FieldCheck label="Delete all records" bind:checked={cleanupAll} />
+				<FieldCheck label={t('metrics.deleteAll')} bind:checked={cleanupAll} />
 				<label class="form-field">
-					<span class="form-label">Delete records before</span>
+					<span class="form-label">{t('metrics.deleteBefore')}</span>
 					<input
 						class="text-input"
 						type="datetime-local"
@@ -287,7 +292,7 @@
 					onclick={() => (cleanupConfirmOpen = true)}
 					disabled={cleanupBusy || (!cleanupAll && !cleanupBefore)}
 				>
-					{cleanupBusy ? 'Cleaning...' : 'Clean Up'}
+					{cleanupBusy ? t('metrics.cleaning') : t('metrics.cleanUp')}
 				</Button>
 			</div>
 			{#if cleanupMessage}
@@ -302,20 +307,20 @@
 
 {#if cleanupConfirmOpen}
 	<Modal
-		title="Confirm Metrics Cleanup"
+		title={t('metrics.confirmTitle')}
 		onClose={() => (cleanupConfirmOpen = false)}
 	>
 		<p>
 			{cleanupAll
-				? 'All historical metric records will be permanently deleted.'
-				: `All metric records before ${cleanupBefore} will be permanently deleted.`}
+				? t('metrics.confirmAll')
+				: t('metrics.confirmBefore', { before: cleanupBefore })}
 		</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (cleanupConfirmOpen = false)}
-				>Cancel</Button
+				>{t('common.cancel')}</Button
 			>
 			<Button variant="danger" onclick={runCleanup} disabled={cleanupBusy}>
-				{cleanupBusy ? 'Cleaning...' : 'Confirm Cleanup'}
+				{cleanupBusy ? t('metrics.cleaning') : t('metrics.confirmCleanup')}
 			</Button>
 		{/snippet}
 	</Modal>

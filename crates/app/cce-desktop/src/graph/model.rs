@@ -58,7 +58,6 @@ pub const BACKGROUND_MAX_CHUNKS: usize = 16;
 ///
 /// Radial and grid placements are single-pass by construction, so only
 /// force-directed runs pay for background convergence.
-
 mod camera;
 mod community;
 mod layout;

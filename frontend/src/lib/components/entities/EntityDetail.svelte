@@ -4,6 +4,7 @@
 	import CodeBlock from '../ui/CodeBlock.svelte';
 	import Badge from '../ui/Badge.svelte';
 	import DescriptionList from '../ui/DescriptionList.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		func?: FunctionInfo | null;
@@ -37,11 +38,11 @@
 		</div>
 
 		<DescriptionList
-			label="Entity location"
+			label={t('entities.location')}
 			items={[
-				{ term: 'File', value: func.file_path, mono: true },
+				{ term: t('entities.fileTerm'), value: func.file_path, mono: true },
 				{
-					term: 'Lines',
+					term: t('entities.linesTerm'),
 					value: `${func.start_line}-${func.end_line}`,
 					mono: true,
 				},
@@ -50,14 +51,14 @@
 
 		{#if func.signature}
 			<div class="signature-section">
-				<h3 class="eyebrow-title">Signature</h3>
+				<h3 class="eyebrow-title">{t('entities.signatureTitle')}</h3>
 				<CodeBlock code={func.signature} language="text" />
 			</div>
 		{/if}
 
 		{#if func.doc_comment}
 			<div class="description-section">
-				<h3 class="eyebrow-title">Description</h3>
+				<h3 class="eyebrow-title">{t('entities.descriptionTitle')}</h3>
 				<p class="description-text">{func.doc_comment}</p>
 			</div>
 		{/if}
@@ -65,7 +66,9 @@
 
 	{#if callers && callers.length > 0}
 		<div class="relationships-section">
-			<h3 class="eyebrow-title">Called By ({callers.length})</h3>
+			<h3 class="eyebrow-title">
+				{t('entities.calledBy', { count: callers.length })}
+			</h3>
 			<ul class="scroll-list">
 				{#each callers.slice(0, showAllCallers ? callers.length : 10) as caller (caller.function_id)}
 					<li>
@@ -88,8 +91,8 @@
 						onclick={() => (showAllCallers = !showAllCallers)}
 					>
 						{showAllCallers
-							? 'Show fewer'
-							: `+${callers.length - 10} more — show all`}
+							? t('entities.showFewer')
+							: t('entities.showMore', { count: callers.length - 10 })}
 					</button>
 				{/if}
 			</ul>
@@ -98,7 +101,9 @@
 
 	{#if calls && calls.length > 0}
 		<div class="relationships-section">
-			<h3 class="eyebrow-title">Calls ({calls.length})</h3>
+			<h3 class="eyebrow-title">
+				{t('entities.callsTitle', { count: calls.length })}
+			</h3>
 			<ul class="scroll-list">
 				{#each calls.slice(0, allCallees ? calls.length : 10) as call (call.function_id)}
 					<li>
@@ -121,8 +126,8 @@
 						onclick={() => (allCallees = !allCallees)}
 					>
 						{allCallees
-							? 'Show fewer'
-							: `+${calls.length - 10} more — show all`}
+							? t('entities.showFewer')
+							: t('entities.showMore', { count: calls.length - 10 })}
 					</button>
 				{/if}
 			</ul>

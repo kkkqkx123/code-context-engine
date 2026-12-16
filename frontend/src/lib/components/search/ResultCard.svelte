@@ -4,6 +4,7 @@
 	import Badge from '../ui/Badge.svelte';
 	import Button from '../ui/Button.svelte';
 	import { languageFromPath } from '$lib/utils/code';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		result: SearchResultItem;
@@ -33,11 +34,15 @@
 	);
 	const extraEntities = $derived(
 		(result.entity_ids?.length ?? 0) > 1
-			? `+${(result.entity_ids?.length ?? 0) - 1} entities`
+			? t('search.extraEntities', {
+					count: (result.entity_ids?.length ?? 0) - 1,
+				})
 			: null,
 	);
 	const expansion = $derived(
-		result.expanded ? `+${result.expanded_nodes ?? 0} related` : null,
+		result.expanded
+			? t('search.expansion', { count: result.expanded_nodes ?? 0 })
+			: null,
 	);
 	let copied = $state(false);
 	let pathCopied = $state(false);
@@ -86,7 +91,7 @@
 		<div class="result-badges">
 			{#if hasScore}
 				<Badge variant={result.score > 0.8 ? 'active' : 'default'}>
-					Score: {formatScore(result.score)}%
+					{t('search.score', { score: formatScore(result.score) })}
 				</Badge>
 			{/if}
 			{#if result.entity_type}
@@ -123,14 +128,14 @@
 			/>
 			<div class="code-actions">
 				<Button variant="secondary" size="xs" onclick={copyPath}>
-					{pathCopied ? 'Copied' : 'Copy path:line'}
+					{pathCopied ? t('search.copied') : t('search.copyPath')}
 				</Button>
 				<Button variant="ghost" size="xs" onclick={copyCode}>
-					{copied ? 'Copied' : 'Copy code'}
+					{copied ? t('search.copied') : t('search.copyCode')}
 				</Button>
 				{#if entityId !== null}
 					<Button variant="secondary" size="xs" onclick={handleNavigate}>
-						Open entity
+						{t('search.openEntity')}
 					</Button>
 				{/if}
 			</div>

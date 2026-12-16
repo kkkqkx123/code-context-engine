@@ -184,12 +184,7 @@ impl WatchView {
                     return block.into_any_element();
                 }
                 block
-                    .child(data_grid(
-                        PanelKind::Watch,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Watch, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
         }

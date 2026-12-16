@@ -363,12 +363,7 @@ impl ProjectsView {
             })
             .collect();
         surface(cx)
-            .child(data_grid(
-                PanelKind::Projects,
-                &columns,
-                &rows,
-                &mut *cx,
-            ))
+            .child(data_grid(PanelKind::Projects, &columns, &rows, &mut *cx))
             .into_any_element()
     }
 

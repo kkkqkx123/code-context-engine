@@ -10,6 +10,7 @@
 	import Pagination, { type PageMode } from './Pagination.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import LoadingState from './LoadingState.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface ListPaging {
 		mode: PageMode;
@@ -39,9 +40,9 @@
 
 	let {
 		loading = false,
-		loadingMessage = 'Loading...',
+		loadingMessage,
 		empty = false,
-		emptyMessage = 'No results found.',
+		emptyMessage,
 		emptyHint = '',
 		paging = null,
 		toolbar,
@@ -58,9 +59,12 @@
 		{@render header()}
 	{/if}
 	{#if loading}
-		<LoadingState message={loadingMessage} />
+		<LoadingState message={loadingMessage ?? t('common.loading')} />
 	{:else if empty}
-		<EmptyState message={emptyMessage} hint={emptyHint} />
+		<EmptyState
+			message={emptyMessage ?? t('common.noResults')}
+			hint={emptyHint}
+		/>
 	{:else}
 		{@render children?.()}
 		{#if paging}

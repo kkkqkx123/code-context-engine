@@ -427,12 +427,7 @@ impl ConfigView {
                         .child(hint(t("config.noIssues", locale), cx))
                         .into_any_element();
                 }
-                block = block.child(data_grid(
-                    PanelKind::Config,
-                    &columns,
-                    &rows,
-                    &mut *cx,
-                ));
+                block = block.child(data_grid(PanelKind::Config, &columns, &rows, &mut *cx));
                 block.into_any_element()
             }
         }
@@ -510,12 +505,7 @@ impl ConfigView {
                         overview.default_rerank.clone().unwrap_or_default(),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Config,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ));
+                    .child(data_grid(PanelKind::Config, &columns, &rows, &mut *cx));
                 if !overview.missing_api_key_providers.is_empty() {
                     block = block.child(hint(
                         SharedString::from(format!(

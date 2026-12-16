@@ -20,6 +20,7 @@
 	import { entityStore } from '$lib/stores/entities.svelte';
 	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
 	import { toAppError, type AppError } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 
@@ -80,7 +81,7 @@
 	async function runSearch() {
 		const trimmed = query.trim();
 		if (!trimmed) {
-			validationError = 'Enter a search term first';
+			validationError = t('entities.enterTerm');
 			return;
 		}
 		validationError = null;
@@ -99,7 +100,7 @@
 			searched = true;
 			syncUrl();
 		} catch (e) {
-			searchError = toAppError(e, 'Entity search failed');
+			searchError = toAppError(e, t('entities.searchFailed'));
 		} finally {
 			loading = false;
 		}
@@ -159,33 +160,41 @@
 </script>
 
 <Card
-	title="Entity Search"
-	subtitle={`FTS5 query over the entity index · shows up to ${limit} results, no paging`}
+	title={t('entities.searchTitle')}
+	subtitle={t('entities.searchSubtitle', { limit })}
 >
 	<div class="tool-form-row">
 		<input
 			class="text-input"
 			type="text"
 			bind:value={query}
-			placeholder="e.g. authenticate OR parse_config"
-			aria-label="Entity search query"
+			placeholder={t('entities.queryPlaceholder')}
+			aria-label={t('entities.queryLabel')}
 			onkeydown={(e) => {
 				if (e.key === 'Enter') runSearch();
 			}}
 		/>
-		<select class="select" bind:value={kindFilter} aria-label="Kind filter">
-			<option value="">All kinds</option>
+		<select
+			class="select"
+			bind:value={kindFilter}
+			aria-label={t('entities.kindFilter')}
+		>
+			<option value="">{t('entities.allKinds')}</option>
 			{#each KIND_OPTIONS as kind (kind)}
 				<option value={kind}>{kind}</option>
 			{/each}
 		</select>
-		<select class="select" bind:value={limit} aria-label="Result limit">
+		<select
+			class="select"
+			bind:value={limit}
+			aria-label={t('entities.limitLabel')}
+		>
 			{#each LIMIT_OPTIONS as option (option)}
 				<option value={option}>{option}</option>
 			{/each}
 		</select>
 		<Button variant="secondary" onclick={runSearch} disabled={loading}>
-			{loading ? 'Searching...' : 'Search'}
+			{loading ? t('entities.searching') : t('entities.search')}
 		</Button>
 	</div>
 
@@ -207,19 +216,19 @@
 	{:else}
 		<ListShell
 			{loading}
-			loadingMessage="Searching entities..."
+			loadingMessage={t('entities.searchingEntities')}
 			empty={results.length === 0}
-			emptyMessage={searched
-				? 'No entities matched the query.'
-				: 'Search the entity index by name.'}
-			emptyHint={searched
-				? ''
-				: 'Results link to entity details with call chains and relationships.'}
+			emptyMessage={searched ? t('entities.noMatch') : t('entities.searchHint')}
+			emptyHint={searched ? '' : t('entities.searchHint2')}
 		>
 			{#snippet header()}
 				{#if results.length > 0}
 					<span class="list-count"
-						>{results.length} of {total} matches · {elapsedMs} ms</span
+						>{t('entities.matchCount', {
+							count: results.length,
+							total,
+							elapsed: elapsedMs,
+						})}</span
 					>
 				{/if}
 			{/snippet}
@@ -227,11 +236,11 @@
 				<table class="table">
 					<thead>
 						<tr>
-							<th>Name</th>
-							<th>Kind</th>
-							<th>Signature</th>
-							<th>File</th>
-							<th>Lines</th>
+							<th>{t('entities.colName')}</th>
+							<th>{t('entities.colKind')}</th>
+							<th>{t('entities.colSignature')}</th>
+							<th>{t('entities.colFile')}</th>
+							<th>{t('entities.colLines')}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -276,18 +285,20 @@
 			</div>
 			{#if entityStore.classificationRelations.length > 0}
 				<div class="list-count">
-					{entityStore.classificationCategory} · {entityStore
-						.classificationRelations.length} relations
+					{t('entities.relationsCount', {
+						category: entityStore.classificationCategory ?? '',
+						count: entityStore.classificationRelations.length,
+					})}
 				</div>
 				<div class="table-wrap">
 					<table class="table">
 						<thead>
 							<tr>
-								<th>Caller</th>
-								<th>Callee</th>
-								<th>Type</th>
-								<th>Target</th>
-								<th>Call site</th>
+								<th>{t('entities.colCaller')}</th>
+								<th>{t('entities.colCallee')}</th>
+								<th>{t('entities.colType')}</th>
+								<th>{t('entities.colTarget')}</th>
+								<th>{t('entities.colCallSite')}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -311,16 +322,18 @@
 </Card>
 
 <Card
-	title="Classification"
-	subtitle="External-call classification counts and category detail"
+	title={t('entities.classification')}
+	subtitle={t('entities.classificationSubtitle')}
 >
 	<div class="tool-form-row">
-		<label class="form-label" for="classification-limit">Detail limit</label>
+		<label class="form-label" for="classification-limit"
+			>{t('entities.detailLimit')}</label
+		>
 		<select
 			id="classification-limit"
 			class="select"
 			bind:value={classificationLimit}
-			aria-label="Classification detail limit"
+			aria-label={t('entities.classificationLimitLabel')}
 		>
 			{#each LIMIT_OPTIONS as option (option)}
 				<option value={option}>{option}</option>
@@ -331,7 +344,7 @@
 			onclick={runClassificationStats}
 			disabled={classificationBusy}
 		>
-			{classificationBusy ? 'Loading...' : 'Load stats'}
+			{classificationBusy ? t('common.loading') : t('entities.loadStats')}
 		</Button>
 	</div>
 
@@ -340,17 +353,21 @@
 	{:else}
 		<ListShell
 			loading={classificationBusy && !entityStore.classificationStats}
-			loadingMessage="Loading classification..."
+			loadingMessage={t('entities.loadingClassification')}
 			empty={!entityStore.classificationStats}
-			emptyMessage="Load per-category counts, then drill into one category."
+			emptyMessage={t('entities.loadCounts')}
 		>
 			{#snippet header()}
 				{#if entityStore.classificationStats}
 					<span class="list-count">
-						{entityStore.classificationStats.total} classified relations
+						{t('entities.classifiedRelations', {
+							total: entityStore.classificationStats.total,
+						})}
 						{#if entityStore.classificationCategory}
-							· showing {entityStore.classificationRelations.length} in
-							{entityStore.classificationCategory}
+							· {t('entities.showingIn', {
+								count: entityStore.classificationRelations.length,
+								category: entityStore.classificationCategory ?? '',
+							})}
 						{/if}
 					</span>
 				{/if}
@@ -359,8 +376,8 @@
 				<table class="table">
 					<thead>
 						<tr>
-							<th>Category</th>
-							<th>Count</th>
+							<th>{t('entities.colCategory')}</th>
+							<th>{t('entities.colCount')}</th>
 							<th></th>
 						</tr>
 					</thead>
@@ -375,7 +392,7 @@
 										onclick={() => runClassificationDetail(category)}
 										disabled={classificationBusy}
 									>
-										Detail
+										{t('entities.detail')}
 									</Button>
 								</td>
 							</tr>

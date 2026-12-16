@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import SplitPane from '$lib/components/ui/SplitPane.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -86,7 +87,7 @@
 		{#snippet left()}
 			<div class="tool-input">
 				<ToolFormRow>
-					<ToolField label="Language">
+					<ToolField label={t('tools.language')}>
 						<select
 							id="diagnose-language"
 							class="text-input"
@@ -100,23 +101,25 @@
 							<option value="java">Java</option>
 						</select>
 					</ToolField>
-					<ToolField label="File Name (optional)" wide>
+					<ToolField label={t('tools.fileName')} wide>
 						<input
 							id="diagnose-filename"
 							type="text"
 							bind:value={fileName}
-							placeholder="e.g., main.ts"
+							placeholder={t('tools.fileNamePlaceholder')}
 							class="text-input"
 						/>
 					</ToolField>
 				</ToolFormRow>
 				<textarea
 					bind:value={code}
-					placeholder="Enter code to diagnose..."
+					placeholder={t('tools.diagnosePlaceholder')}
 					class="code-textarea"></textarea>
 				<ToolActions>
 					<Button onclick={handleDiagnose} disabled={!code.trim() || loading}>
-						{#if loading}Diagnosing...{:else}Diagnose{/if}
+						{#if loading}{t('tools.diagnosing')}{:else}{t(
+								'tools.diagnoseBtn',
+							)}{/if}
 					</Button>
 				</ToolActions>
 			</div>
@@ -126,7 +129,10 @@
 			<div class="tool-output">
 				{#if result}
 					{#if result.diagnostics.length === 0}
-						<div class="no-issues">No issues found <Icon name="check" /></div>
+						<div class="no-issues">
+							{t('tools.noIssues')}
+							<Icon name="check" />
+						</div>
 					{:else}
 						<div class="issues-list">
 							{#each result.diagnostics as diagnostic (diagnostic.message + diagnostic.position.row + ':' + diagnostic.position.column)}
@@ -142,20 +148,22 @@
 											variant={getSeverityVariant(diagnostic.kind)}
 										/>
 										<span class="issue-location">
-											Line {diagnostic.position.row + 1}:{diagnostic.position
-												.column + 1}
+											{t('tools.lineCol', {
+												row: diagnostic.position.row + 1,
+												col: diagnostic.position.column + 1,
+											})}
 										</span>
 									</div>
 									<p class="issue-message">{diagnostic.message}</p>
 									<div class="issue-precision">
-										Precision: {diagnostic.precision}
+										{t('tools.precision', { value: diagnostic.precision })}
 									</div>
 								</div>
 							{/each}
 						</div>
 					{/if}
 				{:else}
-					<EmptyState fill message="Diagnostic results will appear here..." />
+					<EmptyState fill message={t('tools.diagnoseHere')} />
 				{/if}
 			</div>
 		{/snippet}

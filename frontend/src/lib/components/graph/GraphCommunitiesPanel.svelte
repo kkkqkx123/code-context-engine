@@ -5,6 +5,7 @@
 	 * induced subgraph; grouping itself is derived state passed down.
 	 */
 	import SelectChip from '$lib/components/ui/SelectChip.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		communities: [number, string[]][];
@@ -15,17 +16,22 @@
 </script>
 
 {#if communities.length > 0}
-	<section class="panel-section surface" aria-label="Connected components">
-		<h2 class="panel-title">Communities ({communities.length})</h2>
+	<section
+		class="panel-section surface"
+		aria-label={t('graph.connectedComponents')}
+	>
+		<h2 class="panel-title">
+			{t('graph.communities', { count: communities.length })}
+		</h2>
 		<p class="panel-hint">
-			Click a community to load its members as an induced subgraph.
+			{t('graph.communityHint')}
 		</p>
 		<ul class="community-list">
 			{#each communities as [index, ids] (index)}
 				<li>
 					<SelectChip
 						onclick={() => onLoad(ids)}
-						title="Load community #{index} ({ids.length} members)"
+						title={t('graph.loadCommunity', { index, count: ids.length })}
 					>
 						<span class="community-index">#{index}</span>
 						<span class="community-size">{ids.length}</span>

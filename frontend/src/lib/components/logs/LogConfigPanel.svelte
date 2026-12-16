@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { logsApi, type LogConfig } from '$lib/api/logs';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -21,30 +22,30 @@
 	let configItems = $derived<DescriptionItem[]>(
 		config
 			? [
-					{ term: 'Output', value: config.output, mono: true },
-					{ term: 'File', value: config.file ?? '-', mono: true },
+					{ term: t('logs.termOutput'), value: config.output, mono: true },
+					{ term: t('logs.termFile'), value: config.file ?? '-', mono: true },
 					{
-						term: 'Max file size (MB)',
+						term: t('logs.termMaxSize'),
 						value: String(config.max_file_size_mb ?? '-'),
 						mono: true,
 					},
 					{
-						term: 'Max files',
+						term: t('logs.termMaxFiles'),
 						value: String(config.max_files ?? '-'),
 						mono: true,
 					},
 					{
-						term: 'Max total size (MB)',
+						term: t('logs.termMaxTotal'),
 						value: String(config.max_total_size_mb ?? '-'),
 						mono: true,
 					},
 					{
-						term: 'WS capacity',
+						term: t('logs.termWsCapacity'),
 						value: String(config.ws_capacity),
 						mono: true,
 					},
 					{
-						term: 'Buffer size',
+						term: t('logs.termBuffer'),
 						value: String(config.memory_buffer_size),
 						mono: true,
 					},
@@ -73,7 +74,7 @@
 				format,
 				filter: filter || undefined,
 			});
-			message = 'Configuration updated';
+			message = t('logs.configUpdated');
 			await load();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -86,27 +87,27 @@
 </script>
 
 {#if config}
-	<Card title="Current Configuration" subtitle="Read-only runtime values">
-		<DescriptionList
-			label="Current logging configuration"
-			items={configItems}
-		/>
+	<Card
+		title={t('logs.currentConfig')}
+		subtitle={t('logs.currentConfigSubtitle')}
+	>
+		<DescriptionList label={t('logs.currentConfigLabel')} items={configItems} />
 	</Card>
 {/if}
 
-<Card title="Update Logging" subtitle="Level, format and filter directives">
+<Card title={t('logs.updateLogging')} subtitle={t('logs.updateSubtitle')}>
 	{#if error}
 		<InlineError message={error} />
 	{/if}
 	{#if message}
 		<div class="success-note">
-			<Badge label="Updated" variant="success" />
+			<Badge label={t('logs.updated')} variant="success" />
 			<span>{message}</span>
 		</div>
 	{/if}
 	<div class="form-grid">
 		<label class="form-field" for="log-level">
-			<span class="form-label">Level</span>
+			<span class="form-label">{t('logs.level')}</span>
 			<select id="log-level" class="text-input" bind:value={level}>
 				<option value="trace">trace</option>
 				<option value="debug">debug</option>
@@ -116,7 +117,7 @@
 			</select>
 		</label>
 		<label class="form-field" for="log-format">
-			<span class="form-label">Format</span>
+			<span class="form-label">{t('logs.format')}</span>
 			<select id="log-format" class="text-input" bind:value={format}>
 				<option value="pretty">pretty</option>
 				<option value="compact">compact</option>
@@ -127,14 +128,14 @@
 	<div class="full-row">
 		<Input
 			id="log-filter"
-			label="Filter directives"
+			label={t('logs.filterDirectives')}
 			bind:value={filter}
-			placeholder="info,cce_server=debug"
+			placeholder={t('logs.filterPlaceholder')}
 		/>
 	</div>
 	<div class="reload-actions">
 		<Button onclick={save} disabled={saving}>
-			{saving ? 'Saving...' : 'Save'}
+			{saving ? t('logs.saving') : t('logs.save')}
 		</Button>
 	</div>
 </Card>

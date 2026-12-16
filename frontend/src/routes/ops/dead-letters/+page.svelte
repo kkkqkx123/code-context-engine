@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -142,7 +143,7 @@
 			.filter((m) => !m.acknowledged)
 			.map((m) => m.module)
 			.join(', ');
-		return `Acknowledged dead letters no longer participate in automatic or manual retry passes. File: ${ackTarget.file_path} (modules: ${modules})`;
+		return t('ops.ackConfirm', { file: ackTarget.file_path, modules });
 	}
 
 	onMount(() => {
@@ -153,15 +154,12 @@
 </script>
 
 <svelte:head>
-	<title>Dead Letters - Code Context Engine</title>
+	<title>{t('ops.deadHead')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Index Dead Letters"
-			subtitle="Permanently failed index modules requiring manual intervention"
-		>
+		<PageHeader title={t('ops.deadTitle')} subtitle={t('ops.deadSubtitle')}>
 			<Button
 				variant="secondary"
 				onclick={load}
@@ -184,18 +182,15 @@
 
 		{#if projectId === null}
 			<Card>
-				<EmptyState message="Select a project to inspect its dead letters." />
+				<EmptyState message={t('ops.selectProject')} />
 			</Card>
 		{:else}
-			<Card
-				title="Dead Letters"
-				subtitle="Full table, no paging — select rows for bulk actions"
-			>
+			<Card title={t('ops.deadList')} subtitle={t('ops.deadListSubtitle')}>
 				<ListShell
 					loading={loading && files.length === 0}
-					loadingMessage="Loading dead letters…"
+					loadingMessage={t('ops.loadingDead')}
 					empty={files.length === 0}
-					emptyMessage="No dead letters. All index modules are healthy."
+					emptyMessage={t('ops.noDeadLetters')}
 				>
 					{#snippet toolbar()}
 						{#if files.length > 0}
@@ -206,7 +201,7 @@
 										checked={selected.size === files.length}
 										onchange={toggleSelectAll}
 									/>
-									<span>Select all ({files.length})</span>
+									<span>{t('ops.selectAll', { count: files.length })}</span>
 								</label>
 								{#snippet actions()}
 									<Button
@@ -214,14 +209,14 @@
 										disabled={busy || selected.size === 0}
 										onclick={() => runRetry([...selected])}
 									>
-										Retry Selected ({selected.size})
+										{t('ops.retrySelected', { count: selected.size })}
 									</Button>
 									<Button
 										variant="danger"
 										disabled={busy || selected.size === 0}
 										onclick={acknowledgeSelected}
 									>
-										Acknowledge Selected
+										{t('ops.ackSelected')}
 									</Button>
 								{/snippet}
 							</Toolbar>
@@ -232,10 +227,10 @@
 							<thead>
 								<tr>
 									<th></th>
-									<th>File</th>
-									<th>Modules</th>
-									<th>Guidance</th>
-									<th>Actions</th>
+									<th>{t('ops.colFile')}</th>
+									<th>{t('ops.colModules')}</th>
+									<th>{t('ops.colGuidance')}</th>
+									<th>{t('ops.colActions')}</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -268,13 +263,13 @@
 												>
 													{m.module} ×{m.retry_count}
 													{#if m.truncated}
-														(truncated){/if}
+														{t('ops.truncated')}{/if}
 													{#if m.acknowledged}
-														(acked){/if}
+														{t('ops.acked')}{/if}
 												</Badge>
 											{/each}
 										</td>
-										<td class="guidance">{guidance.hint}</td>
+										<td class="guidance">{t(guidance.hintKey)}</td>
 										<td class="actions">
 											<Button
 												variant={guidance.primary === 'retry'
@@ -283,14 +278,14 @@
 												disabled={busy || pending.length === 0}
 												onclick={() => runRetry([file.file_path])}
 											>
-												Retry
+												{t('ops.retry')}
 											</Button>
 											<Button
 												variant="secondary"
 												disabled={busy || pending.length === 0}
 												onclick={() => (ackTarget = file)}
 											>
-												Acknowledge
+												{t('ops.acknowledge')}
 											</Button>
 										</td>
 									</tr>
@@ -305,10 +300,10 @@
 														>
 														<span class="acked-flag"
 															>{m.acknowledged
-																? 'acknowledged'
-																: 'pending'}</span
+																? t('ops.acknowledged')
+																: t('ops.pending')}</span
 														>
-														<p>{m.error_message ?? '(no message)'}</p>
+														<p>{m.error_message ?? t('ops.noMessage')}</p>
 													</div>
 												{/each}
 											</td>
@@ -325,16 +320,18 @@
 </div>
 
 {#if ackTarget}
-	<Modal title="Acknowledge dead letter?" onClose={() => (ackTarget = null)}>
+	<Modal title={t('ops.ackTitle')} onClose={() => (ackTarget = null)}>
 		<p>{ackConfirmMessage()}</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (ackTarget = null)}
-				>Cancel</Button
+				>{t('ops.cancel')}</Button
 			>
 			<Button
 				variant="danger"
 				disabled={busy}
-				onclick={() => runAcknowledge(ackTarget!.file_path)}>Acknowledge</Button
+				onclick={() => runAcknowledge(ackTarget!.file_path)}
+				>{t('ops.acknowledge')}</Button
+			>
 			>
 		{/snippet}
 	</Modal>

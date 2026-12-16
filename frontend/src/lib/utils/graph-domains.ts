@@ -65,7 +65,9 @@ export function isRelationDomain(value: string): value is RelationDomain {
 export interface RelationDomainMeta {
 	domain: RelationDomain;
 	label: string;
+	labelKey: string;
 	description: string;
+	descriptionKey: string;
 	/** Stroke color used for edges of this domain. */
 	color: string;
 }
@@ -76,37 +78,49 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 	call: {
 		domain: 'call',
 		label: 'Call',
+		labelKey: 'graph.domainCall',
 		description: 'Function / method / constructor invocation',
+		descriptionKey: 'graph.domainCallDesc',
 		color: '#2563eb',
 	},
 	dependency: {
 		domain: 'dependency',
 		label: 'Dependency',
+		labelKey: 'graph.domainDependency',
 		description: 'Import / include / module dependency',
+		descriptionKey: 'graph.domainDependencyDesc',
 		color: '#737373',
 	},
 	structural: {
 		domain: 'structural',
 		label: 'Structural',
+		labelKey: 'graph.domainStructural',
 		description: 'Inheritance / implementation / containment',
+		descriptionKey: 'graph.domainStructuralDesc',
 		color: '#8b5cf6',
 	},
 	reference: {
 		domain: 'reference',
 		label: 'Reference',
+		labelKey: 'graph.domainReference',
 		description: 'Type reference / field access',
+		descriptionKey: 'graph.domainReferenceDesc',
 		color: '#0d9488',
 	},
 	template: {
 		domain: 'template',
 		label: 'Template',
+		labelKey: 'graph.domainTemplate',
 		description: 'Template / markup element relations',
+		descriptionKey: 'graph.domainTemplateDesc',
 		color: '#d97706',
 	},
 	other: {
 		domain: 'other',
 		label: 'Other',
+		labelKey: 'graph.domainOther',
 		description: 'Unclassified relations, including plugin-provided ones',
+		descriptionKey: 'graph.domainOtherDesc',
 		color: '#be123c',
 	},
 };
@@ -114,6 +128,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 export interface NodeKindMeta {
 	kind: NodeKind;
 	shape: NodeShape;
+	descriptionKey: string;
 	/** Whether the node sits outside the indexed project. */
 	external?: boolean;
 	description: string;
@@ -135,85 +150,116 @@ export const NODE_KINDS: Record<NodeKind, NodeKindMeta> = {
 		kind: 'function',
 		shape: 'round-rectangle',
 		description: 'Free function',
+		descriptionKey: 'graph.kindDesc.function',
 	},
 	method: {
 		kind: 'method',
 		shape: 'round-rectangle',
 		description: 'Method or member function',
+		descriptionKey: 'graph.kindDesc.method',
 	},
 	constructor: {
 		kind: 'constructor',
 		shape: 'round-rectangle',
 		description: 'Constructor or initializer',
+		descriptionKey: 'graph.kindDesc.constructor',
 	},
 	destructor: {
 		kind: 'destructor',
 		shape: 'round-rectangle',
 		description: 'Destructor or finalizer',
+		descriptionKey: 'graph.kindDesc.destructor',
 	},
 	operator: {
 		kind: 'operator',
 		shape: 'round-rectangle',
 		description: 'Operator overload',
+		descriptionKey: 'graph.kindDesc.operator',
 	},
-	class: { kind: 'class', shape: 'rectangle', description: 'Class definition' },
+	class: {
+		kind: 'class',
+		shape: 'rectangle',
+		description: 'Class definition',
+		descriptionKey: 'graph.kindDesc.class',
+	},
 	struct: {
 		kind: 'struct',
 		shape: 'rectangle',
 		description: 'Structure definition',
+		descriptionKey: 'graph.kindDesc.struct',
 	},
-	enum: { kind: 'enum', shape: 'rectangle', description: 'Enumeration' },
+	enum: {
+		kind: 'enum',
+		shape: 'rectangle',
+		description: 'Enumeration',
+		descriptionKey: 'graph.kindDesc.enum',
+	},
 	union: {
 		kind: 'union',
 		shape: 'rectangle',
 		description: 'Union or variant definition',
+		descriptionKey: 'graph.kindDesc.union',
 	},
 	type_alias: {
 		kind: 'type_alias',
 		shape: 'rectangle',
 		description: 'Type alias or typedef',
+		descriptionKey: 'graph.kindDesc.type_alias',
 	},
 	interface: {
 		kind: 'interface',
 		shape: 'hexagon',
 		description: 'Interface or protocol',
+		descriptionKey: 'graph.kindDesc.interface',
 	},
-	trait: { kind: 'trait', shape: 'hexagon', description: 'Trait or mixin' },
+	trait: {
+		kind: 'trait',
+		shape: 'hexagon',
+		description: 'Trait or mixin',
+		descriptionKey: 'graph.kindDesc.trait',
+	},
 	trait_impl: {
 		kind: 'trait_impl',
 		shape: 'hexagon',
 		description: 'Trait or protocol implementation',
+		descriptionKey: 'graph.kindDesc.trait_impl',
 	},
 	variable: {
 		kind: 'variable',
 		shape: 'ellipse',
 		description: 'Variable, field or property',
+		descriptionKey: 'graph.kindDesc.variable',
 	},
 	constant: {
 		kind: 'constant',
 		shape: 'ellipse',
 		description: 'Constant or macro',
+		descriptionKey: 'graph.kindDesc.constant',
 	},
 	module: {
 		kind: 'module',
 		shape: 'octagon',
 		description: 'Module or namespace',
+		descriptionKey: 'graph.kindDesc.module',
 	},
 	package: {
 		kind: 'package',
 		shape: 'octagon',
 		description: 'Package or workspace',
+		descriptionKey: 'graph.kindDesc.package',
 	},
 	external: {
 		kind: 'external',
 		shape: 'diamond',
 		external: true,
+		descriptionKey: 'graph.kindDesc.external',
 		description: 'Symbol resolved outside the indexed project',
 	},
 	unknown: {
 		kind: 'unknown',
 		shape: 'pentagon',
 		description: 'Entity of a kind the graph does not classify',
+		descriptionKey: 'graph.kindDesc.unknown',
 	},
 };
 
@@ -225,15 +271,29 @@ export const NODE_KINDS: Record<NodeKind, NodeKindMeta> = {
 export const NODE_SHAPE_LEGEND: {
 	shape: NodeShape;
 	label: string;
+	labelKey: string;
 	external?: boolean;
 }[] = [
-	{ shape: 'rectangle', label: 'Type definition' },
-	{ shape: 'round-rectangle', label: 'Callable' },
-	{ shape: 'hexagon', label: 'Contract' },
-	{ shape: 'ellipse', label: 'Value' },
-	{ shape: 'octagon', label: 'Container' },
-	{ shape: 'diamond', label: 'Outside the project', external: true },
-	{ shape: 'pentagon', label: 'Unclassified' },
+	{ shape: 'rectangle', label: 'Type definition', labelKey: 'graph.shapeType' },
+	{
+		shape: 'round-rectangle',
+		label: 'Callable',
+		labelKey: 'graph.shapeCallable',
+	},
+	{ shape: 'hexagon', label: 'Contract', labelKey: 'graph.shapeContract' },
+	{ shape: 'ellipse', label: 'Value', labelKey: 'graph.shapeValue' },
+	{ shape: 'octagon', label: 'Container', labelKey: 'graph.shapeContainer' },
+	{
+		shape: 'diamond',
+		label: 'Outside the project',
+		labelKey: 'graph.shapeExternal',
+		external: true,
+	},
+	{
+		shape: 'pentagon',
+		label: 'Unclassified',
+		labelKey: 'graph.shapeUnclassified',
+	},
 ];
 
 /**
@@ -355,8 +415,8 @@ export function edgeDomain(edge: {
 }
 
 /** Human-readable domain label for an edge, e.g. "calls" / "types". */
-export function domainLabel(edge: { relation: string }): string {
-	return RELATION_DOMAINS[edgeDomain(edge)].label;
+export function domainLabelKey(edge: { relation: string }): string {
+	return RELATION_DOMAINS[edgeDomain(edge)].labelKey;
 }
 
 /**
@@ -400,7 +460,9 @@ export function edgeConfidence(confidence: string): EdgeConfidence {
 export interface ConfidenceMeta {
 	confidence: EdgeConfidence;
 	label: string;
+	labelKey: string;
 	description: string;
+	descriptionKey: string;
 	opacity: number;
 	color: string | null;
 }
@@ -409,28 +471,36 @@ export const CONFIDENCE_META: Record<EdgeConfidence, ConfidenceMeta> = {
 	extracted: {
 		confidence: 'extracted',
 		label: 'Extracted',
+		labelKey: 'graph.confExtracted',
 		description: 'Relationship is explicitly stated in the source',
+		descriptionKey: 'graph.confExtractedDesc',
 		opacity: 1,
 		color: null,
 	},
 	inferred: {
 		confidence: 'inferred',
 		label: 'Inferred',
+		labelKey: 'graph.confInferred',
 		description: 'Relationship is a reasonable deduction',
+		descriptionKey: 'graph.confInferredDesc',
 		opacity: 0.55,
 		color: null,
 	},
 	external: {
 		confidence: 'external',
 		label: 'External',
+		labelKey: 'graph.confExternal',
 		description: 'Relationship points outside the project into a dependency',
+		descriptionKey: 'graph.confExternalDesc',
 		opacity: 0.6,
 		color: '#6b7280',
 	},
 	unknown: {
 		confidence: 'unknown',
 		label: 'Unknown',
+		labelKey: 'graph.confUnknown',
 		description: 'Confidence was not reported',
+		descriptionKey: 'graph.confUnknownDesc',
 		opacity: 0.75,
 		color: '#8a8a8a',
 	},

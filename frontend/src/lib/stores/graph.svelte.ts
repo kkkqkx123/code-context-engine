@@ -13,6 +13,7 @@
  */
 
 import { errorMessage, errorCodeOf } from '../utils/errors';
+import { t } from '$lib/i18n/locale.svelte';
 import {
 	graphApi,
 	type EntityImpactOptions,
@@ -132,7 +133,7 @@ function makeInitialState(): GraphState {
 
 function toGraphError(
 	error: unknown,
-	fallback = 'Graph request failed',
+	fallback = t('graph.requestFailed'),
 ): GraphError {
 	// Preserve structured shape from fetch helpers.
 	if (error instanceof ApiError) {

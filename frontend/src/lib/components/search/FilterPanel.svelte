@@ -9,6 +9,7 @@
 	} from '$lib/stores/search.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	function addSubQuery() {
 		if (searchStore.subQueries.length >= MAX_SUB_QUERIES) return;
@@ -75,9 +76,9 @@
 	}
 
 	const RERANK_CHOICES = [
-		{ value: 'default', label: 'Server default' },
-		{ value: 'on', label: 'On' },
-		{ value: 'off', label: 'Off' },
+		{ value: 'default', label: t('search.serverDefault') },
+		{ value: 'on', label: t('search.on') },
+		{ value: 'off', label: t('search.off') },
 	] as const;
 
 	function rerankValue(): string {
@@ -103,11 +104,11 @@
 	}
 
 	const INTENT_CHOICES = [
-		{ value: '', label: 'Auto-detect' },
-		{ value: 'semantic', label: 'Semantic' },
-		{ value: 'keyword', label: 'Keyword' },
-		{ value: 'hybrid', label: 'Hybrid' },
-		{ value: 'entity', label: 'Entity' },
+		{ value: '', label: t('search.intentAuto') },
+		{ value: 'semantic', label: t('search.intentSemantic') },
+		{ value: 'keyword', label: t('search.intentKeyword') },
+		{ value: 'hybrid', label: t('search.intentHybrid') },
+		{ value: 'entity', label: t('search.intentEntity') },
 	] as const;
 
 	function handleIntentChange(event: Event) {
@@ -116,9 +117,9 @@
 	}
 
 	const EXPAND_CHOICES = [
-		{ value: 'default', label: 'Server default' },
-		{ value: 'on', label: 'On' },
-		{ value: 'off', label: 'Off' },
+		{ value: 'default', label: t('search.serverDefault') },
+		{ value: 'on', label: t('search.on') },
+		{ value: 'off', label: t('search.off') },
 	] as const;
 
 	function expandValue(): string {
@@ -136,9 +137,10 @@
 </script>
 
 <div class="filter-panel">
-	<p class="filter-title mono-label">Search filters — applies immediately</p>
+	<p class="filter-title mono-label">{t('search.filtersTitle')}</p>
 	<div class="filter-section">
-		<span class="form-label" id="query-mode-label">Query Mode</span>
+		<span class="form-label" id="query-mode-label">{t('search.queryMode')}</span
+		>
 		<div class="mode-tabs" role="group" aria-labelledby="query-mode-label">
 			{#each [...QUERY_TYPES, AGGREGATED_TYPE] as mode (mode)}
 				<Button
@@ -155,13 +157,13 @@
 
 	{#if searchStore.mode === AGGREGATED_TYPE}
 		<div class="filter-section agg-section">
-			<span class="form-label">Aggregated Sub-queries (optional)</span>
+			<span class="form-label">{t('search.aggSubqueries')}</span>
 			{#each searchStore.subQueries as sq, i (i)}
 				<div class="sub-query-row">
 					<input
 						class="text-input"
 						type="text"
-						placeholder="Sub-query text"
+						placeholder={t('search.subqueryPlaceholder')}
 						value={sq.text}
 						oninput={(e) =>
 							updateSubQuery(i, {
@@ -187,7 +189,7 @@
 						min="0.01"
 						max="1"
 						step="0.1"
-						title="Weight (0, 1]"
+						title={t('search.weight')}
 						value={sq.weight}
 						oninput={(e) => {
 							const n = parseFloat((e.target as HTMLInputElement).value);
@@ -199,7 +201,7 @@
 						variant="ghost"
 						size="xs"
 						onclick={() => removeSubQuery(i)}
-						aria-label="Remove sub-query"
+						aria-label={t('search.removeSubquery')}
 					>
 						<Icon name="close" />
 					</Button>
@@ -211,30 +213,32 @@
 				disabled={searchStore.subQueries.length >= MAX_SUB_QUERIES}
 				onclick={addSubQuery}
 			>
-				+ Add sub-query (max {MAX_SUB_QUERIES})
+				{t('search.addSubquery', { max: MAX_SUB_QUERIES })}
 			</Button>
 			<p class="hint">
-				Leave all empty to auto-run BM25 + Vector on the main query. Each
-				sub-query may use its own text, type, and weight; filters below apply to
-				aggregated search as well.
+				{t('search.aggHint')}
 			</p>
 		</div>
 	{/if}
 
 	<div class="filter-section">
-		<label class="form-label" for="directory-input">Directory Prefix</label>
+		<label class="form-label" for="directory-input"
+			>{t('search.directoryPrefix')}</label
+		>
 		<input
 			class="text-input"
 			id="directory-input"
 			type="text"
-			placeholder="e.g., src/components"
+			placeholder={t('search.directoryPlaceholder')}
 			value={searchStore.filters.directory_prefix}
 			oninput={handleDirectoryChange}
 		/>
 	</div>
 
 	<div class="filter-section">
-		<label class="form-label" for="min-score-range">Min Score Threshold</label>
+		<label class="form-label" for="min-score-range"
+			>{t('search.minScore')}</label
+		>
 		<div class="range-row">
 			<input
 				id="min-score-range"
@@ -260,13 +264,13 @@
 
 	<div class="filter-section">
 		<label class="form-label" for="exclude-types-input"
-			>Exclude Content Types (comma-separated)</label
+			>{t('search.excludeContentTypes')}</label
 		>
 		<input
 			class="text-input"
 			id="exclude-types-input"
 			type="text"
-			placeholder="e.g., test, generated, vendor"
+			placeholder={t('search.excludeTypesPlaceholder')}
 			value={searchStore.filters.exclude_content_types}
 			oninput={handleExcludeTypesChange}
 		/>
@@ -275,26 +279,26 @@
 	<div class="form-grid">
 		<div class="filter-section">
 			<label class="form-label" for="exclude-cats-input"
-				>Exclude Categories</label
+				>{t('search.excludeCategories')}</label
 			>
 			<input
 				class="text-input"
 				id="exclude-cats-input"
 				type="text"
-				placeholder="e.g., test, generated"
+				placeholder={t('search.excludeCatsPlaceholder')}
 				value={searchStore.filters.exclude_categories}
 				oninput={handleExcludeCategoriesChange}
 			/>
 		</div>
 		<div class="filter-section">
 			<label class="form-label" for="include-cats-input"
-				>Include Categories</label
+				>{t('search.includeCategories')}</label
 			>
 			<input
 				class="text-input"
 				id="include-cats-input"
 				type="text"
-				placeholder="e.g., test, config"
+				placeholder={t('search.includeCatsPlaceholder')}
 				value={searchStore.filters.include_categories}
 				oninput={handleIncludeCategoriesChange}
 			/>
@@ -303,13 +307,13 @@
 
 	<div class="filter-section">
 		<label class="form-label" for="exclude-glob-input"
-			>Exclude Glob Patterns</label
+			>{t('search.excludeGlobs')}</label
 		>
 		<input
 			class="text-input"
 			id="exclude-glob-input"
 			type="text"
-			placeholder="e.g., **/*_test.go, vendor/**"
+			placeholder={t('search.excludeGlobsPlaceholder')}
 			value={searchStore.filters.exclude_patterns}
 			oninput={handleExcludePatternsChange}
 		/>
@@ -317,13 +321,13 @@
 
 	<div class="filter-section">
 		<label class="form-label" for="include-glob-input"
-			>Include Glob Patterns</label
+			>{t('search.includeGlobs')}</label
 		>
 		<input
 			class="text-input"
 			id="include-glob-input"
 			type="text"
-			placeholder="e.g., src/**/*.rs"
+			placeholder={t('search.includeGlobsPlaceholder')}
 			value={searchStore.filters.include_patterns}
 			oninput={handleIncludePatternsChange}
 		/>
@@ -331,7 +335,7 @@
 
 	<div class="form-grid">
 		<div class="filter-section">
-			<label class="form-label" for="rerank-select">Rerank</label>
+			<label class="form-label" for="rerank-select">{t('search.rerank')}</label>
 			<select
 				class="text-input"
 				id="rerank-select"
@@ -345,14 +349,14 @@
 		</div>
 		<div class="filter-section">
 			<label class="form-label" for="rerank-max-input"
-				>Rerank Max Candidates</label
+				>{t('search.rerankMax')}</label
 			>
 			<input
 				class="text-input"
 				id="rerank-max-input"
 				type="number"
 				min="1"
-				placeholder="server default"
+				placeholder={t('search.serverDefault')}
 				value={searchStore.filters.rerank_max_candidates ?? ''}
 				oninput={handleRerankMaxChange}
 			/>
@@ -361,7 +365,9 @@
 
 	<div class="form-grid">
 		<div class="filter-section">
-			<label class="form-label" for="intent-select">Query Intent</label>
+			<label class="form-label" for="intent-select"
+				>{t('search.queryIntent')}</label
+			>
 			<select
 				class="text-input"
 				id="intent-select"
@@ -374,7 +380,7 @@
 			</select>
 		</div>
 		<div class="filter-section">
-			<label class="form-label" for="expand-select">Call-graph Expansion</label>
+			<label class="form-label" for="expand-select">{t('search.expand')}</label>
 			<select
 				class="text-input"
 				id="expand-select"

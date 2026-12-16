@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	/**
 	 * Consistent page header: title + one-line description on the left,
 	 * optional action slot on the right. Replaces the legacy giant hero.
@@ -29,11 +30,9 @@
 		{/if}
 		{#if scope === 'global'}
 			<p class="page-header-project">
-				<span class="page-header-project-name">Global scope</span>
+				<span class="page-header-project-name">{t('common.globalScope')}</span>
 				<span class="page-header-project-sep">·</span>
-				<span class="page-header-project-path"
-					>Not bound to a single project</span
-				>
+				<span class="page-header-project-path">{t('common.notBound')}</span>
 			</p>
 		{:else if projectStore.currentProject}
 			<p

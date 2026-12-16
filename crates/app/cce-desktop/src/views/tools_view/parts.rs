@@ -54,12 +54,7 @@ impl ToolsView {
                         )),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Tools,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::CompressBatch(response) => {
@@ -90,12 +85,7 @@ impl ToolsView {
                     Column::grow(t("tools.colDetail", locale)),
                 ];
                 surface(cx)
-                    .child(data_grid(
-                        PanelKind::Tools,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::Compress(response) => {
@@ -166,12 +156,7 @@ impl ToolsView {
                 }
                 surface(cx)
                     .child(hint(SharedString::from(summary), cx))
-                    .child(data_grid(
-                        PanelKind::Tools,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::Keyword(response) => {
@@ -205,12 +190,7 @@ impl ToolsView {
                         SharedString::from(format!("{} {}", result.total, t("tools.hits", locale))),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Tools,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::Symbols(response) => {
@@ -244,12 +224,7 @@ impl ToolsView {
                         .into_any_element();
                 }
                 surface(cx)
-                    .child(data_grid(
-                        PanelKind::Tools,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::References(response) => {
@@ -294,12 +269,7 @@ impl ToolsView {
                         )),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Tools,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::Definition(response) => {

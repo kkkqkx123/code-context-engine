@@ -13,6 +13,7 @@
  */
 
 import { toAppError, type AppError } from '$lib/utils/errors';
+import { t } from '$lib/i18n/locale.svelte';
 import {
 	searchApi,
 	type SearchRequest,
@@ -307,7 +308,7 @@ class SearchStore {
 		} catch (error) {
 			if (seq !== requestSeq) return;
 			this.isSearching = false;
-			this.error = toAppError(error, 'Search failed');
+			this.error = toAppError(error, t('search.searchFailed'));
 		}
 	}
 

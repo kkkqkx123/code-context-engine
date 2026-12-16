@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
@@ -42,7 +43,7 @@
 				epoch,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? 'Keyword search failed';
+			error = errorMessage(e) ?? t('tools.keywordFailed');
 		} finally {
 			loading = false;
 		}
@@ -51,22 +52,22 @@
 
 <ToolShell {error}>
 	<ToolFormRow>
-		<ToolField label="Query" wide>
+		<ToolField label={t('tools.query')} wide>
 			<input
 				class="text-input"
 				type="text"
 				bind:value={query}
-				placeholder="authenticate login verify"
+				placeholder={t('tools.queryPlaceholder')}
 				onkeydown={(e) => e.key === 'Enter' && handleSearch()}
 			/>
 		</ToolField>
-		<ToolField label="Term operator">
+		<ToolField label={t('tools.termOperator')}>
 			<select class="select" bind:value={termOperator}>
 				<option value="or">OR</option>
 				<option value="and">AND</option>
 			</select>
 		</ToolField>
-		<ToolField label="Top N">
+		<ToolField label={t('tools.topN')}>
 			<input
 				class="text-input"
 				type="number"
@@ -75,30 +76,33 @@
 				bind:value={topN}
 			/>
 		</ToolField>
-		<ToolField label="Offset">
+		<ToolField label={t('tools.offset')}>
 			<input class="text-input" type="number" min="0" bind:value={offset} />
 		</ToolField>
-		<ToolField label="Epoch">
+		<ToolField label={t('tools.epoch')}>
 			<input
 				class="text-input"
 				type="text"
 				inputmode="numeric"
-				placeholder="auto"
+				placeholder={t('tools.epochPlaceholder')}
 				bind:value={epochText}
-				aria-label="Index epoch for version-aware filtering, empty for current"
+				aria-label={t('tools.epochLabel')}
 			/>
 		</ToolField>
 		<Button onclick={handleSearch} disabled={!query.trim() || loading}>
-			{#if loading}Searching...{:else}Search{/if}
+			{#if loading}{t('tools.searching')}{:else}{t('search.search')}{/if}
 		</Button>
 	</ToolFormRow>
 
 	{#if result}
 		<div class="result-head">
-			<Badge label={`${result.total} matches`} variant="info" />
+			<Badge
+				label={t('tools.matches', { count: result.total })}
+				variant="info"
+			/>
 		</div>
 		{#if result.results.length === 0}
-			<EmptyState message="No BM25 hits for the query." />
+			<EmptyState message={t('tools.noBm25')} />
 		{:else}
 			{#each result.results as item (item.chunk_id)}
 				<div class="hit">

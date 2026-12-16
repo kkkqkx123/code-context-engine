@@ -325,12 +325,7 @@ impl IndexView {
                         )),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Index,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Index, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             IndexAnswer::Summary(response) => {
@@ -374,12 +369,7 @@ impl IndexView {
                         )),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Index,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Index, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             IndexAnswer::Stats(response) => surface(cx)

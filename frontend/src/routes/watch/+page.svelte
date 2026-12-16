@@ -8,6 +8,7 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import StatusDot from '$lib/components/ui/StatusDot.svelte';
 	import { watchStore } from '$lib/stores/watch.svelte';
+	import { localeStore, t } from '$lib/i18n/locale.svelte';
 
 	let watchPath = $state('');
 	let extensions = $state('ts,js,tsx,jsx,rs,py,go');
@@ -32,15 +33,12 @@
 </script>
 
 <svelte:head>
-	<title>Local File Watcher - Code Context Engine</title>
+	<title>{t('watch.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Local File Watcher (Same Machine)"
-			subtitle="Server-side local watching only. Remote projects use gateway push from the machine where files live; this page cannot start gateway supply."
-		/>
+		<PageHeader title={t('watch.title')} subtitle={t('watch.subtitle')} />
 
 		{#if watchStore.error}
 			<ErrorBanner
@@ -51,47 +49,41 @@
 
 		{#if watchStore.error && watchStore.error.includes('gateway-supplied')}
 			<div class="gateway-hint surface">
-				<span
-					>This project is gateway-supplied; local watching is disabled. Push
-					changes with `cce-cli gateway watch` from the machine where the files
-					live.</span
-				>
+				<span>{t('watch.gatewayHint')}</span>
 			</div>
 		{/if}
 
 		<!-- Watch Control Panel -->
-		<Card
-			title="Watch Control"
-			subtitle="Server-side local watching (requires same machine)"
-		>
+		<Card title={t('watch.control')} subtitle={t('watch.controlSubtitle')}>
 			<div class="control-grid">
 				<div class="control-group">
-					<label class="form-label" for="watch-path">Directory Path</label>
+					<label class="form-label" for="watch-path">{t('watch.dirPath')}</label
+					>
 					<Input
 						id="watch-path"
 						type="text"
 						bind:value={watchPath}
-						placeholder="/path/to/project"
+						placeholder={t('watch.dirPlaceholder')}
 						disabled={watchStore.isWatching}
 					/>
 				</div>
 
 				<div class="control-group">
 					<label class="form-label" for="file-extensions"
-						>File Extensions (comma-separated)</label
+						>{t('watch.fileExts')}</label
 					>
 					<Input
 						id="file-extensions"
 						type="text"
 						bind:value={extensions}
-						placeholder="ts,js,rs,py"
+						placeholder={t('watch.extsPlaceholder')}
 						disabled={watchStore.isWatching}
 					/>
 				</div>
 
 				<div class="control-group">
 					<label class="form-label" for="debounce-interval"
-						>Debounce Interval (ms)</label
+						>{t('watch.debounce')}</label
 					>
 					<input
 						id="debounce-interval"
@@ -112,14 +104,18 @@
 							onclick={handleStopWatch}
 							disabled={watchStore.isLoading}
 						>
-							{#if watchStore.isLoading}Stopping...{:else}Stop Watching{/if}
+							{#if watchStore.isLoading}{t('watch.stopping')}{:else}{t(
+									'watch.stop',
+								)}{/if}
 						</Button>
 					{:else}
 						<Button
 							onclick={handleStartWatch}
 							disabled={!watchPath || watchStore.isLoading}
 						>
-							{#if watchStore.isLoading}Starting...{:else}Start Watching{/if}
+							{#if watchStore.isLoading}{t('watch.starting')}{:else}{t(
+									'watch.start',
+								)}{/if}
 						</Button>
 					{/if}
 				</div>
@@ -131,39 +127,53 @@
 						<StatusDot
 							state={watchStore.isWatching ? 'ok' : 'idle'}
 							pulse={watchStore.isWatching}
-							title="File watch"
+							title={t('watch.fileWatch')}
 						/>
 						<Badge
-							label={watchStore.isWatching ? 'Active' : 'Inactive'}
+							label={watchStore.isWatching
+								? t('watch.active')
+								: t('watch.inactive')}
 							variant={watchStore.isWatching ? 'success' : 'inactive'}
 						/>
 					</div>
 					<div class="status-info">
 						<span class="info-item"
-							>Events: {watchStore.status.events_processed}</span
+							>{t('watch.events', {
+								count: watchStore.status.events_processed,
+							})}</span
 						>
 						{#if watchStore.status.watched_dirs && watchStore.status.watched_dirs.length > 0}
 							<span class="info-item"
-								>Watching: {watchStore.status.watched_dirs.length} dir(s)</span
+								>{t('watch.watching', {
+									count: watchStore.status.watched_dirs.length,
+								})}</span
 							>
 						{/if}
 						{#if watchStore.status.started_at}
 							<span class="info-item"
-								>Started: {new Date(
-									watchStore.status.started_at,
-								).toLocaleString()}</span
+								>Started: {t('watch.started', {
+									time: new Date(watchStore.status.started_at).toLocaleString(
+										localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+									),
+								})}</span
 							>
 						{/if}
 						{#if watchStore.status.relation_epoch !== undefined && watchStore.status.relation_epoch !== null}
 							<span class="info-item"
-								>Relation epoch: {watchStore.status.relation_epoch}</span
+								>{t('watch.relationEpoch', {
+									epoch: watchStore.status.relation_epoch,
+								})}</span
 							>
 						{/if}
 						{#if (watchStore.status as unknown as { data_epoch?: number | null }).data_epoch !== undefined && (watchStore.status as unknown as { data_epoch?: number | null }).data_epoch !== null}
 							<span class="info-item"
-								>Data epoch: {(
-									watchStore.status as unknown as { data_epoch?: number | null }
-								).data_epoch}</span
+								>{t('watch.dataEpoch', {
+									epoch: (
+										watchStore.status as unknown as {
+											data_epoch?: number | null;
+										}
+									).data_epoch,
+								})}</span
 							>
 						{/if}
 					</div>
@@ -172,22 +182,23 @@
 		</Card>
 
 		<!-- Live Event Feed -->
-		<Card
-			title="Event Feed"
-			subtitle="No live stream by design — progress comes from status polling (events_processed + epochs). For gateway projects freshness comes from gateway push, not local watching."
-		>
+		<Card title={t('watch.feed')} subtitle={t('watch.feedSubtitle')}>
 			<div class="poll-progress">
 				<span class="info-item"
-					>Events processed: {watchStore.status?.events_processed ?? 0}</span
+					>{t('watch.eventsProcessed', {
+						count: watchStore.status?.events_processed ?? 0,
+					})}</span
 				>
 				{#if watchStore.status?.relation_epoch !== undefined && watchStore.status?.relation_epoch !== null}
 					<span class="info-item"
-						>Relation epoch: {watchStore.status.relation_epoch}</span
+						>{t('watch.relationEpoch', {
+							epoch: watchStore.status.relation_epoch,
+						})}</span
 					>
 				{/if}
 			</div>
 			<p class="empty-hint">
-				Progress is reported by status polling; there is no live event stream.
+				{t('watch.pollHint')}
 			</p>
 		</Card>
 	</div>

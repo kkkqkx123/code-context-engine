@@ -22,6 +22,7 @@
 	import { projectApi, type Project } from '$lib/api/index';
 	import { toastStore } from '$lib/stores/toast.svelte';
 	import { errorMessage, toAppError, type AppError } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	let loading = $state(false);
 	let pageError = $state<AppError | null>(null);
@@ -71,7 +72,7 @@
 
 	async function handleSubmit() {
 		if (!formName || !formPath) {
-			formError = 'Project name and path are required';
+			formError = t('project.nameRequired');
 			return;
 		}
 
@@ -114,7 +115,9 @@
 		} catch (e) {
 			formError =
 				errorMessage(e) ||
-				`Failed to ${editingProject ? 'update' : 'create'} project`;
+				t('project.saveFailed', {
+					op: editingProject ? t('project.opUpdate') : t('project.opCreate'),
+				});
 		} finally {
 			loading = false;
 		}
@@ -135,7 +138,7 @@
 			deleteTarget = null;
 			await projectStore.loadProjects();
 		} catch (e) {
-			pageError = toAppError(e, 'Failed to delete project');
+			pageError = toAppError(e, t('project.deleteFailed'));
 		} finally {
 			loading = false;
 		}
@@ -164,12 +167,16 @@
 	let detailItems = $derived<DescriptionItem[]>(
 		currentProject
 			? [
-					{ term: 'Name', value: currentProject.name },
-					{ term: 'Path', value: currentProject.root_path, mono: true },
+					{ term: t('project.termName'), value: currentProject.name },
+					{
+						term: t('project.termPath'),
+						value: currentProject.root_path,
+						mono: true,
+					},
 					...(currentProject.extensions?.length
 						? [
 								{
-									term: 'Extensions',
+									term: t('project.termExts'),
 									value: currentProject.extensions.join(', '),
 								},
 							]
@@ -177,13 +184,18 @@
 					...(currentProject.exclude_dirs?.length
 						? [
 								{
-									term: 'Excluded Dirs',
+									term: t('project.termExclude'),
 									value: currentProject.exclude_dirs.join(', '),
 								},
 							]
 						: []),
 					...(currentProject.last_indexed
-						? [{ term: 'Last Indexed', value: currentProject.last_indexed }]
+						? [
+								{
+									term: t('project.termIndexed'),
+									value: currentProject.last_indexed,
+								},
+							]
 						: []),
 				]
 			: [],
@@ -191,15 +203,12 @@
 </script>
 
 <svelte:head>
-	<title>Project Workbench - Code Context Engine</title>
+	<title>{t('project.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Project Workbench"
-			subtitle="Create and manage projects, then run indexing, parsing and index maintenance"
-		/>
+		<PageHeader title={t('project.title')} subtitle={t('project.subtitle')} />
 
 		{#if pageError}
 			<ErrorBanner message={pageError.message} code={pageError.code} />
@@ -208,8 +217,8 @@
 		<div class="workbench">
 			<div class="list-column">
 				<Card
-					title="Projects"
-					subtitle={`${projectStore.projects.length} project(s)`}
+					title={t('project.listTitle')}
+					subtitle={t('project.count', { count: projectStore.projects.length })}
 				>
 					{#if showForm}
 						<form
@@ -220,39 +229,39 @@
 						>
 							<div class="project-form-grid">
 								<Input
-									label="Project Name"
+									label={t('project.nameLabel')}
 									type="text"
 									bind:value={formName}
 									required={true}
 									placeholder="my-project"
 								/>
 								<Input
-									label="Root Path"
+									label={t('project.pathLabel')}
 									type="text"
 									bind:value={formPath}
 									required={true}
 									placeholder="/path/to/project"
 								/>
 								<Input
-									label="File Extensions (comma-separated)"
+									label={t('project.extsLabel')}
 									type="text"
 									bind:value={formExtensions}
 									placeholder="rs, ts, js, py"
 								/>
 								<Input
-									label="Exclude Directories (comma-separated)"
+									label={t('project.excludeDirsLabel')}
 									type="text"
 									bind:value={formExcludeDirs}
 									placeholder="node_modules, target, .git"
 								/>
 								<Input
-									label="Ignore Patterns (comma-separated)"
+									label={t('project.ignoreLabel')}
 									type="text"
 									bind:value={formIgnorePatterns}
 									placeholder="*.log, *.tmp"
 								/>
 								<FieldCheck
-									label="Respect .gitignore"
+									label={t('project.gitignore')}
 									bind:checked={formRespectGitignore}
 								/>
 							</div>
@@ -263,27 +272,27 @@
 
 							<div class="tool-actions">
 								<Button type="submit" disabled={loading}>
-									{editingProject ? 'Update' : 'Create'}
+									{editingProject
+										? t('project.update')
+										: t('project.createBtn')}
 								</Button>
 								<Button
 									variant="secondary"
 									onclick={resetForm}
 									disabled={loading}
 								>
-									Cancel
+									{t('common.cancel')}
 								</Button>
 							</div>
 						</form>
 					{:else}
 						<div class="header-actions">
-							<Button onclick={openCreateForm}>+ New Project</Button>
+							<Button onclick={openCreateForm}>{t('project.newProject')}</Button
+							>
 						</div>
 
 						{#if projectStore.projects.length === 0}
-							<EmptyState
-								padded
-								message="No projects found. Create your first project to get started."
-							/>
+							<EmptyState padded message={t('project.noProjects')} />
 						{:else}
 							<div class="scroll-list">
 								{#each projectStore.projects as project (project.id)}
@@ -310,11 +319,8 @@
 				</Card>
 
 				{#if currentProject && !showForm}
-					<Card
-						title={currentProject.name}
-						subtitle="Project lifecycle actions"
-					>
-						<DescriptionList items={detailItems} label="Project details" />
+					<Card title={currentProject.name} subtitle={t('project.lifecycle')}>
+						<DescriptionList items={detailItems} label={t('project.details')} />
 
 						<div class="tool-form-row">
 							<Button
@@ -322,21 +328,21 @@
 								onclick={() => handleReload(currentProject!)}
 								disabled={loading}
 							>
-								Reload Config
+								{t('project.reload')}
 							</Button>
 							<Button
 								variant="secondary"
 								onclick={() => openEditForm(currentProject!)}
 								disabled={loading}
 							>
-								Edit
+								{t('project.edit')}
 							</Button>
 							<Button
 								variant="danger"
 								onclick={() => askDelete(currentProject!)}
 								disabled={loading}
 							>
-								Delete
+								{t('project.delete')}
 							</Button>
 						</div>
 					</Card>
@@ -347,25 +353,24 @@
 				{#if currentProject}
 					<LazyPanel
 						loader={() => import('$lib/components/index/IndexControl.svelte')}
-						loadingMessage="Loading index control..."
+						loadingMessage={t('project.loadingIndex')}
 					/>
 					<LazyPanel
 						loader={() => import('$lib/components/index/FileParser.svelte')}
-						loadingMessage="Loading file parser..."
+						loadingMessage={t('project.loadingParser')}
 					/>
 					<LazyPanel
 						loader={() =>
 							import('$lib/components/index/IndexMaintenance.svelte')}
-						loadingMessage="Loading index maintenance..."
+						loadingMessage={t('project.loadingMaintenance')}
 					/>
 				{:else}
 					<Card
-						title="Select a Project"
-						subtitle="Choose a project from the list to manage its index"
+						title={t('project.selectTitle')}
+						subtitle={t('project.selectSubtitle')}
 					>
 						<p class="empty-hint">
-							Select a project on the left to control indexing, parse files and
-							maintain its index data.
+							{t('project.selectHint')}
 						</p>
 					</Card>
 				{/if}
@@ -375,17 +380,18 @@
 </div>
 
 {#if deleteTarget}
-	<Modal title="Delete project?" onClose={() => (deleteTarget = null)}>
+	<Modal title={t('project.deleteTitle')} onClose={() => (deleteTarget = null)}>
 		<p>
-			Delete project <strong>{deleteTarget.name}</strong> and forget its index configuration?
-			This cannot be undone.
+			{t('project.deletePrefix')}<strong>{deleteTarget.name}</strong>{t(
+				'project.deleteSuffix',
+			)}
 		</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (deleteTarget = null)}>
-				Cancel
+				{t('common.cancel')}
 			</Button>
 			<Button variant="danger" onclick={confirmDelete} disabled={loading}>
-				{loading ? 'Deleting...' : 'Delete Project'}
+				{loading ? t('project.deleting') : t('project.deleteProject')}
 			</Button>
 		{/snippet}
 	</Modal>

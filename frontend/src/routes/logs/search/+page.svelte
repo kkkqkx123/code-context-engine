@@ -1,13 +1,14 @@
 <script lang="ts">
 	import LogSearchPanel from '$lib/components/logs/LogSearchPanel.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 </script>
 
-<svelte:head><title>Log Search</title></svelte:head>
+<svelte:head><title>{t('logs.searchHead')}</title></svelte:head>
 <div class="page">
 	<PageHeader
-		title="Log Search"
-		subtitle="Search historical logs"
+		title={t('logs.searchTitle')}
+		subtitle={t('logs.searchSubtitle')}
 		scope="global"
 	/>
 	<LogSearchPanel />

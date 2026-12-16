@@ -1,4 +1,5 @@
 import { toastStore } from './toast.svelte';
+import { t } from '$lib/i18n/locale.svelte';
 
 /**
  * Network status store.
@@ -16,14 +17,12 @@ class NetworkStore {
 		if (typeof window !== 'undefined') {
 			window.addEventListener('online', () => {
 				this.isOnline = true;
-				toastStore.success('Connection restored');
+				toastStore.success(t('network.restored'));
 			});
 
 			window.addEventListener('offline', () => {
 				this.isOnline = false;
-				toastStore.warning(
-					'You are offline. Some features may be unavailable.',
-				);
+				toastStore.warning(t('network.offlineMsg'));
 			});
 		}
 	}

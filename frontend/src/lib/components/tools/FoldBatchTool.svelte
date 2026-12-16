@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -61,7 +62,7 @@
 				mode: globalMode.trim() || undefined,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? 'Batch fold failed';
+			error = errorMessage(e) ?? t('tools.foldBatchFailed');
 		} finally {
 			loading = false;
 		}
@@ -70,15 +71,15 @@
 
 <ToolShell {error}>
 	<ToolFormRow>
-		<ToolField label="Global language (optional)" wide>
+		<ToolField label={t('tools.globalLang')} wide>
 			<input
 				class="text-input"
 				type="text"
 				bind:value={globalLanguage}
-				placeholder="e.g., rust"
+				placeholder={t('tools.globalLangPlaceholder')}
 			/>
 		</ToolField>
-		<ToolField label="Global max tokens (optional)">
+		<ToolField label={t('tools.globalTokens')}>
 			<input
 				class="text-input"
 				type="number"
@@ -90,12 +91,12 @@
 				}}
 			/>
 		</ToolField>
-		<ToolField label="Global mode (optional)">
+		<ToolField label={t('tools.globalMode')}>
 			<input
 				class="text-input"
 				type="text"
 				bind:value={globalMode}
-				placeholder="detailed or minimal"
+				placeholder={t('tools.modePlaceholder')}
 			/>
 		</ToolField>
 	</ToolFormRow>
@@ -109,7 +110,7 @@
 					size="xs"
 					onclick={() => removeItem(i)}
 					disabled={items.length <= 1}
-					aria-label={`Remove item ${i + 1}`}
+					aria-label={t('tools.removeItem', { index: i + 1 })}
 				>
 					<Icon name="close" />
 				</Button>
@@ -118,25 +119,25 @@
 				class="text-input"
 				rows="4"
 				bind:value={item.text}
-				placeholder="Raw source text"></textarea>
+				placeholder={t('tools.rawSource')}></textarea>
 			<ToolFormRow>
-				<ToolField label="Language (optional)" wide>
+				<ToolField label={t('tools.langOptional')} wide>
 					<input
 						class="text-input"
 						type="text"
 						bind:value={item.language}
-						placeholder="e.g., python"
+						placeholder={t('tools.langPyPlaceholder')}
 					/>
 				</ToolField>
-				<ToolField label="File name (optional)" wide>
+				<ToolField label={t('tools.fileName')} wide>
 					<input
 						class="text-input"
 						type="text"
 						bind:value={item.fileName}
-						placeholder="e.g., main.py"
+						placeholder={t('tools.fileNamePlaceholder')}
 					/>
 				</ToolField>
-				<ToolField label="Max tokens (optional)">
+				<ToolField label={t('tools.maxTokensOpt')}>
 					<input
 						class="text-input"
 						type="number"
@@ -148,12 +149,12 @@
 						}}
 					/>
 				</ToolField>
-				<ToolField label="Mode (optional)">
+				<ToolField label={t('tools.modeOptional')}>
 					<input
 						class="text-input"
 						type="text"
 						bind:value={item.mode}
-						placeholder="detailed or minimal"
+						placeholder={t('tools.modePlaceholder')}
 					/>
 				</ToolField>
 			</ToolFormRow>
@@ -166,14 +167,18 @@
 			onclick={handleFold}
 			disabled={loading || !items.some((item) => item.text.trim())}
 		>
-			{#if loading}Folding...{:else}Fold batch{/if}
+			{#if loading}{t('tools.folding')}{:else}{t('tools.foldBatchBtn')}{/if}
 		</Button>
 	</ToolActions>
 
 	{#if result}
 		<div class="result-head">
 			<Badge
-				label={`${result.results.length} folded · ${result.stats.total_original_tokens} → ${result.stats.total_folded_tokens} tokens`}
+				label={t('tools.foldedStats', {
+					count: result.results.length,
+					original: result.stats.total_original_tokens,
+					folded: result.stats.total_folded_tokens,
+				})}
 				variant="info"
 			/>
 		</div>

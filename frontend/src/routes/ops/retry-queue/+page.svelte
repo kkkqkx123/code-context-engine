@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -58,10 +59,10 @@
 
 	function deadBadge(count: number | undefined) {
 		if (count === undefined)
-			return { label: 'Unknown', variant: 'inactive' as const };
+			return { label: t('ops.unknown'), variant: 'inactive' as const };
 		return count > 0
-			? { label: `${count} dead`, variant: 'warning' as const }
-			: { label: 'No dead', variant: 'success' as const };
+			? { label: t('ops.deadCount', { count }), variant: 'warning' as const }
+			: { label: t('ops.noDead'), variant: 'success' as const };
 	}
 
 	onMount(() => {
@@ -71,18 +72,18 @@
 </script>
 
 <svelte:head>
-	<title>Retry Queue - Code Context Engine</title>
+	<title>{t('ops.retryHead')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
 		<PageHeader
-			title="Query Retry Queue"
-			subtitle="Queued query replays and dead-lettered queries across all projects"
+			title={t('ops.retryTitle')}
+			subtitle={t('ops.retrySubtitle')}
 			scope="global"
 		>
 			<Button variant="secondary" onclick={load} disabled={loading}
-				>Refresh</Button
+				>{t('ops.refresh')}</Button
 			>
 		</PageHeader>
 
@@ -92,7 +93,7 @@
 
 		<div class="graph-inline-field">
 			<label class="graph-inline-label" for="retry-project-scope"
-				>Project scope</label
+				>{t('ops.projectScope')}</label
 			>
 			<select
 				id="retry-project-scope"
@@ -104,7 +105,7 @@
 				}}
 			>
 				<option value="all" selected={selectedProjectId === null}
-					>All projects</option
+					>{t('ops.allProjects')}</option
 				>
 				{#each projectStore.projects as project (project.id)}
 					<option
@@ -119,18 +120,21 @@
 
 		{#if status}
 			<div class="kpi-grid">
-				<KpiCard label="Pending replay" value={String(status.pending_count)} />
-				<KpiCard label="Dead queries">
+				<KpiCard
+					label={t('ops.pendingReplay')}
+					value={String(status.pending_count)}
+				/>
+				<KpiCard label={t('ops.deadQueries')}>
 					<span class="kpi-value">{status.dead_count}</span>
 					<Badge {...deadBadge(status.dead_count)} />
 				</KpiCard>
 			</div>
 		{/if}
 
-		<Card title="Dead-lettered queries">
+		<Card title={t('ops.deadLettered')}>
 			<ListShell
 				empty={deadEntries.length === 0}
-				emptyMessage="No dead-lettered queries."
+				emptyMessage={t('ops.noDeadQueries')}
 			>
 				{#snippet toolbar()}
 					{#if deadEntries.length > 0}
@@ -141,7 +145,7 @@
 									disabled={busy}
 									onclick={() => (clearConfirmOpen = true)}
 								>
-									Clear Dead List
+									{t('ops.clearDead')}
 								</Button>
 							{/snippet}
 						</Toolbar>
@@ -149,17 +153,15 @@
 				{/snippet}
 				{#snippet header()}
 					<p class="panel-hint">
-						Dead queries exceeded the maximum retry count and are never replayed
-						automatically. Re-issue them manually once the backend service has
-						recovered.
+						{t('ops.deadHint')}
 					</p>
 				{/snippet}
 				<div class="table-wrap">
 					<table class="table">
 						<thead>
 							<tr>
-								<th>Query</th>
-								<th>Retries</th>
+								<th>{t('ops.colQuery')}</th>
+								<th>{t('ops.colRetries')}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -179,18 +181,18 @@
 
 {#if clearConfirmOpen}
 	<Modal
-		title="Clear the dead list?"
+		title={t('ops.clearDeadTitle')}
 		onClose={() => (clearConfirmOpen = false)}
 	>
 		<p>
-			All {deadEntries.length} dead-lettered query entries will be discarded. This
-			cannot be undone.
+			{t('ops.clearDeadBody', { count: deadEntries.length })}
 		</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (clearConfirmOpen = false)}
-				>Cancel</Button
+				>{t('ops.cancel')}</Button
 			>
-			<Button variant="danger" disabled={busy} onclick={clearDead}>Clear</Button
+			<Button variant="danger" disabled={busy} onclick={clearDead}
+				>{t('ops.clear')}</Button
 			>
 		{/snippet}
 	</Modal>

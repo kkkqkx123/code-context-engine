@@ -454,12 +454,7 @@ impl StorageView {
                         format!("{:.1} MB", status.total_disk_usage_mb),
                         cx,
                     ))
-                    .child(data_grid(
-                        PanelKind::Storage,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Storage, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
         }

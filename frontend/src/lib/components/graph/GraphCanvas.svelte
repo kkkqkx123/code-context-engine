@@ -1,5 +1,6 @@
 <script module lang="ts">
 	import type { LayoutOptions } from 'cytoscape';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	export type GraphLayoutName =
 		'cose-bilkent' | 'cose' | 'breadthfirst' | 'concentric' | 'grid';
@@ -405,7 +406,7 @@
 	class="graph-canvas"
 	bind:this={container}
 	role="application"
-	aria-label="Relation graph canvas"
+	aria-label={t('graph.canvasLabel')}
 	tabindex="0"
 	onkeydown={(event) => {
 		if (!cy) return;
@@ -433,13 +434,13 @@
 >
 	{#if loading}
 		<div class="canvas-loading mono-label" role="status" aria-live="polite">
-			<span>Loading graph…</span>
+			<span>{t('graph.loadingGraph')}</span>
 		</div>
 	{/if}
 	{#if elements.length === 0 && !loading}
 		<div class="canvas-empty">
-			<p class="mono-label">No graph data</p>
-			<span>Select an entity to explore its relationships</span>
+			<p class="mono-label">{t('graph.noGraphData')}</p>
+			<span>{t('graph.selectEntity')}</span>
 		</div>
 	{/if}
 </div>

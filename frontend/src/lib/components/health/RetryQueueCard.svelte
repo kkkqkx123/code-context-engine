@@ -5,6 +5,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { healthStore } from '$lib/stores/health.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	/**
 	 * Retry queue card: pending write-behind operations with process and
@@ -24,15 +25,17 @@
 	}
 </script>
 
-<Card title="Retry Queue" subtitle="Pending write-behind operations">
+<Card title={t('health.retryQueue')} subtitle={t('health.retrySubtitle')}>
 	{#if healthStore.retryQueue}
 		<div class="retry-row">
 			<div class="retry-stat">
-				<span class="form-label">Pending operations</span>
+				<span class="form-label">{t('health.pendingOps')}</span>
 				<span class="stat-value">{healthStore.retryQueue.pending_count}</span>
 			</div>
 			<Badge
-				label={healthStore.retryQueue.is_empty ? 'Empty' : 'Backlog'}
+				label={healthStore.retryQueue.is_empty
+					? t('health.empty')
+					: t('health.backlog')}
 				variant={healthStore.retryQueue.is_empty ? 'success' : 'warning'}
 			/>
 		</div>
@@ -42,37 +45,39 @@
 				onclick={() => runAction(() => healthStore.processRetryQueue())}
 				disabled={actionBusy || healthStore.retryQueue?.is_empty}
 			>
-				{actionBusy ? 'Working...' : 'Process Queue'}
+				{actionBusy ? t('health.working') : t('health.processQueue')}
 			</Button>
 			<Button
 				variant="danger"
 				onclick={() => (clearConfirmOpen = true)}
 				disabled={actionBusy || healthStore.retryQueue?.is_empty}
 			>
-				Clear Queue
+				{t('health.clearQueue')}
 			</Button>
 		</div>
 	{:else}
-		<LoadingState message="Retry queue status not loaded" />
+		<LoadingState message={t('health.retryNotLoaded')} />
 	{/if}
 </Card>
 
 {#if clearConfirmOpen}
-	<Modal title="Clear Retry Queue" onClose={() => (clearConfirmOpen = false)}>
+	<Modal
+		title={t('health.clearTitle')}
+		onClose={() => (clearConfirmOpen = false)}
+	>
 		<p>
-			All pending retry operations will be discarded. Data they were meant to
-			write will not be retried.
+			{t('health.clearBody')}
 		</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (clearConfirmOpen = false)}
-				>Cancel</Button
+				>{t('health.cancel')}</Button
 			>
 			<Button
 				variant="danger"
 				onclick={() => runAction(() => healthStore.clearRetryQueue())}
 				disabled={actionBusy}
 			>
-				{actionBusy ? 'Clearing...' : 'Clear Queue'}
+				{actionBusy ? t('health.clearing') : t('health.clearQueue')}
 			</Button>
 		{/snippet}
 	</Modal>

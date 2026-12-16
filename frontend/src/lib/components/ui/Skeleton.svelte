@@ -4,17 +4,24 @@
 	 * the real content loads. Keep the line count close to the expected
 	 * content height to avoid layout shift.
 	 */
+	import { t } from '$lib/i18n/locale.svelte';
+
 	interface Props {
 		lines?: number;
 		label?: string;
 	}
 
-	let { lines = 3, label = 'Loading content' }: Props = $props();
+	let { lines = 3, label }: Props = $props();
 
 	let rows = $derived(Array.from({ length: Math.max(1, lines) }, (_, i) => i));
 </script>
 
-<div class="skeleton" role="status" aria-label={label} aria-busy="true">
+<div
+	class="skeleton"
+	role="status"
+	aria-label={label ?? t('common.loadingContent')}
+	aria-busy="true"
+>
 	{#each rows as row (row)}
 		<div
 			class="skeleton-line"

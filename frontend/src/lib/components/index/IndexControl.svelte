@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { indexStore } from '$lib/stores/index.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { goto } from '$app/navigation';
@@ -39,26 +40,29 @@
 	}
 </script>
 
-<Card title="Index Control" subtitle="Start and monitor indexing operations">
+<Card title={t('index.controlTitle')} subtitle={t('index.controlSubtitle')}>
 	{#if indexStore.isIndexing}
 		<div class="progress-section surface">
 			<div class="progress-header">
-				<h3>Indexing in Progress</h3>
-				<Badge variant="info">{indexStore.phase || 'Processing'}</Badge>
+				<h3>{t('index.inProgress')}</h3>
+				<Badge variant="info">{indexStore.phase || t('index.processing')}</Badge
+				>
 			</div>
 
 			<ProgressBar progress={indexStore.progress} showLabel={true} />
 
 			{#if indexStore.currentFile}
 				<div class="current-file">
-					<span class="file-label mono-label">Current File:</span>
+					<span class="file-label mono-label">{t('index.currentFile')}</span>
 					<span class="file-path">{indexStore.currentFile}</span>
 				</div>
 			{/if}
 
 			{#if indexStore.errorCount > 0}
 				<div class="error-info">
-					<span class="error-count">Errors: {indexStore.errorCount}</span>
+					<span class="error-count"
+						>{t('index.errors', { count: indexStore.errorCount })}</span
+					>
 					{#if indexStore.lastError}
 						<InlineError message={indexStore.lastError} />
 					{/if}
@@ -67,19 +71,19 @@
 
 			<div class="progress-actions">
 				<Button variant="danger" onclick={indexStore.stopIndex}>
-					Cancel Indexing
+					{t('index.cancelIndexing')}
 				</Button>
 			</div>
 		</div>
 	{:else}
 		<div class="form-section">
 			<div class="form-header">
-				<h3>Configure Index Operation</h3>
+				<h3>{t('index.configure')}</h3>
 			</div>
 
 			{#if projectStore.currentProject}
 				<div class="target-project">
-					<span class="target-label mono-label">Target</span>
+					<span class="target-label mono-label">{t('index.target')}</span>
 					<span class="target-name">{projectStore.currentProject.name}</span>
 					<span
 						class="target-path"
@@ -98,43 +102,44 @@
 						<div class="toggle-item">
 							<Toggle
 								checked={incremental}
-								label="Incremental Mode"
+								label={t('index.incremental')}
 								onchange={(e) => (incremental = e.checked)}
 							/>
-							<span class="toggle-description">Only process changed files</span>
+							<span class="toggle-description"
+								>{t('index.incrementalDesc')}</span
+							>
 						</div>
 
 						{#if incremental}
 							<div class="toggle-item">
 								<Toggle
 									checked={forceReindex}
-									label="Force Re-index"
+									label={t('index.force')}
 									onchange={(e) => (forceReindex = e.checked)}
 								/>
-								<span class="toggle-description"
-									>Ignore cache and re-parse all files</span
-								>
+								<span class="toggle-description">{t('index.forceDesc')}</span>
 							</div>
 						{/if}
 					</div>
 
 					<p class="config-hint">
-						Path, extensions, excluded directories and ignore rules come from
-						the project configuration.
+						{t('index.configHint')}
 					</p>
 
 					<div class="form-actions">
-						<Button type="submit" variant="primary">Start Indexing</Button>
+						<Button type="submit" variant="primary"
+							>{t('index.startIndexing')}</Button
+						>
 						<Button type="button" variant="secondary" onclick={resetForm}>
-							Reset
+							{t('index.reset')}
 						</Button>
 					</div>
 				</form>
 			{:else}
 				<EmptyState>
-					<p>No project selected. Create a project to start indexing.</p>
+					<p>{t('index.noProject')}</p>
 					<Button variant="primary" onclick={goToProjects}>
-						Go to Projects
+						{t('index.goProjects')}
 					</Button>
 				</EmptyState>
 			{/if}

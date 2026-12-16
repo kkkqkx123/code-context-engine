@@ -7,6 +7,7 @@
 	 * keeps already loaded rows).
 	 */
 	import Button from './Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	/** Offset pages a known total; cumulative extends a single range. */
 	export type PageMode = 'offset' | 'cumulative';
@@ -34,31 +35,36 @@
 		onNext,
 		prevDisabled = false,
 		nextDisabled = false,
-		prevLabel = 'Previous',
-		nextLabel = 'Next',
+		prevLabel,
+		nextLabel,
 		size = 'md',
-		label = 'Pagination',
+		label,
 	}: Props = $props();
 
 	let info = $derived(
-		mode === 'offset' ? `Page ${page} of ${total}` : `Page ${page}`,
+		mode === 'offset'
+			? t('common.pageOf', { page, total: total ?? 0 })
+			: t('common.page', { page }),
 	);
 </script>
 
 <div class="pagination-group">
-	<div class="pagination" role="navigation" aria-label={label}>
+	<div
+		class="pagination"
+		role="navigation"
+		aria-label={label ?? t('common.pagination')}
+	>
 		<Button variant="secondary" {size} onclick={onPrev} disabled={prevDisabled}>
-			{prevLabel}
+			{prevLabel ?? t('common.previous')}
 		</Button>
 		<span class="page-info">{info}</span>
 		<Button variant="secondary" {size} onclick={onNext} disabled={nextDisabled}>
-			{nextLabel}
+			{nextLabel ?? t('common.next')}
 		</Button>
 	</div>
 	{#if mode === 'cumulative'}
 		<p class="pagination-hint">
-			Results are cumulative: Load more expands the query range and keeps
-			already loaded pages; it does not jump to a precomputed page.
+			{t('common.cumulativeHint')}
 		</p>
 	{/if}
 </div>

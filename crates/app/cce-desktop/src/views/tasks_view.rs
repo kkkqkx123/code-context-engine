@@ -451,12 +451,7 @@ impl TasksView {
                             ]
                         })
                         .collect();
-                    block = block.child(data_grid(
-                        PanelKind::Tasks,
-                        &columns,
-                        &rows,
-                        &mut *cx,
-                    ));
+                    block = block.child(data_grid(PanelKind::Tasks, &columns, &rows, &mut *cx));
                 }
                 block.into_any_element()
             }

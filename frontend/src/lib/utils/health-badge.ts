@@ -6,11 +6,12 @@
 import type { BadgeVariant } from '$lib/utils/tone';
 
 export function serviceBadge(healthy: boolean | undefined): {
-	label: string;
+	labelKey: string;
 	variant: Extract<BadgeVariant, 'success' | 'danger' | 'inactive'>;
 } {
-	if (healthy === undefined) return { label: 'Unknown', variant: 'inactive' };
+	if (healthy === undefined)
+		return { labelKey: 'health.unknown', variant: 'inactive' };
 	return healthy
-		? { label: 'Healthy', variant: 'success' }
-		: { label: 'Unhealthy', variant: 'danger' };
+		? { labelKey: 'health.healthy', variant: 'success' }
+		: { labelKey: 'health.unhealthy', variant: 'danger' };
 }

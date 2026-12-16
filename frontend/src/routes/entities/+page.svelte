@@ -8,6 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	onMount(() => {
 		const params = new SvelteURLSearchParams(window.location.search);
@@ -17,11 +18,11 @@
 </script>
 
 <svelte:head>
-	<title>Entity Search - Code Context Engine</title>
+	<title>{t('entities.headSearchTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<LoadingState message="Opening entity search in the query workbench..." />
+		<LoadingState message={t('entities.openingSearch')} />
 	</div>
 </div>

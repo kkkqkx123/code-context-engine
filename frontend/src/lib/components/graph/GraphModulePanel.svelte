@@ -9,6 +9,7 @@
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import SelectChip from '$lib/components/ui/SelectChip.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		data: GraphModuleResponse | null;
@@ -31,34 +32,39 @@
 	}: Props = $props();
 </script>
 
-<section class="panel-section surface" aria-label="Module relations">
+<section class="panel-section surface" aria-label={t('graph.moduleRelations')}>
 	<div class="panel-head">
-		<h2 class="panel-title">Module relations</h2>
+		<h2 class="panel-title">{t('graph.moduleRelations')}</h2>
 		{#if stale}
 			<Badge
 				variant="warning"
-				label={'Stale — index advanced to ' + watchEpoch}
+				label={t('graph.staleAdvanced', { epoch: watchEpoch ?? 0 })}
 			/>
 		{/if}
 	</div>
 	{#if error}
 		<InlineError message={error} />
 	{:else if loading && data === null}
-		<p class="empty-hint empty-hint--compact">Loading module relations…</p>
+		<p class="empty-hint empty-hint--compact">{t('graph.loadingModule')}</p>
 	{:else if data !== null}
 		{#if loading}
-			<p class="empty-hint empty-hint--compact">Refreshing module relations…</p>
+			<p class="empty-hint empty-hint--compact">
+				{t('graph.refreshingModule')}
+			</p>
 		{/if}
 		<p class="panel-hint">
-			File <span class="font-mono">{data.file}</span> — exports, caller files and
-			outgoing module edges.
+			File <span class="font-mono">{data.file}</span> — {t(
+				'graph.moduleFileDescTail',
+			)}
 		</p>
 		<div class="module-groups">
 			<div class="module-group">
-				<h3 class="eyebrow-title">Exports ({data.exports.length})</h3>
+				<h3 class="eyebrow-title">
+					{t('graph.exports', { count: data.exports.length })}
+				</h3>
 				{#if data.exports.length === 0}
 					<p class="empty-hint empty-hint--compact">
-						No exported symbols for this file.
+						{t('graph.noExports')}
 					</p>
 				{:else}
 					<ul class="chip-list">
@@ -66,7 +72,7 @@
 							<li>
 								<SelectChip
 									onclick={() => onFocusEntity(symbol)}
-									title="Load neighborhood for this symbol"
+									title={t('graph.loadNeighborhood')}
 								>
 									<span class="font-mono">{symbol}</span>
 								</SelectChip>
@@ -77,11 +83,11 @@
 			</div>
 			<div class="module-group">
 				<h3 class="eyebrow-title">
-					Caller files ({data.caller_files.length})
+					{t('graph.callerFiles', { count: data.caller_files.length })}
 				</h3>
 				{#if data.caller_files.length === 0}
 					<p class="empty-hint empty-hint--compact">
-						No caller files target this file.
+						{t('graph.noCallerFiles')}
 					</p>
 				{:else}
 					<ul class="chip-list">
@@ -89,7 +95,7 @@
 							<li>
 								<SelectChip
 									onclick={() => onImpactFile(file)}
-									title="Run file impact analysis for this file"
+									title={t('graph.impactFileTitle')}
 								>
 									<span class="font-mono">{file}</span>
 								</SelectChip>
@@ -99,10 +105,12 @@
 				{/if}
 			</div>
 			<div class="module-group">
-				<h3 class="eyebrow-title">Module edges ({data.imports.length})</h3>
+				<h3 class="eyebrow-title">
+					{t('graph.moduleEdges', { count: data.imports.length })}
+				</h3>
 				{#if data.imports.length === 0}
 					<p class="empty-hint empty-hint--compact">
-						No outgoing module edges.
+						{t('graph.noModuleEdges')}
 					</p>
 				{:else}
 					<ul class="module-edge-list">
@@ -120,7 +128,7 @@
 		</div>
 	{:else}
 		<p class="empty-hint empty-hint--compact">
-			Not queried yet — enter a file path above and press Module.
+			{t('graph.notQueried')}
 		</p>
 	{/if}
 </section>

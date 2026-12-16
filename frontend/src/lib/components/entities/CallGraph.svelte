@@ -1,6 +1,7 @@
 <script lang="ts">
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { CallChainNode } from '$lib/api/search';
 	import EntityGraphView from '$lib/components/graph/EntityGraphView.svelte';
 	import CallChainList from '$lib/components/entities/CallChainList.svelte';
@@ -21,22 +22,26 @@
 
 <div class="call-graph-container">
 	{#if nodes.length === 0}
-		<EmptyState padded message="No call graph data available" />
+		<EmptyState padded message={t('entities.noCallGraph')} />
 	{:else}
-		<div class="view-toggle" role="tablist" aria-label="Call graph view mode">
+		<div
+			class="view-toggle"
+			role="tablist"
+			aria-label={t('entities.callGraphMode')}
+		>
 			<Button
 				variant="tab"
 				active={viewMode === 'graph'}
 				onclick={() => (viewMode = 'graph')}
 			>
-				Graph
+				{t('entities.graphTab')}
 			</Button>
 			<Button
 				variant="tab"
 				active={viewMode === 'list'}
 				onclick={() => (viewMode = 'list')}
 			>
-				List
+				{t('entities.listTab')}
 			</Button>
 		</div>
 
@@ -45,7 +50,7 @@
 			<div class="graph-legend">
 				<div class="legend-item">
 					<span class="legend-box"></span>
-					<span>Caller/Callee</span>
+					<span>{t('entities.callerCallee')}</span>
 				</div>
 			</div>
 		{:else}

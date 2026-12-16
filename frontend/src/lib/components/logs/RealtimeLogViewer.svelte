@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { wsLogsUrl, type LogEntry } from '$lib/api/logs';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -83,10 +84,10 @@
 <div class="realtime">
 	<div class="realtime-toolbar">
 		<Badge
-			label={connected ? 'Connected' : 'Disconnected'}
+			label={connected ? t('health.connected') : t('logs.disconnected')}
 			variant={connected ? 'success' : 'danger'}
 		/>
-		<div class="level-filters" role="group" aria-label="Log level filter">
+		<div class="level-filters" role="group" aria-label={t('logs.levelFilter')}>
 			{#each ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR'] as level (level)}
 				<Button
 					variant="tab"
@@ -100,28 +101,26 @@
 		</div>
 		<input
 			class="text-input text-input--inline"
-			placeholder="module filter"
+			placeholder={t('logs.modulePlaceholder')}
 			bind:value={moduleFilter}
-			aria-label="Module filter"
+			aria-label={t('logs.moduleFilter')}
 		/>
 		<input
 			class="text-input text-input--inline"
-			placeholder="keyword"
+			placeholder={t('logs.keywordPlaceholder')}
 			bind:value={keyword}
-			aria-label="Keyword filter"
+			aria-label={t('logs.keywordFilter')}
 		/>
-		<Button variant="secondary" size="xs" onclick={clear}>Clear</Button>
+		<Button variant="secondary" size="xs" onclick={clear}
+			>{t('logs.clear')}</Button
+		>
 		<Button variant="secondary" size="xs" onclick={() => (paused = !paused)}>
-			{paused ? 'Resume' : 'Pause'}
+			{paused ? t('logs.resume') : t('logs.pause')}
 		</Button>
 	</div>
 	<div class="realtime-log surface" role="log" aria-live="polite">
 		{#if entries.length === 0}
-			<EmptyState
-				message={paused
-					? 'Paused — resume to receive logs'
-					: 'Waiting for log events…'}
-			/>
+			<EmptyState message={paused ? t('logs.paused') : t('logs.waiting')} />
 		{:else}
 			{#each entries as e, i (i)}
 				<div class="log-line">

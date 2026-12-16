@@ -19,6 +19,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { splitTerms } from '$lib/utils/code';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	type QueryView = 'semantic' | 'entities' | 'keyword';
 
@@ -130,24 +131,21 @@
 <svelte:window onkeydown={handleGlobalKeydown} />
 
 <svelte:head>
-	<title>Query Workbench - Code Context Engine</title>
+	<title>{t('search.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Query Workbench"
-			subtitle="Semantic, entity and keyword search over the current project"
-		/>
+		<PageHeader title={t('search.title')} subtitle={t('search.subtitle')} />
 
 		<Tabs
 			variant="segmented"
-			label="Query workbench views"
+			label={t('search.viewsLabel')}
 			active={view}
 			tabs={[
-				{ id: 'semantic', label: 'Semantic Search' },
-				{ id: 'entities', label: 'Entity Search' },
-				{ id: 'keyword', label: 'Keyword Search' },
+				{ id: 'semantic', label: t('search.semantic') },
+				{ id: 'entities', label: t('search.entities') },
+				{ id: 'keyword', label: t('search.keyword') },
 			]}
 			onSelect={(id) => setView(id as QueryView)}
 		/>
@@ -156,8 +154,10 @@
 			<SearchInput onSearch={handleSearch} />
 
 			<div class="shortcut-hint">
-				Shortcuts: <kbd>/</kbd> focus search · <kbd>j</kbd>/<kbd>k</kbd> select
-				result · <kbd>Enter</kbd> open entity
+				{t('search.shortcuts')} <kbd>/</kbd>
+				{t('search.focusSearch')} · <kbd>j</kbd>/<kbd>k</kbd>
+				{t('search.selectResult')} · <kbd>Enter</kbd>
+				{t('search.openEntity')}
 			</div>
 
 			<div class="filter-toggle">
@@ -167,7 +167,9 @@
 					active={filterPanelVisible}
 					onclick={() => (filterPanelVisible = !filterPanelVisible)}
 				>
-					{filterPanelVisible ? 'Hide Filters' : 'Show Filters'}
+					{filterPanelVisible
+						? t('search.hideFilters')
+						: t('search.showFilters')}
 				</Button>
 				<Button
 					variant="secondary"
@@ -175,14 +177,14 @@
 					active={compact}
 					onclick={() => (compact = !compact)}
 				>
-					{compact ? 'Comfortable' : 'Compact'}
+					{compact ? t('search.comfortable') : t('search.compact')}
 				</Button>
 			</div>
 
 			{#if filterPanelVisible}
 				<LazyPanel
 					loader={() => import('$lib/components/search/FilterPanel.svelte')}
-					loadingMessage="Loading filters..."
+					loadingMessage={t('search.loadingFilters')}
 				/>
 			{/if}
 
@@ -190,7 +192,7 @@
 
 			{#if searchStore.error}
 				<ErrorBanner
-					message={`Search failed: ${searchStore.error.message}`}
+					message={t('search.failed', { message: searchStore.error.message })}
 					code={searchStore.error.code}
 				/>
 				{#if searchStore.error.candidates.length > 0}
@@ -202,17 +204,19 @@
 			{/if}
 
 			{#if searchStore.isSearching}
-				<Skeleton lines={4} label="Searching code index" />
+				<Skeleton lines={4} label={t('search.searching')} />
 			{:else if searchStore.results.length > 0}
 				<Toolbar>
 					<h2 class="results-title">
-						Results ({searchStore.total} total)
+						{t('search.results', { total: searchStore.total })}
 						{#if searchStore.elapsedMs !== null}
 							<span class="elapsed">· {searchStore.elapsedMs}ms</span>
 						{/if}
 						{#if searchStore.mode === AGGREGATED_TYPE && searchStore.sourcesUsed.length > 0}
 							<span class="elapsed"
-								>· sources: {searchStore.sourcesUsed.join(', ')}</span
+								>· {t('search.sources', {
+									sources: searchStore.sourcesUsed.join(', '),
+								})}</span
 							>
 						{/if}
 					</h2>
@@ -220,30 +224,35 @@
 
 				{#if searchStore.failedSubQueries.length > 0}
 					<Notice variant="warning">
-						Sub-queries failed (partial results): {searchStore.failedSubQueries.join(
-							', ',
-						)}
+						{t('search.subqueriesFailed', {
+							queries: searchStore.failedSubQueries.join(', '),
+						})}
 					</Notice>
 				{/if}
 
 				{#if searchStore.stale}
 					<Notice variant="warning">
-						Filters changed — updated results are loading (filters apply
-						immediately).
+						{t('search.filtersStale')}
 					</Notice>
 				{/if}
 
 				{#if searchStore.relationStale}
 					<Notice variant="warning">
-						Relation snapshot is stale
+						{t('search.relationStale')}
 						{#if searchStore.relationEpoch !== null}
-							<span>(epoch {searchStore.relationEpoch})</span>
+							<span
+								>({t('search.relationEpoch', {
+									epoch: searchStore.relationEpoch ?? 0,
+								})})</span
+							>
 						{/if}
-						— results may be outdated. Re-run the search after indexing catches up.
+						{t('search.relationStaleTail')}
 					</Notice>
 				{:else if searchStore.relationEpoch !== null}
 					<div class="relation-meta">
-						Relation epoch: {searchStore.relationEpoch}
+						{t('search.relationEpoch', {
+							epoch: searchStore.relationEpoch ?? 0,
+						})}
 					</div>
 				{/if}
 
@@ -263,7 +272,7 @@
 						mode="cumulative"
 						page={searchStore.pagination.page}
 						total={null}
-						nextLabel="Load more"
+						nextLabel={t('search.loadMore')}
 						onPrev={prevPage}
 						onNext={nextPage}
 						prevDisabled={searchStore.pagination.page === 1}
@@ -272,20 +281,20 @@
 				{/if}
 			{:else if searchStore.query && !searchStore.error}
 				<EmptyState
-					message={`No results found for "${searchStore.query}"`}
-					hint="Try adjusting your filters or search terms"
+					message={t('search.noResults', { query: searchStore.query })}
+					hint={t('search.adjustHint')}
 				/>
 			{/if}
 		{:else if view === 'entities'}
 			<LazyPanel
 				loader={() =>
 					import('$lib/components/entities/EntitySearchView.svelte')}
-				loadingMessage="Loading entity search..."
+				loadingMessage={t('search.loadingEntities')}
 			/>
 		{:else}
 			<LazyPanel
 				loader={() => import('$lib/components/tools/KeywordSearchTool.svelte')}
-				loadingMessage="Loading keyword search..."
+				loadingMessage={t('search.loadingKeyword')}
 			/>
 		{/if}
 	</div>

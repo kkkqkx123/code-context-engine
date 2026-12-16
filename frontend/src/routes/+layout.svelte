@@ -18,6 +18,7 @@
 	import { metricsStore } from '$lib/stores/metrics.svelte';
 	import { watchStore } from '$lib/stores/watch.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { localeStore, t } from '$lib/i18n/locale.svelte';
 
 	type NavHref =
 		| '/'
@@ -55,48 +56,51 @@
 	/** Two product surfaces: query workbench vs. operations console. */
 	const navDomains: NavDomain[] = [
 		{
-			title: 'Workspace',
+			title: 'nav.workspace',
 			groups: [
-				{ title: 'Overview', items: [{ href: '/', label: 'Dashboard' }] },
 				{
-					title: 'Query & Analysis',
+					title: 'nav.overview',
+					items: [{ href: '/', label: 'nav.dashboard' }],
+				},
+				{
+					title: 'nav.queryAnalysis',
 					items: [
-						{ href: '/search', label: 'Query Workbench' },
-						{ href: '/graph', label: 'Graph' },
-						{ href: '/summary', label: 'Summary' },
+						{ href: '/search', label: 'nav.queryWorkbench' },
+						{ href: '/graph', label: 'nav.graph' },
+						{ href: '/summary', label: 'nav.summary' },
 					],
 				},
 			],
 		},
 		{
-			title: 'Operations',
+			title: 'nav.operations',
 			groups: [
 				{
-					title: 'Data',
+					title: 'nav.data',
 					items: [
-						{ href: '/projects', label: 'Project Workbench' },
-						{ href: '/watch', label: 'Watch' },
+						{ href: '/projects', label: 'nav.projectWorkbench' },
+						{ href: '/watch', label: 'nav.watch' },
 					],
 				},
 				{
-					title: 'Logs',
+					title: 'nav.logs',
 					items: [
-						{ href: '/logs/realtime', label: 'Realtime' },
-						{ href: '/logs/search', label: 'Search' },
-						{ href: '/logs/files', label: 'Files' },
-						{ href: '/logs/config', label: 'Config' },
+						{ href: '/logs/realtime', label: 'nav.realtime' },
+						{ href: '/logs/search', label: 'nav.logsSearch' },
+						{ href: '/logs/files', label: 'nav.files' },
+						{ href: '/logs/config', label: 'nav.logsConfig' },
 					],
 				},
 				{
-					title: 'System',
+					title: 'nav.system',
 					items: [
-						{ href: '/storage', label: 'Storage' },
-						{ href: '/health', label: 'Health' },
-						{ href: '/ops/dead-letters', label: 'Dead Letters' },
-						{ href: '/ops/retry-queue', label: 'Retry Queue' },
-						{ href: '/metrics', label: 'Metrics' },
-						{ href: '/tools', label: 'Tools' },
-						{ href: '/config', label: 'Config' },
+						{ href: '/storage', label: 'nav.storage' },
+						{ href: '/health', label: 'nav.health' },
+						{ href: '/ops/dead-letters', label: 'nav.deadLetters' },
+						{ href: '/ops/retry-queue', label: 'nav.retryQueue' },
+						{ href: '/metrics', label: 'nav.metrics' },
+						{ href: '/tools', label: 'nav.tools' },
+						{ href: '/config', label: 'nav.config' },
 					],
 				},
 			],
@@ -108,7 +112,7 @@
 
 	function resolveCrumb(pathname: string): { group: string; label: string } {
 		if (pathname.startsWith('/entities/')) {
-			return { group: 'Query & Analysis', label: 'Entity Details' };
+			return { group: 'nav.queryAnalysis', label: 'layout.entityDetails' };
 		}
 		for (const group of navGroups) {
 			for (const item of group.items) {
@@ -124,7 +128,7 @@
 				}
 			}
 		}
-		return { group: 'CCE', label: 'Untitled' };
+		return { group: 'layout.brandGroup', label: 'layout.untitled' };
 	}
 
 	let { children }: { children: Snippet } = $props();
@@ -133,7 +137,7 @@
 	let crumb = $derived(resolveCrumb(currentPage));
 	let entityName = $derived(
 		currentPage.startsWith('/entities/') && page.params.id
-			? `Entity ${page.params.id}`
+			? t('layout.entityTitle', { id: page.params.id })
 			: crumb.label,
 	);
 
@@ -198,6 +202,12 @@
 
 	let storageStatus = $derived(metricsStore.storageStatus);
 
+	function tickClock() {
+		clock = new Date().toLocaleTimeString(
+			localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+		);
+	}
+
 	function toggleMobile() {
 		mobileOpen = !mobileOpen;
 		if (typeof document !== 'undefined') {
@@ -214,16 +224,15 @@
 
 	onMount(() => {
 		displayStore.init();
+		localeStore.init();
 		projectStore.loadProjects();
 		// The three singleton stores own their own polling beats; pages only
 		// subscribe to their state.
 		healthStore.startAutoRefresh();
 		metricsStore.startAutoRefresh();
 		watchStore.startVersionPoll();
-		clock = new Date().toLocaleTimeString();
-		clockTimer = setInterval(() => {
-			clock = new Date().toLocaleTimeString();
-		}, 1000);
+		tickClock();
+		clockTimer = setInterval(tickClock, 1000);
 		const onKeydown = (event: KeyboardEvent) => {
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
 				event.preventDefault();
@@ -245,8 +254,8 @@
 </script>
 
 <svelte:head>
-	<title>Code Context Engine</title>
-	<meta name="description" content="Web interface for Code Context Engine" />
+	<title>{t('app.title')}</title>
+	<meta name="description" content={t('app.description')} />
 </svelte:head>
 
 <div
@@ -269,8 +278,8 @@
 				type="button"
 				class="collapse-btn"
 				onclick={() => displayStore.toggleSidebar()}
-				title="Collapse navigation"
-				aria-label="Collapse navigation"
+				title={t('layout.collapseNav')}
+				aria-label={t('layout.collapseNav')}
 			>
 				<Icon name="arrow-left" />
 			</button>
@@ -279,10 +288,10 @@
 		<div class="status-row">
 			<StatusDot
 				state={serverOk ? 'ok' : 'bad'}
-				title={serverOk ? 'Server Online' : 'Server Offline'}
+				title={serverOk ? t('layout.serverOnline') : t('layout.serverOffline')}
 			/>
 			<span class="status-text mono-label"
-				>{serverOk ? 'Server Online' : 'Server Offline'}</span
+				>{serverOk ? t('layout.serverOnline') : t('layout.serverOffline')}</span
 			>
 		</div>
 		<ProjectSelector />
@@ -290,7 +299,7 @@
 		<nav class="nav" aria-label="Main navigation">
 			{#each navGroups as group (group.title)}
 				<div class="nav-group">
-					<div class="nav-title mono-label">{group.title}</div>
+					<div class="nav-title mono-label">{t(group.title)}</div>
 					{#each group.items as item (item.href)}
 						<a
 							href={resolve(item.href)}
@@ -306,7 +315,7 @@
 								closeMobile();
 							}}
 						>
-							{item.label}
+							{t(item.label)}
 						</a>
 					{/each}
 				</div>
@@ -316,7 +325,9 @@
 		<div class="sidebar-footer">
 			<span class="version">v0.1.0</span>
 			{#if !networkStore.isOnline}
-				<span class="offline"><Icon name="warning" /> Offline</span>
+				<span class="offline"
+					><Icon name="warning" /> {t('layout.offline')}</span
+				>
 			{/if}
 		</div>
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -326,7 +337,7 @@
 			class:dragging={resizing}
 			role="separator"
 			aria-orientation="vertical"
-			aria-label="Resize sidebar"
+			aria-label={t('layout.resizeSidebar')}
 			tabindex="0"
 			onpointerdown={startResize}
 			onpointermove={moveResize}
@@ -346,7 +357,7 @@
 			}}
 			role="button"
 			tabindex="0"
-			aria-label="Close menu"
+			aria-label={t('layout.closeMenu')}
 		></div>
 	{/if}
 
@@ -356,7 +367,7 @@
 				type="button"
 				class="menu-toggle"
 				onclick={toggleSidebar}
-				aria-label="Toggle navigation menu"
+				aria-label={t('layout.toggleNav')}
 				aria-expanded={mobileOpen || !displayStore.sidebarCollapsed}
 			>
 				<span class="hamburger"></span>
@@ -366,15 +377,15 @@
 					type="button"
 					class="expand-btn"
 					onclick={toggleSidebar}
-					title="Expand navigation"
-					aria-label="Expand navigation"
+					title={t('layout.expandNav')}
+					aria-label={t('layout.expandNav')}
 				>
 					<Icon name="arrow-right" />
 				</button>
 			{/if}
 
 			<nav class="breadcrumb mono-label" aria-label="Breadcrumb">
-				<span class="crumb-group">{crumb.group}</span>
+				<span class="crumb-group">{t(crumb.group)}</span>
 				<span class="crumb-sep">/</span>
 				<span class="crumb-page">{entityName}</span>
 			</nav>
@@ -385,32 +396,43 @@
 						variant="ghost"
 						size="xs"
 						onclick={() => goto(resolve('/search'))}
-						title="Go to search (Ctrl+K)"
-						aria-label="Go to search"
+						title={t('layout.goSearchTitle')}
+						aria-label={t('layout.goSearchLabel')}
 					>
-						Search <kbd>Ctrl K</kbd>
+						{t('layout.goSearch')} <kbd>Ctrl K</kbd>
 					</Button>
 					<Button
 						variant="ghost"
 						size="xs"
 						onclick={() => displayStore.toggleTheme()}
-						title="Toggle dark theme"
-						aria-label="Toggle dark theme"
+						title={t('layout.toggleTheme')}
+						aria-label={t('layout.toggleTheme')}
 					>
-						{displayStore.theme === 'dark' ? 'Light' : 'Dark'}
+						{displayStore.theme === 'dark'
+							? t('layout.themeLight')
+							: t('layout.themeDark')}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
+						onclick={() => localeStore.toggle()}
+						title={t('layout.toggleLocale')}
+						aria-label={t('layout.toggleLocale')}
+					>
+						{localeStore.current === 'en' ? '中文' : 'EN'}
 					</Button>
 				</div>
 				<div class="topbar-project">
 					<ProjectSelector />
 				</div>
-				<div class="health-dots" title="Storage component health">
+				<div class="health-dots" title={t('layout.storageHealth')}>
 					<StatusDot
 						state={storageStatus
 							? storageStatus.vector_storage.connected
 								? 'ok'
 								: 'bad'
 							: 'idle'}
-						title="Vector DB"
+						title={t('layout.vectorDb')}
 					/>
 					<StatusDot
 						state={storageStatus
@@ -418,7 +440,7 @@
 								? 'ok'
 								: 'bad'
 							: 'idle'}
-						title="BM25"
+						title={t('layout.bm25')}
 					/>
 					<StatusDot
 						state={storageStatus
@@ -426,7 +448,7 @@
 								? 'ok'
 								: 'bad'
 							: 'idle'}
-						title="Relations"
+						title={t('layout.relations')}
 					/>
 				</div>
 				<span class="clock">{clock}</span>
@@ -434,7 +456,7 @@
 		</header>
 
 		<main class="content">
-			<a href="#main-content" class="skip-link">Skip to main content</a>
+			<a href="#main-content" class="skip-link">{t('layout.skipToContent')}</a>
 			<div id="main-content">
 				{@render children?.()}
 			</div>

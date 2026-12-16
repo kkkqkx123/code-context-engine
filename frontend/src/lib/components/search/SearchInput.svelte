@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { searchStore } from '$lib/stores/search.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '../ui/Button.svelte';
 
 	interface Props {
@@ -26,12 +27,12 @@
 	<input
 		type="text"
 		class="search-hero"
-		placeholder="Search codebase... (e.g., 'authentication function', 'database connection')"
+		placeholder={t('search.placeholder')}
 		bind:value={query}
 		onkeydown={handleKeydown}
 	/>
 	<Button variant="primary" size="lg" onclick={submit} disabled={!query.trim()}>
-		Search
+		{t('search.search')}
 	</Button>
 </div>
 

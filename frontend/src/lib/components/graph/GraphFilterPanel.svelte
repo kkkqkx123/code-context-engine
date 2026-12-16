@@ -14,6 +14,7 @@
 	import SelectChip from '$lib/components/ui/SelectChip.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		domains?: RelationDomain[];
@@ -54,21 +55,23 @@
 	}
 </script>
 
-<aside class="filter-panel surface" aria-label="Graph filters">
+<aside class="filter-panel surface" aria-label={t('graph.filters')}>
 	<div class="panel-section filter-section surface">
-		<h2 class="panel-title">Find — current view only</h2>
+		<h2 class="panel-title">{t('graph.findView')}</h2>
 		<input
 			class="text-input"
 			type="search"
-			placeholder="Node name…"
+			placeholder={t('graph.nodeNamePlaceholder')}
 			value={search}
 			oninput={handleSearchInput}
-			aria-label="Highlight nodes by name"
+			aria-label={t('graph.highlightNodes')}
 		/>
 		{#if search.trim().length >= 2}
 			<div class="search-meta">
 				<span class="search-count"
-					>{searchMatchCount} match{searchMatchCount === 1 ? '' : 'es'}</span
+					>{searchMatchCount === 1
+						? t('graph.matchOne', { count: searchMatchCount })
+						: t('graph.matchMany', { count: searchMatchCount })}</span
 				>
 				<Button
 					variant="ghost"
@@ -76,11 +79,11 @@
 					onclick={() => onFocusMatches?.()}
 					disabled={searchMatchCount === 0}
 				>
-					Focus matches
+					{t('graph.focusMatches')}
 				</Button>
 			</div>
 			{#if searchMatches.length > 0}
-				<ul class="search-results" aria-label="Matching nodes">
+				<ul class="search-results" aria-label={t('graph.matchingNodes')}>
 					{#each searchMatches as match (match.id)}
 						<li>
 							<Button
@@ -99,10 +102,9 @@
 	</div>
 
 	<div class="panel-section filter-section surface">
-		<h2 class="panel-title">Relation domains — current view only</h2>
+		<h2 class="panel-title">{t('graph.domainsView')}</h2>
 		<p class="hint">
-			Domain toggles affect the current view only; hidden edges stay in the
-			working set for later expansion.
+			{t('graph.domainHint')}
 		</p>
 		<ul class="domain-list">
 			{#each RELATION_DOMAIN_ORDER as domain (domain)}
@@ -115,8 +117,8 @@
 						disabled={!present}
 						onclick={() => onToggleDomain(domain)}
 						title={present
-							? meta.description
-							: `${meta.description} (not present in this graph)`}
+							? t(meta.descriptionKey)
+							: t('graph.notPresent', { desc: t(meta.descriptionKey) })}
 					>
 						<span
 							class="swatch"
@@ -124,8 +126,10 @@
 								domain,
 							)}"
 						></span>
-						<span class="domain-name">{meta.label}</span>
-						<span class="domain-state">{enabled ? 'ON' : 'OFF'}</span>
+						<span class="domain-name">{t(meta.labelKey)}</span>
+						<span class="domain-state"
+							>{enabled ? t('search.on') : t('search.off')}</span
+						>
 					</SelectChip>
 				</li>
 			{/each}
@@ -133,35 +137,27 @@
 	</div>
 
 	<div class="panel-section filter-section surface">
-		<h2 class="panel-title">Labels</h2>
+		<h2 class="panel-title">{t('graph.labels')}</h2>
 		<Toggle
 			checked={showEdgeLabels}
-			label="Show edge labels"
+			label={t('graph.showEdgeLabels')}
 			onchange={() => onToggleEdgeLabels()}
 		/>
 		<p class="hint">
-			Render the relation type on each edge. Disable on large graphs to reduce
-			clutter.
+			{t('graph.edgeLabelsHint')}
 		</p>
 	</div>
 
 	<div class="panel-section filter-section surface">
-		<h2 class="panel-title">Reading the graph</h2>
+		<h2 class="panel-title">{t('graph.reading')}</h2>
 		<p class="hint">
-			Edge width is how much the code leans on the link: a strong relation type
-			scaled up by how many call sites reach the target. A thick edge is one the
-			surrounding code depends on from many places.
+			{t('graph.reading1')}
 		</p>
 		<p class="hint">
-			Faint edges were deduced during resolution rather than named directly in
-			the source. Edges pointing outside the project are drawn faded too.
-			Guarded edges combine both attenuations and render faintest.
+			{t('graph.reading2')}
 		</p>
 		<p class="hint">
-			Faded flat edges sit behind a conditional-compilation guard, so they only
-			exist under that predicate. Dashed node outlines mark symbols resolved
-			outside the project; transitive impact uses a solid outline so the two are
-			never confused.
+			{t('graph.reading3')}
 		</p>
 	</div>
 </aside>

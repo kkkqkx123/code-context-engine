@@ -33,6 +33,7 @@
 	import { graphStore, activeDomains } from '$lib/stores/graph.svelte';
 	import { StaleQuery } from '$lib/stores/stale-query.svelte';
 	import { onProjectChange } from '$lib/stores/project.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { GraphDirection, GraphModuleResponse } from '$lib/api/graph';
 	import type { SymbolCandidate } from '$lib/api/client';
 	import {
@@ -356,8 +357,12 @@
 					const transitive = graphStore.meta.impactTransitive.length;
 					impactMessage =
 						direct + transitive === 0
-							? `No dependents found for '${entityId}'.`
-							: `Entity '${entityId}': ${direct} direct, ${transitive} indirect dependents.`;
+							? t('graph.noDependentsEntity', { id: entityId })
+							: t('graph.dependentsEntity', {
+									id: entityId,
+									direct,
+									transitive,
+								});
 				}
 			} else {
 				const file = impactFile.trim();
@@ -371,8 +376,8 @@
 					const transitive = graphStore.meta.impactTransitive.length;
 					impactMessage =
 						direct + transitive === 0
-							? `No dependents found for '${file}'.`
-							: `File '${file}': ${direct} direct, ${transitive} indirect dependents.`;
+							? t('graph.noDependentsFile', { file })
+							: t('graph.dependentsFile', { file, direct, transitive });
 				}
 			}
 		} finally {
@@ -469,15 +474,12 @@
 </script>
 
 <svelte:head>
-	<title>Graph Explorer - Code Context Engine</title>
+	<title>{t('graph.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Graph Explorer"
-			subtitle="Explore calls, dependencies, structure and references as one graph"
-		/>
+		<PageHeader title={t('graph.title')} subtitle={t('graph.subtitle')} />
 
 		{#if GraphSeedBar}
 			<GraphSeedBar
@@ -509,7 +511,11 @@
 		{/if}
 
 		{#if impactMessage}
-			<Notice variant="info" label="Impact result" message={impactMessage} />
+			<Notice
+				variant="info"
+				label={t('graph.impactResult')}
+				message={impactMessage}
+			/>
 		{/if}
 
 		{#if store.meta.impactDirect.length || store.meta.impactTransitive.length}
@@ -517,7 +523,9 @@
 				{#if store.meta.impactDirect.length}
 					<details open>
 						<summary
-							>Direct dependents ({store.meta.impactDirect.length})</summary
+							>{t('graph.directDependents', {
+								count: store.meta.impactDirect.length,
+							})}</summary
 						>
 						<ul class="impact-list">
 							{#each store.meta.impactDirect as id (id)}
@@ -538,8 +546,9 @@
 				{#if store.meta.impactTransitive.length}
 					<details>
 						<summary
-							>Indirect dependents ({store.meta.impactTransitive
-								.length})</summary
+							>{t('graph.indirectDependents', {
+								count: store.meta.impactTransitive.length,
+							})}</summary
 						>
 						<ul class="impact-list">
 							{#each store.meta.impactTransitive as id (id)}
@@ -569,18 +578,19 @@
 
 		{#if isStale}
 			<Notice variant="warning">
-				Relation index advanced to epoch {watchEpoch} (showing {store.meta
-					.epoch}). Reload rebuilds the current view from the seed.
+				{t('graph.indexAdvanced', {
+					watch: watchEpoch ?? 0,
+					current: store.meta.epoch ?? 0,
+				})}
 				{#snippet action()}
-					<Button variant="ghost" onclick={runSeed}>Reload</Button>
+					<Button variant="ghost" onclick={runSeed}>{t('graph.reload')}</Button>
 				{/snippet}
 			</Notice>
 		{/if}
 
 		{#if store.truncated}
 			<Notice variant="warning">
-				Node limit reached. This view grows cumulatively: expansion adds to the
-				working set, so load a smaller seed instead of paging.
+				{t('graph.nodeLimit')}
 			</Notice>
 		{/if}
 
@@ -636,17 +646,15 @@
 					onNodeActivate={handleNodeActivate}
 				/>
 				<p class="canvas-hint">
-					Drag to pan · Ctrl/Cmd + wheel to zoom · Double click a node to expand
-					its neighborhood. Graph growth is cumulative: expansion widens the
-					working set, while a new seed replaces it (no paging).
+					{t('graph.canvasHint')}
 				</p>
 				<details class="canvas-help">
-					<summary>Navigation help</summary>
+					<summary>{t('graph.navHelp')}</summary>
 					<ul class="canvas-help-list">
-						<li>Drag the canvas to pan; Ctrl/Cmd + wheel to zoom.</li>
-						<li>Click a node to inspect it; double click to expand one hop.</li>
-						<li>Use + / - / 0 on the canvas for zoom in, zoom out and fit.</li>
-						<li>Press Enter on a focused node to expand its neighborhood.</li>
+						<li>{t('graph.helpPan')}</li>
+						<li>{t('graph.helpInspect')}</li>
+						<li>{t('graph.helpZoom')}</li>
+						<li>{t('graph.helpExpand')}</li>
 					</ul>
 				</details>
 				{#if GraphLegend}
@@ -669,15 +677,17 @@
 		</div>
 
 		<details class="result-section surface" open>
-			<summary class="result-section-summary mono-label">Results</summary>
+			<summary class="result-section-summary mono-label"
+				>{t('graph.results')}</summary
+			>
 			<Tabs
 				variant="segmented"
-				label="Graph results"
+				label={t('graph.resultsLabel')}
 				active={resultTab}
 				tabs={[
-					{ id: 'communities', label: 'Communities' },
-					{ id: 'cycles', label: 'Cycles' },
-					{ id: 'module', label: 'Module' },
+					{ id: 'communities', label: t('graph.tabCommunities') },
+					{ id: 'cycles', label: t('graph.tabCycles') },
+					{ id: 'module', label: t('graph.tabModule') },
 				]}
 				onSelect={(id) => (resultTab = id as typeof resultTab)}
 			/>
@@ -687,13 +697,13 @@
 					loader={() =>
 						import('$lib/components/graph/GraphCommunitiesPanel.svelte')}
 					componentProps={{ communities, onLoad: openAsSubgraph }}
-					loadingMessage="Loading communities…"
+					loadingMessage={t('graph.loadingCommunities')}
 				/>
 			{:else if resultTab === 'cycles'}
 				<LazyPanel
 					loader={() => import('$lib/components/graph/GraphCyclesPanel.svelte')}
 					componentProps={{ onLoadSubgraph: openAsSubgraph }}
-					loadingMessage="Loading cycle detection…"
+					loadingMessage={t('graph.loadingCycles')}
 				/>
 			{:else}
 				<LazyPanel
@@ -707,7 +717,7 @@
 						onFocusEntity: focusPeer,
 						onImpactFile: impactCallerFile,
 					}}
-					loadingMessage="Loading module relations…"
+					loadingMessage={t('graph.loadingModule')}
 				/>
 			{/if}
 		</details>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { logsApi, type LogEntry } from '$lib/api/logs';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -89,14 +90,18 @@
 </script>
 
 <Card
-	title="Search Filters"
-	subtitle="Query historical logs by level, module and time"
+	title={t('logs.searchFilters')}
+	subtitle={t('logs.searchFiltersSubtitle')}
 >
 	<div class="form-grid">
 		<label class="form-field">
-			<span class="form-label">Level</span>
-			<select class="select" bind:value={level} aria-label="Log level">
-				<option value="">All levels</option>
+			<span class="form-label">{t('logs.logLevel')}</span>
+			<select
+				class="select"
+				bind:value={level}
+				aria-label={t('logs.logLevelLabel')}
+			>
+				<option value="">{t('logs.allLevels')}</option>
 				<option value="TRACE">TRACE</option>
 				<option value="DEBUG">DEBUG</option>
 				<option value="INFO">INFO</option>
@@ -105,31 +110,39 @@
 			</select>
 		</label>
 		<label class="form-field">
-			<span class="form-label">Module</span>
-			<input class="text-input" placeholder="module" bind:value={module} />
-		</label>
-		<label class="form-field">
-			<span class="form-label">Keyword</span>
-			<input class="text-input" placeholder="keyword" bind:value={query} />
-		</label>
-		<label class="form-field">
-			<span class="form-label">Start time (ISO)</span>
+			<span class="form-label">{t('logs.module')}</span>
 			<input
 				class="text-input"
-				placeholder="start time (ISO)"
+				placeholder={t('logs.modulePh')}
+				bind:value={module}
+			/>
+		</label>
+		<label class="form-field">
+			<span class="form-label">{t('logs.keyword')}</span>
+			<input
+				class="text-input"
+				placeholder={t('logs.keywordPh')}
+				bind:value={query}
+			/>
+		</label>
+		<label class="form-field">
+			<span class="form-label">{t('logs.startTime')}</span>
+			<input
+				class="text-input"
+				placeholder={t('logs.startPh')}
 				bind:value={startTime}
 			/>
 		</label>
 		<label class="form-field">
-			<span class="form-label">End time (ISO)</span>
+			<span class="form-label">{t('logs.endTime')}</span>
 			<input
 				class="text-input"
-				placeholder="end time (ISO)"
+				placeholder={t('logs.endPh')}
 				bind:value={endTime}
 			/>
 		</label>
 		<label class="form-field">
-			<span class="form-label">Page size</span>
+			<span class="form-label">{t('logs.pageSize')}</span>
 			<input class="text-input" type="number" bind:value={pageSize} />
 		</label>
 	</div>
@@ -137,30 +150,35 @@
 		<InlineError message={error} />
 	{/if}
 	<Toolbar>
-		<span class="list-count">Total: {total}</span>
+		<span class="list-count">{t('logs.total', { total })}</span>
 		{#snippet actions()}
-			<Button variant="secondary" onclick={exportCsv}>Export CSV</Button>
+			<Button variant="secondary" onclick={exportCsv}
+				>{t('logs.exportCsv')}</Button
+			>
 			<Button onclick={() => search()} disabled={loading}>
-				{loading ? 'Searching...' : 'Search'}
+				{loading ? t('logs.searching') : t('logs.search')}
 			</Button>
 		{/snippet}
 	</Toolbar>
 </Card>
 
-<Card title="Results" subtitle={`${entries.length} entries on page ${page}`}>
+<Card
+	title={t('logs.results')}
+	subtitle={t('logs.resultsSubtitle', { count: entries.length, page })}
+>
 	<ListShell
 		{loading}
-		loadingMessage="Searching logs..."
+		loadingMessage={t('logs.searchingLogs')}
 		empty={entries.length === 0}
-		emptyMessage="No log entries match the current filters."
+		emptyMessage={t('logs.noMatch')}
 		paging={{
 			mode: 'offset',
 			page,
 			total: Math.max(1, Math.ceil(total / pageSize)),
 			onPrev: prevPage,
 			onNext: nextPage,
-			prevLabel: 'Prev',
-			nextLabel: 'Next',
+			prevLabel: t('common.previous'),
+			nextLabel: t('common.next'),
 			size: 'xs',
 			prevDisabled: page <= 1,
 			nextDisabled: entries.length < pageSize,
@@ -170,10 +188,10 @@
 			<table class="table">
 				<thead>
 					<tr>
-						<th>Time</th>
-						<th>Level</th>
-						<th>Target</th>
-						<th>Message</th>
+						<th>{t('logs.colTime')}</th>
+						<th>{t('logs.colLevel')}</th>
+						<th>{t('logs.colTarget')}</th>
+						<th>{t('logs.colMessage')}</th>
 					</tr>
 				</thead>
 				<tbody>

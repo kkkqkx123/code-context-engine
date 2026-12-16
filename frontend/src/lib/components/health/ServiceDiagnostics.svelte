@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Card from '$lib/components/ui/Card.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
@@ -13,20 +14,22 @@
 	collected by the health store.
 -->
 <div class="card-grid">
-	<Card title="Qdrant Diagnostics" subtitle="Vector store detailed state">
+	<Card title={t('health.qdrantDiag')} subtitle={t('health.qdrantSubtitle')}>
 		{#if healthStore.qdrant}
 			<div class="desc-list">
 				<div class="desc-row">
-					<span class="desc-term">Reachable</span>
+					<span class="desc-term">{t('health.reachable')}</span>
 					<Badge
-						label={serviceBadge(healthStore.qdrant.diagnostic?.reachable).label}
+						label={t(
+							serviceBadge(healthStore.qdrant.diagnostic?.reachable).labelKey,
+						)}
 						variant={serviceBadge(healthStore.qdrant.diagnostic?.reachable)
 							.variant}
 					/>
 				</div>
 				{#if healthStore.qdrant.diagnostic?.version}
 					<div class="desc-row">
-						<span class="desc-term">Version</span>
+						<span class="desc-term">{t('health.version')}</span>
 						<span class="desc-value"
 							>{healthStore.qdrant.diagnostic.version}</span
 						>
@@ -34,7 +37,7 @@
 				{/if}
 				{#if healthStore.qdrant.diagnostic?.collection_exists !== undefined}
 					<div class="desc-row">
-						<span class="desc-term">Collection</span>
+						<span class="desc-term">{t('health.collection')}</span>
 						<Badge
 							label={healthStore.qdrant.diagnostic.collection_exists
 								? 'Present'
@@ -47,14 +50,14 @@
 				{/if}
 				{#if healthStore.qdrant.diagnostic?.points_count !== undefined}
 					<div class="desc-row">
-						<span class="desc-term">Points</span>
+						<span class="desc-term">{t('health.points')}</span>
 						<span class="desc-value"
 							>{healthStore.qdrant.diagnostic.points_count.toLocaleString()}</span
 						>
 					</div>
 				{/if}
 				<div class="desc-row">
-					<span class="desc-term">Circuit breaker</span>
+					<span class="desc-term">{t('health.circuitBreaker')}</span>
 					<span class="desc-value"
 						>{healthStore.qdrant.circuit_breaker ?? 'unknown'}</span
 					>
@@ -64,43 +67,46 @@
 				{/if}
 			</div>
 		{:else}
-			<LoadingState message="Diagnostics not loaded" />
+			<LoadingState message={t('health.diagNotLoaded')} />
 		{/if}
 	</Card>
 
-	<Card title="Embedding Service" subtitle="Model serving state">
+	<Card
+		title={t('health.embeddingService')}
+		subtitle={t('health.embeddingSubtitle')}
+	>
 		{#if healthStore.embedding}
 			<div class="desc-list">
 				<div class="desc-row">
-					<span class="desc-term">Healthy</span>
+					<span class="desc-term">{t('health.healthy')}</span>
 					<Badge
-						label={serviceBadge(healthStore.embedding.healthy).label}
+						label={t(serviceBadge(healthStore.embedding.healthy).labelKey)}
 						variant={serviceBadge(healthStore.embedding.healthy).variant}
 					/>
 				</div>
 				{#if healthStore.embedding.model_name}
 					<div class="desc-row">
-						<span class="desc-term">Model</span>
+						<span class="desc-term">{t('health.model')}</span>
 						<span class="desc-value">{healthStore.embedding.model_name}</span>
 					</div>
 				{/if}
 				{#if healthStore.embedding.message}
 					<div class="desc-row">
-						<span class="desc-term">Message</span>
+						<span class="desc-term">{t('health.message')}</span>
 						<span class="desc-value">{healthStore.embedding.message}</span>
 					</div>
 				{/if}
 			</div>
 		{:else}
-			<LoadingState message="Embedding health not loaded" />
+			<LoadingState message={t('health.embeddingNotLoaded')} />
 		{/if}
 	</Card>
 
-	<Card title="BM25 Index" subtitle="Keyword index state">
+	<Card title={t('health.bm25index')} subtitle={t('health.bm25Subtitle')}>
 		{#if healthStore.bm25}
 			<div class="desc-list">
 				<div class="desc-row">
-					<span class="desc-term">Connected</span>
+					<span class="desc-term">{t('health.connected')}</span>
 					<Badge
 						label={healthStore.bm25.connected ? 'Connected' : 'Disconnected'}
 						variant={healthStore.bm25.connected ? 'success' : 'danger'}
@@ -108,7 +114,7 @@
 				</div>
 				{#if healthStore.bm25.enabled !== undefined}
 					<div class="desc-row">
-						<span class="desc-term">Enabled</span>
+						<span class="desc-term">{t('health.enabled')}</span>
 						<Badge
 							label={healthStore.bm25.enabled ? 'Yes' : 'No'}
 							variant={healthStore.bm25.enabled ? 'success' : 'inactive'}
@@ -117,7 +123,7 @@
 				{/if}
 				{#if healthStore.bm25.index_path}
 					<div class="desc-row">
-						<span class="desc-term">Index path</span>
+						<span class="desc-term">{t('health.indexPath')}</span>
 						<span class="desc-value font-mono"
 							>{healthStore.bm25.index_path}</span
 						>
@@ -125,7 +131,7 @@
 				{/if}
 			</div>
 		{:else}
-			<LoadingState message="BM25 health not loaded" />
+			<LoadingState message={t('health.bm25NotLoaded')} />
 		{/if}
 	</Card>
 </div>

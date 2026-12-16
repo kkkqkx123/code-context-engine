@@ -9,6 +9,7 @@
 	import type { GraphLayoutName } from './GraphCanvas.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		nodeCount?: number;
@@ -41,11 +42,11 @@
 	}: Props = $props();
 
 	const layouts: Array<{ value: GraphLayoutName; label: string }> = [
-		{ value: 'cose-bilkent', label: 'Force' },
-		{ value: 'cose', label: 'Force (basic)' },
-		{ value: 'breadthfirst', label: 'Hierarchy' },
-		{ value: 'concentric', label: 'Concentric' },
-		{ value: 'grid', label: 'Grid' },
+		{ value: 'cose-bilkent', label: t('graph.layoutForce') },
+		{ value: 'cose', label: t('graph.layoutForceBasic') },
+		{ value: 'breadthfirst', label: t('graph.layoutHierarchy') },
+		{ value: 'concentric', label: t('graph.layoutConcentric') },
+		{ value: 'grid', label: t('graph.layoutGrid') },
 	];
 
 	function handleLayoutChange(event: Event) {
@@ -62,8 +63,8 @@
 			variant="ghost"
 			size="xs"
 			onclick={onZoomOut}
-			aria-label="Zoom out"
-			title="Zoom out"
+			aria-label={t('graph.zoomOut')}
+			title={t('graph.zoomOut')}
 		>
 			<Icon name="minus" />
 		</Button>
@@ -71,26 +72,28 @@
 			variant="ghost"
 			size="xs"
 			onclick={onZoomIn}
-			aria-label="Zoom in"
-			title="Zoom in"
+			aria-label={t('graph.zoomIn')}
+			title={t('graph.zoomIn')}
 		>
 			+
+		</Button>
+		<Button variant="ghost" size="xs" onclick={onFit} title={t('graph.fit')}>
+			{t('graph.fitBtn')}
 		</Button>
 		<Button
 			variant="ghost"
 			size="xs"
-			onclick={onFit}
-			title="Fit graph to viewport"
+			onclick={onReset}
+			title={t('graph.resetView')}
 		>
-			Fit
-		</Button>
-		<Button variant="ghost" size="xs" onclick={onReset} title="Reset viewport">
-			Reset
+			{t('graph.resetBtn')}
 		</Button>
 	</div>
 
 	<div class="toolbar-group">
-		<label class="tool-label mono-label" for="graph-layout">Layout</label>
+		<label class="tool-label mono-label" for="graph-layout"
+			>{t('graph.layoutLabel')}</label
+		>
 		<select
 			id="graph-layout"
 			class="select"
@@ -105,25 +108,25 @@
 			variant="ghost"
 			size="xs"
 			onclick={onRelayout}
-			title="Re-run the current layout"
+			title={t('graph.rerunLayout')}
 		>
-			Re-layout
+			{t('graph.relayout')}
 		</Button>
 		<Button
 			variant="ghost"
 			size="xs"
 			onclick={onExportPng}
-			title="Export the whole graph as PNG"
+			title={t('graph.exportPng')}
 		>
-			Export PNG
+			{t('graph.exportPngBtn')}
 		</Button>
 		<Button
 			variant="ghost"
 			size="xs"
 			onclick={onExportViewport}
-			title="Export the live viewport as PNG"
+			title={t('graph.exportViewport')}
 		>
-			Viewport PNG
+			{t('graph.viewportPngBtn')}
 		</Button>
 	</div>
 
@@ -131,10 +134,14 @@
 
 	<div class="toolbar-stats">
 		{#if loading}
-			<span class="stat loading mono-label">Loading…</span>
+			<span class="stat loading mono-label">{t('graph.loadingStats')}</span>
 		{:else}
-			<span class="stat mono-label"><strong>{nodeCount}</strong> nodes</span>
-			<span class="stat mono-label"><strong>{edgeCount}</strong> edges</span>
+			<span class="stat mono-label"
+				><strong>{nodeCount}</strong> {t('graph.nodes')}</span
+			>
+			<span class="stat mono-label"
+				><strong>{edgeCount}</strong> {t('graph.edges')}</span
+			>
 		{/if}
 	</div>
 </div>

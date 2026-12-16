@@ -112,12 +112,7 @@ fn render_cell(cell: &Cell, column: &Column, theme: &gpui_kit::component::ThemeC
 ///
 /// `rows` shorter than the column count is padded with empty cells and longer
 /// rows are truncated, so a malformed row cannot shift the grid.
-pub fn data_grid(
-    kind: PanelKind,
-    columns: &[Column],
-    rows: &[Vec<Cell>],
-    cx: &mut App,
-) -> Div {
+pub fn data_grid(kind: PanelKind, columns: &[Column], rows: &[Vec<Cell>], cx: &mut App) -> Div {
     export_service::capture(kind, columns, rows, cx);
     let theme = cx.theme();
     let row_pad = 8.0;

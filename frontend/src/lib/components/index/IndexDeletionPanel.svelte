@@ -6,6 +6,7 @@
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { indexApi, type DeleteFileResponse } from '$lib/api/index';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 
 	interface Props {
@@ -126,12 +127,15 @@
 
 	function confirmMessage(target: PendingDelete): string {
 		if (target.kind === 'file') {
-			return `Permanently delete ${target.path} and all derived index data.`;
+			return t('index.confirmFile', { path: target.path });
 		}
 		if (target.kind === 'entity') {
-			return `Permanently delete entity ${target.id}.`;
+			return t('index.confirmEntity', { id: target.id });
 		}
-		return `Permanently delete ${target.files.length} file(s) and ${target.ids.length} entity id(s).`;
+		return t('index.confirmBatch', {
+			files: target.files.length,
+			ids: target.ids.length,
+		});
 	}
 </script>
 
@@ -140,17 +144,14 @@
 	delete, single entity delete and batch delete. Every action confirms in a
 	modal before it runs.
 -->
-<Card
-	title="Delete File"
-	subtitle="Remove a file and its derived data from all backends"
->
+<Card title={t('index.deleteFile')} subtitle={t('index.deleteFileSubtitle')}>
 	<div class="action-row">
 		<input
 			class="text-input text-input--inline"
 			type="text"
 			bind:value={deleteFilePath}
-			placeholder="/path/to/file.ts"
-			aria-label="File path to delete"
+			placeholder={t('index.filePlaceholder')}
+			aria-label={t('index.fileDeleteLabel')}
 		/>
 		<Button
 			variant="danger"
@@ -178,14 +179,17 @@
 	{/if}
 </Card>
 
-<Card title="Delete Entity" subtitle="Remove a single entity by id">
+<Card
+	title={t('index.deleteEntity')}
+	subtitle={t('index.deleteEntitySubtitle')}
+>
 	<div class="action-row">
 		<input
 			class="text-input text-input--inline"
 			type="text"
 			bind:value={deleteEntityId}
-			placeholder="Entity id (numeric)"
-			aria-label="Entity id to delete"
+			placeholder={t('index.entityPlaceholder')}
+			aria-label={t('index.entityDeleteLabel')}
 		/>
 		<Button
 			variant="danger"
@@ -200,18 +204,15 @@
 	{/if}
 	{#if deleteEntityMessage}
 		<div class="result-row">
-			<Badge label="Deleted" variant="success" />
+			<Badge label={t('index.deleted')} variant="success" />
 			<span class="font-mono">{deleteEntityMessage}</span>
 		</div>
 	{/if}
 </Card>
 
-<Card
-	title="Batch Delete"
-	subtitle="Delete multiple files and entities in one request"
->
+<Card title={t('index.batchDelete')} subtitle={t('index.batchSubtitle')}>
 	<label class="field">
-		<span class="form-label">File paths (one per line)</span>
+		<span class="form-label">{t('index.batchFiles')}</span>
 		<textarea
 			class="text-input"
 			rows="4"
@@ -219,12 +220,12 @@
 			spellcheck="false"></textarea>
 	</label>
 	<label class="field">
-		<span class="form-label">Entity ids (separated by spaces or commas)</span>
+		<span class="form-label">{t('index.batchEntities')}</span>
 		<input
 			class="text-input text-input--inline"
 			type="text"
 			bind:value={batchEntitiesText}
-			placeholder="12 34 56"
+			placeholder={t('index.batchPlaceholder')}
 		/>
 	</label>
 	<div class="action-row">
@@ -233,7 +234,7 @@
 			onclick={requestBatchDelete}
 			disabled={busy || (!batchFilesText.trim() && !batchEntitiesText.trim())}
 		>
-			Batch Delete
+			{t('index.batchDelete')}
 		</Button>
 	</div>
 	{#if batchError}
@@ -241,9 +242,14 @@
 	{/if}
 	{#if batchResult}
 		<div class="result-row">
-			<Badge label={`${batchResult.files_deleted} files`} variant="success" />
 			<Badge
-				label={`${batchResult.entities_deleted} entities`}
+				label={t('index.filesDeleted', { count: batchResult.files_deleted })}
+				variant="success"
+			/>
+			<Badge
+				label={t('index.entitiesDeleted', {
+					count: batchResult.entities_deleted,
+				})}
 				variant="success"
 			/>
 		</div>
@@ -252,7 +258,7 @@
 
 {#if pendingDelete}
 	<Modal
-		title="Confirm delete?"
+		title={t('index.confirmTitle')}
 		onClose={() => {
 			if (!busy) pendingDelete = null;
 		}}
@@ -264,10 +270,10 @@
 				onclick={() => (pendingDelete = null)}
 				disabled={busy}
 			>
-				Cancel
+				{t('common.cancel')}
 			</Button>
 			<Button variant="danger" onclick={confirmDelete} disabled={busy}>
-				{busy ? 'Deleting...' : 'Confirm Delete'}
+				{busy ? t('project.deleting') : t('index.confirmBtn')}
 			</Button>
 		{/snippet}
 	</Modal>

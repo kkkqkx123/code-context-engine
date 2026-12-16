@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import ToolShell from '$lib/components/tools/ToolShell.svelte';
@@ -37,7 +38,7 @@
 				include_entity_info: includeEntityInfo,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? 'Find references failed';
+			error = errorMessage(e) ?? t('tools.referencesFailed');
 		} finally {
 			loading = false;
 		}
@@ -52,29 +53,29 @@
 
 <ToolShell {error}>
 	<ToolFormRow>
-		<ToolField label="File Path" wide>
+		<ToolField label={t('tools.filePath')} wide>
 			<input
 				class="text-input"
 				type="text"
 				bind:value={filePath}
-				placeholder="/path/to/file.ts"
+				placeholder={t('tools.filePlaceholder')}
 			/>
 		</ToolField>
-		<ToolField label="Line">
+		<ToolField label={t('tools.line')}>
 			<input class="text-input" type="number" min="1" bind:value={line} />
 		</ToolField>
-		<ToolField label="Column">
+		<ToolField label={t('tools.column')}>
 			<input class="text-input" type="number" min="1" bind:value={column} />
 		</ToolField>
-		<ToolField label="Symbol (optional)">
+		<ToolField label={t('tools.symbol')}>
 			<input
 				class="text-input"
 				type="text"
 				bind:value={symbol}
-				placeholder="authenticate"
+				placeholder={t('tools.symbolPlaceholder')}
 			/>
 		</ToolField>
-		<ToolField label="Context lines">
+		<ToolField label={t('tools.contextLines')}>
 			<input
 				class="text-input"
 				type="number"
@@ -86,7 +87,7 @@
 				}}
 			/>
 		</ToolField>
-		<ToolField label="Snippets">
+		<ToolField label={t('tools.snippets')}>
 			<select
 				class="text-input"
 				value={includeSnippet === true
@@ -102,7 +103,7 @@
 				<option value="off">Off</option>
 			</select>
 		</ToolField>
-		<ToolField label="Entity info">
+		<ToolField label={t('tools.entityInfo')}>
 			<select
 				class="text-input"
 				value={includeEntityInfo === true
@@ -119,14 +120,20 @@
 			</select>
 		</ToolField>
 		<Button onclick={handleFind} disabled={!filePath.trim() || loading}>
-			{#if loading}Searching...{:else}Find References{/if}
+			{#if loading}{t('tools.searching')}{:else}{t('tools.findReferences')}{/if}
 		</Button>
 	</ToolFormRow>
 
 	{#if result}
 		<div class="result-head">
-			<Badge label={`${result.total_count} references`} variant="info" />
-			<Badge label={`${result.file_count} files`} variant="default" />
+			<Badge
+				label={t('tools.referencesFound', { count: result.total_count })}
+				variant="info"
+			/>
+			<Badge
+				label={t('tools.filesFound', { count: result.file_count })}
+				variant="default"
+			/>
 		</div>
 		{#each result.references as group (group.path)}
 			<div class="ref-group">

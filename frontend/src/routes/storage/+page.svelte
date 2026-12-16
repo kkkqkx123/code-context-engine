@@ -10,6 +10,7 @@
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { storageStore } from '$lib/stores/storage.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { qdrantApi, type QdrantProcessStatus } from '$lib/api/qdrant';
 
 	let showConfirmDialog = $state(false);
@@ -86,15 +87,12 @@
 </script>
 
 <svelte:head>
-	<title>Storage - Code Context Engine</title>
+	<title>{t('storage.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
-		<PageHeader
-			title="Storage Management"
-			subtitle="Monitor storage health and manage index data"
-		/>
+		<PageHeader title={t('storage.title')} subtitle={t('storage.subtitle')} />
 
 		{#if storageStore.error}
 			<ErrorBanner
@@ -104,27 +102,28 @@
 		{/if}
 
 		<!-- Storage status overview: KPI row stays outside any Card -->
-		<h2 class="section-heading">Storage Components</h2>
+		<h2 class="section-heading">{t('storage.components')}</h2>
 		<p class="backend-note">
-			Active backends are read-only. Switching backends requires editing the
-			server configuration file, then restarting and performing a full reindex.
+			{t('storage.backendsNote')}
 		</p>
 		<div class="kpi-grid">
 			{#if storageStore.status}
 				<KpiCard
-					label={`Vector DB (${backendName(storageStore.status.vector_storage)})`}
+					label={`${t('layout.vectorDb')} (${backendName(storageStore.status.vector_storage)})`}
 				>
 					<Badge
 						label={storageStore.status.vector_storage.connected
-							? 'Connected'
-							: 'Disconnected'}
+							? t('health.connected')
+							: t('logs.disconnected')}
 						variant={storageStore.status.vector_storage.connected
 							? 'success'
 							: 'danger'}
 					/>
 					{#if storageStore.status.vector_storage.item_count > 0}
 						<span class="kpi-meta">
-							{storageStore.status.vector_storage.item_count} items
+							{t('storage.items', {
+								count: storageStore.status.vector_storage.item_count,
+							})}
 						</span>
 					{/if}
 					{#if storageStore.status.vector_storage.version}
@@ -135,48 +134,52 @@
 				</KpiCard>
 
 				<KpiCard
-					label={`BM25 Index (${backendName(storageStore.status.bm25_storage)})`}
+					label={`BM25 (${backendName(storageStore.status.bm25_storage)})`}
 				>
 					<Badge
 						label={storageStore.status.bm25_storage.connected
-							? 'Connected'
-							: 'Disconnected'}
+							? t('health.connected')
+							: t('logs.disconnected')}
 						variant={storageStore.status.bm25_storage.connected
 							? 'success'
 							: 'danger'}
 					/>
 					{#if storageStore.status.bm25_storage.item_count > 0}
 						<span class="kpi-meta">
-							{storageStore.status.bm25_storage.item_count} items
+							{t('storage.items', {
+								count: storageStore.status.bm25_storage.item_count,
+							})}
 						</span>
 					{/if}
 				</KpiCard>
 
 				<KpiCard
-					label={`Relations (${backendName(storageStore.status.relation_storage)})`}
+					label={`${t('layout.relations')} (${backendName(storageStore.status.relation_storage)})`}
 				>
 					<Badge
 						label={storageStore.status.relation_storage.connected
-							? 'Connected'
-							: 'Disconnected'}
+							? t('health.connected')
+							: t('logs.disconnected')}
 						variant={storageStore.status.relation_storage.connected
 							? 'success'
 							: 'danger'}
 					/>
 					{#if storageStore.status.relation_storage.item_count > 0}
 						<span class="kpi-meta">
-							{storageStore.status.relation_storage.item_count} relations
+							{t('storage.relations', {
+								count: storageStore.status.relation_storage.item_count,
+							})}
 						</span>
 					{/if}
 				</KpiCard>
 			{:else}
-				<LoadingState message="Loading storage status..." />
+				<LoadingState message={t('storage.loading')} />
 			{/if}
 		</div>
 
 		{#if storageStore.status && storageStore.status.total_disk_usage_mb > 0}
 			<div class="disk-usage">
-				<span class="label">Total Disk Usage:</span>
+				<span class="label">{t('storage.diskUsage')}</span>
 				<span class="value"
 					>{storageStore.status.total_disk_usage_mb.toFixed(1)} MB</span
 				>
@@ -185,10 +188,10 @@
 
 		<!-- Qdrant Process Management -->
 		{#if qdrantManaged}
-			<Card title="Qdrant Process" subtitle="Subprocess lifecycle management">
+			<Card title={t('storage.qdrant')} subtitle={t('storage.qdrantSubtitle')}>
 				<div class="process-info">
 					<div class="process-row">
-						<span class="form-label">Status</span>
+						<span class="form-label">{t('storage.status')}</span>
 						<Badge
 							label={formatQdrantStatus(qdrantStatus)}
 							variant={qdrantStatus.type === 'Failed'
@@ -210,38 +213,36 @@
 						onclick={() => handleQdrantAction('start')}
 						disabled={qdrantLoading || qdrantIsRunning() || qdrantIsBusy()}
 					>
-						Start
+						{t('storage.start')}
 					</Button>
 					<Button
 						variant="secondary"
 						onclick={() => handleQdrantAction('stop')}
 						disabled={qdrantLoading || !qdrantIsRunning() || qdrantIsBusy()}
 					>
-						Stop
+						{t('storage.stop')}
 					</Button>
 					<Button
 						variant="secondary"
 						onclick={() => handleQdrantAction('restart')}
 						disabled={qdrantLoading || qdrantIsBusy()}
 					>
-						Restart
+						{t('storage.restart')}
 					</Button>
 				</div>
 			</Card>
 		{/if}
 
 		<!-- Clear Index -->
-		<Card
-			title="Clear Index"
-			subtitle="Remove all index data for the current project"
-		>
+		<Card title={t('storage.clearTitle')} subtitle={t('storage.clearSubtitle')}>
 			<p class="clear-warning">
-				This action will permanently delete all index data for the current
-				project. This cannot be undone.
+				{t('storage.clearWarning')}
 			</p>
 			<div class="reload-actions">
 				<Button onclick={handleClearIndex} disabled={storageStore.isLoading}>
-					{#if storageStore.isLoading}Clearing...{:else}Clear All Index Data{/if}
+					{#if storageStore.isLoading}{t('storage.clearing')}{:else}{t(
+							'storage.clearAll',
+						)}{/if}
 				</Button>
 			</div>
 		</Card>
@@ -249,15 +250,19 @@
 </div>
 
 {#if showConfirmDialog}
-	<Modal title="Confirm Clear Operation" onClose={cancelClear}>
+	<Modal title={t('storage.confirmTitle')} onClose={cancelClear}>
 		<p>
 			This action will permanently delete all index data for the current
 			project. This cannot be undone.
 		</p>
 		{#snippet actions()}
-			<Button variant="secondary" onclick={cancelClear}>Cancel</Button>
+			<Button variant="secondary" onclick={cancelClear}
+				>{t('common.cancel')}</Button
+			>
 			<Button onclick={confirmClear} disabled={storageStore.isLoading}>
-				{#if storageStore.isLoading}Clearing...{:else}Confirm Clear{/if}
+				{#if storageStore.isLoading}{t('storage.clearing')}{:else}{t(
+						'storage.confirmClear',
+					)}{/if}
 			</Button>
 		{/snippet}
 	</Modal>

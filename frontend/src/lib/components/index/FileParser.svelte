@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { indexApi, type ParseResult } from '$lib/api/index';
 	import Card from '../ui/Card.svelte';
 	import Button from '../ui/Button.svelte';
@@ -27,7 +28,7 @@
 			const result = await indexApi.parseFile(filePath);
 			parseResult = result;
 		} catch (err) {
-			error = errorMessage(err) || 'Failed to parse file';
+			error = errorMessage(err) || t('index.parseFailed');
 		} finally {
 			isLoading = false;
 		}
@@ -40,10 +41,7 @@
 	}
 </script>
 
-<Card
-	title="File Parser Preview"
-	subtitle="Parse single file and view extracted entities"
->
+<Card title={t('index.parserTitle')} subtitle={t('index.parserSubtitle')}>
 	<div class="parser-section">
 		<form
 			onsubmit={(e) => {
@@ -52,23 +50,23 @@
 			}}
 		>
 			<Input
-				label="File Path"
+				label={t('index.filePath')}
 				type="text"
 				bind:value={filePath}
 				required={true}
-				placeholder="/path/to/file.rs"
+				placeholder={t('index.parserPlaceholder')}
 			/>
 
 			<div class="form-actions">
 				<Button type="submit" variant="primary" disabled={isLoading}>
 					{#if isLoading}
-						Parsing...
+						{t('index.parsing')}
 					{:else}
-						Parse File
+						{t('index.parseFile')}
 					{/if}
 				</Button>
 				<Button type="button" variant="secondary" onclick={resetForm}>
-					Clear
+					{t('index.clear')}
 				</Button>
 			</div>
 		</form>
@@ -81,34 +79,38 @@
 	{#if parseResult}
 		<div class="results-section">
 			<div class="result-header">
-				<h3>Parse Results</h3>
+				<h3>{t('index.parseResults')}</h3>
 				<div class="tool-form-row">
 					<Badge variant="active">{parseResult.language}</Badge>
 					<span class="entity-count mono-label"
-						>{parseResult.entities.length} entities found</span
+						>{t('index.entitiesFound', {
+							count: parseResult.entities.length,
+						})}</span
 					>
 				</div>
 			</div>
 
 			<div class="file-info">
-				<span class="form-label">File:</span>
+				<span class="form-label">{t('index.fileTerm')}</span>
 				<span class="info-value">{parseResult.file_path}</span>
 			</div>
 
 			<div class="entities-list">
-				<h4>Extracted Entities</h4>
+				<h4>{t('index.extracted')}</h4>
 				{#if parseResult.entities.length === 0}
 					<p class="empty-hint empty-hint--compact">
-						No entities found in this file
+						{t('index.noEntities')}
 					</p>
 				{:else}
 					{#each parseResult.entities as entity (entity.id || entity.name)}
 						<div class="entity-item surface">
 							<div class="entity-header">
 								<span class="entity-type mono-label"
-									>{entity.kind || 'Unknown'}</span
+									>{entity.kind || t('index.unknown')}</span
 								>
-								<span class="entity-name">{entity.name || 'Unnamed'}</span>
+								<span class="entity-name"
+									>{entity.name || t('index.unnamed')}</span
+								>
 							</div>
 							{#if entity.signature}
 								<p class="entity-description">
@@ -117,9 +119,12 @@
 							{/if}
 							{#if entity.start_line != null}
 								<div class="entity-location">
-									<span class="location-label">Location:</span>
+									<span class="location-label">{t('index.location')}</span>
 									<span class="location-value">
-										Line {entity.start_line} - {entity.end_line}
+										{t('index.lineRange', {
+											start: entity.start_line,
+											end: entity.end_line ?? '',
+										})}
 									</span>
 								</div>
 							{/if}
@@ -130,7 +135,7 @@
 
 			{#if parseResult.entities.length > 0}
 				<div class="raw-data">
-					<h4>Raw JSON Output</h4>
+					<h4>{t('index.rawJson')}</h4>
 					<CodeBlock
 						language="json"
 						code={JSON.stringify(parseResult.entities, null, 2)}

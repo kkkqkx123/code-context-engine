@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { localeStore, t } from '$lib/i18n/locale.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
@@ -22,7 +23,7 @@
 			stats = response.statistics;
 			statsElapsedMs = response.elapsed_ms;
 		} catch (e) {
-			statsError = errorMessage(e) ?? 'Failed to load index statistics';
+			statsError = errorMessage(e) ?? t('index.statsFailed');
 		} finally {
 			statsLoading = false;
 		}
@@ -37,48 +38,65 @@
 </script>
 
 <div class="maintenance">
-	<Card title="Index Statistics" subtitle="Counts across all storage backends">
+	<Card title={t('index.statsTitle')} subtitle={t('index.statsSubtitle')}>
 		<div class="stats-actions">
 			<Button variant="secondary" onclick={loadStats} disabled={statsLoading}>
-				{statsLoading ? 'Loading...' : 'Refresh Stats'}
+				{statsLoading ? t('common.loading') : t('index.refreshStats')}
 			</Button>
 		</div>
 		{#if statsError}
 			<InlineError message={statsError} />
 		{:else if statsLoading}
-			<p class="stats-loading">Loading statistics...</p>
+			<p class="stats-loading">{t('index.loadingStats')}</p>
 		{:else if stats}
 			<div class="stats-grid">
 				<div class="stat-item">
-					<span class="stat-label">Files</span>
-					<span class="stat-value">{stats.total_files.toLocaleString()}</span>
-				</div>
-				<div class="stat-item">
-					<span class="stat-label">Entities</span>
-					<span class="stat-value">{stats.total_entities.toLocaleString()}</span
+					<span class="stat-label">{t('index.statFiles')}</span>
+					<span class="stat-value"
+						>{stats.total_files.toLocaleString(
+							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+						)}</span
 					>
 				</div>
 				<div class="stat-item">
-					<span class="stat-label">Relations</span>
+					<span class="stat-label">{t('index.statEntities')}</span>
 					<span class="stat-value"
-						>{stats.total_relations.toLocaleString()}</span
+						>{stats.total_entities.toLocaleString(
+							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+						)}</span
 					>
 				</div>
 				<div class="stat-item">
-					<span class="stat-label">Vectors</span>
-					<span class="stat-value">{stats.total_vectors.toLocaleString()}</span>
+					<span class="stat-label">{t('index.statRelations')}</span>
+					<span class="stat-value"
+						>{stats.total_relations.toLocaleString(
+							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+						)}</span
+					>
 				</div>
 				<div class="stat-item">
-					<span class="stat-label">BM25 Docs</span>
+					<span class="stat-label">{t('index.statVectors')}</span>
 					<span class="stat-value"
-						>{stats.total_bm25_documents.toLocaleString()}</span
+						>{stats.total_vectors.toLocaleString(
+							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+						)}</span
+					>
+				</div>
+				<div class="stat-item">
+					<span class="stat-label">{t('index.statBm25')}</span>
+					<span class="stat-value"
+						>{stats.total_bm25_documents.toLocaleString(
+							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+						)}</span
 					>
 				</div>
 			</div>
-			<p class="stats-meta mono">query took {statsElapsedMs} ms</p>
+			<p class="stats-meta mono">
+				{t('index.queryTook', { ms: statsElapsedMs })}
+			</p>
 		{:else}
 			<p class="empty-hint">
-				Load the current statistics for the selected project.
+				{t('index.loadStatsHint')}
 			</p>
 		{/if}
 	</Card>

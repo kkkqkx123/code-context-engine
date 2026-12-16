@@ -15,6 +15,7 @@
 	import type { GraphDirection } from '$lib/api/graph';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	type SeedMode = 'focus' | 'overview' | 'path' | 'subgraph';
 	type ExternalEdgesMode = 'default' | 'on' | 'off';
@@ -94,17 +95,17 @@
 </script>
 
 <div class="seed-bar">
-	<section class="seed-section surface" aria-label="Load a graph view">
-		<h2 class="eyebrow-title">Load</h2>
+	<section class="seed-section surface" aria-label={t('graph.loadView')}>
+		<h2 class="eyebrow-title">{t('graph.load')}</h2>
 		<div class="seed-section-body">
-			<div class="seed-mode" role="group" aria-label="Seed mode">
+			<div class="seed-mode" role="group" aria-label={t('graph.seedMode')}>
 				<Button
 					variant="tab"
 					size="xs"
 					active={seedMode === 'focus'}
 					onclick={() => (seedMode = 'focus')}
 				>
-					Focus entity
+					{t('graph.focusEntity')}
 				</Button>
 				<Button
 					variant="tab"
@@ -112,7 +113,7 @@
 					active={seedMode === 'overview'}
 					onclick={() => (seedMode = 'overview')}
 				>
-					Project overview
+					{t('graph.projectOverview')}
 				</Button>
 				<Button
 					variant="tab"
@@ -120,7 +121,7 @@
 					active={seedMode === 'path'}
 					onclick={() => (seedMode = 'path')}
 				>
-					Find path
+					{t('graph.findPath')}
 				</Button>
 				<Button
 					variant="tab"
@@ -128,7 +129,7 @@
 					active={seedMode === 'subgraph'}
 					onclick={() => (seedMode = 'subgraph')}
 				>
-					Subgraph
+					{t('graph.subgraph')}
 				</Button>
 			</div>
 
@@ -136,28 +137,28 @@
 				<input
 					class="text-input"
 					type="text"
-					placeholder="Symbol name, path#name or id…"
+					placeholder={t('graph.seedPlaceholder')}
 					bind:value={seedId}
 					onkeydown={handleSeedKeydown}
-					aria-label="Entity id to focus on"
+					aria-label={t('graph.seedLabel')}
 				/>
 				<label class="graph-inline-field">
-					<span class="graph-inline-label">Depth</span>
+					<span class="graph-inline-label">{t('graph.depth')}</span>
 					<input
 						class="text-input text-input--narrow"
 						type="number"
 						min="1"
 						max="4"
 						bind:value={egoDepth}
-						aria-label="Neighborhood depth"
+						aria-label={t('graph.neighborhoodDepth')}
 					/>
 				</label>
 				<label class="graph-inline-field">
-					<span class="graph-inline-label">Dir</span>
+					<span class="graph-inline-label">{t('graph.dir')}</span>
 					<select
 						class="text-input text-input--narrow"
 						bind:value={egoDirection}
-						aria-label="Traversal direction"
+						aria-label={t('graph.traversalDir')}
 					>
 						<option value="both">both</option>
 						<option value="out">out</option>
@@ -168,10 +169,10 @@
 				<input
 					class="text-input"
 					type="text"
-					placeholder="Start entity id…"
+					placeholder={t('graph.pathStartPlaceholder')}
 					bind:value={pathStart}
 					onkeydown={handleSeedKeydown}
-					aria-label="Path start entity id"
+					aria-label={t('graph.pathStartLabel')}
 				/>
 				<span class="path-arrow" aria-hidden="true"
 					><Icon name="arrow-right" /></span
@@ -179,41 +180,41 @@
 				<input
 					class="text-input"
 					type="text"
-					placeholder="End entity id…"
+					placeholder={t('graph.pathEndPlaceholder')}
 					bind:value={pathEnd}
 					onkeydown={handleSeedKeydown}
-					aria-label="Path end entity id"
+					aria-label={t('graph.pathEndLabel')}
 				/>
 				<label class="graph-inline-field">
-					<span class="graph-inline-label">Depth</span>
+					<span class="graph-inline-label">{t('graph.depth')}</span>
 					<input
 						class="text-input text-input--narrow"
 						type="number"
 						min="1"
 						max="100"
 						bind:value={pathDepth}
-						aria-label="Path maximum search depth"
+						aria-label={t('graph.pathDepthLabel')}
 					/>
 				</label>
 			{:else if seedMode === 'subgraph'}
 				<input
 					class="text-input text-input--wide"
 					type="text"
-					placeholder="Comma-separated entity ids…"
+					placeholder={t('graph.subgraphPlaceholder')}
 					bind:value={subgraphIds}
 					onkeydown={handleSeedKeydown}
-					aria-label="Entity ids for induced subgraph"
+					aria-label={t('graph.subgraphLabel')}
 				/>
 			{:else}
 				<label class="graph-inline-field">
-					<span class="graph-inline-label">Limit</span>
+					<span class="graph-inline-label">{t('graph.limit')}</span>
 					<input
 						class="text-input text-input--narrow"
 						type="number"
 						min="1"
 						max="10000"
 						bind:value={overviewLimit}
-						aria-label="Overview node limit"
+						aria-label={t('graph.overviewLimit')}
 					/>
 				</label>
 			{/if}
@@ -223,24 +224,24 @@
 				size="xs"
 				onclick={onRunSeed}
 				disabled={loading}
-				title="Replace the working set with the seeded view"
+				title={t('graph.replaceWorkingSet')}
 			>
-				{loading ? 'Loading…' : 'Load'}
+				{loading ? t('graph.loading') : t('graph.load')}
 			</Button>
 		</div>
 	</section>
 
-	<section class="seed-section surface" aria-label="Impact analysis">
-		<h2 class="eyebrow-title">Impact</h2>
+	<section class="seed-section surface" aria-label={t('graph.impactAnalysis')}>
+		<h2 class="eyebrow-title">{t('graph.impact')}</h2>
 		<div class="seed-section-body">
-			<div class="impact-mode" role="group" aria-label="Impact mode">
+			<div class="impact-mode" role="group" aria-label={t('graph.impactMode')}>
 				<Button
 					variant="tab"
 					size="xs"
 					active={impactMode === 'file'}
 					onclick={() => (impactMode = 'file')}
 				>
-					File
+					{t('graph.file')}
 				</Button>
 				<Button
 					variant="tab"
@@ -248,47 +249,47 @@
 					active={impactMode === 'entity'}
 					onclick={() => (impactMode = 'entity')}
 				>
-					Entity
+					{t('graph.entity')}
 				</Button>
 			</div>
 			{#if impactMode === 'file'}
 				<input
 					class="text-input text-input--inline"
 					type="text"
-					placeholder="Impact: file path…"
+					placeholder={t('graph.impactFilePlaceholder')}
 					bind:value={impactFile}
 					onkeydown={handleImpactKeydown}
-					aria-label="File path for impact analysis"
+					aria-label={t('graph.impactFileLabel')}
 				/>
 			{:else}
 				<input
 					class="text-input text-input--inline"
 					type="text"
-					placeholder="Impact: entity id…"
+					placeholder={t('graph.impactEntityPlaceholder')}
 					bind:value={impactEntity}
 					onkeydown={handleImpactKeydown}
-					aria-label="Entity id for impact analysis"
+					aria-label={t('graph.impactEntityLabel')}
 				/>
 				<label class="graph-inline-field">
-					<span class="graph-inline-label">Scope</span>
+					<span class="graph-inline-label">{t('graph.scope')}</span>
 					<select
 						class="text-input text-input--narrow"
 						bind:value={impactScope}
-						aria-label="Entity impact scope"
+						aria-label={t('graph.impactScopeLabel')}
 					>
 						<option value="entity">entity</option>
 						<option value="file">file</option>
 					</select>
 				</label>
 				<label class="graph-inline-field">
-					<span class="graph-inline-label">Depth</span>
+					<span class="graph-inline-label">{t('graph.depth')}</span>
 					<input
 						class="text-input text-input--narrow"
 						type="number"
 						min="1"
 						max="50"
 						bind:value={impactDepth}
-						aria-label="Entity impact depth"
+						aria-label={t('graph.impactDepthLabel')}
 					/>
 				</label>
 			{/if}
@@ -297,66 +298,66 @@
 				size="xs"
 				onclick={onRunImpact}
 				disabled={impactBusy}
-				title="Highlight direct and indirect dependents"
+				title={t('graph.highlightDependents')}
 			>
-				{impactBusy ? 'Analyzing…' : 'Impact'}
+				{impactBusy ? t('graph.analyzing') : t('graph.impact')}
 			</Button>
 			{#if showClear}
 				<Button
 					variant="secondary"
 					size="xs"
 					onclick={onClearImpact}
-					title="Clear impact highlighting"
+					title={t('graph.clearImpact')}
 				>
-					Clear
+					{t('graph.clear')}
 				</Button>
 			{/if}
 		</div>
 	</section>
 
-	<section class="seed-section surface" aria-label="Module relations">
-		<h2 class="eyebrow-title">Module</h2>
+	<section class="seed-section surface" aria-label={t('graph.moduleRelations')}>
+		<h2 class="eyebrow-title">{t('graph.module')}</h2>
 		<div class="seed-section-body">
 			<input
 				class="text-input text-input--inline"
 				type="text"
-				placeholder="Module: file path…"
+				placeholder={t('graph.moduleFilePlaceholder')}
 				bind:value={impactFile}
 				onkeydown={handleModuleKeydown}
-				aria-label="File path for module relations"
+				aria-label={t('graph.moduleFileLabel')}
 			/>
 			<Button
 				variant="secondary"
 				size="xs"
 				onclick={onRunModule}
 				disabled={moduleLoading}
-				title="Query exports, callers and imports for this file"
+				title={t('graph.queryModule')}
 			>
-				{moduleLoading ? 'Querying…' : 'Module'}
+				{moduleLoading ? t('graph.querying') : t('graph.module')}
 			</Button>
 		</div>
 	</section>
 </div>
 
-<details class="adv-filter" aria-label="Server-side filters">
-	<summary>Advanced server filters — applies on next load only</summary>
+<details class="adv-filter" aria-label={t('graph.serverFilters')}>
+	<summary>{t('graph.advFilters')}</summary>
 	<div class="adv-filter-body">
 		<label class="graph-inline-field">
-			<span class="graph-inline-label">Relation types</span>
+			<span class="graph-inline-label">{t('graph.relationTypes')}</span>
 			<input
 				class="text-input text-input--wide"
 				type="text"
-				placeholder="call.direct, inheritance, … (empty = all)"
+				placeholder={t('graph.relationTypesPlaceholder')}
 				bind:value={serverRelationTypes}
-				aria-label="Server-side relation type filter"
+				aria-label={t('graph.relationTypesLabel')}
 			/>
 		</label>
 		<label class="graph-inline-field">
-			<span class="graph-inline-label">External edges</span>
+			<span class="graph-inline-label">{t('graph.externalEdges')}</span>
 			<select
 				class="text-input text-input--narrow"
 				bind:value={serverIncludeExternal}
-				aria-label="Include external edges on the server"
+				aria-label={t('graph.serverExternalLabel')}
 			>
 				<option value="default">default</option>
 				<option value="on">on</option>
@@ -364,8 +365,7 @@
 			</select>
 		</label>
 		<span class="adv-filter-hint">
-			Server filters apply only when a seed loads and replace the working set.
-			Domain toggles stay client-side only and affect the current view.
+			{t('graph.serverFiltersHint')}
 		</span>
 	</div>
 </details>

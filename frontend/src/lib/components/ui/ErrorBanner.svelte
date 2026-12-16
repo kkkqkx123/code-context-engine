@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface Props {
 		message?: string;
@@ -38,7 +39,7 @@
 			type="button"
 			class="error-banner-dismiss"
 			onclick={() => onDismiss?.()}
-			aria-label="Dismiss error"
+			aria-label={t('common.dismissError')}
 		>
 			<Icon name="close" />
 		</button>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import SplitPane from '$lib/components/ui/SplitPane.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -53,7 +54,7 @@
 		{#snippet left()}
 			<div class="tool-input">
 				<ToolFormRow>
-					<ToolField label="Language">
+					<ToolField label={t('tools.language')}>
 						<select id="fold-language" class="text-input" bind:value={language}>
 							<option value="rust">Rust</option>
 							<option value="python">Python</option>
@@ -63,18 +64,18 @@
 							<option value="java">Java</option>
 						</select>
 					</ToolField>
-					<ToolField label="File Name (optional)" wide>
+					<ToolField label={t('tools.fileName')} wide>
 						<input
 							id="fold-filename"
 							type="text"
 							bind:value={fileName}
-							placeholder="e.g., main.rs"
+							placeholder={t('tools.fileNamePlaceholder')}
 							class="text-input"
 						/>
 					</ToolField>
 				</ToolFormRow>
 				<ToolFormRow>
-					<ToolField label="Max Tokens">
+					<ToolField label={t('tools.maxTokens')}>
 						<input
 							id="fold-tokens"
 							type="number"
@@ -84,7 +85,7 @@
 							class="text-input"
 						/>
 					</ToolField>
-					<ToolField label="Mode">
+					<ToolField label={t('tools.mode')}>
 						<select id="fold-mode" class="text-input" bind:value={mode}>
 							<option value="detailed">Detailed</option>
 							<option value="minimal">Minimal</option>
@@ -93,11 +94,11 @@
 				</ToolFormRow>
 				<textarea
 					bind:value={text}
-					placeholder="Enter code to fold into a symbol skeleton..."
+					placeholder={t('tools.codePlaceholder')}
 					class="code-textarea"></textarea>
 				<ToolActions>
 					<Button onclick={handleFold} disabled={!text.trim() || loading}>
-						{#if loading}Folding...{:else}Fold{/if}
+						{#if loading}{t('tools.folding')}{:else}{t('tools.foldBtn')}{/if}
 					</Button>
 				</ToolActions>
 			</div>
@@ -121,7 +122,7 @@
 					</div>
 					<pre class="fold-output">{result.folded_text}</pre>
 				{:else}
-					<EmptyState fill message="Folded skeleton will appear here..." />
+					<EmptyState fill message={t('tools.foldedHere')} />
 				{/if}
 			</div>
 		{/snippet}

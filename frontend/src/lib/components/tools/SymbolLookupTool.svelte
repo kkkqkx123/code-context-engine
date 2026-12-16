@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
@@ -44,17 +45,17 @@
 
 <ToolShell {error}>
 	<ToolFormRow>
-		<ToolField label="File Path" wide>
+		<ToolField label={t('tools.filePath')} wide>
 			<input
 				id="symbol-file-path"
 				class="text-input"
 				type="text"
 				bind:value={filePath}
-				placeholder="/path/to/file.ts"
+				placeholder={t('tools.filePlaceholder')}
 			/>
 		</ToolField>
 
-		<ToolField label="Language">
+		<ToolField label={t('tools.language')}>
 			<select id="symbol-language" class="text-input" bind:value={language}>
 				<option value="typescript">TypeScript</option>
 				<option value="javascript">JavaScript</option>
@@ -66,7 +67,9 @@
 		</ToolField>
 
 		<Button onclick={handleGetSymbols} disabled={!filePath.trim() || loading}>
-			{#if loading}Extracting...{:else}Extract Symbols{/if}
+			{#if loading}{t('tools.extracting')}{:else}{t(
+					'tools.extractSymbols',
+				)}{/if}
 		</Button>
 	</ToolFormRow>
 
@@ -75,14 +78,16 @@
 			(r: FileSymbolResult) => r.symbols ?? [],
 		)}
 		<div class="symbols-results">
-			<h3 class="results-title mono-label">Found {symbols.length} Symbol(s)</h3>
+			<h3 class="results-title mono-label">
+				{t('tools.foundSymbols', { count: symbols.length })}
+			</h3>
 			<div class="table-wrap">
 				<table class="table">
 					<thead>
 						<tr>
-							<th>Name</th>
-							<th>Kind</th>
-							<th>Location</th>
+							<th>{t('tools.colName')}</th>
+							<th>{t('tools.colKind')}</th>
+							<th>{t('tools.colLocation')}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -90,7 +95,12 @@
 							<tr>
 								<td class="sym-name">{sym.name}</td>
 								<td><Badge label={sym.kind} variant="default" /></td>
-								<td class="font-mono">Lines {sym.line}-{sym.end_line}</td>
+								<td class="font-mono"
+									>{t('tools.lines', {
+										start: sym.line,
+										end: sym.end_line,
+									})}</td
+								>
 							</tr>
 						{/each}
 					</tbody>
@@ -98,10 +108,7 @@
 			</div>
 		</div>
 	{:else if !loading}
-		<EmptyState
-			padded
-			message="Symbol extraction results will appear here..."
-		/>
+		<EmptyState padded message={t('tools.symbolsHere')} />
 	{/if}
 </ToolShell>
 

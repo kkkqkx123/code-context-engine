@@ -6,6 +6,7 @@
 	 * survive tab switches; the page owns every request.
 	 */
 	import Card from '$lib/components/ui/Card.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
@@ -50,12 +51,9 @@
 	}: Props = $props();
 </script>
 
-<Card
-	title="Project Runtime Config"
-	subtitle="Merged global defaults plus project overrides (full document)"
->
+<Card title={t('config.runtimeTitle')} subtitle={t('config.runtimeSubtitle')}>
 	{#if runtimeLoading && !runtimeLoaded}
-		<p class="empty-hint">Loading runtime config...</p>
+		<p class="empty-hint">{t('config.loadingRuntime')}</p>
 	{:else}
 		<div class="version-row">
 			<span class="form-label">Project #{projectId}</span>
@@ -64,7 +62,9 @@
 			{/if}
 			{#if validateResult}
 				<Badge
-					label={validateResult.valid ? 'Global Valid' : 'Global Invalid'}
+					label={validateResult.valid
+						? t('config.globalValid')
+						: t('config.globalInvalid')}
 					variant={validateResult.valid ? 'active' : 'inactive'}
 				/>
 			{/if}
@@ -77,7 +77,7 @@
 			class="config-editor"
 			bind:value={runtimeText}
 			spellcheck="false"
-			aria-label="Project runtime configuration JSON"></textarea>
+			aria-label={t('config.runtimeJson')}></textarea>
 
 		<div class="reload-actions reload-actions--split">
 			<Button
@@ -85,10 +85,14 @@
 				disabled={reloading || runtimeLoading}
 				variant="secondary"
 			>
-				{#if reloading}Reloading...{:else}Reload From File{/if}
+				{#if reloading}{t('config.reloading')}{:else}{t(
+						'config.reloadFromFile',
+					)}{/if}
 			</Button>
 			<Button onclick={onSave} disabled={runtimeSaving || runtimeLoading}>
-				{#if runtimeSaving}Saving...{:else}Save Runtime Config{/if}
+				{#if runtimeSaving}{t('config.saving')}{:else}{t(
+						'config.saveRuntime',
+					)}{/if}
 			</Button>
 		</div>
 
@@ -99,13 +103,15 @@
 		{#if runtimeResult}
 			<div class="reload-result">
 				<Badge
-					label={runtimeResult.success ? 'Success' : 'Failed'}
+					label={runtimeResult.success
+						? t('config.success')
+						: t('config.failed')}
 					variant={runtimeResult.success ? 'active' : 'inactive'}
 				/>
 				<Badge
 					label={runtimeResult.hot_reload_applied
-						? 'Hot Reload'
-						: 'Restart Needed'}
+						? t('config.hotReload')
+						: t('config.restartNeeded')}
 					variant={runtimeResult.hot_reload_applied ? 'success' : 'warning'}
 				/>
 				<span class="reload-message">{runtimeResult.message}</span>
@@ -114,7 +120,7 @@
 
 		{#if reloadMessage}
 			<div class="reload-result">
-				<Badge label="Reloaded" variant="active" />
+				<Badge label={t('config.reloaded')} variant="active" />
 				<span class="reload-message">{reloadMessage}</span>
 			</div>
 		{/if}

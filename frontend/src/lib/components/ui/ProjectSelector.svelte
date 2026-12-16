@@ -8,6 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	let selectId = 'project-select';
 
@@ -25,13 +26,13 @@
 <div class="project-selector">
 	{#if projectStore.projects.length === 0}
 		<a class="empty-link" href={resolve('/projects')} onclick={goToProjects}>
-			Create a project
+			{t('project.create')}
 		</a>
 	{:else}
 		<select
 			id={selectId}
 			class="project-select"
-			aria-label="Current Project"
+			aria-label={t('project.current')}
 			title={projectStore.currentProject?.root_path ?? ''}
 			onchange={handleChange}
 		>

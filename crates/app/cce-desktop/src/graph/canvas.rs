@@ -15,8 +15,8 @@ use compograph_render::WaypointStore;
 use compograph_render::{
     COMPOUND_PADDING, Camera, DetailLevel, EDGE_AGGREGATION_THRESHOLD, EdgeDash, EdgePaintOptions,
     EdgeStyle, ExportRequest, ExportScope, ExportSnapshot, GraphTokens, HIGHLIGHT_EDGE_TINT,
-    HOVER_NODE_FILL, ImageCache, LabelStyle, LodParams, NodeContent, NodeFill, NodeShape, NodeStyle,
-    PaintedContainer, SELECTED_NODE_FILL, build_minimap, encode_png, export_pixels,
+    HOVER_NODE_FILL, ImageCache, LabelStyle, LodParams, NodeContent, NodeFill, NodeShape,
+    NodeStyle, PaintedContainer, SELECTED_NODE_FILL, build_minimap, encode_png, export_pixels,
     paint_arrows_for_level, paint_edge_labels_for, paint_edges_for, paint_labels_for,
     paint_nodes_for_level, scc_fill, world_viewport_rect,
 };
@@ -31,7 +31,6 @@ use crate::design_tokens::{self, Section};
 use crate::graph::model::{self, CanvasNode, LayoutKind, NODE_HALF_EXTENT, Topology};
 
 /// Requests the canvas sends to its host panel.
-
 mod events;
 mod layout_consts;
 mod interaction;

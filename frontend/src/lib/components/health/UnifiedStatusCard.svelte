@@ -9,26 +9,26 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
 	import { healthStore } from '$lib/stores/health.svelte';
+	import { localeStore, t } from '$lib/i18n/locale.svelte';
 	import { serviceBadge } from '$lib/utils/health-badge';
 </script>
 
-<Card
-	title="Unified Status"
-	subtitle="Aggregated health across all external services"
->
+<Card title={t('health.unified')} subtitle={t('health.unifiedSubtitle')}>
 	{#if healthStore.unified}
 		<div class="card-grid">
 			<div class="service-item">
-				<div class="service-label mono-label">Overall</div>
+				<div class="service-label mono-label">{t('health.overall')}</div>
 				<Badge
-					label={serviceBadge(healthStore.unified.healthy).label}
+					label={t(serviceBadge(healthStore.unified.healthy).labelKey)}
 					variant={serviceBadge(healthStore.unified.healthy).variant}
 				/>
 			</div>
 			<div class="service-item">
-				<div class="service-label mono-label">Qdrant</div>
+				<div class="service-label mono-label">{t('health.qdrant')}</div>
 				<Badge
-					label={serviceBadge(healthStore.unified.qdrant?.reachable).label}
+					label={t(
+						serviceBadge(healthStore.unified.qdrant?.reachable).labelKey,
+					)}
 					variant={serviceBadge(healthStore.unified.qdrant?.reachable).variant}
 				/>
 				{#if healthStore.unified.qdrant?.message}
@@ -38,9 +38,11 @@
 				{/if}
 			</div>
 			<div class="service-item">
-				<div class="service-label mono-label">Embedding</div>
+				<div class="service-label mono-label">{t('health.embedding')}</div>
 				<Badge
-					label={serviceBadge(healthStore.unified.embedding?.reachable).label}
+					label={t(
+						serviceBadge(healthStore.unified.embedding?.reachable).labelKey,
+					)}
 					variant={serviceBadge(healthStore.unified.embedding?.reachable)
 						.variant}
 				/>
@@ -51,9 +53,9 @@
 				{/if}
 			</div>
 			<div class="service-item">
-				<div class="service-label mono-label">BM25</div>
+				<div class="service-label mono-label">{t('health.bm25')}</div>
 				<Badge
-					label={serviceBadge(healthStore.unified.bm25?.reachable).label}
+					label={t(serviceBadge(healthStore.unified.bm25?.reachable).labelKey)}
 					variant={serviceBadge(healthStore.unified.bm25?.reachable).variant}
 				/>
 				{#if healthStore.unified.bm25?.message}
@@ -65,17 +67,19 @@
 		</div>
 		{#if healthStore.lastUpdated}
 			<div class="updated-row">
-				<span class="updated-label mono-label">Last updated</span>
+				<span class="updated-label mono-label">{t('health.lastUpdated')}</span>
 				<span class="updated-value"
-					>{healthStore.lastUpdated.toLocaleTimeString()}</span
+					>{healthStore.lastUpdated.toLocaleTimeString(
+						localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+					)}</span
 				>
 			</div>
 		{/if}
 	{:else}
 		<LoadingState
-			message={healthStore.isLoading
-				? 'Loading health status...'
-				: 'No health data yet'}
+			message="{healthStore.isLoading
+				? t('health.loading')
+				: t('health.noData')}}"
 		/>
 	{/if}
 </Card>

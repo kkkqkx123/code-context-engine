@@ -316,8 +316,7 @@ impl LogsView {
                 ]
             })
             .collect();
-        let mut block =
-            surface(cx).child(data_grid(PanelKind::Logs, &columns, &rows, &mut *cx));
+        let mut block = surface(cx).child(data_grid(PanelKind::Logs, &columns, &rows, &mut *cx));
         if let Some(client) = ClientStore::client(cx) {
             for file in files {
                 block = block.child(hint(

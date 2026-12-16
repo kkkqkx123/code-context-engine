@@ -11,6 +11,7 @@
 	import LoadingState from './LoadingState.svelte';
 	import InlineError from './InlineError.svelte';
 	import Button from './Button.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	interface LazyPanelProps {
 		loader: () => Promise<{ default: Component<P> }>;
@@ -22,8 +23,8 @@
 	let {
 		loader,
 		componentProps = {} as P,
-		loadingMessage = 'Loading panel…',
-		errorMessage = 'Failed to load this panel',
+		loadingMessage,
+		errorMessage,
 	}: LazyPanelProps = $props();
 
 	let Loaded = $state<Component<P> | null>(null);
@@ -72,13 +73,15 @@
 		<Loaded {...componentProps} />
 	{:else if failed}
 		<div class="lazy-fallback">
-			<InlineError message={errorMessage} />
-			<Button variant="secondary" size="xs" onclick={load}>Retry</Button>
+			<InlineError message={errorMessage ?? t('common.panelLoadFailed')} />
+			<Button variant="secondary" size="xs" onclick={load}
+				>{t('common.retry')}</Button
+			>
 		</div>
 	{:else}
 		<div class="lazy-sentinel" bind:this={sentinel}></div>
 		{#if loading}
-			<LoadingState message={loadingMessage} />
+			<LoadingState message={loadingMessage ?? t('common.loadingPanel')} />
 		{/if}
 	{/if}
 </div>

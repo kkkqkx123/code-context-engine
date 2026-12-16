@@ -2,7 +2,6 @@
 
 use super::*;
 
-
 /// Neutral fills used when a node kind is not in the palette.
 pub(crate) const DEFAULT_FILL: u32 = 0xf1f5f9;
 pub(crate) const DEFAULT_STROKE: u32 = 0x94a3b8;

@@ -17,6 +17,7 @@ import {
 import { type CallChainNode } from '../api/search';
 import { toAppError, type AppError } from '../utils/errors';
 import { projectStore } from './project.svelte';
+import { t } from '$lib/i18n/locale.svelte';
 
 export interface EntityState {
 	currentEntity: FunctionInfo | null;
@@ -78,7 +79,7 @@ class EntityStore {
 		} catch (error) {
 			console.error('Failed to load function:', error);
 			this.isLoading = false;
-			this.error = toAppError(error, 'Failed to load function details');
+			this.error = toAppError(error, t('entities.functionFailed'));
 		}
 	}
 
@@ -101,7 +102,7 @@ class EntityStore {
 		} catch (error) {
 			console.error('Failed to load class:', error);
 			this.isLoading = false;
-			this.error = toAppError(error, 'Failed to load class details');
+			this.error = toAppError(error, t('entities.classFailed'));
 		}
 	}
 
@@ -193,7 +194,7 @@ class EntityStore {
 		} catch (error) {
 			console.error('Failed to load classification stats:', error);
 			this.isLoading = false;
-			this.error = toAppError(error, 'Failed to load classification stats');
+			this.error = toAppError(error, t('entities.statsFailed'));
 			return null;
 		}
 	}
@@ -216,7 +217,7 @@ class EntityStore {
 		} catch (error) {
 			console.error('Failed to load classification relations:', error);
 			this.isLoading = false;
-			this.error = toAppError(error, 'Failed to load classification relations');
+			this.error = toAppError(error, t('entities.relationsFailed'));
 			return null;
 		}
 	}

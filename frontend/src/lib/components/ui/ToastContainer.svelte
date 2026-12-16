@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toastStore } from '$lib/stores/toast.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	type ToastIcon = 'success' | 'error' | 'warning' | 'info';
@@ -29,7 +30,7 @@
 				type="button"
 				class="toast-dismiss"
 				onclick={() => toastStore.dismiss(toast.id)}
-				aria-label="Dismiss notification"
+				aria-label={t('common.dismissNotification')}
 			>
 				<Icon name="close" />
 			</button>

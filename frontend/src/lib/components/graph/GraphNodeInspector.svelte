@@ -20,12 +20,13 @@
 	import {
 		CONFIDENCE_META,
 		NODE_KINDS,
-		domainLabel,
+		domainLabelKey,
 		edgeConfidence,
 		normalizeNodeKind,
 		relationLabel,
 	} from '$lib/utils/graph-domains';
 	import { clampPositive } from '$lib/utils/graph-params';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type {
 		GraphEdge,
 		GraphNode,
@@ -95,40 +96,42 @@
 	}
 </script>
 
-<aside class="inspector surface" aria-label="Node inspector">
+<aside class="inspector surface" aria-label={t('graph.nodeInspector')}>
 	{#if node}
 		<h2 class="inspector-title">{node.label}</h2>
 		<dl class="meta-list">
-			<dt class="mono-label">Kind</dt>
+			<dt class="mono-label">{t('graph.kindTerm')}</dt>
 			<dd>
 				{node.kind}
 				<span class="kind-note"
-					>{NODE_KINDS[normalizeNodeKind(node.kind)].description}</span
+					>{t(NODE_KINDS[normalizeNodeKind(node.kind)].descriptionKey)}</span
 				>
 			</dd>
-			<dt class="mono-label">Location</dt>
+			<dt class="mono-label">{t('graph.locationTerm')}</dt>
 			<dd class="font-mono">
 				{node.source_file || node.source_location
 					? `${node.source_file || '—'}:${node.source_location || ''}`
 					: '—'}
 			</dd>
-			<dt class="mono-label">Community</dt>
+			<dt class="mono-label">{t('graph.communityTerm')}</dt>
 			<dd>{communities[node.id] ?? '—'}</dd>
 		</dl>
 
 		<div class="inspector-actions">
 			<Button variant="secondary" size="xs" onclick={() => openEntity(node.id)}>
-				Open entity
+				{t('search.openEntity')}
 			</Button>
 			<Button variant="secondary" size="xs" onclick={() => onExpand(node.id)}>
-				Expand
+				{t('graph.expandNode')}
 			</Button>
 			<Button variant="secondary" size="xs" onclick={() => onCenter(node.id)}>
-				Center
+				{t('graph.centerNode')}
 			</Button>
 		</div>
 
-		<h3 class="eyebrow-title">Relations ({edges.length})</h3>
+		<h3 class="eyebrow-title">
+			{t('graph.relations', { count: edges.length })}
+		</h3>
 		<ul class="relation-list">
 			{#each edges.slice(0, 40) as edge (edge.source + edge.target + edge.relation)}
 				{@const outgoing = edge.source === node.id}
@@ -139,7 +142,9 @@
 						<Badge variant={outgoing ? 'active' : 'default'}>
 							{outgoing ? 'OUT' : 'IN'}
 						</Badge>
-						<span class="relation-domain mono-label">{domainLabel(edge)}</span>
+						<span class="relation-domain mono-label"
+							>{t(domainLabelKey(edge))}</span
+						>
 					</div>
 					<p class="relation-name">{relationLabel(edge.relation)}</p>
 					<div class="peer-actions">
@@ -156,20 +161,17 @@
 							size="xs"
 							onclick={() => onFocusEntity(peerId)}
 						>
-							Focus
+							{t('graph.focusPeer')}
 						</Button>
 					</div>
 					<p
 						class="relation-confidence mono-label"
-						title={CONFIDENCE_META[confidence].description}
+						title={t(CONFIDENCE_META[confidence].descriptionKey)}
 					>
-						{CONFIDENCE_META[confidence].label}
+						{t(CONFIDENCE_META[confidence].labelKey)}
 					</p>
 					{#if edge.cfg_condition}
-						<p
-							class="relation-guard mono"
-							title="Conditional-compilation guard"
-						>
+						<p class="relation-guard mono" title={t('graph.condGuard')}>
 							cfg({edge.cfg_condition})
 						</p>
 					{/if}
@@ -177,7 +179,7 @@
 			{/each}
 			{#if edges.length === 0}
 				<li class="empty-hint empty-hint--compact">
-					No loaded relations for this node.
+					{t('graph.noLoadedRelations')}
 				</li>
 			{/if}
 		</ul>
@@ -185,16 +187,16 @@
 		<h3 class="eyebrow-title">
 			Structural relations
 			{#if query.stale}
-				<Badge variant="warning" label="Stale" />
+				<Badge variant="warning" label={t('graph.stale')} />
 			{/if}
 		</h3>
 		<div class="structural-controls">
 			<label class="graph-inline-field">
-				<span class="graph-inline-label">Kind</span>
+				<span class="graph-inline-label">{t('graph.kind')}</span>
 				<select
 					class="text-input"
 					bind:value={structuralKind}
-					aria-label="Structural relation family"
+					aria-label={t('graph.structuralFamily')}
 				>
 					{#each STRUCTURAL_KINDS as kind (kind)}
 						<option value={kind}>{kind}</option>
@@ -202,25 +204,25 @@
 				</select>
 			</label>
 			<label class="graph-inline-field">
-				<span class="graph-inline-label">Dir</span>
+				<span class="graph-inline-label">{t('graph.dir')}</span>
 				<select
 					class="text-input text-input--narrow"
 					bind:value={structuralDirection}
-					aria-label="Structural direction"
+					aria-label={t('graph.structuralDir')}
 				>
 					<option value="out">out</option>
 					<option value="in">in</option>
 				</select>
 			</label>
 			<label class="graph-inline-field">
-				<span class="graph-inline-label">Limit</span>
+				<span class="graph-inline-label">{t('graph.limit')}</span>
 				<input
 					class="text-input text-input--narrow"
 					type="number"
 					min="1"
 					max="2000"
 					bind:value={structuralLimit}
-					aria-label="Structural result limit"
+					aria-label={t('graph.structuralLimit')}
 				/>
 			</label>
 			<Button
@@ -229,7 +231,7 @@
 				onclick={runStructural}
 				disabled={query.loading}
 			>
-				{query.loading ? 'Querying…' : 'Query'}
+				{query.loading ? t('graph.querying') : t('graph.query')}
 			</Button>
 		</div>
 		{#if query.error}
@@ -237,18 +239,20 @@
 		{:else if query.data !== null && structuralFor === node.id}
 			{#if query.data.relations.length === 0}
 				<p class="empty-hint empty-hint--compact">
-					No {query.data.kind} relations for this entity ({query.data
-						.direction}).
+					{t('graph.noStructural', {
+						kind: query.data.kind,
+						direction: query.data.direction,
+					})}
 				</p>
 			{:else}
 				<p class="structural-hint">
-					{query.data.relations.length} relation{query.data.relations.length ===
-					1
-						? ''
-						: 's'}
+					{query.data.relations.length === 1
+						? t('graph.structuralOne')
+						: t('graph.structuralMany', { count: query.data.relations.length })}
 					{#if query.data.truncated}
-						of {query.data.total_relations ?? query.data.relations.length} — increase
-						the limit for the full list.
+						{t('graph.structuralTruncated', {
+							total: query.data.total_relations ?? query.data.relations.length,
+						})}
 					{/if}
 				</p>
 				<ul class="relation-list structural-list">
@@ -266,14 +270,14 @@
 									size="xs"
 									onclick={() => openEntity(relation.entity_id)}
 								>
-									Open
+									{t('graph.openPeer')}
 								</Button>
 								<Button
 									variant="ghost"
 									size="xs"
 									onclick={() => onFocusEntity(relation.entity_id)}
 								>
-									Focus
+									{t('graph.focusPeer')}
 								</Button>
 							</div>
 						</li>
@@ -282,14 +286,11 @@
 			{/if}
 		{:else}
 			<p class="empty-hint empty-hint--compact">
-				Pick a relation family and run the query.
+				{t('graph.pickFamily')}
 			</p>
 		{/if}
 	{:else}
-		<EmptyState
-			message="No node selected"
-			hint="Click a node in the canvas to inspect it"
-		/>
+		<EmptyState message={t('graph.noNode')} hint={t('graph.clickNode')} />
 	{/if}
 </aside>
 

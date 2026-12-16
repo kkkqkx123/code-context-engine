@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -88,14 +89,14 @@
 </script>
 
 <svelte:head>
-	<title>Summary Generator - Code Context Engine</title>
+	<title>{t('summary.headTitle')}</title>
 </svelte:head>
 
 <div class="page">
 	<div class="container">
 		<PageHeader
-			title="Summary Generator"
-			subtitle="Generate natural language summaries of code files"
+			title={t('summary.title')}
+			subtitle={t('summary.subtitle')}
 			scope="global"
 		/>
 
@@ -104,18 +105,15 @@
 		{/if}
 
 		<!-- Input Card -->
-		<Card
-			title="Summary Input"
-			subtitle="Select files or directories to summarize"
-		>
+		<Card title={t('summary.input')} subtitle={t('summary.inputSubtitle')}>
 			<Tabs
 				variant="underline"
-				label="Summary input modes"
+				label={t('summary.modes')}
 				active={activeTab}
 				tabs={[
-					{ id: 'single', label: 'Single File' },
-					{ id: 'batch', label: 'Batch Files' },
-					{ id: 'directory', label: 'Directory Scan' },
+					{ id: 'single', label: t('summary.single') },
+					{ id: 'batch', label: t('summary.batch') },
+					{ id: 'directory', label: t('summary.directory') },
 				]}
 				onSelect={(id) => (activeTab = id as typeof activeTab)}
 			/>
@@ -123,7 +121,9 @@
 			<!-- Single File Mode -->
 			{#if activeTab === 'single'}
 				<div class="input-group">
-					<label class="form-label" for="file-path">File Path</label>
+					<label class="form-label" for="file-path"
+						>{t('summary.filePath')}</label
+					>
 					<Input
 						id="file-path"
 						type="text"
@@ -137,7 +137,7 @@
 			{#if activeTab === 'batch'}
 				<div class="input-group">
 					<label class="form-label" for="file-paths"
-						>File Paths (one per line)</label
+						>{t('summary.filePaths')}</label
 					>
 					<textarea
 						id="file-paths"
@@ -145,14 +145,17 @@
 						bind:value={filePathsText}
 						placeholder="/path/to/file1.rs\n/path/to/file2.ts"
 						rows="6"></textarea>
-					<span class="field-hint">{filePaths.length} file(s) entered</span>
+					<span class="field-hint"
+						>{t('summary.filesEntered', { count: filePaths.length })}</span
+					>
 				</div>
 			{/if}
 
 			<!-- Directory Mode -->
 			{#if activeTab === 'directory'}
 				<div class="input-group">
-					<label class="form-label" for="dir-path">Directory Path</label>
+					<label class="form-label" for="dir-path">{t('summary.dirPath')}</label
+					>
 					<Input
 						id="dir-path"
 						type="text"
@@ -163,7 +166,7 @@
 				<div class="form-grid">
 					<div class="input-group">
 						<label class="form-label" for="dir-ext"
-							>Extensions (comma-separated)</label
+							>{t('summary.extensions')}</label
 						>
 						<Input
 							id="dir-ext"
@@ -174,7 +177,7 @@
 					</div>
 					<div class="input-group">
 						<label class="form-label" for="dir-exclude"
-							>Exclude Dirs (comma-separated)</label
+							>{t('summary.excludeDirs')}</label
 						>
 						<Input
 							id="dir-exclude"
@@ -187,7 +190,7 @@
 				<div class="input-group checkbox-group">
 					<Toggle
 						checked={respectGitignore}
-						label="Respect .gitignore"
+						label={t('summary.gitignore')}
 						onchange={(e) => (respectGitignore = e.checked)}
 					/>
 				</div>
@@ -195,7 +198,9 @@
 
 			<div class="generate-actions">
 				<Button onclick={handleGenerate} disabled={loading}>
-					{#if loading}Generating...{:else}Generate Summary{/if}
+					{#if loading}{t('summary.generating')}{:else}{t(
+							'summary.generate',
+						)}{/if}
 				</Button>
 			</div>
 		</Card>
@@ -203,13 +208,25 @@
 		<!-- Results -->
 		{#if result}
 			<div class="kpi-grid">
-				<KpiCard label="Success" value={String(result.success_count)} />
-				<KpiCard label="Failed" value={String(result.failed_count)} />
-				<KpiCard label="Time" value={formatMs(result.elapsed_ms)} />
+				<KpiCard
+					label={t('summary.success')}
+					value={String(result.success_count)}
+				/>
+				<KpiCard
+					label={t('summary.failed')}
+					value={String(result.failed_count)}
+				/>
+				<KpiCard
+					label={t('summary.time')}
+					value={formatMs(result.elapsed_ms)}
+				/>
 			</div>
 			<Card
-				title="Summaries"
-				subtitle={`${result.success_count} of ${result.total_files} files succeeded`}
+				title={t('summary.summaries')}
+				subtitle={t('summary.summariesSubtitle', {
+					success: result.success_count,
+					total: result.total_files,
+				})}
 			>
 				{#if (result.warnings ?? []).length > 0}
 					{#each result.warnings ?? [] as warn (warn)}
@@ -225,25 +242,43 @@
 									<span class="summary-file">{item.file_path}</span>
 									<Badge label={item.language} variant="info" />
 									{#if !item.success}
-										<Badge label="Failed" variant="danger" />
+										<Badge label={t('summary.itemFailed')} variant="danger" />
 									{/if}
 								</summary>
 								<div class="summary-body">
 									{#if !item.success && item.error}
-										<InlineError message={`Error: ${item.error}`} />
+										<InlineError
+											message={t('summary.errorPrefix', {
+												message: item.error ?? '',
+											})}
+										/>
 									{:else}
 										<p class="summary-text">{item.summary}</p>
 										<div class="summary-meta">
-											<span>{item.entity_count} entities</span>
-											<span>{item.line_count} lines</span>
+											<span
+												>{t('summary.entities', {
+													count: item.entity_count,
+												})}</span
+											>
+											<span
+												>{t('summary.lines', { count: item.line_count })}</span
+											>
 											{#if item.tags.length > 0}
-												<span>Tags: {item.tags.join(', ')}</span>
+												<span
+													>{t('summary.tags', {
+														tags: item.tags.join(', '),
+													})}</span
+												>
 											{/if}
-											<span>Importance: {item.importance_level}</span>
+											<span
+												>{t('summary.importance', {
+													level: item.importance_level,
+												})}</span
+											>
 										</div>
 										{#if item.main_entities.length > 0}
 											<div class="summary-entities">
-												<h4 class="mono-label">Entities</h4>
+												<h4 class="mono-label">{t('summary.entitiesTitle')}</h4>
 												<ul>
 													{#each item.main_entities as entity (entity)}
 														<li>{entity}</li>
@@ -253,14 +288,16 @@
 										{/if}
 										{#if item.imports.length > 0}
 											<div class="summary-entities">
-												<h4 class="mono-label">Imports</h4>
+												<h4 class="mono-label">{t('summary.importsTitle')}</h4>
 												<ul>
 													{#each item.imports.slice(0, 20) as imp (imp)}
 														<li>{imp}</li>
 													{/each}
 													{#if item.imports.length > 20}
 														<li class="more">
-															... and {item.imports.length - 20} more
+															{t('summary.moreImports', {
+																count: item.imports.length - 20,
+															})}
 														</li>
 													{/if}
 												</ul>

@@ -232,12 +232,7 @@ impl MetricsView {
                     })
                     .collect();
                 surface(cx)
-                    .child(data_grid(
-                        PanelKind::Metrics,
-                        &columns,
-                        &cells,
-                        &mut *cx,
-                    ))
+                    .child(data_grid(PanelKind::Metrics, &columns, &cells, &mut *cx))
                     .into_any_element()
             }
         }

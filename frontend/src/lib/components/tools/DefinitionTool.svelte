@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -34,7 +35,7 @@
 				include_body: includeBody,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? 'Goto definition failed';
+			error = errorMessage(e) ?? t('tools.definitionFailed');
 		} finally {
 			loading = false;
 		}
@@ -43,34 +44,34 @@
 
 <ToolShell {error}>
 	<ToolFormRow>
-		<ToolField label="File Path" wide>
+		<ToolField label={t('tools.filePath')} wide>
 			<input
 				class="text-input"
 				type="text"
 				bind:value={filePath}
-				placeholder="/path/to/file.ts"
+				placeholder={t('tools.filePlaceholder')}
 			/>
 		</ToolField>
-		<ToolField label="Line">
+		<ToolField label={t('tools.line')}>
 			<input class="text-input" type="number" min="1" bind:value={line} />
 		</ToolField>
-		<ToolField label="Column">
+		<ToolField label={t('tools.column')}>
 			<input class="text-input" type="number" min="1" bind:value={column} />
 		</ToolField>
 		<Button onclick={handleGoto} disabled={!filePath.trim() || loading}>
-			{#if loading}Resolving...{:else}Goto Definition{/if}
+			{#if loading}{t('tools.resolving')}{:else}{t('tools.gotoDefinition')}{/if}
 		</Button>
 	</ToolFormRow>
 
 	<Toggle
 		checked={includeBody}
-		label="Include definition body"
+		label={t('tools.includeBody')}
 		onchange={(e) => (includeBody = e.checked)}
 	/>
 
 	{#if result}
 		{#if result.definitions.length === 0}
-			<p class="empty-hint">No definition found at the given position.</p>
+			<p class="empty-hint">{t('tools.noDefinition')}</p>
 		{:else}
 			{#each result.definitions as def, i (i)}
 				<div class="def-card">

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { logsApi, type LogFileInfo } from '$lib/api/logs';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -59,30 +60,30 @@
 	}
 </script>
 
-<Card title="Log Files" subtitle="Rotate, download and clean up log files">
+<Card title={t('logs.filesCard')} subtitle={t('logs.filesCardSubtitle')}>
 	{#if error}
 		<InlineError message={error} />
 	{/if}
 	<Toolbar>
-		<span class="count">{files.length} file(s)</span>
+		<span class="count">{t('logs.fileCount', { count: files.length })}</span>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={refresh} disabled={loading}>
-				{loading ? 'Loading...' : 'Refresh'}
+				{loading ? t('common.loading') : t('health.refresh')}
 			</Button>
-			<Button variant="secondary" onclick={rotate}>Rotate Now</Button>
+			<Button variant="secondary" onclick={rotate}>{t('logs.rotate')}</Button>
 		{/snippet}
 	</Toolbar>
 	{#if files.length === 0}
-		<EmptyState message="No log files found." />
+		<EmptyState message={t('logs.noFiles')} />
 	{:else}
 		<div class="table-wrap">
 			<table class="table">
 				<thead>
 					<tr>
-						<th>Name</th>
-						<th>Size</th>
-						<th>Modified</th>
-						<th>Actions</th>
+						<th>{t('logs.colName')}</th>
+						<th>{t('logs.colSize')}</th>
+						<th>{t('logs.colModified')}</th>
+						<th>{t('logs.colActions')}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -97,14 +98,14 @@
 										class="download-link mono-label"
 										href={logsApi.downloadUrl(f.name)}
 										target="_blank"
-										rel="external">Download</a
+										rel="external">{t('logs.download')}</a
 									>
 									<Button
 										variant="danger"
 										size="xs"
 										onclick={() => askDelete(f.name)}
 									>
-										Delete
+										{t('logs.delete')}
 									</Button>
 								</div>
 							</td>
@@ -117,15 +118,17 @@
 </Card>
 
 {#if deleteTarget}
-	<Modal title="Delete log file?" onClose={() => (deleteTarget = null)}>
+	<Modal title={t('logs.deleteTitle')} onClose={() => (deleteTarget = null)}>
 		<p>
-			Log file <span class="font-mono">{deleteTarget}</span> will be permanently removed.
+			{t('logs.deleteBody', { name: deleteTarget })}
 		</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => (deleteTarget = null)}>
-				Cancel
+				{t('common.cancel')}
 			</Button>
-			<Button variant="danger" onclick={confirmDelete}>Delete</Button>
+			<Button variant="danger" onclick={confirmDelete}
+				>{t('logs.delete')}</Button
+			>
 		{/snippet}
 	</Modal>
 {/if}

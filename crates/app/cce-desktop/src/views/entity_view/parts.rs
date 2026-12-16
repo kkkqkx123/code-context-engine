@@ -254,12 +254,7 @@ impl EntityView {
         }
         surface(cx)
             .child(hint(SharedString::from(summary), cx))
-            .child(data_grid(
-                PanelKind::Entities,
-                columns,
-                rows,
-                &mut *cx,
-            ))
+            .child(data_grid(PanelKind::Entities, columns, rows, &mut *cx))
             .into_any_element()
     }
 }

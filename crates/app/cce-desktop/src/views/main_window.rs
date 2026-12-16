@@ -6,6 +6,7 @@
 
 use std::{rc::Rc, sync::Mutex, time::Duration};
 
+use gpui_kit::base::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::{
     ActiveTheme as _, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -19,11 +20,11 @@ use gpui_kit::component::{
     status_bar::StatusBar,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
-use gpui_kit::base::{ResizableState, h_resizable, resizable_panel};
 
 use crate::dock_layout::{self, LAYOUT_VERSION};
 use crate::i18n::{locale, set_locale, t};

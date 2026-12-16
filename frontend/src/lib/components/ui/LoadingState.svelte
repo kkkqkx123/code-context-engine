@@ -1,17 +1,19 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 
+	import { t } from '$lib/i18n/locale.svelte';
+
 	interface Props {
 		message?: string;
 		children?: Snippet;
 	}
 
-	let { message = 'Loading...', children }: Props = $props();
+	let { message, children }: Props = $props();
 </script>
 
 <div class="loading-state">
-	{#if message}
-		{message}
+	{#if message ?? t('common.loading')}
+		{message ?? t('common.loading')}
 	{:else}
 		{@render children?.()}
 	{/if}

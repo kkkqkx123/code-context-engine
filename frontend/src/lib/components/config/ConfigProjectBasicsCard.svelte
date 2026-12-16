@@ -6,6 +6,7 @@
 	 * and save.
 	 */
 	import Card from '$lib/components/ui/Card.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -43,12 +44,9 @@
 	}: Props = $props();
 </script>
 
-<Card
-	title="Project Basics"
-	subtitle="Identity and file filters stored in the project registry"
->
+<Card title={t('config.basicsTitle')} subtitle={t('config.basicsSubtitle')}>
 	{#if basicLoading && !basicLoaded}
-		<p class="empty-hint">Loading project...</p>
+		<p class="empty-hint">{t('config.loadingProject')}</p>
 	{:else}
 		<p class="reload-description">
 			Root path is managed at creation time and cannot be changed here:
@@ -56,36 +54,47 @@
 		</p>
 		<div class="form-grid">
 			<label class="form-field">
-				<span class="form-label">Name</span>
-				<Input bind:value={basicName} placeholder="Project name" />
-			</label>
-			<label class="form-field">
-				<span class="form-label">Extensions (comma separated)</span>
-				<Input bind:value={basicExtensions} placeholder="rs, py, ts" />
-			</label>
-			<label class="form-field">
-				<span class="form-label">Exclude dirs (comma separated)</span>
+				<span class="form-label">{t('config.nameLabel')}</span>
 				<Input
-					bind:value={basicExcludeDirs}
-					placeholder="target, node_modules"
+					bind:value={basicName}
+					placeholder={t('config.namePlaceholder')}
 				/>
 			</label>
 			<label class="form-field">
-				<span class="form-label">Ignore patterns (comma separated)</span>
-				<Input bind:value={basicIgnorePatterns} placeholder="*.log, dist" />
+				<span class="form-label">{t('config.extsLabel')}</span>
+				<Input
+					bind:value={basicExtensions}
+					placeholder={t('config.extsPlaceholder')}
+				/>
+			</label>
+			<label class="form-field">
+				<span class="form-label">{t('config.excludeLabel')}</span>
+				<Input
+					bind:value={basicExcludeDirs}
+					placeholder={t('config.excludePlaceholder')}
+				/>
+			</label>
+			<label class="form-field">
+				<span class="form-label">{t('config.ignoreLabel')}</span>
+				<Input
+					bind:value={basicIgnorePatterns}
+					placeholder={t('config.ignorePlaceholder')}
+				/>
 			</label>
 		</div>
 		<div class="toggle-row">
 			<Toggle
 				checked={basicRespectGitignore}
-				label="Respect .gitignore"
+				label={t('config.gitignore')}
 				onchange={(e) => (basicRespectGitignore = e.checked)}
 			/>
 		</div>
 
 		<div class="reload-actions">
 			<Button onclick={onSave} disabled={basicSaving || basicLoading}>
-				{#if basicSaving}Saving...{:else}Save Basics{/if}
+				{#if basicSaving}{t('config.saving')}{:else}{t(
+						'config.saveBasics',
+					)}{/if}
 			</Button>
 		</div>
 
@@ -94,7 +103,7 @@
 		{/if}
 		{#if basicResult}
 			<div class="reload-result">
-				<Badge label="Saved" variant="active" />
+				<Badge label={t('config.saved')} variant="active" />
 				<span class="reload-message">{basicResult}</span>
 			</div>
 		{/if}
