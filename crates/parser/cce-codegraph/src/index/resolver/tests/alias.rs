@@ -82,6 +82,8 @@ fn test_alias_call_resolves_under_original_symbol_name() {
         relation_type: RelationType::DirectCall,
         span: Span::default(),
         stdlib_category: None,
+
+        argument_count: None,
     });
     let mut imports = cce_types::ImportTable::default();
     imports.add_standardized_import(

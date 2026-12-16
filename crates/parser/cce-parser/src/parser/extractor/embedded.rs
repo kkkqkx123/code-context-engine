@@ -314,6 +314,8 @@ impl EmbeddedParser {
                     relation_type: r.relation_type,
                     span,
                     stdlib_category: r.stdlib_category,
+
+                    argument_count: r.argument_count,
                 }
             })
             .collect();

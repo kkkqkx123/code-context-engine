@@ -151,8 +151,10 @@ impl FileHashCache {
     /// published through a manifest.
     pub fn active_epoch(&self) -> Result<Option<i64>, StorageError> {
         let conn = self.client.read_connection()?;
-        Ok(ProjectIndexManifestRepository::get_active(&conn, self.project_id)?
-            .map(|manifest| manifest.data_epoch))
+        Ok(
+            ProjectIndexManifestRepository::get_active(&conn, self.project_id)?
+                .map(|manifest| manifest.data_epoch),
+        )
     }
 
     /// Epoch baseline hashes are recorded against: the active generation's

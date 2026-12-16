@@ -205,8 +205,7 @@ fn test_published_manifest_epoch_is_read() {
 
     let store = in_memory_metadata_store().expect("in-memory store");
     block_on(store.ensure_project(7, "/tmp/test")).expect("project should be ensured");
-    block_on(store.manifest_begin_building(7, 5, "op-5", None))
-        .expect("begin building manifest");
+    block_on(store.manifest_begin_building(7, 5, "op-5", None)).expect("begin building manifest");
     block_on(store.manifest_mark_candidate_ready(7, "op-5")).expect("mark ready");
     block_on(store.manifest_activate(7, 5, 0, "op-5", None)).expect("activate manifest");
     let view = block_on(crate::query::filter::load_active_query_filter_from_store(
@@ -223,8 +222,7 @@ fn test_published_manifest_ignores_other_projects() {
 
     let store = in_memory_metadata_store().expect("in-memory store");
     block_on(store.ensure_project(7, "/tmp/test")).expect("project should be ensured");
-    block_on(store.manifest_begin_building(7, 9, "op-9", None))
-        .expect("begin building manifest");
+    block_on(store.manifest_begin_building(7, 9, "op-9", None)).expect("begin building manifest");
     block_on(store.manifest_mark_candidate_ready(7, "op-9")).expect("mark ready");
     block_on(store.manifest_activate(7, 9, 0, "op-9", None)).expect("activate manifest");
     let view = block_on(crate::query::filter::load_active_query_filter_from_store(

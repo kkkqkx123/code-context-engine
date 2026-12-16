@@ -88,6 +88,12 @@ impl LocalCallResolver {
         }
     }
 
+    /// Attach relation metrics after construction without losing config.
+    pub fn set_metrics(&mut self, metrics: Option<Arc<RelationMetrics>>) -> &mut Self {
+        self.metrics = metrics;
+        self
+    }
+
     /// Attach relation metrics for ambiguity monitoring
     pub fn with_metrics(metrics: Arc<RelationMetrics>) -> Self {
         Self {
@@ -159,6 +165,30 @@ impl LocalCallResolver {
         // caller scope chain used in tier 1.
         let by_id: HashMap<EntityId, &Entity> = entities.iter().map(|e| (e.id, e)).collect();
 
+        // Call order per (caller, span start), computed once. The previous
+        // per-call helper filtered and sorted every call of the caller for
+        // every relation (quadratic per file). First position wins on
+        // duplicate starts, preserving the helper's `position` semantics
+        // for synthetic zero spans.
+        let mut call_order_map: HashMap<(i64, usize), usize> = HashMap::new();
+        {
+            let mut by_caller: HashMap<i64, Vec<&Relation>> = HashMap::new();
+            for relation in &call_relations {
+                by_caller
+                    .entry(relation.caller_id)
+                    .or_default()
+                    .push(relation);
+            }
+            for (caller_id, mut caller_calls) in by_caller {
+                caller_calls.sort_by_key(|r| r.span.start_byte);
+                for (index, relation) in caller_calls.iter().enumerate() {
+                    call_order_map
+                        .entry((caller_id, relation.span.start_byte))
+                        .or_insert(index + 1);
+                }
+            }
+        }
+
         // Try to resolve callee for each call relation
         for relation in &call_relations {
             // Local calls are entity-scoped edges, so only entity-level
@@ -219,6 +249,17 @@ impl LocalCallResolver {
                     false
                 };
                 if is_self_loop {
+                    // A bare-name call that resolved to the caller's own
+                    // entity is direct recursion: the name matches exactly
+                    // one same-file callable and the callee is the caller,
+                    // which is strong evidence, not a fallback artifact.
+                    // Qualified names keep the suppression below unless
+                    // explicitly self-rooted.
+                    let is_bare_recursion =
+                        callee.id == caller_id && !callee_name.contains(['.', ':']);
+                    if is_bare_recursion {
+                        // fall through and keep the edge
+                    }
                     // For explicit `Self::method` or `self.method` recursion
                     // the raw name is qualified; keep it, otherwise drop the
                     // spurious edge.
@@ -237,7 +278,7 @@ impl LocalCallResolver {
                         || callee_name == "this"
                         || callee_name == "super"
                         || callee_name == "cls";
-                    if !is_explicit_self {
+                    if !is_explicit_self && !is_bare_recursion {
                         tracing::trace!(
                             "Suppressed self-loop: {} calling {} at {}:{}",
                             caller_id.0,
@@ -249,9 +290,9 @@ impl LocalCallResolver {
                     }
                 }
 
-                // Calculate call order
-                let call_order =
-                    Self::calculate_call_order(&relation.span, relation.caller_id, &call_relations);
+                let call_order = call_order_map
+                    .get(&(relation.caller_id, relation.span.start_byte))
+                    .copied();
 
                 local_calls.push(LocalCall {
                     caller: EntityId(relation.caller_id as u64),
@@ -376,32 +417,6 @@ impl LocalCallResolver {
         candidates[0]
     }
 
-    /// Calculate call order within a function
-    ///
-    /// Returns the sequence number of the call within the caller function.
-    fn calculate_call_order(
-        call_span: &cce_types::Span,
-        caller_id: i64,
-        relations: &[&Relation],
-    ) -> Option<usize> {
-        // Find all calls from this caller
-        let caller_calls: Vec<_> = relations
-            .iter()
-            .filter(|r| r.caller_id == caller_id && r.relation_type.is_call())
-            .copied()
-            .collect();
-
-        // Sort by call position
-        let mut sorted_calls = caller_calls.clone();
-        sorted_calls.sort_by_key(|r| r.span.start_byte);
-
-        // Find the position of current call
-        sorted_calls
-            .iter()
-            .position(|r| r.span.start_byte == call_span.start_byte)
-            .map(|pos| pos + 1) // 1-based indexing
-    }
-
     /// Resolve local calls from a ParsedFile
     ///
     /// Convenience method that extracts relations and entities from a ParsedFile
@@ -430,7 +445,7 @@ impl LocalCallResolver {
                 relation_type: r.relation_type,
                 span: r.span,
                 stdlib_category: r.stdlib_category,
-                argument_count: None,
+                argument_count: r.argument_count,
             })
             .collect();
 
@@ -764,6 +779,23 @@ mod tests {
     /// unrelated global entity downstream. They stay indexed through
     /// the dedicated file-relation path instead.
     #[test]
+    fn bare_name_direct_recursion_is_kept() {
+        // A bare call inside `foo` that resolves to `foo` itself is direct
+        // recursion (strong same-file evidence), not a fallback artifact.
+        let mut foo = create_test_function_entity(0, "foo");
+        foo.span.start_byte = 0;
+        foo.span.end_byte = 100;
+        let mut relation = create_test_relation(0, "foo");
+        relation.span.start_byte = 10;
+        relation.span.end_byte = 16;
+        let resolver = LocalCallResolver::new();
+        let local_calls =
+            resolver.resolve_with_source(&[relation], &[foo], Some("fn foo() { foo(1); }"));
+        assert_eq!(local_calls.len(), 1, "bare direct recursion edge is kept");
+        assert_eq!(local_calls[0].callee, EntityId(0));
+    }
+
+    #[test]
     fn file_level_call_records_produce_no_local_calls() {
         let resolver = LocalCallResolver::new();
 
@@ -779,6 +811,8 @@ mod tests {
                 relation_type: RelationType::DirectCall,
                 span: Span::default(),
                 stdlib_category: None,
+
+                argument_count: None,
             },
             cce_types::RawRelationData {
                 src: EntityId(1),
@@ -787,6 +821,8 @@ mod tests {
                 relation_type: RelationType::DirectCall,
                 span: Span::default(),
                 stdlib_category: None,
+
+                argument_count: None,
             },
         ];
         let parsed = cce_types::ParsedFile {

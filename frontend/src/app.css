@@ -1447,6 +1447,17 @@ html[data-theme='dark'] .sidebar .nav-item {
 	color: var(--gray-700);
 }
 
+html[data-theme='dark'] .sidebar .nav-item:hover {
+	color: var(--black);
+	background: var(--gray-100);
+}
+
+html[data-theme='dark'] .sidebar .nav-item.active {
+	color: var(--black);
+	border-left-color: var(--accent);
+	background: var(--gray-100);
+}
+
 html[data-theme='dark'] .sidebar .status-text {
 	color: var(--gray-600);
 }

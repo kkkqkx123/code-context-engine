@@ -14,6 +14,8 @@ fn test_resolve_delegates_to_batch_equivalently() {
         relation_type: RelationType::DirectCall,
         span: Span::default(),
         stdlib_category: None,
+
+        argument_count: None,
     });
 
     let mut callee = ParsedFile::new(Language::Rust, "callee.rs".to_string(), "");
@@ -83,6 +85,8 @@ fn test_debug_filter_drop_counted() {
             relation_type: RelationType::DirectCall,
             span: Span::default(),
             stdlib_category: None,
+
+            argument_count: None,
         });
     }
 

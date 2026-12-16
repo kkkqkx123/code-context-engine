@@ -303,7 +303,13 @@ impl MainWindow {
                 SidebarFooter::new().child(
                     div()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_color(
+                            crate::design_tokens::color(
+                                crate::design_tokens::Section::Chrome,
+                                "--chrome-muted",
+                            )
+                            .unwrap_or(theme.sidebar_foreground.opacity(0.55)),
+                        )
                         .child(status_base_url(cx)),
                 ),
             )

@@ -81,6 +81,12 @@ pub struct RawRelationData {
     /// Standard library category (if this is a stdlib relation)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stdlib_category: Option<StdlibCategory>,
+    /// Pre-computed argument count at the call site, carried from the
+    /// parser's `Relation` so downstream overload resolution does not
+    /// re-scan source text (which fails when the span covers only the
+    /// callee name). `None` when extraction did not compute it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_count: Option<usize>,
 }
 
 /// Parsed file result (pure parsing output)

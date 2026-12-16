@@ -249,151 +249,7 @@ impl IndexBuilder {
         project_root: &Path,
         symbol_table: &ProjectSymbolTable,
     ) -> usize {
-        if !self.config.policy.load_external_symbols {
-            return 0;
-        }
-
-        if self.config.policy.auto_detect_external_symbols {
-            tracing::debug!("auto_detect_external_symbols enabled, checking for external packages");
-        }
-
-        if let Some(cache_dir) = &self.config.policy.external_symbols_cache_dir
-            && self.load_from_cache(cache_dir, symbol_table)
-        {
-            tracing::info!("loaded external symbols from cache: {:?}", cache_dir);
-            return 0;
-        }
-
-        let deps = match self.config.package_data.external_dependencies.as_ref() {
-            Some(d) => d,
-            None => return 0,
-        };
-
-        let load_config = crate::external::loader::ExternalLoadConfig {
-            enabled: true,
-            max_packages_per_language: 256,
-            max_exports_per_package: 20_000,
-            verbose: tracing::enabled!(tracing::Level::INFO),
-        };
-
-        let mut loader = crate::external::loader::ExternalSymbolLoader::new(load_config);
-        let stats = loader.load_all_known(deps, project_root, symbol_table);
-
-        if stats.loaded > 0 {
-            tracing::info!(
-                "External symbol loading: {} packages loaded, {} already present, {} failed",
-                stats.loaded,
-                stats.already_loaded,
-                stats.failed
-            );
-            for (lang, count) in &stats.by_language {
-                tracing::info!("  {:?}: {} packages", lang, count);
-            }
-        }
-
-        if let Some(cache_dir) = &self.config.policy.external_symbols_cache_dir {
-            self.save_to_cache(cache_dir, symbol_table);
-        }
-
-        stats.loaded
-    }
-
-    fn load_from_cache(&self, cache_dir: &Path, symbol_table: &ProjectSymbolTable) -> bool {
-        let cache_file = cache_dir.join("external_symbols.cache");
-        if !cache_file.exists() {
-            return false;
-        }
-        // Expiry check: treat cache older than 7 days as stale
-        if let Ok(metadata) = std::fs::metadata(&cache_file)
-            && let Ok(modified) = metadata.modified()
-            && let Ok(elapsed) = modified.elapsed()
-            && elapsed.as_secs() > 7 * 24 * 3600
-        {
-            tracing::debug!("external symbols cache expired at {:?}", cache_file);
-            return false;
-        }
-        tracing::debug!("checking external symbols cache at {:?}", cache_file);
-        let content = match std::fs::read_to_string(&cache_file) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(
-                    "failed to read external symbols cache {:?}: {}",
-                    cache_file,
-                    e
-                );
-                return false;
-            }
-        };
-        let entries: Vec<crate::symbol_table::project::ExternalSymbolTable> =
-            match serde_json::from_str(&content) {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::warn!(
-                        "failed to deserialize external symbols cache {:?}: {}",
-                        cache_file,
-                        e
-                    );
-                    return false;
-                }
-            };
-        if entries.is_empty() {
-            return false;
-        }
-
-        for table in entries {
-            symbol_table.add_external_dep(table);
-        }
-        tracing::info!(
-            "loaded external symbols from cache: {:?} ({} packages)",
-            cache_dir,
-            symbol_table.all_external_deps().len()
-        );
-        true
-    }
-
-    fn save_to_cache(&self, cache_dir: &Path, symbol_table: &ProjectSymbolTable) {
-        let cache_file = cache_dir.join("external_symbols.cache");
-        tracing::debug!("saving external symbols cache to {:?}", cache_file);
-        if let Err(e) = std::fs::create_dir_all(cache_dir) {
-            tracing::warn!("failed to create cache dir {:?}: {}", cache_dir, e);
-            return;
-        }
-        let entries: Vec<crate::symbol_table::project::ExternalSymbolTable> = symbol_table
-            .all_external_deps()
-            .into_iter()
-            .map(|arc| (*arc).clone())
-            .collect();
-        if entries.is_empty() {
-            tracing::debug!("no external symbols to cache, skipping write");
-            return;
-        }
-        let content = match serde_json::to_string(&entries) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!("failed to serialize external symbols cache: {}", e);
-                return;
-            }
-        };
-        let tmp_file = cache_dir.join("external_symbols.cache.tmp");
-        if let Err(e) = std::fs::write(&tmp_file, content) {
-            tracing::warn!(
-                "failed to write external symbols cache tmp {:?}: {}",
-                tmp_file,
-                e
-            );
-            return;
-        }
-        if let Err(e) = std::fs::rename(&tmp_file, &cache_file) {
-            tracing::warn!(
-                "failed to rename external symbols cache {:?} -> {:?}: {}",
-                tmp_file,
-                cache_file,
-                e
-            );
-            let _ = std::fs::remove_file(&tmp_file);
-        } else {
-            tracing::debug!("saved external symbols cache to {:?}", cache_file);
-        }
+        load_external_symbols_into(&self.config, project_root, symbol_table)
     }
 
     /// Get a reference to the underlying index
@@ -806,6 +662,164 @@ impl IndexBuilder {
     }
 }
 
+fn load_external_symbols_into(
+    config: &BuilderConfig,
+    project_root: &Path,
+    symbol_table: &ProjectSymbolTable,
+) -> usize {
+    if !config.policy.load_external_symbols {
+        return 0;
+    }
+
+    if config.policy.auto_detect_external_symbols {
+        tracing::debug!("auto_detect_external_symbols enabled, checking for external packages");
+    }
+
+    if let Some(cache_dir) = &config.policy.external_symbols_cache_dir
+        && load_external_from_cache(cache_dir, symbol_table)
+    {
+        tracing::info!("loaded external symbols from cache: {:?}", cache_dir);
+        return 0;
+    }
+
+    let deps = match config.package_data.external_dependencies.as_ref() {
+        Some(d) => d,
+        None => return 0,
+    };
+    if !deps
+        .values()
+        .any(|list| list.iter().any(|dep| dep.is_external()))
+    {
+        return 0;
+    }
+
+    let load_config = crate::external::loader::ExternalLoadConfig {
+        enabled: true,
+        max_packages_per_language: 256,
+        max_exports_per_package: 20_000,
+        verbose: tracing::enabled!(tracing::Level::INFO),
+    };
+
+    let mut loader = crate::external::loader::ExternalSymbolLoader::new(load_config);
+    let stats = loader.load_all_known(deps, project_root, symbol_table);
+
+    if stats.loaded > 0 {
+        tracing::info!(
+            "External symbol loading: {} packages loaded, {} already present, {} failed",
+            stats.loaded,
+            stats.already_loaded,
+            stats.failed
+        );
+        for (lang, count) in &stats.by_language {
+            tracing::info!("  {:?}: {} packages", lang, count);
+        }
+    }
+
+    if let Some(cache_dir) = &config.policy.external_symbols_cache_dir {
+        save_external_to_cache(cache_dir, symbol_table);
+    }
+
+    stats.loaded
+}
+
+fn load_external_from_cache(cache_dir: &Path, symbol_table: &ProjectSymbolTable) -> bool {
+    let cache_file = cache_dir.join("external_symbols.cache");
+    if !cache_file.exists() {
+        return false;
+    }
+    // Expiry check: treat cache older than 7 days as stale
+    if let Ok(metadata) = std::fs::metadata(&cache_file)
+        && let Ok(modified) = metadata.modified()
+        && let Ok(elapsed) = modified.elapsed()
+        && elapsed.as_secs() > 7 * 24 * 3600
+    {
+        tracing::debug!("external symbols cache expired at {:?}", cache_file);
+        return false;
+    }
+    tracing::debug!("checking external symbols cache at {:?}", cache_file);
+    let content = match std::fs::read_to_string(&cache_file) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                "failed to read external symbols cache {:?}: {}",
+                cache_file,
+                e
+            );
+            return false;
+        }
+    };
+    let entries: Vec<crate::symbol_table::project::ExternalSymbolTable> =
+        match serde_json::from_str(&content) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(
+                    "failed to deserialize external symbols cache {:?}: {}",
+                    cache_file,
+                    e
+                );
+                return false;
+            }
+        };
+    if entries.is_empty() {
+        return false;
+    }
+
+    for table in entries {
+        symbol_table.add_external_dep(table);
+    }
+    tracing::info!(
+        "loaded external symbols from cache: {:?} ({} packages)",
+        cache_dir,
+        symbol_table.all_external_deps().len()
+    );
+    true
+}
+
+fn save_external_to_cache(cache_dir: &Path, symbol_table: &ProjectSymbolTable) {
+    let cache_file = cache_dir.join("external_symbols.cache");
+    tracing::debug!("saving external symbols cache to {:?}", cache_file);
+    if let Err(e) = std::fs::create_dir_all(cache_dir) {
+        tracing::warn!("failed to create cache dir {:?}: {}", cache_dir, e);
+        return;
+    }
+    let entries: Vec<crate::symbol_table::project::ExternalSymbolTable> = symbol_table
+        .all_external_deps()
+        .into_iter()
+        .map(|arc| (*arc).clone())
+        .collect();
+    if entries.is_empty() {
+        tracing::debug!("no external symbols to cache, skipping write");
+        return;
+    }
+    let content = match serde_json::to_string(&entries) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("failed to serialize external symbols cache: {}", e);
+            return;
+        }
+    };
+    let tmp_file = cache_dir.join("external_symbols.cache.tmp");
+    if let Err(e) = std::fs::write(&tmp_file, content) {
+        tracing::warn!(
+            "failed to write external symbols cache tmp {:?}: {}",
+            tmp_file,
+            e
+        );
+        return;
+    }
+    if let Err(e) = std::fs::rename(&tmp_file, &cache_file) {
+        tracing::warn!(
+            "failed to rename external symbols cache {:?} -> {:?}: {}",
+            tmp_file,
+            cache_file,
+            e
+        );
+        let _ = std::fs::remove_file(&tmp_file);
+    } else {
+        tracing::debug!("saved external symbols cache to {:?}", cache_file);
+    }
+}
+
 /// Full-build relation builder writing into an operation-local disk store.
 pub struct DiskRelationBuilder {
     store: Arc<BuildRelationStore>,
@@ -859,6 +873,21 @@ impl DiskRelationBuilder {
         let processor = self.make_file_processor();
         let resolver = processor.create_resolver();
         processor.process_relations(file, symbols, &resolver);
+    }
+
+    /// Load external dependency symbols into the project symbol table.
+    ///
+    /// Same shared implementation as the in-memory builder; production
+    /// full builds call this after symbol registration and before entity
+    /// registration so external callees resolve against loaded tables
+    /// instead of degrading to classification-only edges. No-ops when the
+    /// policy disables loading or no external dependency is declared.
+    pub fn load_external_symbols(
+        &self,
+        project_root: &Path,
+        symbol_table: &ProjectSymbolTable,
+    ) -> usize {
+        load_external_symbols_into(&self.config, project_root, symbol_table)
     }
 
     pub fn register_file_plugin_symbols(
@@ -1117,6 +1146,8 @@ mod tests {
             relation_type: RelationType::DirectCall,
             span: Span::default(),
             stdlib_category: None,
+
+            argument_count: None,
         });
 
         let mut callee = ParsedFile::new(Language::Rust, "callee.rs".to_string(), "fn callee() {}");
@@ -1174,6 +1205,8 @@ mod tests {
             relation_type: RelationType::DirectCall,
             span: Span::default(),
             stdlib_category: None,
+
+            argument_count: None,
         });
 
         // Full build over both files.
@@ -1414,6 +1447,8 @@ mod tests {
                     caller_scope: None,
                     cached_package: None,
                     cached_module: None,
+
+                    local_table: None,
                 },
             )
             .expect("re-export alias resolves to the original symbol");

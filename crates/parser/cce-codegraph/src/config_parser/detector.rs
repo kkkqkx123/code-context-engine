@@ -625,6 +625,8 @@ impl BuildConfigParser {
                         relation_type: RelationType::ModuleDependency,
                         span: Span::default(),
                         stdlib_category: None,
+
+                        argument_count: None,
                     });
                 }
             }

@@ -96,5 +96,4 @@ impl ProjectMeta {
             .project_meta_set_int(project_id, KEY_BATCH_ID, batch_id)
             .await
     }
-
 }

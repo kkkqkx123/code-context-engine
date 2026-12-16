@@ -11,6 +11,7 @@
 //! - Visibility rules
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use super::{
     ExternalSymbolTable, ProjectStats, ProjectSymbolTable, SimpleNameEntry, SymbolCapacity,
@@ -31,7 +32,7 @@ impl ProjectSymbolTable {
         for package in self.packages.iter() {
             for metadata in package.find_matching(&pattern_lower) {
                 // Use a synthetic entity ID for pattern matches
-                let counter = results.len() as u64;
+                let counter = self.next_synthetic_id.fetch_add(1, Ordering::Relaxed);
                 let entity_id = EntityId(Self::SYNTHETIC_MARK | counter);
                 results.push(SymbolRef::new(entity_id, metadata));
             }
@@ -94,7 +95,7 @@ impl ProjectSymbolTable {
         let normalized = normalize_project_path(file_path);
         // Remove positive cache entries for this file
         if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String)> = cache
+            let keys_to_remove: Vec<(String, String, bool)> = cache
                 .iter()
                 .filter(|(key, _)| key.0 == normalized)
                 .map(|(key, _)| key.clone())
@@ -105,7 +106,7 @@ impl ProjectSymbolTable {
         }
         // Remove negative cache entries for this file
         self.negative_cache
-            .retain(|(key_file, _), _| key_file != &normalized);
+            .retain(|(key_file, _, _), _| key_file != &normalized);
         // Remove wildcard expansion cache entries for this file
         self.wildcard_expansion_cache
             .retain(|(key_file, _), _| key_file != &normalized);
@@ -127,9 +128,9 @@ impl ProjectSymbolTable {
         let qualified = format!("{}::{}", normalized, simple_name);
         let suffix = format!("::{}", simple_name);
         if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String)> = cache
+            let keys_to_remove: Vec<(String, String, bool)> = cache
                 .iter()
-                .filter(|((_, cached_name), _)| {
+                .filter(|((_, cached_name, _), _)| {
                     cached_name == simple_name
                         || cached_name == &qualified
                         || cached_name.ends_with(&suffix)
@@ -140,7 +141,7 @@ impl ProjectSymbolTable {
                 cache.pop(&key);
             }
         }
-        self.negative_cache.retain(|(_, cached_name), _| {
+        self.negative_cache.retain(|(_, cached_name, _), _| {
             !(cached_name == &qualified || cached_name.ends_with(&suffix))
         });
         self.wildcard_expansion_cache
@@ -166,9 +167,9 @@ impl ProjectSymbolTable {
             qualified_set.insert(format!("{}::{}", normalized, name));
         }
         if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String)> = cache
+            let keys_to_remove: Vec<(String, String, bool)> = cache
                 .iter()
-                .filter(|((_, cached_name), _)| {
+                .filter(|((_, cached_name, _), _)| {
                     if simple_names.contains(cached_name) {
                         return true;
                     }
@@ -189,7 +190,7 @@ impl ProjectSymbolTable {
                 cache.pop(&key);
             }
         }
-        self.negative_cache.retain(|(_, cached_name), _| {
+        self.negative_cache.retain(|(_, cached_name, _), _| {
             if qualified_set.contains(cached_name) {
                 return false;
             }
@@ -213,9 +214,9 @@ impl ProjectSymbolTable {
             return;
         }
         if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String)> = cache
+            let keys_to_remove: Vec<(String, String, bool)> = cache
                 .iter()
-                .filter(|((_, cached_name), _)| {
+                .filter(|((_, cached_name, _), _)| {
                     if names.contains(cached_name) {
                         return true;
                     }
@@ -232,7 +233,7 @@ impl ProjectSymbolTable {
                 cache.pop(&key);
             }
         }
-        self.negative_cache.retain(|(_, cached_name), _| {
+        self.negative_cache.retain(|(_, cached_name, _), _| {
             if names.contains(cached_name) {
                 return false;
             }

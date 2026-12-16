@@ -623,9 +623,7 @@ impl PostgresClient {
             let client = self.pooled().await?;
             let paths_param: Vec<String> = selector.paths.clone().unwrap_or_default();
             let module_prefix = selector.module_prefix.clone();
-            let with_slash = module_prefix
-                .as_ref()
-                .map(|prefix| format!("{prefix}/"));
+            let with_slash = module_prefix.as_ref().map(|prefix| format!("{prefix}/"));
             let slash_len = with_slash
                 .as_ref()
                 .map(|value| value.chars().count() as i64)
@@ -701,9 +699,7 @@ impl PostgresClient {
             let client = self.pooled().await?;
             let paths_param: Vec<String> = selector.paths.clone().unwrap_or_default();
             let module_prefix = selector.module_prefix.clone();
-            let with_slash = module_prefix
-                .as_ref()
-                .map(|prefix| format!("{prefix}/"));
+            let with_slash = module_prefix.as_ref().map(|prefix| format!("{prefix}/"));
             let slash_len = with_slash
                 .as_ref()
                 .map(|value| value.chars().count() as i64)
@@ -767,7 +763,8 @@ impl PostgresClient {
         project_id: i64,
         epoch: i64,
     ) -> Result<Vec<FileHashEntry>, StorageError> {
-        self.files_visible_hashes_in_view(project_id, Some(epoch)).await
+        self.files_visible_hashes_in_view(project_id, Some(epoch))
+            .await
     }
 
     pub(crate) async fn files_visible_hashes_in_view(

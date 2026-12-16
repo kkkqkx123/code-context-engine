@@ -168,6 +168,10 @@ impl IndexOrchestrator {
         let replay_elapsed = symbols_started.elapsed();
         record_pass(replay_elapsed, total_bytes);
         let symbol_timings = session.finish(project_symbols);
+        // External package symbols must be resident before entity
+        // registration so resolution can hit loaded external tables; the
+        // loader no-ops when no external dependency is declared.
+        builder.load_external_symbols(&project_symbols.root_path.clone(), project_symbols);
         // The replay loop and the closing rebuilds are timed separately so
         // the next cut can be aimed: replay plus the export, type-index and
         // overload rebuilds reconstructs the old combined total. (Flat time
@@ -184,35 +188,14 @@ impl IndexOrchestrator {
         ctx.stages.symbol_cross_file_ms += symbol_timings.cross_file_ms;
         ctx.stages.relation_symbols_ms += symbols_ms;
 
-        let propagation_started = Instant::now();
-        let mut propagation_files = 0usize;
-        spool
-            .for_each(|parsed| {
-                propagation_files += 1;
-                if rss_trace && propagation_files.is_multiple_of(10000) {
-                    eprintln!("[relation-rss] pass=symbol_propagation files={propagation_files}");
-                }
-                install_type_context(parsed, project_symbols);
-                project_symbols.set_current_local_table(
-                    &parsed.path,
-                    cce_codegraph::symbol_table::LocalSymbolTable::from_parsed_file(parsed),
-                );
-                // Propagator contributions were installed during symbol
-                // registration. Reinserting here would remove this file and
-                // rebuild every collapsed name index once per file.
-                project_symbols.propagate_cross_file_variables_for_file(parsed);
-                project_symbols.clear_current_local_table();
-                project_symbols.forget_type_inference_context(&parsed.path);
-            })
-            .map_err(|error| {
-                OrchestratorError::index(
-                    "relation_build_spool",
-                    format!("Failed to propagate cross-file symbols: {error}"),
-                )
-            })?;
-        ctx.stages.symbol_cross_file_ms += propagation_started.elapsed().as_millis() as u64;
-        ctx.stages.symbol_propagation_ms = propagation_started.elapsed().as_millis() as u64;
-        record_pass(propagation_started.elapsed(), total_bytes);
+        // No separate propagation replay: propagator contributions were
+        // installed during symbol registration, and cross-file variable
+        // types are consulted lazily by the resolver through the
+        // propagator. The former dedicated pass wrote propagated bindings
+        // into per-file contexts that were forgotten immediately and then
+        // rebuilt from scratch in the resolution pass, so it changed no
+        // resolution outcome while costing a full spool replay plus a
+        // per-file type inference.
         project_symbols
             .cross_file_propagator()
             .drop_invalidation_indexes();
@@ -252,7 +235,7 @@ impl IndexOrchestrator {
         // pass total additionally spans the spool replay scaffolding
         // between files, so a small gap is expected and reported below.
         let mut resolve_infer = std::time::Duration::ZERO;
-        let mut resolve_local = std::time::Duration::ZERO;
+        let resolve_local = std::time::Duration::ZERO;
         let mut resolve_match = std::time::Duration::ZERO;
         let mut resolve_cleanup = std::time::Duration::ZERO;
         let resolved_files = spool
@@ -265,12 +248,9 @@ impl IndexOrchestrator {
                 let infer_started = Instant::now();
                 install_type_context(parsed, project_symbols);
                 resolve_infer += infer_started.elapsed();
-                let local_started = Instant::now();
-                project_symbols.set_current_local_table(
-                    &parsed.path,
-                    cce_codegraph::symbol_table::LocalSymbolTable::from_parsed_file(parsed),
-                );
-                resolve_local += local_started.elapsed();
+                // The per-file local table now travels through the
+                // resolver's file cache instead of the symbol table's
+                // install/clear single-slot global.
                 let match_started = Instant::now();
                 builder.resolve_file_relations(parsed, project_symbols);
                 if plugin_enabled {
@@ -278,7 +258,6 @@ impl IndexOrchestrator {
                 }
                 resolve_match += match_started.elapsed();
                 let cleanup_started = Instant::now();
-                project_symbols.clear_current_local_table();
                 project_symbols.forget_type_inference_context(&parsed.path);
                 resolve_cleanup += cleanup_started.elapsed();
             })
@@ -601,10 +580,9 @@ impl IndexOrchestrator {
         if ctx.published_relation_epoch.is_some() {
             self.mark_relation_rebuild_published();
         }
-        let overload_started = Instant::now();
-        trace_rss("overload_rebuild_start");
-        spool.project_symbols().rebuild_overload_sets();
-        ctx.stages.symbol_overload_ms += overload_started.elapsed().as_millis() as u64;
+        // Overload sets were rebuilt with harvested candidate types at
+        // symbol-build finish; rebuilding again here would only re-derive
+        // them from contexts that streaming already forgot.
         trace_rss("overload_rebuild_done");
         Ok(())
     }

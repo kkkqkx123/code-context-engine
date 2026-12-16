@@ -58,9 +58,9 @@ pub(crate) async fn relation_access(
     };
     // Build the searcher from this exact snapshot so one access never
     // mixes two relation generations across snapshot and graph queries.
-    let searcher = Arc::new(RelationSearcher::from_query(
-        CallChainQuery::from_snapshot(Arc::clone(&snapshot.index)),
-    ));
+    let searcher = Arc::new(RelationSearcher::from_query(CallChainQuery::from_snapshot(
+        Arc::clone(&snapshot.index),
+    )));
     Ok(RelationAccess {
         snapshot,
         searcher,

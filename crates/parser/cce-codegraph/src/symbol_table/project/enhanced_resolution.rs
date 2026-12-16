@@ -379,6 +379,13 @@ impl ProjectSymbolTable {
         name: &str,
         context: &ResolutionContext,
     ) -> Option<SymbolRef> {
+        // Context-carried local table wins: the resolver's file cache
+        // builds it once per file, with no shared install/clear state.
+        if let Some(table) = &context.local_table {
+            return table
+                .resolve_by_scope(name, &context.scope_chain)
+                .and_then(|entity| table.create_symbol_ref(entity.id));
+        }
         let current = self
             .current_local_table
             .read()

@@ -91,6 +91,8 @@ pub struct PackageDelta {
     pub added: Vec<String>,
     /// Whether the module path collided.
     pub path_collision: bool,
+    /// File whose module produced this delta.
+    pub changed_files: Vec<String>,
 }
 
 impl PackageSymbolTable {
@@ -456,6 +458,7 @@ impl PackageSymbolTable {
             removed,
             added: new_set.into_iter().collect(),
             path_collision,
+            changed_files: vec![file_path],
         }
     }
 

@@ -198,6 +198,8 @@ fn stdlib_caller(count: usize) -> ParsedFile {
             relation_type: RelationType::DirectCall,
             span: Span::default(),
             stdlib_category,
+
+            argument_count: None,
         });
     }
     caller

@@ -35,7 +35,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Replay-local symbol table installed for the file currently being resolved.
 type CurrentLocalTable = Arc<std::sync::RwLock<Option<(String, Arc<LocalSymbolTable>)>>>;
@@ -141,6 +141,15 @@ impl SimpleNameEntry {
     }
 }
 
+/// Candidate types harvested from a per-file type-inference context
+/// before the context is forgotten (streaming builds).
+#[derive(Debug, Clone)]
+pub(crate) struct OverloadCandidateTypes {
+    pub parameter_types: Vec<TypeShape>,
+    pub return_type: TypeShape,
+    pub arity: ParamArity,
+}
+
 /// Project symbol table - manages all packages and external dependencies
 #[derive(Debug)]
 pub struct ProjectSymbolTable {
@@ -187,7 +196,7 @@ pub struct ProjectSymbolTable {
     /// circuit file B's resolution. Only positive results are cached:
     /// caching misses would shadow symbols added later by incremental builds.
     /// Bounded by `SymbolResolutionConfig::resolution_cache_size`.
-    resolution_cache: Mutex<LruCache<(String, String), Option<SymbolRef>>>,
+    resolution_cache: Mutex<LruCache<(String, String, bool), Option<SymbolRef>>>,
 
     /// Negative resolution cache keyed by (file_path, qualified_name).
     ///
@@ -195,7 +204,7 @@ pub struct ProjectSymbolTable {
     /// same absent name skip the package walk. Bounded like the positive cache
     /// and cleared on any symbol-table mutation (`insert_symbol`, `add_package`,
     /// `clear_cache`) so incremental additions can never be shadowed
-    negative_cache: DashMap<(String, String), ()>,
+    negative_cache: DashMap<(String, String, bool), ()>,
 
     /// Stable entity-id cache: "{name}\0{file}\0{module}" -> EntityId
     ///
@@ -204,6 +213,12 @@ pub struct ProjectSymbolTable {
     /// making `RelationSymbolRecord.entity_id` stable across relations and
     /// rebuilds
     entity_id_cache: DashMap<String, EntityId>,
+
+    /// Monotonic counter backing synthetic symbol ids. Replaces
+    /// `entity_id_cache.len()` sampling, which could hand the same counter
+    /// to two distinct keys inserted concurrently (and reissue values
+    /// after any future eviction).
+    next_synthetic_id: AtomicU64,
 
     /// Per-file file-symbol contribution: normalized file_path -> set of simple names
     /// that were inserted as file symbols (qualified `file::symbol` entries).
@@ -358,6 +373,7 @@ impl ProjectSymbolTable {
             resolution_cache: Mutex::new(LruCache::new(cache_capacity)),
             negative_cache: DashMap::new(),
             entity_id_cache: DashMap::new(),
+            next_synthetic_id: AtomicU64::new(0),
             file_symbol_contrib: DashMap::new(),
             sorted_packages_cache: Arc::new(std::sync::RwLock::new(None)),
             sorted_external_cache: Arc::new(std::sync::RwLock::new(None)),
@@ -703,6 +719,23 @@ impl ProjectSymbolTable {
     /// `OverloadSet` containing `OverloadCandidate` entries with populated
     /// `parameter_types` (from the type inference context) and `return_type`.
     pub fn rebuild_overload_sets(&self) {
+        self.rebuild_overload_sets_with_infos(&HashMap::new());
+    }
+
+    /// Rebuild overload sets preferring caller-supplied candidate types.
+    ///
+    /// Streaming builds forget each file's type-inference context right
+    /// after registration, so by rebuild time the contexts the fallback
+    /// loader reads are gone and every candidate would degrade to unknown
+    /// types and arity. Callers that inferred a context per file harvest
+    /// the candidate types at that moment and pass them here, keyed by
+    /// (normalized file path, parse-local entity id) — the same key space
+    /// the global type index's member entries carry. Members without a
+    /// harvested entry fall back to the resident-context loader.
+    pub(crate) fn rebuild_overload_sets_with_infos(
+        &self,
+        infos: &HashMap<(String, EntityId), OverloadCandidateTypes>,
+    ) {
         self.overload_sets_dirty.store(false, Ordering::Release);
         self.overload_sets.clear();
         self.overload_by_name.clear();
@@ -718,8 +751,16 @@ impl ProjectSymbolTable {
                 }
                 let mut set = OverloadSet::new(method_name.clone(), owner.clone());
                 for member in members {
-                    let (parameter_types, return_type, arity) =
-                        self.load_overload_candidate_types(member);
+                    let harvested =
+                        infos.get(&(normalize_project_path(&member.file_path), member.entity_id));
+                    let (parameter_types, return_type, arity) = match harvested {
+                        Some(info) => (
+                            info.parameter_types.clone(),
+                            info.return_type.clone(),
+                            info.arity,
+                        ),
+                        None => self.load_overload_candidate_types(member),
+                    };
                     let candidate = OverloadCandidate {
                         entity_id: member.entity_id,
                         parameter_types,
@@ -900,10 +941,10 @@ impl ProjectSymbolTable {
             metadata.location.file_path,
             module_path
         );
-        // Compute the counter BEFORE acquiring the entry lock to avoid
-        // self-deadlock: DashMap::len() acquires read locks on all shards,
-        // which would conflict with the write lock held by entry().
-        let counter = self.entity_id_cache.len() as u64;
+        // Draw from the atomic counter before taking the entry lock;
+        // hits waste one value (gaps are harmless, stability comes from
+        // the cache).
+        let counter = self.next_synthetic_id.fetch_add(1, Ordering::Relaxed);
         // For new entries, we need to generate a unique EntityId.
         // We use a high-bit prefix to avoid collision with real entity IDs.
         let entity_id = *self.entity_id_cache.entry(cache_key).or_insert_with(|| {
@@ -1464,6 +1505,11 @@ pub struct ResolutionContext {
     /// fallback scan.
     pub cached_package: Option<Arc<PackageSymbolTable>>,
     pub cached_module: Option<Arc<ModuleSymbolTable>>,
+    /// Local table for the caller file, built once per file by the
+    /// resolver's file cache. Preferred over the symbol table's
+    /// install/clear single-slot global so files can resolve without
+    /// shared mutable state. `None` keeps the module/global fallback.
+    pub local_table: Option<Arc<LocalSymbolTable>>,
 }
 
 impl ResolutionContext {

@@ -39,6 +39,8 @@ fn test_file_cache_resolves_identically_to_uncached() {
             relation_type,
             span: Span::default(),
             stdlib_category: None,
+
+            argument_count: None,
         });
     }
     let mut imports = cce_types::ImportTable::default();
@@ -155,6 +157,8 @@ fn test_mixin_gate_opens_only_on_mixin_calls() {
         relation_type: RelationType::DirectCall,
         span: Span::default(),
         stdlib_category: None,
+
+        argument_count: None,
     });
     // A file with an unrelated qualified call keeps it closed.
     let mut plain = ParsedFile::new(Language::JavaScript, "plain.js".to_string(), "");
@@ -165,6 +169,8 @@ fn test_mixin_gate_opens_only_on_mixin_calls() {
         relation_type: RelationType::DirectCall,
         span: Span::default(),
         stdlib_category: None,
+
+        argument_count: None,
     });
     let files = [&with_mixin, &plain];
     let symbols = SymbolTableBuilder::new(PathBuf::from(".")).build(&files);

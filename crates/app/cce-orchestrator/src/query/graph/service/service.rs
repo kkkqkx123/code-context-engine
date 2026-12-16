@@ -351,15 +351,16 @@ impl GraphService {
             }
         });
         let structural_allowed = filter.relation_domains.is_empty()
-            || filter.relation_domains.iter().any(|domain| domain == "structural");
+            || filter
+                .relation_domains
+                .iter()
+                .any(|domain| domain == "structural");
         if structural_allowed {
             let containment_weight = edge_load(&cce_types::RelationType::Inheritance, 1);
             if containment_weight.is_finite() && containment_weight > 0.0 {
                 index.for_each_function(|id, entity| {
                     for child in &entity.children {
-                        if *child == id
-                            || !member_set.contains(&id)
-                            || !member_set.contains(child)
+                        if *child == id || !member_set.contains(&id) || !member_set.contains(child)
                         {
                             continue;
                         }

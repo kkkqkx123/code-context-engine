@@ -244,17 +244,22 @@ impl IndexBuilder {
     }
 
     /// Reconstruct symbol-table state for files that are NOT part of the
-    /// current candidate, mirroring `SymbolTableBuilder::add_file_to_project`
-    /// using index data (entities, spans, modifiers, exports, language).
+    /// current candidate, mirroring `SymbolTableBuilder` registration using
+    /// index data (entities, spans, modifiers, exports, imports, language).
     ///
-    /// This keeps hot-update resolution semantics aligned with the full build:
-    /// module tables (export lookup, cross-package resolution) and the flat
-    /// `{file_path}::{entity.name}` index used by the resolver fallback are
-    /// both populated with the same keys the full build would produce.
+    /// Module tables carry exports, import bindings, a local table and a
+    /// type-member index merged into the global type index, plus a two-pass
+    /// type-inference context feeding the cross-file propagator — the same
+    /// state the full build produces for these files, so resolution through
+    /// an unchanged file (type-member lookup, import chains) behaves the
+    /// same as in a full build. Re-export bindings of unchanged files are
+    /// not reconstructible: the persisted index stores no re-export records.
     ///
-    /// When `scope_files` is `Some`, only files within the scope (and not in
-    /// `skip_files`) are pre-populated. This bounds the cost to the dependency
-    /// propagation closure instead of the full project.
+    /// All files land in the one package the candidate build created; the
+    /// package is registered with the project symbol table once after every
+    /// module is added, and flat `file::symbol` entries are bulk-inserted
+    /// once. When `scope_files` is `Some`, only files within the scope (and
+    /// not in `skip_files`) are pre-populated.
     fn prepopulate_index_symbols(
         &self,
         project_symbols: &ProjectSymbolTable,
@@ -264,7 +269,7 @@ impl IndexBuilder {
         scope_files: Option<&std::collections::HashSet<String>>,
     ) {
         use crate::symbol::{SymbolLocation, SymbolMetadata};
-        use crate::symbol_table::{ModuleSymbolTable, PackageSymbolTable};
+        use crate::symbol_table::{LocalSymbolTable, ModuleSymbolTable, PackageSymbolTable};
         use cce_parser_core::determine_module_path;
         use cce_types::language::LanguageInfo;
         use rayon::prelude::*;
@@ -276,18 +281,12 @@ impl IndexBuilder {
         let mut symbol_builder = super::symbol_table::SymbolTableBuilder::new(PathBuf::from("."));
         symbol_builder.with_metrics(self.metrics.clone());
 
-        // Iterate deterministically (sorted by path) so symbol-id allocation
-        // and the resulting `RelationSymbolRecord` values match the full-clone
-        // baseline regardless of HashMap iteration order.
         let mut file_paths: Vec<&String> = entities_by_file
             .keys()
             .filter(|path| {
                 if skip_files.contains(*path) {
                     return false;
                 }
-                // When scope is provided, only pre-populate files within the
-                // propagation closure. This bounds the O(project) prefill to
-                // the change-size proportional set.
                 if let Some(scope) = scope_files {
                     scope.contains(*path)
                 } else {
@@ -296,321 +295,169 @@ impl IndexBuilder {
             })
             .collect();
         file_paths.sort();
+        if file_paths.is_empty() {
+            return;
+        }
 
-        // For large scopes, precompute pure per-file module tables in parallel
-        // (CPU-bound, no shared mutation), then apply shared state serially.
-        // This keeps the hot-update path O(affected) and avoids DashMap
-        // contention during cache invalidation.
-        let use_parallel = file_paths.len() > 64;
+        let import_tables: HashMap<String, Option<cce_types::ImportTable>> = file_paths
+            .iter()
+            .map(|path| (path.to_string(), existing.imports_of(path)))
+            .collect();
+
         type PrecomputedEntry = (
             String,
             ModuleSymbolTable,
             Vec<crate::index::core::ExportInfo>,
             Vec<Entity>,
             cce_types::language::Language,
+            crate::type_inference::TypeInferenceContext,
         );
-        let precomputed: Vec<PrecomputedEntry> = if use_parallel {
-            file_paths
-                .par_iter()
-                .map(|file_path| {
-                    let entities = &entities_by_file[*file_path];
-                    let language = LanguageInfo::detect_from_path(file_path).language;
-                    let module_path =
-                        determine_module_path(Path::new(file_path), Path::new("."), language)
-                            .unwrap_or_default();
-                    let mut module_table = ModuleSymbolTable::new(
-                        module_path,
-                        file_path.to_string(),
-                        language,
-                        package_name.clone(),
-                    );
-                    for entity in entities.iter() {
-                        if symbol_builder.is_entity_exported(entity, language) {
-                            let location =
-                                SymbolLocation::new(file_path.to_string(), entity.span, language);
-                            let metadata =
-                                SymbolMetadata::new(entity.name.clone(), entity.kind, location);
-                            let visibility = symbol_builder.detect_visibility(entity, language);
-                            module_table.add_export(entity.name.clone(), metadata, visibility);
-                        }
-                    }
-                    let exports =
-                        crate::helpers::extract_exports_from_entities(entities, &language);
-                    for export in &exports {
-                        if !module_table.has_export(&export.function_name)
-                            && let Some(entity) =
-                                entities.iter().find(|e| e.id == export.function_id)
-                        {
-                            let location =
-                                SymbolLocation::new(file_path.to_string(), entity.span, language);
-                            let metadata =
-                                SymbolMetadata::new(entity.name.clone(), entity.kind, location);
-                            let visibility = symbol_builder.detect_visibility(entity, language);
-                            module_table.add_export(
-                                export.function_name.clone(),
-                                metadata,
-                                visibility,
-                            );
-                        }
-                    }
-                    (
-                        file_path.to_string(),
-                        module_table,
-                        exports,
-                        entities.clone(),
-                        language,
-                    )
-                })
-                .collect()
-        } else {
-            Vec::new()
+
+        let build_entry = |file_path: &&String| -> PrecomputedEntry {
+            let file_path: &String = file_path;
+            let entities = &entities_by_file[file_path.as_str()];
+            let language = LanguageInfo::detect_from_path(file_path).language;
+            let module_path = determine_module_path(Path::new(file_path), Path::new("."), language)
+                .unwrap_or_default();
+            let synthetic = ParsedFile {
+                language,
+                path: file_path.clone(),
+                source: std::sync::Arc::from(""),
+                entities: entities.clone(),
+                local_symbols: HashMap::new(),
+                raw_relations: Vec::new(),
+                import_table: import_tables.get(file_path).cloned().flatten(),
+                ..Default::default()
+            };
+            let mut module_table = ModuleSymbolTable::new(
+                module_path.clone(),
+                file_path.clone(),
+                language,
+                package_name.clone(),
+            );
+            for entity in entities.iter() {
+                if symbol_builder.is_entity_exported(entity, language) {
+                    let location = SymbolLocation::new(file_path.clone(), entity.span, language);
+                    let metadata = SymbolMetadata::new(entity.name.clone(), entity.kind, location);
+                    let visibility = symbol_builder.detect_visibility(entity, language);
+                    module_table.add_export(entity.name.clone(), metadata, visibility);
+                }
+            }
+            let exports = crate::helpers::extract_exports_from_entities(entities, &language);
+            for export in &exports {
+                if !module_table.has_export(&export.function_name)
+                    && let Some(entity) = entities.iter().find(|e| e.id == export.function_id)
+                {
+                    let location = SymbolLocation::new(file_path.clone(), entity.span, language);
+                    let metadata = SymbolMetadata::new(entity.name.clone(), entity.kind, location);
+                    let visibility = symbol_builder.detect_visibility(entity, language);
+                    module_table.add_export(export.function_name.clone(), metadata, visibility);
+                }
+            }
+            symbol_builder.wire_imports(&synthetic, &mut module_table);
+            module_table.set_local_table(LocalSymbolTable::from_parsed_file(&synthetic));
+            let type_index =
+                super::symbol_table::build_file_type_index(&synthetic, &module_path, &package_name);
+            let type_ctx = super::symbol_table::infer_file_type_context(&synthetic, &type_index);
+            module_table.set_type_index(type_index);
+            (
+                file_path.clone(),
+                module_table,
+                exports,
+                entities.clone(),
+                language,
+                type_ctx,
+            )
         };
 
-        if use_parallel {
-            // Group precomputed entries by package for parallel processing
-            let mut by_package: std::collections::HashMap<String, Vec<PrecomputedEntry>> =
-                std::collections::HashMap::new();
-            for entry in precomputed {
-                let file_path = &entry.0;
-                let language = entry.4;
-                let module_path =
-                    determine_module_path(Path::new(file_path), Path::new("."), language)
-                        .unwrap_or_default();
-                let pkg_name = if module_path.is_empty() {
-                    package_name.clone()
-                } else {
-                    module_path
-                        .split("::")
-                        .next()
-                        .unwrap_or(&package_name)
-                        .to_string()
-                };
-                by_package.entry(pkg_name).or_default().push(entry);
-            }
-
-            // Process each package in parallel (packages are independent)
-            for (pkg_name, entries) in by_package {
-                let package = if let Some(pkg) = project_symbols.get_package(&pkg_name) {
-                    pkg
-                } else {
-                    Arc::new(PackageSymbolTable::new(
-                        pkg_name.clone(),
-                        pkg_name.clone(),
-                        ".".to_string(),
-                        LanguageInfo::detect_from_path(&entries[0].0).language,
-                    ))
-                };
-
-                // Process all files in this package sequentially (they share package state)
-                for (file_path, module_table, exports, entities, language) in entries {
-                    let delta = package.add_module_incremental(module_table);
-                    if delta.path_collision
-                        && let Some(metrics) = &self.metrics
-                    {
-                        metrics.module_path_conflicts.increment();
-                    }
-                    project_symbols.apply_package_delta(Arc::clone(&package), &delta);
-
-                    let normalized = cce_types::normalize_project_path(&file_path);
-                    if let Some(import_table) = existing.imports_of(&file_path) {
-                        self.index
-                            .add_import_table(normalized.clone(), import_table);
-                    }
-                    if let Some(export_list) = existing.exports_of(&file_path)
-                        && !export_list.is_empty()
-                    {
-                        self.index.add_exports(normalized.clone(), export_list);
-                    }
-
-                    for entity in &entities {
-                        if symbol_builder.is_entity_exported(entity, language) {
-                            let qualified_name = format!("{}::{}", file_path, entity.name);
-                            project_symbols.insert_symbol(
-                                qualified_name,
-                                entity.id,
-                                file_path.clone(),
-                                file_path.clone(),
-                            );
-                        }
-                    }
-                    for export in &exports {
-                        let qualified_name = format!("{}::{}", file_path, export.function_name);
-                        project_symbols.insert_symbol(
-                            qualified_name,
-                            export.function_id,
-                            file_path.clone(),
-                            file_path.clone(),
-                        );
-                    }
-
-                    for entity in &entities {
-                        self.index.register_external_entity_name(
-                            &entity.name,
-                            entity.id,
-                            &file_path,
-                        );
-                    }
-
-                    {
-                        use crate::type_inference::{ScopedTypeContext, TypeBinding};
-                        let mut tmp_ctx = ScopedTypeContext::new(language);
-                        for entity in &entities {
-                            if let Some(rt) = &entity.return_type {
-                                let binding = TypeBinding {
-                                    type_name: rt.clone(),
-                                    type_entity_id: None,
-                                    span: entity.span,
-                                    origin: None,
-                                    shape: None,
-                                };
-                                tmp_ctx.add_return_type(entity.id, binding);
-                            }
-                        }
-                        if !tmp_ctx.is_empty() {
-                            project_symbols
-                                .cross_file_propagator()
-                                .insert_file(&file_path, &tmp_ctx, &entities);
-                            project_symbols.set_type_inference_context(&file_path, tmp_ctx);
-                        }
-                    }
-
-                    // Consistency verification: ensure prepopulated file's import/export
-                    // state matches the base view. Missing tables would silently break
-                    // cross-file resolution for hot-updated dependents.
-                    if existing.imports_of(&file_path).is_none() {
-                        tracing::trace!("prepopulate: no import table for {}", file_path);
-                    }
-                    if existing.exports_of(&file_path).is_none() {
-                        tracing::trace!("prepopulate: no export list for {}", file_path);
-                    }
-                }
-            }
+        let precomputed: Vec<PrecomputedEntry> = if file_paths.len() > 64 {
+            file_paths.par_iter().map(&build_entry).collect()
         } else {
-            for file_path in file_paths {
-                let entities = &entities_by_file[file_path];
-                let language = LanguageInfo::detect_from_path(file_path).language;
-                let module_path =
-                    determine_module_path(Path::new(file_path), Path::new("."), language)
-                        .unwrap_or_default();
+            file_paths.iter().map(&build_entry).collect()
+        };
 
-                let mut module_table = ModuleSymbolTable::new(
-                    module_path,
+        let package = if let Some(pkg) = project_symbols.get_package(&package_name) {
+            pkg
+        } else {
+            Arc::new(PackageSymbolTable::new(
+                package_name.clone(),
+                package_name.clone(),
+                ".".to_string(),
+                precomputed[0].4,
+            ))
+        };
+
+        let mut flat_symbols = Vec::new();
+        for (file_path, module_table, exports, entities, language, type_ctx) in precomputed {
+            let type_index_clone = module_table.type_index().clone();
+            let delta = package.add_module_incremental(module_table);
+            if delta.path_collision
+                && let Some(metrics) = &self.metrics
+            {
+                metrics.module_path_conflicts.increment();
+            }
+            project_symbols.apply_type_delta_for_file(&file_path, &type_index_clone);
+
+            let normalized = cce_types::normalize_project_path(&file_path);
+            if let Some(import_table) = import_tables
+                .get(&file_path)
+                .cloned()
+                .flatten()
+                .or_else(|| existing.imports_of(&file_path))
+            {
+                self.index
+                    .add_import_table(normalized.clone(), import_table);
+            }
+            if let Some(export_list) = existing.exports_of(&file_path)
+                && !export_list.is_empty()
+            {
+                self.index.add_exports(normalized.clone(), export_list);
+            }
+
+            for entity in &entities {
+                if symbol_builder.is_entity_exported(entity, language) {
+                    flat_symbols.push((
+                        format!("{}::{}", normalized, entity.name),
+                        entity.id,
+                        file_path.clone(),
+                        file_path.clone(),
+                        type_ctx.param_arity(entity.id),
+                    ));
+                }
+            }
+            for export in &exports {
+                flat_symbols.push((
+                    format!("{}::{}", normalized, export.function_name),
+                    export.function_id,
                     file_path.clone(),
-                    language,
-                    package_name.clone(),
-                );
+                    file_path.clone(),
+                    type_ctx.param_arity(export.function_id),
+                ));
+            }
 
-                for entity in entities {
-                    if symbol_builder.is_entity_exported(entity, language) {
-                        let location =
-                            SymbolLocation::new(file_path.clone(), entity.span, language);
-                        let metadata =
-                            SymbolMetadata::new(entity.name.clone(), entity.kind, location);
-                        let visibility = symbol_builder.detect_visibility(entity, language);
-                        module_table.add_export(entity.name.clone(), metadata, visibility);
-                    }
-                }
+            for entity in &entities {
+                self.index
+                    .register_external_entity_name(&entity.name, entity.id, &file_path);
+            }
 
-                let exports = crate::helpers::extract_exports_from_entities(entities, &language);
-                for export in &exports {
-                    if !module_table.has_export(&export.function_name)
-                        && let Some(entity) = entities.iter().find(|e| e.id == export.function_id)
-                    {
-                        let location =
-                            SymbolLocation::new(file_path.clone(), entity.span, language);
-                        let metadata =
-                            SymbolMetadata::new(entity.name.clone(), entity.kind, location);
-                        let visibility = symbol_builder.detect_visibility(entity, language);
-                        module_table.add_export(export.function_name.clone(), metadata, visibility);
-                    }
-                }
+            project_symbols
+                .cross_file_propagator()
+                .insert_file(&file_path, &type_ctx, &entities);
+            project_symbols.set_type_inference_context(&file_path, type_ctx);
 
-                let package = if let Some(pkg) = project_symbols.get_package(&package_name) {
-                    pkg
-                } else {
-                    Arc::new(PackageSymbolTable::new(
-                        package_name.clone(),
-                        package_name.clone(),
-                        ".".to_string(),
-                        language,
-                    ))
-                };
-                let delta = package.add_module_incremental(module_table);
-                if delta.path_collision
-                    && let Some(metrics) = &self.metrics
-                {
-                    metrics.module_path_conflicts.increment();
-                }
-                project_symbols.apply_package_delta(package, &delta);
-
-                let normalized = cce_types::normalize_project_path(file_path);
-                if let Some(import_table) = existing.imports_of(file_path) {
-                    self.index
-                        .add_import_table(normalized.clone(), import_table);
-                }
-                if let Some(export_list) = existing.exports_of(file_path)
-                    && !export_list.is_empty()
-                {
-                    self.index.add_exports(normalized.clone(), export_list);
-                }
-
-                for entity in entities {
-                    if symbol_builder.is_entity_exported(entity, language) {
-                        let qualified_name = format!("{}::{}", file_path, entity.name);
-                        project_symbols.insert_symbol(
-                            qualified_name,
-                            entity.id,
-                            file_path.clone(),
-                            file_path.clone(),
-                        );
-                    }
-                }
-                for export in &exports {
-                    let qualified_name = format!("{}::{}", file_path, export.function_name);
-                    project_symbols.insert_symbol(
-                        qualified_name,
-                        export.function_id,
-                        file_path.clone(),
-                        file_path.clone(),
-                    );
-                }
-
-                for entity in entities {
-                    self.index
-                        .register_external_entity_name(&entity.name, entity.id, file_path);
-                }
-
-                {
-                    use crate::type_inference::{ScopedTypeContext, TypeBinding};
-                    let mut tmp_ctx = ScopedTypeContext::new(language);
-                    for entity in entities {
-                        if let Some(rt) = &entity.return_type {
-                            let binding = TypeBinding {
-                                type_name: rt.clone(),
-                                type_entity_id: None,
-                                span: entity.span,
-                                origin: None,
-                                shape: None,
-                            };
-                            tmp_ctx.add_return_type(entity.id, binding);
-                        }
-                    }
-                    if !tmp_ctx.is_empty() {
-                        project_symbols
-                            .cross_file_propagator()
-                            .insert_file(file_path, &tmp_ctx, entities);
-                        project_symbols.set_type_inference_context(file_path, tmp_ctx);
-                    }
-                }
-
-                if existing.imports_of(file_path).is_none() {
-                    tracing::trace!("prepopulate: no import table for {}", file_path);
-                }
-                if existing.exports_of(file_path).is_none() {
-                    tracing::trace!("prepopulate: no export list for {}", file_path);
-                }
+            if import_tables
+                .get(&file_path)
+                .is_none_or(|table| table.is_none())
+            {
+                tracing::trace!("prepopulate: no import table for {}", file_path);
+            }
+            if existing.exports_of(&file_path).is_none() {
+                tracing::trace!("prepopulate: no export list for {}", file_path);
             }
         }
+
+        project_symbols.add_package(Arc::clone(&package));
+        project_symbols.insert_symbols_bulk_with_arity(flat_symbols);
     }
 
     /// Add multiple parsed files with explicit external package classification

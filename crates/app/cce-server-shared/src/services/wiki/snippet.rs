@@ -3,11 +3,7 @@
 use super::types::*;
 
 /// Snippet window over already-split lines; same bounds as the text form.
-pub fn snippet_window_lines(
-    lines: &[String],
-    start_row: usize,
-    end_row: usize,
-) -> Option<String> {
+pub fn snippet_window_lines(lines: &[String], start_row: usize, end_row: usize) -> Option<String> {
     if start_row == usize::MAX || start_row >= lines.len() {
         return None;
     }

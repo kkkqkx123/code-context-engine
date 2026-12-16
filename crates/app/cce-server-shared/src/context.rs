@@ -58,8 +58,7 @@ pub type WikiGraphCacheKey = (i64, u64, u64, u64, u64, u64);
 pub type WikiGraphCache = Cache<WikiGraphCacheKey, Arc<CachedGraphMetrics>>;
 
 /// Per-key build locks single-flighting graph-metrics computation.
-pub type WikiGraphBuildLocks =
-    Arc<RwLock<HashMap<WikiGraphCacheKey, Arc<tokio::sync::Mutex<()>>>>>;
+pub type WikiGraphBuildLocks = Arc<RwLock<HashMap<WikiGraphCacheKey, Arc<tokio::sync::Mutex<()>>>>>;
 
 /// Build the WCP graph cache: small, short-lived, snapshot-keyed.
 fn new_wiki_graph_cache() -> WikiGraphCache {

@@ -306,12 +306,22 @@ impl RelationResolver {
         }
 
         // Try to resolve callee using enhanced resolution with scope chain
-        // Scope chain enables correct name shadowing resolution
-        let scope_chain = Self::build_scope_chain_from_map_with_limit(
-            raw_data.src,
-            entity_map,
-            symbol_table.max_scope_chain_depth(),
-        );
+        // Scope chain enables correct name shadowing resolution. Relations
+        // sharing a caller reuse the memoized chain (the entity map is
+        // frozen for the file).
+        let scope_chain = cache
+            .and_then(|cache| cache.scope_chain_get(raw_data.src))
+            .unwrap_or_else(|| {
+                let chain = Self::build_scope_chain_from_map_with_limit(
+                    raw_data.src,
+                    entity_map,
+                    symbol_table.max_scope_chain_depth(),
+                );
+                if let Some(cache) = cache {
+                    cache.scope_chain_insert(raw_data.src, chain.clone());
+                }
+                chain
+            });
         // The per-file local→global ID remap is fetched once here so every
         // candidate resolution emits callee IDs in the index-global space
         // (see `resolve_name_candidate`). It also rides the resolution
@@ -339,6 +349,7 @@ impl RelationResolver {
             caller_scope,
             cached_package,
             cached_module,
+            local_table: cache.map(|cache| Arc::clone(cache.local_table())),
         };
 
         // Import-alias redirect: a callee written under a local alias
@@ -491,18 +502,24 @@ impl RelationResolver {
                         candidate_ctx.overload_ctx,
                     )
                 });
-                let memoized = memo_key
+                let memoized_hit = memo_key
+                    .as_ref()
+                    .and_then(|key| cache.and_then(|cache| cache.hit_memo_get(key)));
+                let memoized_miss = memo_key
                     .as_ref()
                     .and_then(|key| cache.and_then(|cache| cache.miss_memo_get(key)));
-                let (candidate_ref, candidate_id) = match memoized {
-                    Some(stored_ref) => (stored_ref, None),
-                    None => {
+                let (candidate_ref, candidate_id) = match (memoized_hit, memoized_miss) {
+                    (Some((stored_ref, stored_id)), _) => (stored_ref, stored_id),
+                    (None, Some(stored_ref)) => (stored_ref, None),
+                    (None, None) => {
                         let (candidate_ref, candidate_id) =
                             self.resolve_name_candidate(&name, is_stdlib, &candidate_ctx);
-                        if candidate_id.is_none()
-                            && let (Some(cache), Some(key)) = (cache, memo_key)
-                        {
-                            cache.miss_memo_insert(key, candidate_ref.clone());
+                        if let (Some(cache), Some(key)) = (cache, memo_key) {
+                            if candidate_id.is_some() {
+                                cache.hit_memo_insert(key, (candidate_ref.clone(), candidate_id));
+                            } else {
+                                cache.miss_memo_insert(key, candidate_ref.clone());
+                            }
                         }
                         (candidate_ref, candidate_id)
                     }
@@ -897,7 +914,14 @@ impl RelationResolver {
                     || raw_data.dst_name.starts_with("Self.")
                     || raw_data.dst_name == "self"
                     || raw_data.dst_name == "Self";
-                if !is_explicit_self {
+                // Bare-name direct recursion resolved to the caller's own
+                // entity (or its same-span alias) is strong evidence, not
+                // a fallback artifact: qualified names and name-match-only
+                // hits keep the suppression below.
+                let is_bare_recursion = relation_type.is_call()
+                    && !raw_data.dst_name.contains(['.', ':'])
+                    && (effective == global_src || is_same_span_alias);
+                if !is_explicit_self && !is_bare_recursion {
                     let should_filter = if let Some(caller_entity) = caller_entity_opt {
                         let s = caller_entity.span;
                         raw_data.span.start_byte >= s.start_byte
@@ -1792,6 +1816,8 @@ impl RelationResolver {
             caller_scope: None,
             cached_package: None,
             cached_module: None,
+
+            local_table: None,
         };
         let candidate_ctx = NameCandidateContext {
             parsed,
@@ -2076,6 +2102,12 @@ impl RelationResolver {
         raw_data: &RawRelationData,
         parsed: &ParsedFile,
     ) -> Option<usize> {
+        // Extraction-time count wins: it was computed from the AST, and
+        // the source-scan below cannot run when the span covers only
+        // the callee name.
+        if let Some(count) = raw_data.argument_count {
+            return Some(count);
+        }
         let source = &parsed.source;
         let span = &raw_data.span;
         let call_text = source.get(span.start_byte..span.end_byte)?;

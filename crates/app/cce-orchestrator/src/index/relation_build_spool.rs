@@ -15,9 +15,13 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use cce_codegraph::symbol_table::ProjectSymbolTable;
+use cce_types::entity::BlockRelation;
 use cce_types::import::ReexportRecord;
 use cce_types::serialization::{deserialize_from_cache, serialize_for_cache};
-use cce_types::{EntityId, EntitySnapshot, ImportTable, Language, ParsedFile, RawRelationData};
+use cce_types::{
+    BehaviorStore, ControlFlowStore, EmbeddedBlockSnapshot, EntityId, EntitySnapshot, ImportTable,
+    Language, ParsedFile, RawRelationData, Span,
+};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use thiserror::Error;
 
@@ -33,11 +37,11 @@ pub(crate) enum RelationBuildSpoolError {
 /// rkyv-safe snapshot of [`ParsedFile`] for disk spooling.
 ///
 /// `HashMap` fields are replaced by `Vec` tuples to satisfy rkyv 0.8 trait
-/// bounds (`ArchivedHashMap` does not implement `Hash`/`Eq`).  Only the
-/// fields consumed by `register_file_entities`, `resolve_file_relations`,
-/// and the plugin replay paths are retained; NL/export-oriented sidecars
-/// (behavior, control flow, embedded blocks, block relations, doc comments)
-/// are intentionally dropped.
+/// bounds (`ArchivedHashMap` does not implement `Hash`/`Eq`).  Every field
+/// consumed by the relation passes is retained, including the behavior and
+/// control-flow sidecars: dropping them silently disabled macro-body call
+/// recovery and control-flow narrowing on the disk path while the in-memory
+/// paths kept both.
 #[derive(Debug, Clone, Archive, RkyvSerialize, RkyvDeserialize)]
 pub(crate) struct RelBuildEntrySnapshot {
     pub path: String,
@@ -49,6 +53,12 @@ pub(crate) struct RelBuildEntrySnapshot {
     pub import_table: Option<ImportTable>,
     pub reexports: Vec<ReexportRecord>,
     pub file_hash: Option<String>,
+    pub behavior: BehaviorStore,
+    pub control_flow: ControlFlowStore,
+    pub embedded_blocks: Vec<EmbeddedBlockSnapshot>,
+    pub block_relations: Vec<BlockRelation>,
+    pub file_doc_comment: Option<String>,
+    pub file_doc_span: Option<Span>,
 }
 
 impl RelBuildEntrySnapshot {
@@ -67,6 +77,16 @@ impl RelBuildEntrySnapshot {
             import_table: parsed.import_table.clone(),
             reexports: parsed.reexports.clone(),
             file_hash: parsed.file_hash.clone(),
+            behavior: parsed.behavior.clone(),
+            control_flow: parsed.control_flow.clone(),
+            embedded_blocks: parsed
+                .embedded_blocks
+                .iter()
+                .map(EmbeddedBlockSnapshot::from)
+                .collect(),
+            block_relations: parsed.block_relations.clone(),
+            file_doc_comment: parsed.file_doc_comment.clone(),
+            file_doc_span: parsed.file_doc_span,
         }
     }
 
@@ -81,7 +101,17 @@ impl RelBuildEntrySnapshot {
             import_table: self.import_table.clone(),
             reexports: self.reexports.clone(),
             file_hash: self.file_hash.clone(),
-            ..Default::default()
+            behavior: self.behavior.clone(),
+            control_flow: self.control_flow.clone(),
+            embedded_blocks: self
+                .embedded_blocks
+                .iter()
+                .cloned()
+                .map(Into::into)
+                .collect(),
+            block_relations: self.block_relations.clone(),
+            file_doc_comment: self.file_doc_comment.clone(),
+            file_doc_span: self.file_doc_span,
         }
     }
 }
@@ -206,7 +236,10 @@ impl Drop for RelationBuildSpool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cce_types::{EntityKind, RelationType, Span};
+    use cce_types::entity::{BlockRelation, BlockRelationType};
+    use cce_types::{
+        BehaviorFact, BehaviorFactKind, ControlFlowFactKind, EntityKind, RelationType,
+    };
     use std::path::PathBuf;
 
     fn sample_snapshot() -> RelBuildEntrySnapshot {
@@ -229,10 +262,37 @@ mod tests {
                 relation_type: RelationType::DirectCall,
                 span: Span::default(),
                 stdlib_category: None,
+
+                argument_count: None,
             }],
             import_table: None,
             reexports: vec![ReexportRecord::new("beta", "alpha", "beta")],
             file_hash: None,
+            behavior: {
+                let mut store = BehaviorStore::default();
+                store.push_fact(
+                    EntityId(0),
+                    BehaviorFact::new(BehaviorFactKind::MacroBody, "beta();", 16, 22),
+                );
+                store
+            },
+            control_flow: {
+                let mut store = ControlFlowStore::default();
+                store.push_fact(
+                    EntityId(0),
+                    cce_types::ControlFlowFact::new(ControlFlowFactKind::If, "if x {}", 10, 30),
+                );
+                store
+            },
+            embedded_blocks: Vec::new(),
+            block_relations: vec![BlockRelation {
+                source_id: EntityId(0),
+                target_id: EntityId(0),
+                relation_type: BlockRelationType::TemplateToScript,
+                description: "binds".to_string(),
+            }],
+            file_doc_comment: Some("module docs".to_string()),
+            file_doc_span: Some(Span::default()),
         }
     }
 
@@ -247,6 +307,32 @@ mod tests {
         assert_eq!(decoded.entities.len(), 1);
         assert_eq!(decoded.raw_relations.len(), 1);
         assert_eq!(decoded.local_symbols[0].1, vec![EntityId(0)]);
+        // Sidecars must survive the round trip: the disk full-build path
+        // consumes behavior (macro-body calls) and control flow (narrowing)
+        // exactly like the in-memory paths.
+        assert!(!decoded.behavior.is_empty());
+        assert_eq!(
+            decoded
+                .behavior
+                .get(EntityId(0))
+                .expect("behavior fact survives")
+                .facts[0]
+                .kind,
+            BehaviorFactKind::MacroBody
+        );
+        assert!(!decoded.control_flow.is_empty());
+        assert_eq!(decoded.block_relations.len(), 1);
+        assert_eq!(decoded.file_doc_comment.as_deref(), Some("module docs"));
+        let parsed = decoded.to_parsed();
+        assert!(!parsed.behavior.is_empty());
+        assert!(!parsed.control_flow.is_empty());
+        // Span positions round-trip through the archive's narrower
+        // position type; assert presence and byte offsets, not the
+        // in-memory default sentinel.
+        assert_eq!(
+            parsed.file_doc_span.map(|span| span.start_byte),
+            Some(Span::default().start_byte)
+        );
     }
 
     #[test]

@@ -17,10 +17,9 @@ pub use cce_storage_common::metadb::{
     ChunkRecord, ContractFactRecord, EntityDetailMapping, EntityFileWrite, EntityRecord,
     EntityWithFile, FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry,
     FileLightRow, FileRecord, FileSelector, GenerationGcPlan, GenerationOverride,
-    IndexStateProjection, MetadataStorage,
-    NewProjectRecord, OverrideDisposition, ProjectIndexManifest, ProjectIndexManifestState,
-    ProjectRecord, WorkUnitCheckpointRecord, WorkUnitStatus, assert_metadata_storage,
-    validate_checkpoint,
+    IndexStateProjection, MetadataStorage, NewProjectRecord, OverrideDisposition,
+    ProjectIndexManifest, ProjectIndexManifestState, ProjectRecord, WorkUnitCheckpointRecord,
+    WorkUnitStatus, assert_metadata_storage, validate_checkpoint,
 };
 
 pub use crate::repo::{
@@ -45,7 +44,9 @@ fn files_selector_clause(
     let mut clause = String::new();
     let mut values = Vec::new();
     if let Some(paths) = selector.paths.as_ref() {
-        clause.push_str(&format!(" AND path IN (SELECT value FROM json_each(?{next}))"));
+        clause.push_str(&format!(
+            " AND path IN (SELECT value FROM json_each(?{next}))"
+        ));
         *next += 1;
         let encoded = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_string());
         values.push(Value::Text(encoded));
@@ -1451,11 +1452,12 @@ impl MetadataStorage for SqliteClient {
         ];
         let (clause, selector_values) = files_selector_clause(selector, &mut 3);
         values.extend(selector_values);
-        let total_sql = format!(
-            "SELECT COUNT(*) FROM files WHERE project_id = ?1 AND epoch = ?2{clause}"
-        );
-        let total_refs: Vec<&dyn rusqlite::ToSql> =
-            values.iter().map(|value| value as &dyn rusqlite::ToSql).collect();
+        let total_sql =
+            format!("SELECT COUNT(*) FROM files WHERE project_id = ?1 AND epoch = ?2{clause}");
+        let total_refs: Vec<&dyn rusqlite::ToSql> = values
+            .iter()
+            .map(|value| value as &dyn rusqlite::ToSql)
+            .collect();
         let total: i64 = conn
             .query_row(&total_sql, total_refs.as_slice(), |row| row.get(0))
             .map_err(|error| StorageError::query(format!("files_page_selected count: {error}")))?;
@@ -1472,25 +1474,22 @@ impl MetadataStorage for SqliteClient {
              LIMIT ?{limit_index} OFFSET ?{}",
             limit_index + 1
         );
-        let page_refs: Vec<&dyn rusqlite::ToSql> =
-            values.iter().map(|value| value as &dyn rusqlite::ToSql).collect();
-        let rows = crate::helpers::execute_query(
-            &conn,
-            &page_sql,
-            page_refs.as_slice(),
-            |row| {
-                Ok(FileRecord {
-                    id: row.get(0)?,
-                    path: row.get(1)?,
-                    language: row.get(2)?,
-                    category: row.get(3)?,
-                    last_modified: row.get(4)?,
-                    created_at: row.get(5)?,
-                    project_id: row.get(6)?,
-                    content_hash: row.get(7)?,
-                })
-            },
-        )?;
+        let page_refs: Vec<&dyn rusqlite::ToSql> = values
+            .iter()
+            .map(|value| value as &dyn rusqlite::ToSql)
+            .collect();
+        let rows = crate::helpers::execute_query(&conn, &page_sql, page_refs.as_slice(), |row| {
+            Ok(FileRecord {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                language: row.get(2)?,
+                category: row.get(3)?,
+                last_modified: row.get(4)?,
+                created_at: row.get(5)?,
+                project_id: row.get(6)?,
+                content_hash: row.get(7)?,
+            })
+        })?;
         Ok((rows, total))
     }
 
@@ -1511,8 +1510,10 @@ impl MetadataStorage for SqliteClient {
             "SELECT path, language, content_hash FROM files \
              WHERE project_id = ?1 AND epoch = ?2{clause} ORDER BY path"
         );
-        let refs: Vec<&dyn rusqlite::ToSql> =
-            values.iter().map(|value| value as &dyn rusqlite::ToSql).collect();
+        let refs: Vec<&dyn rusqlite::ToSql> = values
+            .iter()
+            .map(|value| value as &dyn rusqlite::ToSql)
+            .collect();
         crate::helpers::execute_query(&conn, &sql, refs.as_slice(), |row| {
             Ok(FileLightRow {
                 path: row.get(0)?,

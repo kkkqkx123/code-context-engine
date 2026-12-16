@@ -12,13 +12,12 @@ use std::sync::Arc;
 
 use cce_api::models::{
     WikiClusters, WikiContextResponse, WikiDepEdge, WikiDepGraph, WikiEntityEntry,
-    WikiExternalDeps, WikiFileEntry, WikiFileMetrics, WikiManifest, WikiMermaid,
-    WikiReadingPath,
+    WikiExternalDeps, WikiFileEntry, WikiFileMetrics, WikiManifest, WikiMermaid, WikiReadingPath,
 };
+use cce_codegraph::index::snapshot_index::LayeredSnapshotIndex;
 use cce_codegraph::index::snapshot_query::{SnapshotEntityQueryOps, SnapshotSymbolQueryOps};
 use cce_codegraph::index::view::RelationIndexView;
 use cce_config::ExternalDepsMode;
-use cce_codegraph::index::snapshot_index::LayeredSnapshotIndex;
 use cce_orchestrator::query::{GraphService, RelationSearcher};
 use cce_storage_common::MetadataStorage;
 use cce_storage_common::metadb::{EntityRecord, EntityWithFile};
@@ -246,9 +245,7 @@ pub async fn export_context(
                 .unwrap_or_else(|| format!("entity:{}", id.0));
             heads.push((file_path, stable, id));
         });
-        heads.sort_by(|left, right| {
-            left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
-        });
+        heads.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         heads.dedup_by(|left, right| left.1 == right.1);
         if heads.len() > MAX_WCP_ENTITIES {
             entities_truncated = true;
@@ -300,9 +297,7 @@ pub async fn export_context(
                 .entities_with_files_in_paths(project_id, entity_epoch, &selected_paths)
                 .await
         } else {
-            store
-                .entities_with_files(project_id, entity_epoch)
-                .await
+            store.entities_with_files(project_id, entity_epoch).await
         }
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
         for EntityWithFile {
@@ -397,10 +392,11 @@ pub async fn export_context(
         let mut by_file: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
         for (entity_index, entity) in entities.iter().enumerate() {
             if let Some((file_path, start_byte, end_byte)) = targets.get(&entity.id) {
-                by_file
-                    .entry(file_path.clone())
-                    .or_default()
-                    .push((entity_index, *start_byte, *end_byte));
+                by_file.entry(file_path.clone()).or_default().push((
+                    entity_index,
+                    *start_byte,
+                    *end_byte,
+                ));
             }
         }
         for (file_path, spans) in &by_file {
@@ -410,8 +406,7 @@ pub async fn export_context(
             let ranges: Vec<(usize, usize)> =
                 spans.iter().map(|(_, start, end)| (*start, *end)).collect();
             let Some(snippets) =
-                read_verified_snippets(&canonical_root, file_path, expected_hash, &ranges)
-                    .await
+                read_verified_snippets(&canonical_root, file_path, expected_hash, &ranges).await
             else {
                 continue;
             };
@@ -726,18 +721,23 @@ pub async fn export_context(
     } else {
         Vec::new()
     };
-    let (clusters_out, community_edges_out, community_edges_truncated_out, low_cohesion_out, clusters_truncated_out) =
-        if want_clusters {
-            (
-                clusters,
-                community_edges,
-                community_edges_truncated,
-                low_cohesion,
-                clusters_truncated,
-            )
-        } else {
-            (Vec::new(), Vec::new(), false, Vec::new(), false)
-        };
+    let (
+        clusters_out,
+        community_edges_out,
+        community_edges_truncated_out,
+        low_cohesion_out,
+        clusters_truncated_out,
+    ) = if want_clusters {
+        (
+            clusters,
+            community_edges,
+            community_edges_truncated,
+            low_cohesion,
+            clusters_truncated,
+        )
+    } else {
+        (Vec::new(), Vec::new(), false, Vec::new(), false)
+    };
     Ok(WikiContextResponse {
         success: true,
         manifest: WikiManifest {
@@ -816,13 +816,14 @@ async fn graph_metrics_for_snapshot(
             return Ok(hit);
         }
         let previous = state.wiki_graph_cache.get(&cache_key).await;
-        let previous_groups: Option<Vec<Vec<cce_types::EntityId>>> = previous.as_ref().map(|entry| {
-            entry
-                .communities
-                .iter()
-                .map(|community| community.members.clone())
-                .collect()
-        });
+        let previous_groups: Option<Vec<Vec<cce_types::EntityId>>> =
+            previous.as_ref().map(|entry| {
+                entry
+                    .communities
+                    .iter()
+                    .map(|community| community.members.clone())
+                    .collect()
+            });
         let value = compute_graph_metrics(
             searcher,
             community_options,

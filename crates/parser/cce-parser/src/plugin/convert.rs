@@ -373,6 +373,8 @@ mod tests {
             relation_type: RelationType::DirectCall,
             span: Span::new(0, 2, 0, 0, 0, 2),
             stdlib_category: None,
+
+            argument_count: None,
         };
         let plugin = raw_relation_to_plugin_relation(&rel);
         assert_eq!(plugin.from, "1");

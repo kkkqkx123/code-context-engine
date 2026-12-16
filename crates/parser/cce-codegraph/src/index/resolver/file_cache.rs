@@ -17,6 +17,7 @@ use std::sync::Arc;
 use crate::symbol::SymbolRef;
 use crate::symbol::scope::ScopeContext;
 use crate::symbol_table::ProjectSymbolTable;
+use crate::symbol_table::local::LocalSymbolTable;
 use crate::symbol_table::module::ModuleSymbolTable;
 use crate::symbol_table::package::PackageSymbolTable;
 use crate::symbol_table::project::OverloadContext;
@@ -34,6 +35,9 @@ use cce_types::language::Language;
 /// Beyond the cap new keys are skipped and callers fall back to the
 /// layered walk, so the cap only costs recomputation, never correctness.
 pub(crate) const FILE_MEMO_CAP: usize = 8192;
+
+/// One evaluated name candidate: best-effort symbol and resolved entity.
+pub(crate) type CandidateEvaluation = (Option<SymbolRef>, Option<EntityId>);
 
 /// File-level resolution inputs shared by every relation of one file.
 pub struct FileResolutionCache {
@@ -78,6 +82,19 @@ pub struct FileResolutionCache {
     /// replay the record instead of walking all layers again. The table
     /// is frozen while a file resolves. Dropped with the file.
     miss_memo: RefCell<HashMap<MissMemoKey, Option<SymbolRef>>>,
+    /// Local table for this file, built once and handed to the resolver
+    /// through the resolution context. Replaces the symbol table's
+    /// install/clear single-slot global, which forced serial resolution.
+    local_table: Arc<LocalSymbolTable>,
+    /// Positive-hit memo: a fully evaluated candidate that produced an
+    /// entity, under the same key as the miss memo. Repeated call sites
+    /// of the same callee in one file replay instead of re-walking every
+    /// resolution layer. The symbol table and entity index are frozen
+    /// while a file resolves, so a hit cannot go stale within the file.
+    hit_memo: RefCell<HashMap<MissMemoKey, CandidateEvaluation>>,
+    /// Scope chains by caller entity: many relations share one caller,
+    /// and rebuilding the parent walk per relation was pure repetition.
+    scope_chains: RefCell<HashMap<EntityId, Vec<EntityId>>>,
     /// Receiver-owner guesses keyed by method name.
     ///
     /// Mirrors the global type-index scan in receiver inference. The
@@ -152,6 +169,7 @@ impl FileResolutionCache {
                 import_entity_ids.insert(entity.id);
             }
         }
+        let local_table = Arc::new(LocalSymbolTable::from_parsed_file(parsed));
         let has_mixin_call = parsed.raw_relations.iter().any(|raw| {
             let is_mixin_attach = raw.dst_name == "mixin" || raw.dst_name.ends_with(".assign");
             is_mixin_attach && raw.relation_type.is_call()
@@ -167,6 +185,9 @@ impl FileResolutionCache {
             import_entity_ids,
             has_mixin_call,
             miss_memo: RefCell::new(HashMap::new()),
+            hit_memo: RefCell::new(HashMap::new()),
+            scope_chains: RefCell::new(HashMap::new()),
+            local_table,
             receiver_owners: RefCell::new(HashMap::new()),
         }
     }
@@ -246,6 +267,37 @@ impl FileResolutionCache {
             return;
         }
         self.miss_memo.borrow_mut().insert(key, best_effort);
+    }
+
+    /// The per-file local table built at prepare time.
+    pub(crate) fn local_table(&self) -> &Arc<LocalSymbolTable> {
+        &self.local_table
+    }
+
+    /// Replay a recorded positive candidate evaluation.
+    pub(crate) fn hit_memo_get(&self, key: &MissMemoKey) -> Option<CandidateEvaluation> {
+        self.hit_memo.borrow().get(key).cloned()
+    }
+
+    /// Record a fully evaluated candidate that produced an entity.
+    pub(crate) fn hit_memo_insert(&self, key: MissMemoKey, value: CandidateEvaluation) {
+        if self.hit_memo.borrow().len() >= FILE_MEMO_CAP {
+            return;
+        }
+        self.hit_memo.borrow_mut().insert(key, value);
+    }
+
+    /// Replay a recorded scope chain for one caller.
+    pub(crate) fn scope_chain_get(&self, caller: EntityId) -> Option<Vec<EntityId>> {
+        self.scope_chains.borrow().get(&caller).cloned()
+    }
+
+    /// Record a caller's scope chain for its remaining relations.
+    pub(crate) fn scope_chain_insert(&self, caller: EntityId, chain: Vec<EntityId>) {
+        if self.scope_chains.borrow().len() >= FILE_MEMO_CAP {
+            return;
+        }
+        self.scope_chains.borrow_mut().insert(caller, chain);
     }
 
     /// Replay a recorded receiver-owner guess for one method name.

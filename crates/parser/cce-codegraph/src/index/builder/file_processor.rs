@@ -8,7 +8,7 @@ use crate::index::build_view::{BuildEntityView, BuildIndexSink};
 use crate::index::core::ExportInfo;
 use crate::index::resolver::FileResolutionCache;
 use crate::index::resolver::RelationResolver;
-use crate::index::{LocalCallResolver, LocalCallResolverConfig};
+use crate::index::{LocalCall, LocalCallResolver, LocalCallResolverConfig};
 use crate::symbol_table::ProjectSymbolTable;
 use cce_metrics::domain::pipeline::RelationMetrics;
 use cce_parser_core::{AstParser, set_language_resolver};
@@ -445,13 +445,23 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             enable_signature_matching: true,
             ..Default::default()
         };
-        let local_call_resolver = LocalCallResolver::with_config(config);
+        let mut local_call_resolver = LocalCallResolver::with_config(config);
+        local_call_resolver.set_metrics(self.metrics.clone());
         let local_calls = local_call_resolver.resolve_from_parsed_file(file);
 
         let local_call_spans: HashSet<(EntityId, usize)> = local_calls
             .iter()
             .map(|lc| (lc.caller, lc.span.start_byte))
             .collect();
+        // Span-mismatch diagnostics grouped by caller: scanning every
+        // local call for every raw relation was quadratic per file.
+        let mut local_calls_by_caller: HashMap<EntityId, Vec<&LocalCall>> = HashMap::new();
+        for local_call in &local_calls {
+            local_calls_by_caller
+                .entry(local_call.caller)
+                .or_default()
+                .push(local_call);
+        }
 
         // Resolve every raw relation up front (no early budget break) so
         // resolution quality decides what survives truncation. The resolver
@@ -486,9 +496,12 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             if local_call_spans.contains(&call_key) {
                 continue;
             }
-            for local_call in &local_calls {
-                if local_call.caller == raw_data.src
-                    && Self::spans_overlap(&local_call.span, &raw_data.span)
+            for local_call in local_calls_by_caller
+                .get(&raw_data.src)
+                .map(|calls| calls.iter())
+                .unwrap_or_else(|| [].iter())
+            {
+                if Self::spans_overlap(&local_call.span, &raw_data.span)
                     && !Self::spans_close(&local_call.span, &raw_data.span)
                 {
                     tracing::warn!(
@@ -537,7 +550,13 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             remap_resolved(ResolvedRelation {
                 caller: local_call.caller,
                 callee_id: Some(remap_id(local_call.callee)),
-                callee_name: local_call.callee_name.clone(),
+                // Canonical simple name, matching the cross-file resolver:
+                // the raw written path (`self.foo`) would not match
+                // call-chain queries keyed by simple name.
+                callee_name: entity_map
+                    .get(&local_call.callee)
+                    .map(|entity| entity.name.clone())
+                    .unwrap_or_else(|| local_call.callee_name.clone()),
                 relation_type: local_call.relation_type,
                 span: local_call.span,
                 is_external: false,
@@ -590,6 +609,8 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                     relation_type: RelationType::DirectCall,
                     span: call.span,
                     stdlib_category: None,
+
+                    argument_count: None,
                 };
                 if let Some(resolved) = resolver.resolve_with_scope_map(
                     &raw_data,

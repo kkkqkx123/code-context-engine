@@ -65,7 +65,9 @@ impl ProjectSymbolTable {
         allow_last_segment_fallback: bool,
         from_scope: Option<&ScopeContext>,
     ) -> Option<SymbolRef> {
-        // cache key is (file_path, name). Only positive results are
+        // cache key is (file_path, name, allow_last_segment_fallback):
+        // a strict (stdlib) miss must never shadow a non-strict hit for
+        // the same name and vice versa. Only positive results are
         // cached — caching misses would make the negative cache stale
         // forever: symbols added later (incremental path) would be shadowed
         // by the cached `None` until a plugin injection rebuilds the cache
@@ -73,6 +75,7 @@ impl ProjectSymbolTable {
         let cache_key = (
             caller_file.unwrap_or_default().to_string(),
             qualified_name.to_string(),
+            allow_last_segment_fallback,
         );
         // LRU cache requires &mut for get (to update access order), so use try_lock
         if let Some(mut cache) = self.resolution_cache.try_lock()
@@ -141,7 +144,7 @@ impl ProjectSymbolTable {
     /// all-present or all-absent, matching the per-file invalidation
     /// granularity. Repeats rebuild on demand, so eviction only costs
     /// recomputation, never correctness.
-    fn cache_negative_resolution(&self, key: (String, String)) {
+    fn cache_negative_resolution(&self, key: (String, String, bool)) {
         let capacity = self.resolution_cache_capacity();
         while capacity > 0 && self.negative_cache.len() >= capacity {
             let Some(victim) = self
@@ -152,7 +155,8 @@ impl ProjectSymbolTable {
             else {
                 break;
             };
-            self.negative_cache.retain(|(file, _), _| file != &victim);
+            self.negative_cache
+                .retain(|(file, _, _), _| file != &victim);
         }
         if capacity > 0 {
             self.negative_cache.insert(key, ());
@@ -164,7 +168,7 @@ impl ProjectSymbolTable {
     /// The LRU cache automatically evicts the least-recently-used entry
     /// when capacity is reached, replacing the previous manual batch-eviction
     /// logic.
-    fn cache_resolution(&self, key: (String, String), value: Option<SymbolRef>) {
+    fn cache_resolution(&self, key: (String, String, bool), value: Option<SymbolRef>) {
         if let Some(mut cache) = self.resolution_cache.try_lock() {
             cache.put(key, value);
         }

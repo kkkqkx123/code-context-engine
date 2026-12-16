@@ -15,11 +15,16 @@ fn parse_baseline_file(raw: &str) -> Result<Vec<WikiFileHash>> {
     let value: serde_json::Value =
         serde_json::from_str(raw).map_err(|e| fail(format!("Baseline must be JSON: {e}")))?;
     if value.is_array() {
-        serde_json::from_value(value)
-            .map_err(|e| fail(format!("Baseline must be a JSON array of {{path, content_hash}}: {e}")))
+        serde_json::from_value(value).map_err(|e| {
+            fail(format!(
+                "Baseline must be a JSON array of {{path, content_hash}}: {e}"
+            ))
+        })
     } else {
         let response: WikiContextResponse = serde_json::from_value(value).map_err(|e| {
-            fail(format!("Baseline must be a hash array or a wiki context response: {e}"))
+            fail(format!(
+                "Baseline must be a hash array or a wiki context response: {e}"
+            ))
         })?;
         Ok(response
             .files

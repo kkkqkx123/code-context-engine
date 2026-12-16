@@ -349,6 +349,7 @@ impl ParseCoordinator {
                 relation_type: r.relation_type,
                 span: r.span,
                 stdlib_category: r.stdlib_category,
+                argument_count: r.argument_count,
             })
             .collect();
 

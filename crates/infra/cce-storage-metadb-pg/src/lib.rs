@@ -30,9 +30,9 @@ use cce_storage_common::metadb::{
     ChunkRecord, ContractFactRecord, EntityDetailMapping, EntityFileWrite, EntityRecord,
     EntityWithFile, FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry,
     FileLightRow, FileRecord, FileSelector, GenerationGcPlan, GenerationOverride,
-    IndexStateProjection, MetadataStorage,
-    NewProjectRecord, OverrideDisposition, ProjectIndexManifest, ProjectRecord,
-    ProjectUpdateRecord, WorkUnitCheckpointRecord, WorkUnitStatus,
+    IndexStateProjection, MetadataStorage, NewProjectRecord, OverrideDisposition,
+    ProjectIndexManifest, ProjectRecord, ProjectUpdateRecord, WorkUnitCheckpointRecord,
+    WorkUnitStatus,
 };
 use cce_types::error::common::ErrorClassify;
 use cce_types::{
@@ -834,7 +834,8 @@ impl MetadataStorage for PostgresClient {
         epoch: i64,
         selector: &FileSelector,
     ) -> Result<Vec<FileLightRow>, StorageError> {
-        self.files_selected_light(project_id, epoch, selector.clone()).await
+        self.files_selected_light(project_id, epoch, selector.clone())
+            .await
     }
 
     async fn files_visible_hashes(

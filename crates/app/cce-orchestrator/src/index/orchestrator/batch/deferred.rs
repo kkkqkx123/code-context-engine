@@ -447,9 +447,7 @@ impl IndexOrchestrator {
                         // persisted here.
                         let all_chunks: Vec<_> = batch_result.chunks.to_vec();
                         storage
-                            .persist_chunks_without_vectors(
-                                &all_chunks.iter().collect::<Vec<_>>(),
-                            )
+                            .persist_chunks_without_vectors(&all_chunks.iter().collect::<Vec<_>>())
                             .await
                             .map(|_| 0usize)
                     } else if let Some(staged) = vector_staged.as_mut() {

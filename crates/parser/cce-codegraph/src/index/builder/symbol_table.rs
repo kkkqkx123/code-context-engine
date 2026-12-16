@@ -9,6 +9,7 @@
 
 use crate::index::build_symbol_view::BuildSymbolView;
 use crate::symbol::{SymbolLocation, SymbolMetadata, Visibility};
+use crate::symbol_table::project::OverloadCandidateTypes;
 use crate::symbol_table::{
     ImportBinding, LocalSymbolStore, LocalSymbolTable, ModuleSymbolTable, PackageSymbolTable,
     ProjectSymbolTable, ReexportBinding, strip_crate_prefix,
@@ -65,6 +66,51 @@ pub fn infer_file_type_context(
     TypeInferenceEngine::infer_types_two_pass(file, &inference_ctx)
 }
 
+/// Candidate types for one member read from a resident inference context.
+///
+/// Mirrors the project table's resident-context loader: parsed parameter
+/// shapes win, a known arity record still counts when bindings are empty,
+/// and missing data yields no entry so the rebuild falls back.
+fn overload_info_from_ctx(
+    ctx: &crate::type_inference::TypeInferenceContext,
+    entity_id: EntityId,
+) -> Option<OverloadCandidateTypes> {
+    use crate::type_inference::types::{TypeShape, parse_type_shape};
+    if let Some(param_bindings) = ctx.get_parameter_types(entity_id) {
+        let parameter_types: Vec<TypeShape> = param_bindings
+            .iter()
+            .filter_map(|binding| {
+                binding
+                    .shape
+                    .clone()
+                    .or_else(|| parse_type_shape(&binding.type_name, Language::Unknown))
+            })
+            .collect();
+        if !parameter_types.is_empty() {
+            let return_type = ctx
+                .get_return_type(entity_id)
+                .and_then(|binding| {
+                    binding
+                        .shape
+                        .clone()
+                        .or_else(|| parse_type_shape(&binding.type_name, Language::Unknown))
+                })
+                .unwrap_or(TypeShape::Named("unknown".to_string()));
+            return Some(OverloadCandidateTypes {
+                parameter_types,
+                return_type,
+                arity: ctx.param_arity(entity_id),
+            });
+        }
+    }
+    let arity = ctx.param_arity(entity_id);
+    arity.known.then(|| OverloadCandidateTypes {
+        parameter_types: Vec::new(),
+        return_type: TypeShape::Named("unknown".to_string()),
+        arity,
+    })
+}
+
 /// Module path used by the bulk symbol build for a parsed file.
 pub fn file_module_path(file: &ParsedFile, project_root: &Path) -> String {
     determine_module_path(Path::new(&file.path), project_root, file.language).unwrap_or_default()
@@ -91,6 +137,10 @@ pub struct SymbolBuildSession<'a> {
     stream_contexts: bool,
     local_symbols: Option<Arc<LocalSymbolStore>>,
     file_count: usize,
+    /// Overload candidate types harvested from each file's inference
+    /// context before a streaming build forgets it; consumed by the
+    /// finish-time overload rebuild.
+    overload_infos: HashMap<(String, EntityId), OverloadCandidateTypes>,
 }
 
 impl<'a> SymbolBuildSession<'a> {
@@ -112,6 +162,7 @@ impl<'a> SymbolBuildSession<'a> {
             stream_contexts,
             local_symbols,
             file_count: 0,
+            overload_infos: HashMap::new(),
         }
     }
 
@@ -185,6 +236,20 @@ impl<'a> SymbolBuildSession<'a> {
 
         let type_index = build_file_type_index(file, &module_path, &package_name);
         let type_ctx = infer_file_type_context(file, &type_index);
+        // Harvest overload candidate types while this file's context is
+        // resident. Streaming builds forget the context below, so the
+        // finish-time rebuild would otherwise see only unknown types.
+        let normalized_file = normalize_project_path(&file.path);
+        for type_entry in type_index.all_types() {
+            for members in type_entry.members.values() {
+                for member in members {
+                    if let Some(info) = overload_info_from_ctx(&type_ctx, member.entity_id) {
+                        self.overload_infos
+                            .insert((normalized_file.clone(), member.entity_id), info);
+                    }
+                }
+            }
+        }
         module_table.set_type_index(type_index);
         let symbol_arities: HashMap<EntityId, ParamArity> = file
             .entities
@@ -272,7 +337,7 @@ impl<'a> SymbolBuildSession<'a> {
         package.clear_type_indexes();
         let type_index_ms = global_started.elapsed().as_millis() as u64;
         let overload_started = Instant::now();
-        project_symbols.rebuild_overload_sets();
+        project_symbols.rebuild_overload_sets_with_infos(&self.overload_infos);
         let overload_ms = overload_started.elapsed().as_millis() as u64;
         if let Some(metrics) = &self.metrics {
             metrics.symbol_table_rebuild_total.increment();
@@ -389,7 +454,7 @@ impl SymbolTableBuilder {
     /// Import bindings are populated lazily: resolution resolves a binding's
     /// source module only when the bound name is actually looked up, which
     /// keeps incremental symbol-table construction cheap.
-    fn wire_imports(&self, file: &ParsedFile, module_table: &mut ModuleSymbolTable) {
+    pub(crate) fn wire_imports(&self, file: &ParsedFile, module_table: &mut ModuleSymbolTable) {
         let Some(import_table) = &file.import_table else {
             return;
         };
@@ -904,5 +969,52 @@ mod tests {
             .expect("module loaded from view");
         assert!(module.has_export("a"));
         assert!(view.metrics().module_queries > 0);
+    }
+
+    #[test]
+    fn streaming_build_harvests_overload_candidate_types() {
+        // Streaming forgets each file's inference context at registration;
+        // overload candidate types must be harvested before that, or the
+        // finish-time rebuild degrades every candidate to unknown.
+        let mut class = Entity {
+            id: EntityId(0),
+            kind: EntityKind::Class,
+            name: "S".to_string(),
+            children: vec![EntityId(1), EntityId(2)],
+            ..Entity::default()
+        };
+        class.modifiers.push("pub".to_string());
+        let method = |id: u64, param_type: &str, return_type: &str| Entity {
+            id: EntityId(id),
+            kind: EntityKind::Method,
+            name: "combine".to_string(),
+            parameters: vec![("x".to_string(), Some(param_type.to_string()))],
+            return_type: Some(return_type.to_string()),
+            parent: Some(EntityId(0)),
+            modifiers: vec!["pub".to_string()],
+            ..Entity::default()
+        };
+        let mut file = ParsedFile::new(Language::Java, "src/S.java".to_string(), "");
+        file.add_entity(class.clone());
+        file.add_entity(method(1, "Int", "Int"));
+        file.add_entity(method(2, "String", "String"));
+
+        let project = ProjectSymbolTable::new(PathBuf::from("/project"));
+        let builder = SymbolTableBuilder::new(PathBuf::from("/project"));
+        let mut session = builder.begin_streaming_build();
+        session
+            .add_file(&file, &project)
+            .expect("file registration");
+        session.finish(&project);
+
+        let sets = project.get_overload_sets_by_name("combine");
+        assert!(!sets.is_empty(), "overload set built for combine");
+        let candidates: Vec<_> = sets.iter().flat_map(|set| &set.candidates).collect();
+        assert_eq!(candidates.len(), 2);
+        assert!(
+            candidates.iter().all(|c| !c.parameter_types.is_empty()),
+            "harvested parameter types survive streaming forget: {candidates:?}"
+        );
+        assert!(candidates.iter().all(|c| c.arity.known));
     }
 }

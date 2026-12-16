@@ -501,8 +501,7 @@ impl StorageCoordinator {
                     None => break,
                 }
             }
-            let texts: Vec<String> =
-                batch.iter().map(|chunk| chunk.text.clone()).collect();
+            let texts: Vec<String> = batch.iter().map(|chunk| chunk.text.clone()).collect();
             if texts.is_empty() {
                 tracing::warn!("No embedding text found in batch {}", idx);
                 continue;
@@ -521,11 +520,16 @@ impl StorageCoordinator {
                     tokio::time::sleep(tokio::time::Duration::from_millis(pacing)).await;
                     slept = delay_started.elapsed();
                 }
-                let refs: Vec<&str> =
-                    texts.iter().map(|text| text.as_str()).collect();
+                let refs: Vec<&str> = texts.iter().map(|text| text.as_str()).collect();
                 let embed_started = Instant::now();
                 let result = worker.embed(&refs).await;
-                (idx, Some(result), embed_started.elapsed(), slept, worker_hash)
+                (
+                    idx,
+                    Some(result),
+                    embed_started.elapsed(),
+                    slept,
+                    worker_hash,
+                )
             });
         }
         while let Some(joined) = tasks.join_next().await {

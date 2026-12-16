@@ -154,8 +154,11 @@ impl ProjectSymbolTable {
         self.packages
             .insert(package_id.clone(), Arc::clone(&package));
         if self.build_view().is_none() {
-            for file_path in package.module_file_paths() {
-                let normalized = normalize_project_path(&file_path);
+            // Register only the delta's changed files; previously this
+            // re-registered every module in the package on every
+            // incremental add, which is O(package files) per file.
+            for file_path in &delta.changed_files {
+                let normalized = normalize_project_path(file_path);
                 self.file_to_package.insert(normalized, package_id.clone());
             }
         }
@@ -206,7 +209,7 @@ impl ProjectSymbolTable {
         self.invalidate_sorted_external();
         if affected.is_empty() {
             self.negative_cache
-                .retain(|(_, qn), _| !qn.contains(package_name.as_str()));
+                .retain(|(_, qn, _), _| !qn.contains(package_name.as_str()));
         }
     }
 

@@ -80,6 +80,8 @@ fn test_repeated_call_sites_report_shared_call_frequency() {
                 ..Span::default()
             },
             stdlib_category: None,
+
+            argument_count: None,
         });
     }
 
@@ -131,6 +133,8 @@ fn test_unguarded_caller_reports_no_cfg_condition() {
             ..Span::default()
         },
         stdlib_category: None,
+
+        argument_count: None,
     });
 
     let files = [&callee_file, &caller];
@@ -181,6 +185,8 @@ fn test_conditional_caller_propagates_its_cfg_guard_to_the_edge() {
             ..Span::default()
         },
         stdlib_category: None,
+
+        argument_count: None,
     });
 
     let files = [&callee_file, &caller];

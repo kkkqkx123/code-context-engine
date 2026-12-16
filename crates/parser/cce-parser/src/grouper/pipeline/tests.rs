@@ -685,6 +685,8 @@ fn test_stage9_injects_resolved_calls_for_internal_callee() {
         relation_type: RelationType::DirectCall,
         span: Span::default(),
         stdlib_category: None,
+
+        argument_count: None,
     });
 
     let pipeline = PreprocessingPipeline::new();

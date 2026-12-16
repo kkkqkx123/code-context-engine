@@ -232,6 +232,8 @@ fn context_for(file_path: &str) -> ResolutionContext {
         caller_scope: None,
         cached_package: None,
         cached_module: None,
+
+        local_table: None,
     }
 }
 
@@ -401,6 +403,33 @@ fn non_strict_qualified_name_falls_back_to_local_segment() {
     let symbol = project
         .resolve_enhanced("Vec::new", &context)
         .expect("non-strict resolution falls back to the local `new`");
+    assert_eq!(symbol.name(), "new");
+}
+
+#[test]
+fn strict_miss_does_not_shadow_non_strict_hit_in_cache() {
+    // The resolution cache key carries the last-segment-fallback flag:
+    // a strict (stdlib) miss cached for `Vec::new` must not shadow the
+    // non-strict fallback hit for the same caller file and name.
+    let project = ProjectSymbolTable::new(PathBuf::from("/project"));
+    let package = create_test_package("pkg-a", "crate-a");
+    module_with_export(&package, "models", "src/models.rs", "new");
+    project.add_package(package);
+    project.insert_symbol(
+        "src/models.rs::new".to_string(),
+        EntityId(1),
+        "src/models.rs".to_string(),
+        "models".to_string(),
+    );
+    let context = context_for("src/main.rs");
+    assert!(
+        project
+            .resolve_enhanced_strict("Vec::new", &context)
+            .is_none()
+    );
+    let symbol = project
+        .resolve_enhanced("Vec::new", &context)
+        .expect("non-strict fallback must not be shadowed by the strict miss");
     assert_eq!(symbol.name(), "new");
 }
 
@@ -624,11 +653,11 @@ fn negative_cache_eviction_drops_whole_file() {
     assert!(table.resolve_qualified("missing::two").is_none());
     assert!(table.resolve_qualified("missing::three").is_none());
     assert!(table.negative_cache.len() <= 2);
-    assert!(
-        table
-            .negative_cache
-            .contains_key(&("".to_string(), "missing::three".to_string()))
-    );
+    assert!(table.negative_cache.contains_key(&(
+        "".to_string(),
+        "missing::three".to_string(),
+        true
+    )));
 }
 
 #[test]

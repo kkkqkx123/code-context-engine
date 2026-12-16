@@ -175,6 +175,8 @@ fn make_raw_relation(src: u64, dst_name: &str, relation_type: RelationType) -> R
         relation_type,
         span: Span::default(),
         stdlib_category: None,
+
+        argument_count: None,
     }
 }
 

@@ -69,11 +69,30 @@ fn selection_parsing_and_matching_narrows_to_module_pages() {
 
 #[test]
 fn expected_epochs_pin_pages_and_fail_on_drift() {
-    let pinned =
-        build_selection(None, None, None, None, None, None, None, Some(7), Some(9), None);
+    let pinned = build_selection(
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(7),
+        Some(9),
+        None,
+    );
     assert!(!pinned.allow_cross_epoch);
     let cross = build_selection(
-        None, None, None, None, None, None, None, None, None, Some(true),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(true),
     );
     assert!(cross.allow_cross_epoch);
     assert_eq!(pinned.expected_data_epoch, Some(7));
