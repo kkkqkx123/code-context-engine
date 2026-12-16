@@ -125,16 +125,12 @@ impl ChangeDetector {
     }
 
     /// Epoch baseline hashes are recorded against: the active generation's
-    /// own epoch, falling back to 0 for a project that was never published.
+    /// own epoch, or 0 for a project that was never published.
     pub(crate) async fn write_epoch(&self) -> Result<i64, HotUpdateError> {
         if let Some(manifest) = self.store.manifest_active(self.project_id).await? {
             return Ok(manifest.data_epoch);
         }
-        Ok(self
-            .store
-            .project_meta_get_int_optional(self.project_id, "active_epoch")
-            .await?
-            .unwrap_or(0))
+        Ok(0)
     }
 
     /// Record `(path, content_hash)` pairs at an epoch.

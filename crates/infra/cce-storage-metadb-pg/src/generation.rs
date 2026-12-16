@@ -327,7 +327,7 @@ impl PostgresClient {
                     }
                 }
             }
-            for key in ["active_epoch", "epoch"] {
+            for key in ["epoch"] {
                 let value: Option<String> = client
                     .query_opt(
                         "SELECT value FROM project_meta WHERE project_id = $1 AND key = $2",
@@ -340,6 +340,42 @@ impl PostgresClient {
                     && epoch > 0
                 {
                     push_unique(&mut plan.protected_data_epochs, epoch);
+                }
+            }
+            // Wiki baseline pin: protect the stored baseline epoch and
+            // its depth-two ancestors so a later diff can still resolve
+            // its visible set after collection.
+            let baseline_raw: Option<String> = client
+                .query_opt(
+                    "SELECT value FROM project_meta \
+                     WHERE project_id = $1 AND key = 'wiki.baseline'",
+                    &[&project_id],
+                )
+                .await
+                .map_err(classify_pg)?
+                .map(|row| row.get(0));
+            if let Some(mut current) = baseline_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .and_then(|value| value.get("data_epoch").and_then(|epoch| epoch.as_i64()))
+                .filter(|epoch| *epoch > 0)
+            {
+                for _ in 0..3 {
+                    push_unique(&mut plan.protected_data_epochs, current);
+                    let parent: Option<i64> = client
+                        .query_opt(
+                            "SELECT parent_data_epoch FROM project_index_manifests \
+                             WHERE project_id = $1 AND data_epoch = $2 \
+                             ORDER BY publication_epoch DESC LIMIT 1",
+                            &[&project_id, &current],
+                        )
+                        .await
+                        .map_err(classify_pg)?
+                        .and_then(|row| row.get(0));
+                    match parent {
+                        Some(parent) if parent > 0 && parent != current => current = parent,
+                        _ => break,
+                    }
                 }
             }
             let active_relation: Option<String> = client

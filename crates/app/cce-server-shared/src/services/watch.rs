@@ -60,23 +60,15 @@ pub async fn watch_status(
     };
     let data_epoch = match state.engine.metadata_store() {
         Some(store) => {
-            // Prefer the durable manifest; a missing manifest with a missing
-            // legacy meta row is the legitimate default 0 (never published).
-            let from_manifest = store
+            // The durable manifest is the only source; a missing manifest
+            // is the legitimate default (never published).
+            store
                 .manifest_active(project_id)
                 .await
                 .ok()
                 .flatten()
-                .map(|manifest| manifest.data_epoch);
-            match from_manifest {
-                Some(epoch) => Some(epoch),
-                None => store
-                    .project_meta_get_int_optional(project_id, "active_epoch")
-                    .await
-                    .ok()
-                    .flatten(),
-            }
-            .filter(|epoch| *epoch > 0)
+                .map(|manifest| manifest.data_epoch)
+                .filter(|epoch| *epoch > 0)
         }
         None => None,
     };

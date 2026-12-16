@@ -6,7 +6,7 @@ use cce_config::{ExternalDepsMode, WikiExportConfig};
 use cce_storage_common::metadb::EntityRecord;
 use cce_types::{EntityKind, ExternalCallType, StableSymbolKey, normalize_project_path};
 
-use super::baseline::{wiki_path_is_within, wiki_relative_accepted};
+use super::baseline::{parse_stored_baseline, wiki_path_is_within, wiki_relative_accepted};
 use super::export::check_expected_epochs;
 use super::export::{
     count_selected_languages, is_low_cohesion, parse_entity_kind, stable_id_of_record,
@@ -58,19 +58,24 @@ fn selection_parsing_and_matching_narrows_to_module_pages() {
         None,
         None,
         None,
+        None,
     );
     assert!(section_enabled(&selection.sections, "files"));
     assert!(!section_enabled(&selection.sections, "metrics"));
     assert!(file_selected(&selection, "src/a.rs"));
     assert!(!file_selected(&selection, "src/c.rs"));
     assert!(!file_selected(&selection, "docs/a.rs"));
-    assert!(!selection_covers_all(&selection));
-    assert!(selection_covers_all(&WikiSelection::default()));
 }
 
 #[test]
 fn expected_epochs_pin_pages_and_fail_on_drift() {
-    let pinned = build_selection(None, None, None, None, None, None, None, Some(7), Some(9));
+    let pinned =
+        build_selection(None, None, None, None, None, None, None, Some(7), Some(9), None);
+    assert!(!pinned.allow_cross_epoch);
+    let cross = build_selection(
+        None, None, None, None, None, None, None, None, None, Some(true),
+    );
+    assert!(cross.allow_cross_epoch);
     assert_eq!(pinned.expected_data_epoch, Some(7));
     assert_eq!(pinned.expected_relation_epoch, Some(9));
     assert!(check_expected_epochs(7, 9, &pinned).is_ok());
@@ -336,19 +341,13 @@ fn stored_baseline_envelope_round_trips_epochs() {
         data_epoch: Some(7),
         relation_epoch: Some(9),
         saved_at: 1_700_000_000,
-        entries: vec![WikiFileHash {
-            path: "src/a.rs".to_string(),
-            content_hash: Some("abc".to_string()),
-        }],
     };
     let text = serde_json::to_string(&document).expect("baseline serializes");
     let restored: StoredWikiBaseline = serde_json::from_str(&text).expect("baseline deserializes");
     assert_eq!(restored.version, STORED_WIKI_BASELINE_VERSION);
     assert_eq!(restored.data_epoch, Some(7));
     assert_eq!(restored.relation_epoch, Some(9));
-    assert_eq!(restored.entries.len(), 1);
     let degraded: StoredWikiBaseline = serde_json::from_str("not json").unwrap_or_default();
-    assert!(degraded.entries.is_empty());
     assert_eq!(degraded.data_epoch, None);
 }
 
@@ -391,6 +390,95 @@ fn manifest_language_stats_follow_selection_not_payload_switch() {
     let payload_len = 0;
     assert_eq!(file_count, 3);
     assert_ne!(file_count, payload_len);
+}
+
+#[test]
+fn stored_baseline_unknown_version_degrades_to_empty() {
+    let future = StoredWikiBaseline {
+        version: STORED_WIKI_BASELINE_VERSION + 1,
+        data_epoch: Some(7),
+        relation_epoch: Some(9),
+        saved_at: 1,
+    };
+    let text = serde_json::to_string(&future).expect("baseline serializes");
+    let restored = parse_stored_baseline(&text);
+    assert_eq!(restored.data_epoch, None);
+    assert_eq!(parse_stored_baseline("not json").data_epoch, None);
+    // A pre-pointer envelope (old version carrying entries) also degrades.
+    let legacy = r#"{"version":1,"data_epoch":3,"relation_epoch":4,"saved_at":1,"entries":[{"path":"a.rs","content_hash":"x"}]}"#;
+    assert_eq!(parse_stored_baseline(legacy).data_epoch, None);
+}
+
+#[test]
+fn external_symbol_mode_separates_same_name_across_types() {
+    let uses = vec![
+        ExternalUse {
+            file: "a.rs".to_string(),
+            symbol: "serde::Serialize".to_string(),
+            external_type: Some(ExternalCallType::external_library("serde")),
+            relation: "dependency.import.named".to_string(),
+        },
+        ExternalUse {
+            file: "b.rs".to_string(),
+            symbol: "serde::Serialize".to_string(),
+            external_type: Some(ExternalCallType::standard_library("serde")),
+            relation: "dependency.import.named".to_string(),
+        },
+    ];
+    let (entries, truncated) = aggregate_external_deps(&uses, ExternalDepsMode::Symbol, 10);
+    assert!(!truncated);
+    assert_eq!(entries.len(), 2);
+}
+
+#[test]
+fn external_truncation_keeps_most_referenced_entries() {
+    let mut uses = Vec::new();
+    for index in 0..3 {
+        uses.push(ExternalUse {
+            file: format!("z{index}.rs"),
+            symbol: "zebra".to_string(),
+            external_type: None,
+            relation: "dependency.import.named".to_string(),
+        });
+    }
+    uses.push(ExternalUse {
+        file: "a.rs".to_string(),
+        symbol: "alpha".to_string(),
+        external_type: None,
+        relation: "dependency.import.named".to_string(),
+    });
+    let (entries, truncated) = aggregate_external_deps(&uses, ExternalDepsMode::Symbol, 1);
+    assert!(truncated);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "zebra");
+}
+
+#[test]
+fn snippet_window_lines_matches_text_window_bounds() {
+    let lines: Vec<String> = (0..12).map(|index| format!("line{index}")).collect();
+    let window = snippet_window_lines(&lines, 2, 20).expect("window exists");
+    assert_eq!(window.lines().count(), MAX_SNIPPET_LINES);
+    assert!(window.starts_with("line2"));
+    assert!(snippet_window_lines(&lines, usize::MAX, 1).is_none());
+    assert!(snippet_window_lines(&lines, 99, 100).is_none());
+}
+
+#[test]
+fn snippet_from_span_clamps_and_caps() {
+    let content = b"alpha\nbeta\ngamma\ndelta";
+    let window = snippet_from_span(content, 6, 17).expect("window exists");
+    assert_eq!(window, "beta\ngamma");
+    assert_eq!(
+        snippet_from_span(content, 6, usize::MAX).expect("window exists"),
+        "beta\ngamma\ndelta"
+    );
+    assert!(snippet_from_span(content, usize::MAX, 3).is_none());
+    assert!(snippet_from_span(content, 99, 100).is_none());
+    assert!(snippet_from_span(content, 6, 6).is_none());
+    let long: Vec<u8> = b"x".repeat(MAX_SNIPPET_CHARS + 10);
+    let trimmed = snippet_from_span(&long, 0, usize::MAX).expect("window exists");
+    assert!(trimmed.ends_with("..."));
+    assert!(trimmed.chars().count() <= MAX_SNIPPET_CHARS + 3);
 }
 
 #[test]

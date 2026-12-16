@@ -91,14 +91,7 @@ impl StorageCoordinator {
                             manifest.parent_data_epoch,
                             Some(manifest.operation_id),
                         ),
-                        None => {
-                            let epoch = store
-                                .project_meta_get_int_optional(self.project_id, "active_epoch")
-                                .await
-                                .map(|value| value.unwrap_or(0))
-                                .map_err(OrchestratorError::Storage)?;
-                            (epoch, None, None)
-                        }
+                        None => (0, None, None),
                     }
                 } else {
                     (0, None, None)

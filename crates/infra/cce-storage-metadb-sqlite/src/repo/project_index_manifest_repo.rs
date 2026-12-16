@@ -201,6 +201,26 @@ impl ProjectIndexManifestRepository {
         .map_err(|error| StorageError::Query(error.to_string()))
     }
 
+    /// Latest manifest row carrying one data epoch, any state.
+    pub fn get_by_data_epoch(
+        conn: &Connection,
+        project_id: i64,
+        data_epoch: i64,
+    ) -> Result<Option<ProjectIndexManifest>, StorageError> {
+        conn.query_row(
+            "SELECT project_id, publication_epoch, data_epoch, relation_epoch,
+                    operation_id, state, input_fingerprint, candidate_ready,
+                    parent_data_epoch
+             FROM project_index_manifests
+             WHERE project_id = ?1 AND data_epoch = ?2
+             ORDER BY publication_epoch DESC LIMIT 1",
+            params![project_id, data_epoch],
+            Self::from_row,
+        )
+        .optional()
+        .map_err(|error| StorageError::Query(error.to_string()))
+    }
+
     pub fn activate(
         tx: &Transaction<'_>,
         project_id: i64,
@@ -311,7 +331,6 @@ impl ProjectIndexManifestRepository {
 
         for (key, value) in [
             ("epoch", data_epoch),
-            ("active_epoch", data_epoch),
             ("active_relation_epoch", relation_epoch),
             ("epoch_ready", 1),
         ] {
@@ -470,13 +489,35 @@ impl ProjectIndexManifestRepository {
         drop(rows);
         drop(statement);
 
-        for key in ["active_epoch", "epoch"] {
+        for key in ["epoch"] {
             let value = ProjectRepository::meta_get_int_optional(conn, project_id, key)?;
             if let Some(value) = value
                 && value > 0
                 && !plan.protected_data_epochs.contains(&value)
             {
                 plan.protected_data_epochs.push(value);
+            }
+        }
+
+        // Wiki baseline pin: the stored baseline epoch must survive
+        // collection so a later diff can still resolve its visible set.
+        // Protect it plus its depth-two ancestor chain, mirroring the
+        // inheritance protection for kept generations above.
+        if let Some(raw) =
+            ProjectRepository::meta_get_string_optional(conn, project_id, "wiki.baseline")?
+            && let Some(mut current) = serde_json::from_str::<serde_json::Value>(&raw)
+                .ok()
+                .and_then(|value| value.get("data_epoch").and_then(|epoch| epoch.as_i64()))
+                .filter(|epoch| *epoch > 0)
+        {
+            for _ in 0..3 {
+                if !plan.protected_data_epochs.contains(&current) {
+                    plan.protected_data_epochs.push(current);
+                }
+                match Self::parent_data_epoch_of(conn, project_id, current)? {
+                    Some(parent) if parent > 0 && parent != current => current = parent,
+                    _ => break,
+                }
             }
         }
 
@@ -751,6 +792,40 @@ mod tests {
     }
 
     #[test]
+    fn generation_gc_protects_wiki_baseline_epoch_chain() {
+        let client = crate::SqliteClient::in_memory().expect("in-memory database should open");
+        client
+            .with_transaction(|tx| {
+                seed_inherited_chain(tx, 1, 2)?;
+                // A newer standalone generation takes the retention slot.
+                ProjectIndexManifestRepository::activate(tx, 1, 3, 0, "operation-3", None)
+                    .map(|_| ())?;
+                tx.execute(
+                    "INSERT INTO project_meta (project_id, key, value, created_at, updated_at) \
+                     VALUES (1, 'wiki.baseline', '{\"version\":2,\"data_epoch\":2}', 1, 1)",
+                    [],
+                )
+                .map_err(|error| StorageError::insert("project_meta", error.to_string()))?;
+                Ok(())
+            })
+            .expect("baseline chain should be created");
+
+        let conn = client.write_connection().expect("connection should open");
+        let plan = ProjectIndexManifestRepository::generation_gc_plan(&conn, 1, 1, i64::MAX)
+            .expect("generation GC plan should be generated");
+        assert!(
+            plan.protected_data_epochs.contains(&2),
+            "the wiki baseline epoch must survive collection"
+        );
+        assert!(
+            plan.protected_data_epochs.contains(&1),
+            "the baseline epoch's parent must survive with it"
+        );
+        assert!(!plan.stale_data_epochs.contains(&2));
+        assert!(!plan.stale_data_epochs.contains(&1));
+    }
+
+    #[test]
     fn generation_gc_protects_parents_of_fresh_building_and_failed_generations() {
         let client = crate::SqliteClient::in_memory().expect("in-memory database should open");
         client
@@ -887,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn generation_gc_plan_rejects_unparseable_active_epoch_meta() {
+    fn generation_gc_plan_rejects_unparseable_epoch_meta() {
         let client = crate::SqliteClient::in_memory().expect("in-memory database should open");
         client
             .with_transaction(|tx| {
@@ -904,14 +979,14 @@ mod tests {
         let conn = client.write_connection().expect("connection should open");
         conn.execute(
             "UPDATE project_meta SET value = 'corrupt'
-             WHERE project_id = 1 AND key = 'active_epoch'",
+             WHERE project_id = 1 AND key = 'epoch'",
             [],
         )
-        .expect("active_epoch meta should be corrupted");
+        .expect("epoch meta should be corrupted");
         let result = ProjectIndexManifestRepository::generation_gc_plan(&conn, 1, 2, i64::MAX);
         assert!(
             matches!(result, Err(StorageError::Validation(_))),
-            "corrupt active_epoch meta must fail GC instead of protecting nothing"
+            "corrupt epoch meta must fail GC instead of protecting nothing"
         );
     }
 

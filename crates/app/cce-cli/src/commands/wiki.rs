@@ -6,7 +6,31 @@ use anyhow::Result;
 
 use crate::error::{fail, fail_client};
 use crate::output::{print_output, print_success};
-use cce_api::models::{WikiContextQuery, WikiDiffRequest, WikiFileHash};
+use cce_api::models::{WikiContextQuery, WikiContextResponse, WikiDiffRequest, WikiFileHash};
+
+/// Parse a diff baseline file: either a bare `[{path, content_hash}]`
+/// array or a full context-package response written by `wiki context
+/// --output`, whose files section carries the same hashes.
+fn parse_baseline_file(raw: &str) -> Result<Vec<WikiFileHash>> {
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| fail(format!("Baseline must be JSON: {e}")))?;
+    if value.is_array() {
+        serde_json::from_value(value)
+            .map_err(|e| fail(format!("Baseline must be a JSON array of {{path, content_hash}}: {e}")))
+    } else {
+        let response: WikiContextResponse = serde_json::from_value(value).map_err(|e| {
+            fail(format!("Baseline must be a hash array or a wiki context response: {e}"))
+        })?;
+        Ok(response
+            .files
+            .into_iter()
+            .map(|file| WikiFileHash {
+                path: file.path,
+                content_hash: file.content_hash,
+            })
+            .collect())
+    }
+}
 
 /// Execute wiki commands through the client abstraction.
 pub async fn execute_with_client(
@@ -30,6 +54,7 @@ pub async fn execute_with_client(
             entity_offset,
             expected_data_epoch,
             expected_relation_epoch,
+            allow_cross_epoch,
             output,
         } => {
             if verbose {
@@ -48,6 +73,7 @@ pub async fn execute_with_client(
                 entity_offset: *entity_offset,
                 expected_data_epoch: *expected_data_epoch,
                 expected_relation_epoch: *expected_relation_epoch,
+                allow_cross_epoch: Some(*allow_cross_epoch),
             };
             match client.wiki_context(*project_id, &query).await {
                 Ok(response) => {
@@ -77,19 +103,16 @@ pub async fn execute_with_client(
             if verbose {
                 println!("Computing wiki invalidation diff: project {project_id}");
             }
-            let entries: Vec<WikiFileHash> = match baseline {
+            let request = match baseline {
                 Some(path) => {
                     let raw = std::fs::read_to_string(path)
                         .map_err(|e| fail(format!("Baseline read failed: {e}")))?;
-                    serde_json::from_str(&raw).map_err(|e| {
-                        fail(format!(
-                            "Baseline must be a JSON array of {{path, content_hash}}: {e}"
-                        ))
-                    })?
+                    WikiDiffRequest {
+                        baseline: Some(parse_baseline_file(&raw)?),
+                    }
                 }
-                None => Vec::new(),
+                None => WikiDiffRequest { baseline: None },
             };
-            let request = WikiDiffRequest { baseline: entries };
             match client.wiki_diff(*project_id, &request).await {
                 Ok(response) => {
                     if !response.success {
@@ -175,6 +198,10 @@ pub enum WikiCommands {
         /// Pinned relation snapshot epoch from a previous response
         #[arg(long)]
         expected_relation_epoch: Option<i64>,
+
+        /// Allow a package spanning mismatched data/relation generations
+        #[arg(long, default_value_t = false)]
+        allow_cross_epoch: bool,
 
         /// Write the package to this JSON file instead of stdout
         #[arg(long)]

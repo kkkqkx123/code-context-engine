@@ -74,21 +74,6 @@ impl StorageCoordinator {
         Ok(())
     }
 
-    /// Atomically expose the completed index epoch to project queries.
-    pub async fn activate_current_epoch(&self) -> Result<(), OrchestratorError> {
-        if let Some(store) = self.metadata_store.as_ref() {
-            store
-                .project_meta_set_int(self.project_id, "active_epoch", self.epoch())
-                .await
-                .map_err(OrchestratorError::Storage)?;
-            store
-                .project_meta_set_int(self.project_id, "epoch_ready", 1)
-                .await
-                .map_err(OrchestratorError::Storage)?;
-        }
-        Ok(())
-    }
-
     /// Atomically publish the data generation together with the relation generation.
     ///
     /// New readers must use this manifest rather than independently sampling

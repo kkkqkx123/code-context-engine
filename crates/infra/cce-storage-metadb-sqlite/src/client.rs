@@ -755,13 +755,13 @@ mod tests {
             .expect("insert project");
 
         client
-            .project_meta_set_int_sync(p1, "active_epoch", 7)
+            .project_meta_set_int_sync(p1, "sample_key", 7)
             .expect("write project meta");
 
         let project = client.for_project(p1).expect("open project db");
         assert_eq!(
             project
-                .project_meta_get_int_sync(p1, "active_epoch")
+                .project_meta_get_int_sync(p1, "sample_key")
                 .expect("read project meta"),
             7
         );

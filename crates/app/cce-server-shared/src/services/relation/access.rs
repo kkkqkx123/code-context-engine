@@ -5,8 +5,12 @@ use super::filter::*;
 use super::resolve::*;
 use super::types::*;
 
+use std::sync::Arc;
+
+use cce_codegraph::CallChainQuery;
 use cce_codegraph::index::snapshot_query::{SnapshotEntityQueryOps, SnapshotSymbolQueryOps};
 use cce_config::RelationConfig;
+use cce_orchestrator::query::RelationSearcher;
 use cce_types::EntityId;
 
 use crate::context::SharedContext;
@@ -52,7 +56,11 @@ pub(crate) async fn relation_access(
             epoch: runtime.get_capability_info().await.relation_epoch,
         });
     };
-    let searcher = state.get_relation_searcher(project_id).await?;
+    // Build the searcher from this exact snapshot so one access never
+    // mixes two relation generations across snapshot and graph queries.
+    let searcher = Arc::new(RelationSearcher::from_query(
+        CallChainQuery::from_snapshot(Arc::clone(&snapshot.index)),
+    ));
     Ok(RelationAccess {
         snapshot,
         searcher,

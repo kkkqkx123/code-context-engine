@@ -105,20 +105,14 @@ impl ServerRelationSnapshotPublisher {
             .is_some())
     }
 
-    /// Resolve the current data generation epoch, preferring the durable
-    /// project manifest over the legacy `active_epoch` meta.
-    ///
-    /// A missing manifest with a missing legacy meta row is the legitimate
-    /// default 0 (never published); real DB failures are propagated instead
-    /// of being silently downgraded.
+    /// Resolve the current data generation epoch from the durable
+    /// project manifest. A missing manifest is the legitimate default 0
+    /// (never published); real DB failures are propagated instead of
+    /// being silently downgraded.
     pub(crate) async fn active_data_epoch(&self, project_id: i64) -> Result<i64, StorageError> {
         if let Some(manifest) = self.store.manifest_active(project_id).await? {
             return Ok(manifest.data_epoch);
         }
-        Ok(self
-            .store
-            .project_meta_get_int_optional(project_id, "active_epoch")
-            .await?
-            .unwrap_or(0))
+        Ok(0)
     }
 }

@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use cce_api::models::WikiFileHash;
 use cce_config::{ExternalDepsMode, WikiExportConfig};
 
 pub const MAX_SNIPPET_LINES: usize = 8;
@@ -61,19 +60,24 @@ pub struct WikiSelection {
     pub entity_offset: Option<usize>,
     pub expected_data_epoch: Option<i64>,
     pub expected_relation_epoch: Option<i64>,
+    /// Permit a package whose data and relation generations differ.
+    pub allow_cross_epoch: bool,
 }
 
-/// Project metadata key holding the server-side wiki baseline hashes.
+/// Project metadata key holding the server-side wiki baseline pointer.
 pub const WIKI_BASELINE_META_KEY: &str = "wiki.baseline";
 
 /// Version of the stored wiki baseline envelope.
-pub(crate) const STORED_WIKI_BASELINE_VERSION: u32 = 1;
+pub(crate) const STORED_WIKI_BASELINE_VERSION: u32 = 2;
 
 /// Versioned server-side wiki baseline persisted in project metadata.
 ///
-/// The envelope carries the generation the entries were taken from so a
-/// later diff can report what it compared against. Unknown or corrupt
-/// payloads degrade to an empty entry list with unknown epochs.
+/// The envelope is a pure generation pointer: the baseline hashes are
+/// re-resolved from the metadata store's visible view of `data_epoch`
+/// at diff time, so no second copy of the file table is maintained.
+/// Generation collection pins this epoch (see the GC plan), keeping the
+/// pointed-to view alive. Unknown or corrupt payloads degrade to an
+/// absent pointer with unknown epochs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct StoredWikiBaseline {
     pub(crate) version: u32,
@@ -82,7 +86,6 @@ pub(crate) struct StoredWikiBaseline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) relation_epoch: Option<i64>,
     pub(crate) saved_at: i64,
-    pub(crate) entries: Vec<WikiFileHash>,
 }
 
 impl Default for StoredWikiBaseline {
@@ -92,7 +95,6 @@ impl Default for StoredWikiBaseline {
             data_epoch: None,
             relation_epoch: None,
             saved_at: 0,
-            entries: Vec::new(),
         }
     }
 }

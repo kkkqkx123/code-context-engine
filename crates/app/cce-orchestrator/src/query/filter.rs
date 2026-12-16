@@ -206,25 +206,9 @@ pub(crate) async fn load_active_query_filter_from_store(
         )
         .map_err(|error| QueryError::config(&format!("Invalid epoch view: {error}")));
     }
-    // Projects never published through a manifest fall back to the legacy
-    // `project_meta.active_epoch` key with a full-generation view; a missing
-    // row is the legitimate default 0, while an unparseable stored value is
-    // propagated instead of silently downgrading to epoch 0.
-    let epoch = store
-        .project_meta_get_int_optional(project_id, "active_epoch")
-        .await
-        .map_err(|error| {
-            // Deterministic corruption (unparseable stored value) is a
-            // config fault: retrying cannot repair it. IO failures stay in
-            // the retryable storage bucket.
-            let message = format!("Failed to read active_epoch for project {project_id}: {error}");
-            match error {
-                cce_types::StorageError::Validation(_) => QueryError::config(&message),
-                _ => QueryError::storage(&message),
-            }
-        })?
-        .unwrap_or(0);
-    QueryFilter::new(epoch).map_err(|error| QueryError::config(&format!("Invalid epoch: {error}")))
+    // Projects never published through a manifest read the empty
+    // generation 0; there is no meta-key fallback.
+    QueryFilter::new(0).map_err(|error| QueryError::config(&format!("Invalid epoch: {error}")))
 }
 
 #[cfg(test)]

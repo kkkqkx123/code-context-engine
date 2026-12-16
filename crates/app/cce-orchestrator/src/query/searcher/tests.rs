@@ -8,9 +8,7 @@
 //! The searcher delegates to specialized components:
 //! - ResultProcessor: Ranking, filtering, and threshold application
 
-use crate::query::error::QueryError;
 use crate::query::types::SearchResult;
-use cce_types::error::common::ErrorClassify;
 
 use super::post_processing::{
     apply_result_filter_chain, merge_fusion_weights_override, query_fusion_weights_from_plugins,
@@ -187,7 +185,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 #[test]
-fn test_legacy_active_epoch_missing_row_defaults_to_zero() {
+fn test_unpublished_project_defaults_to_zero_epoch() {
     use crate::index::vector_store::in_memory_metadata_store;
     use cce_storage_common::MetadataStorage;
 
@@ -201,13 +199,16 @@ fn test_legacy_active_epoch_missing_row_defaults_to_zero() {
 }
 
 #[test]
-fn test_legacy_active_epoch_reads_stored_value() {
+fn test_published_manifest_epoch_is_read() {
     use crate::index::vector_store::in_memory_metadata_store;
     use cce_storage_common::MetadataStorage;
 
     let store = in_memory_metadata_store().expect("in-memory store");
     block_on(store.ensure_project(7, "/tmp/test")).expect("project should be ensured");
-    block_on(store.project_meta_set_int(7, "active_epoch", 5)).expect("write active_epoch");
+    block_on(store.manifest_begin_building(7, 5, "op-5", None))
+        .expect("begin building manifest");
+    block_on(store.manifest_mark_candidate_ready(7, "op-5")).expect("mark ready");
+    block_on(store.manifest_activate(7, 5, 0, "op-5", None)).expect("activate manifest");
     let view = block_on(crate::query::filter::load_active_query_filter_from_store(
         &store, 7,
     ))
@@ -216,29 +217,16 @@ fn test_legacy_active_epoch_reads_stored_value() {
 }
 
 #[test]
-fn test_legacy_active_epoch_unparseable_value_is_error() {
+fn test_published_manifest_ignores_other_projects() {
     use crate::index::vector_store::in_memory_metadata_store;
     use cce_storage_common::MetadataStorage;
 
     let store = in_memory_metadata_store().expect("in-memory store");
     block_on(store.ensure_project(7, "/tmp/test")).expect("project should be ensured");
-    block_on(store.project_meta_set_string(7, "active_epoch", "abc")).expect("write active_epoch");
-    let err = block_on(crate::query::filter::load_active_query_filter_from_store(
-        &store, 7,
-    ))
-    .expect_err("unparseable value must fail");
-    assert!(matches!(err, QueryError::Config(_)));
-    assert!(!err.is_retryable());
-}
-
-#[test]
-fn test_legacy_active_epoch_ignores_other_projects() {
-    use crate::index::vector_store::in_memory_metadata_store;
-    use cce_storage_common::MetadataStorage;
-
-    let store = in_memory_metadata_store().expect("in-memory store");
-    block_on(store.ensure_project(7, "/tmp/test")).expect("project should be ensured");
-    block_on(store.project_meta_set_int(7, "active_epoch", 9)).expect("write active_epoch");
+    block_on(store.manifest_begin_building(7, 9, "op-9", None))
+        .expect("begin building manifest");
+    block_on(store.manifest_mark_candidate_ready(7, "op-9")).expect("mark ready");
+    block_on(store.manifest_activate(7, 9, 0, "op-9", None)).expect("activate manifest");
     let view = block_on(crate::query::filter::load_active_query_filter_from_store(
         &store, 42,
     ))

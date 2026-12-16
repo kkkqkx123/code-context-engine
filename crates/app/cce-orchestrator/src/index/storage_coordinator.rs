@@ -323,17 +323,11 @@ impl StorageCoordinator {
         let Some(store) = self.metadata_store.clone() else {
             return Ok(None);
         };
-        if let Some(manifest) = store
+        Ok(store
             .manifest_active(self.project_id)
             .await
             .map_err(OrchestratorError::Storage)?
-        {
-            return Ok(Some(manifest.data_epoch));
-        }
-        store
-            .project_meta_get_int_optional(self.project_id, "active_epoch")
-            .await
-            .map_err(OrchestratorError::Storage)
+            .map(|manifest| manifest.data_epoch))
     }
 
     /// Align the write epoch to the active (published) data generation.

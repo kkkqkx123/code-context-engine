@@ -29,7 +29,8 @@ use cce_storage_common::metadb::{
     AdmissionAuditRecord, BatchCheckpointRecord, CheckpointRecord, CheckpointStatus, ChunkContent,
     ChunkRecord, ContractFactRecord, EntityDetailMapping, EntityFileWrite, EntityRecord,
     EntityWithFile, FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry,
-    FileRecord, GenerationGcPlan, GenerationOverride, IndexStateProjection, MetadataStorage,
+    FileLightRow, FileRecord, FileSelector, GenerationGcPlan, GenerationOverride,
+    IndexStateProjection, MetadataStorage,
     NewProjectRecord, OverrideDisposition, ProjectIndexManifest, ProjectRecord,
     ProjectUpdateRecord, WorkUnitCheckpointRecord, WorkUnitStatus,
 };
@@ -815,11 +816,40 @@ impl MetadataStorage for PostgresClient {
         self.files_page(project_id, epoch, limit, offset).await
     }
 
+    async fn files_page_selected(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        selector: &FileSelector,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<FileRecord>, i64), StorageError> {
+        self.files_page_selected(project_id, epoch, selector.clone(), limit, offset)
+            .await
+    }
+
+    async fn files_selected_light(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        selector: &FileSelector,
+    ) -> Result<Vec<FileLightRow>, StorageError> {
+        self.files_selected_light(project_id, epoch, selector.clone()).await
+    }
+
     async fn files_visible_hashes(
         &self,
         project_id: i64,
     ) -> Result<Vec<FileHashEntry>, StorageError> {
         self.files_visible_hashes(project_id).await
+    }
+
+    async fn files_visible_hashes_at(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<FileHashEntry>, StorageError> {
+        self.files_visible_hashes_at(project_id, epoch).await
     }
 
     async fn files_record_hashes(

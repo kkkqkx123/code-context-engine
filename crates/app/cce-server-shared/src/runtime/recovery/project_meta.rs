@@ -9,7 +9,6 @@ use cce_types::StorageError;
 
 const KEY_EPOCH: &str = "epoch";
 const KEY_BATCH_ID: &str = "batch_id";
-const KEY_ACTIVE_EPOCH: &str = "active_epoch";
 const KEY_ACTIVE_RELATION_EPOCH: &str = "active_relation_epoch";
 const KEY_EPOCH_READY: &str = "epoch_ready";
 
@@ -42,7 +41,13 @@ impl ProjectMeta {
             project_id,
             epoch: get(store, project_id, KEY_EPOCH).await,
             batch_id: get(store, project_id, KEY_BATCH_ID).await,
-            active_epoch: get(store, project_id, KEY_ACTIVE_EPOCH).await,
+            active_epoch: store
+                .manifest_active(project_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|manifest| manifest.data_epoch)
+                .unwrap_or(0),
             active_relation_epoch: get(store, project_id, KEY_ACTIVE_RELATION_EPOCH).await,
         })
     }
@@ -56,7 +61,6 @@ impl ProjectMeta {
         for key in [
             KEY_EPOCH,
             KEY_BATCH_ID,
-            KEY_ACTIVE_EPOCH,
             KEY_ACTIVE_RELATION_EPOCH,
             KEY_EPOCH_READY,
         ] {
@@ -93,31 +97,4 @@ impl ProjectMeta {
             .await
     }
 
-    /// Update active_epoch for project, keeping monotonicity.
-    ///
-    /// Older epochs never overwrite newer ones. The check-then-set runs in
-    /// the caller because the contract exposes no compare-and-swap; every
-    /// production writer (manifest activation) already serializes through
-    /// the operation queue, so concurrent racing cannot regress the epoch.
-    pub async fn update_active_epoch(
-        store: &MetadataStore,
-        project_id: i64,
-        active_epoch: i64,
-    ) -> Result<(), StorageError> {
-        let current = store
-            .project_meta_get_int_optional(project_id, KEY_ACTIVE_EPOCH)
-            .await?
-            .unwrap_or(0);
-        if active_epoch <= current {
-            tracing::warn!(
-                project_id,
-                active_epoch,
-                "Failed to update active_epoch: current epoch is equal or newer"
-            );
-            return Ok(());
-        }
-        store
-            .project_meta_set_int(project_id, KEY_ACTIVE_EPOCH, active_epoch)
-            .await
-    }
 }

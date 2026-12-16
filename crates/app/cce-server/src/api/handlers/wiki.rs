@@ -54,6 +54,7 @@ pub async fn handle_wiki_context(
         params.entity_offset,
         params.expected_data_epoch,
         params.expected_relation_epoch,
+        params.allow_cross_epoch,
     );
     match wiki::export_context(
         &state,
@@ -88,7 +89,7 @@ pub async fn handle_wiki_diff(
     Path(project_id): Path<i64>,
     Json(request): Json<WikiDiffRequest>,
 ) -> ApiResult<WikiDiffResponse> {
-    match wiki::diff(&state, project_id, &request.baseline).await {
+    match wiki::diff(&state, project_id, request.baseline.as_deref()).await {
         Ok(response) => ApiResult::Success(response),
         Err(error) => ApiResult::Error(relation_error(error)),
     }

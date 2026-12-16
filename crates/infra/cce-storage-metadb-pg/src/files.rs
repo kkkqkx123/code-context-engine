@@ -2,7 +2,7 @@ use cce_types::StorageError;
 
 use cce_storage_common::metadb::{
     ChunkContent, ChunkRecord, EntityDetailMapping, EntityFileWrite, EntityRecord, EntityWithFile,
-    FileEnsureEntry, FileEpochEntry, FileHashEntry, FileRecord,
+    FileEnsureEntry, FileEpochEntry, FileHashEntry, FileLightRow, FileRecord, FileSelector,
 };
 
 use crate::error::classify_pg;
@@ -611,33 +611,207 @@ impl PostgresClient {
         .await
     }
 
+    pub(crate) async fn files_page_selected(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        selector: FileSelector,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<FileRecord>, i64), StorageError> {
+        self.run(async move {
+            let client = self.pooled().await?;
+            let paths_param: Vec<String> = selector.paths.clone().unwrap_or_default();
+            let module_prefix = selector.module_prefix.clone();
+            let with_slash = module_prefix
+                .as_ref()
+                .map(|prefix| format!("{prefix}/"));
+            let slash_len = with_slash
+                .as_ref()
+                .map(|value| value.chars().count() as i64)
+                .unwrap_or(0);
+            let mut clause = String::new();
+            let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+                vec![&project_id, &epoch];
+            let mut next = 3i64;
+            if selector.paths.is_some() {
+                clause.push_str(&format!(" AND path = ANY(${next})"));
+                next += 1;
+                params.push(&paths_param);
+            }
+            if let Some(prefix) = module_prefix.as_ref() {
+                if prefix == "root" {
+                    clause.push_str(" AND position('/' in path) = 0");
+                } else {
+                    clause.push_str(&format!(
+                        " AND (path = ${next} OR substr(path, 1, ${}) = ${})",
+                        next + 1,
+                        next + 2
+                    ));
+                    params.push(prefix);
+                    params.push(&slash_len);
+                    if let Some(ws) = with_slash.as_ref() {
+                        params.push(ws);
+                    }
+                    next += 3;
+                }
+            }
+            let total_row = client
+                .query_opt(
+                    &format!(
+                        "SELECT COUNT(*) FROM files WHERE project_id = $1 AND epoch = $2{clause}"
+                    ),
+                    params.as_slice(),
+                )
+                .await
+                .map_err(classify_pg)?;
+            let total: i64 = total_row
+                .ok_or_else(|| StorageError::query("files_page_selected count missing"))?
+                .get(0);
+            let limit_value = if limit < 0 { i64::MAX } else { limit };
+            let offset_value = offset.max(0);
+            params.push(&limit_value);
+            params.push(&offset_value);
+            let rows = client
+                .query(
+                    &format!(
+                        "SELECT {FILE_COLUMNS} FROM files \
+                         WHERE project_id = $1 AND epoch = $2{clause} ORDER BY path \
+                         LIMIT ${next} OFFSET ${}",
+                        next + 1
+                    ),
+                    params.as_slice(),
+                )
+                .await
+                .map_err(classify_pg)?;
+            let records: Result<Vec<FileRecord>, StorageError> =
+                rows.iter().map(file_from_row).collect();
+            Ok((records?, total))
+        })
+        .await
+    }
+
+    pub(crate) async fn files_selected_light(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        selector: FileSelector,
+    ) -> Result<Vec<FileLightRow>, StorageError> {
+        self.run(async move {
+            let client = self.pooled().await?;
+            let paths_param: Vec<String> = selector.paths.clone().unwrap_or_default();
+            let module_prefix = selector.module_prefix.clone();
+            let with_slash = module_prefix
+                .as_ref()
+                .map(|prefix| format!("{prefix}/"));
+            let slash_len = with_slash
+                .as_ref()
+                .map(|value| value.chars().count() as i64)
+                .unwrap_or(0);
+            let mut clause = String::new();
+            let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+                vec![&project_id, &epoch];
+            let mut next = 3i64;
+            if selector.paths.is_some() {
+                clause.push_str(&format!(" AND path = ANY(${next})"));
+                next += 1;
+                params.push(&paths_param);
+            }
+            if let Some(prefix) = module_prefix.as_ref() {
+                if prefix == "root" {
+                    clause.push_str(" AND position('/' in path) = 0");
+                } else {
+                    clause.push_str(&format!(
+                        " AND (path = ${next} OR substr(path, 1, ${}) = ${})",
+                        next + 1,
+                        next + 2
+                    ));
+                    params.push(prefix);
+                    params.push(&slash_len);
+                    if let Some(ws) = with_slash.as_ref() {
+                        params.push(ws);
+                    }
+                }
+            }
+            let rows = client
+                .query(
+                    &format!(
+                        "SELECT path, language, content_hash FROM files \
+                         WHERE project_id = $1 AND epoch = $2{clause} ORDER BY path"
+                    ),
+                    params.as_slice(),
+                )
+                .await
+                .map_err(classify_pg)?;
+            Ok(rows
+                .iter()
+                .map(|row| FileLightRow {
+                    path: row.get(0),
+                    language: row.get(1),
+                    content_hash: row.get(2),
+                })
+                .collect())
+        })
+        .await
+    }
+
     pub(crate) async fn files_visible_hashes(
         &self,
         project_id: i64,
     ) -> Result<Vec<FileHashEntry>, StorageError> {
+        self.files_visible_hashes_in_view(project_id, None).await
+    }
+
+    pub(crate) async fn files_visible_hashes_at(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<FileHashEntry>, StorageError> {
+        self.files_visible_hashes_in_view(project_id, Some(epoch)).await
+    }
+
+    pub(crate) async fn files_visible_hashes_in_view(
+        &self,
+        project_id: i64,
+        target_epoch: Option<i64>,
+    ) -> Result<Vec<FileHashEntry>, StorageError> {
         self.run(async move {
             let client = self.pooled().await?;
-            let mut own_epoch: i64 = client
-                .query_opt(
-                    "SELECT value FROM project_meta \
-                     WHERE project_id = $1 AND key = 'active_epoch'",
-                    &[&project_id],
-                )
-                .await
-                .map_err(classify_pg)?
-                .map(|row| row.get::<_, String>(0))
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(0);
-            let manifest: Option<(i64, Option<i64>)> = client
-                .query_opt(
-                    "SELECT data_epoch, parent_data_epoch FROM project_index_manifests \
-                     WHERE project_id = $1 AND state = 'active' \
-                     ORDER BY publication_epoch DESC LIMIT 1",
-                    &[&project_id],
-                )
-                .await
-                .map_err(classify_pg)?
-                .map(|row| (row.get(0), row.get(1)));
+            // Never-published projects resolve to the empty generation 0;
+            // there is no meta-key fallback.
+            let mut own_epoch: i64 = 0;
+            let manifest: Option<(i64, Option<i64>)> = match target_epoch {
+                Some(target) => {
+                    let found = client
+                        .query_opt(
+                            "SELECT data_epoch, parent_data_epoch FROM project_index_manifests \
+                             WHERE project_id = $1 AND data_epoch = $2 \
+                             ORDER BY publication_epoch DESC LIMIT 1",
+                            &[&project_id, &target],
+                        )
+                        .await
+                        .map_err(classify_pg)?
+                        .map(|row| (row.get(0), row.get(1)));
+                    match found {
+                        Some(manifest) => Some(manifest),
+                        None => {
+                            return Err(StorageError::not_found(format!(
+                                "generation epoch {target} for project {project_id}"
+                            )));
+                        }
+                    }
+                }
+                None => client
+                    .query_opt(
+                        "SELECT data_epoch, parent_data_epoch FROM project_index_manifests \
+                         WHERE project_id = $1 AND state = 'active' \
+                         ORDER BY publication_epoch DESC LIMIT 1",
+                        &[&project_id],
+                    )
+                    .await
+                    .map_err(classify_pg)?
+                    .map(|row| (row.get(0), row.get(1))),
+            };
             let mut ancestors = Vec::new();
             let mut excluded = Vec::new();
             if let Some((epoch, parent)) = manifest {

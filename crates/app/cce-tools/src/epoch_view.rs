@@ -111,13 +111,5 @@ pub async fn load_epoch_view(
             excluded_files,
         );
     }
-    let epoch = MetadataStorage::project_meta_get_int_optional(store, project_id, "active_epoch")
-        .await
-        .map_err(|error| {
-            SymbolLookupError::Internal(format!(
-                "Failed to read active_epoch for project {project_id}: {error}"
-            ))
-        })?
-        .unwrap_or(0);
-    EpochView::new(epoch)
+    EpochView::new(0)
 }

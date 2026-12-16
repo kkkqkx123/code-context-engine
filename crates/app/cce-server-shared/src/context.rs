@@ -41,13 +41,25 @@ pub struct CachedGraphMetrics {
     pub relation_epoch: i64,
     pub entity_metrics: HashMap<EntityId, EntityMetrics>,
     pub communities: Vec<CachedCommunity>,
+    /// Membership fingerprint per community, in community order.
+    pub signatures: Vec<String>,
+    /// Per-file importance metrics aggregated once at build time,
+    /// sorted by path.
+    pub per_file_metrics: Vec<cce_api::models::WikiFileMetrics>,
 }
 
 /// Process-wide cache of expensive graph computations shared by the HTTP,
 /// MCP and CLI surfaces. Bounded and TTL-limited; correctness never depends
 /// on a hit. The key holds tuning knobs only, so a newer snapshot can reuse
 /// the previous assignment for stable community ids.
-pub type WikiGraphCache = Cache<(i64, u64, u64, u64, u64, u64), Arc<CachedGraphMetrics>>;
+/// Tuning-knob key of one graph-metrics cache entry.
+pub type WikiGraphCacheKey = (i64, u64, u64, u64, u64, u64);
+
+pub type WikiGraphCache = Cache<WikiGraphCacheKey, Arc<CachedGraphMetrics>>;
+
+/// Per-key build locks single-flighting graph-metrics computation.
+pub type WikiGraphBuildLocks =
+    Arc<RwLock<HashMap<WikiGraphCacheKey, Arc<tokio::sync::Mutex<()>>>>>;
 
 /// Build the WCP graph cache: small, short-lived, snapshot-keyed.
 fn new_wiki_graph_cache() -> WikiGraphCache {
@@ -105,6 +117,9 @@ pub struct SharedContext {
     pub relation_searcher_cache: RelationSearcherCache,
     /// Snapshot-keyed cache of expensive WCP graph computations.
     pub wiki_graph_cache: WikiGraphCache,
+    /// Per-key mutexes so concurrent exports of one snapshot build the
+    /// graph metrics once instead of stampeding the blocking pool.
+    pub wiki_graph_build_locks: WikiGraphBuildLocks,
 }
 
 impl SharedContext {
@@ -128,6 +143,7 @@ impl SharedContext {
             qdrant_control: qdrant_handle,
             relation_searcher_cache: Arc::new(RwLock::new(HashMap::new())),
             wiki_graph_cache: new_wiki_graph_cache(),
+            wiki_graph_build_locks: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -217,6 +233,37 @@ impl SharedContext {
             cache.insert(project_id, (epoch, Arc::clone(&searcher)));
         }
         Ok(searcher)
+    }
+
+    /// Get or create the build lock for one graph-cache key.
+    pub async fn wiki_graph_build_lock(
+        &self,
+        key: &WikiGraphCacheKey,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.wiki_graph_build_locks.write().await;
+        locks
+            .entry(*key)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    /// Drop a build lock after its computation finished and was cached.
+    ///
+    /// Removing the entry is safe once the value is in the cache: waiters
+    /// holding the same Arc re-check the cache after acquiring it, and
+    /// later callers create a fresh lock and likewise re-check.
+    pub async fn release_wiki_graph_build_lock(
+        &self,
+        key: &WikiGraphCacheKey,
+        lock: &Arc<tokio::sync::Mutex<()>>,
+    ) {
+        let mut locks = self.wiki_graph_build_locks.write().await;
+        if locks
+            .get(key)
+            .is_some_and(|current| Arc::ptr_eq(current, lock))
+        {
+            locks.remove(key);
+        }
     }
 
     /// Invalidate the cached searcher for a project (e.g. on deletion).

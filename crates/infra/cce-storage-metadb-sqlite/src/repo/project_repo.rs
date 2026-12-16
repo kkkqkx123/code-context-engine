@@ -419,29 +419,29 @@ mod tests {
         .expect("project should be inserted");
 
         // Missing row → Ok(None)
-        let value = ProjectRepository::meta_get_int_optional(&conn, 1, "active_epoch")
+        let value = ProjectRepository::meta_get_int_optional(&conn, 1, "sample_key")
             .expect("missing row must not be a failure");
         assert_eq!(value, None);
 
         // Parseable value → Ok(Some(value))
         conn.execute(
             "INSERT INTO project_meta (project_id, key, value, created_at, updated_at)
-             VALUES (1, 'active_epoch', '5', ?1, ?1)",
+             VALUES (1, 'sample_key', '5', ?1, ?1)",
             [now],
         )
         .expect("meta row should be inserted");
-        let value = ProjectRepository::meta_get_int_optional(&conn, 1, "active_epoch")
+        let value = ProjectRepository::meta_get_int_optional(&conn, 1, "sample_key")
             .expect("parseable value should be returned");
         assert_eq!(value, Some(5));
 
         // Unparseable stored value → validation failure (deterministic
         // corruption, not transient IO; callers must not retry it)
         conn.execute(
-            "UPDATE project_meta SET value = 'corrupt' WHERE project_id = 1 AND key = 'active_epoch'",
+            "UPDATE project_meta SET value = 'corrupt' WHERE project_id = 1 AND key = 'sample_key'",
             [],
         )
         .expect("meta value should be corrupted");
-        let err = ProjectRepository::meta_get_int_optional(&conn, 1, "active_epoch")
+        let err = ProjectRepository::meta_get_int_optional(&conn, 1, "sample_key")
             .expect_err("corrupt value must be a failure");
         assert!(matches!(err, StorageError::Validation(_)));
     }

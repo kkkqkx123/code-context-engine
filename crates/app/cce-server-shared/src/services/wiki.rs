@@ -35,9 +35,9 @@ pub use mermaid::{mermaid_file_graph, mermaid_module_graph};
 pub use reading::compute_reading_path;
 pub use selection::{
     build_selection, file_selected, is_entry_candidate, module_of, package_of_symbol,
-    section_enabled, selection_covers_all, split_selector_list,
+    section_enabled, split_selector_list,
 };
-pub use snippet::snippet_window;
+pub use snippet::{snippet_from_span, snippet_window, snippet_window_lines};
 pub use types::{
     MAX_MERMAID_EDGES, MAX_SNIPPET_CHARS, MAX_SNIPPET_LINES, MAX_WCP_CLUSTERS,
     MAX_WCP_COMMUNITY_EDGES, MAX_WCP_DEP_EDGES, MAX_WCP_ENTITIES, MAX_WCP_EXTERNAL_DEPS,

@@ -54,14 +54,20 @@ pub(crate) fn external_type_package(kind: &ExternalCallType) -> Option<String> {
 }
 
 /// Aggregate external import uses into the configured presentation mode.
+///
+/// Grouping keys include the external classification label so the same
+/// symbol name resolved against different packages never merges under
+/// whichever type was seen first. When the entry count exceeds the cap,
+/// the most-referenced entries survive and the output is re-sorted by
+/// name, instead of systematically dropping the alphabetical tail.
 pub fn aggregate_external_deps(
     uses: &[ExternalUse],
     mode: ExternalDepsMode,
     limit: usize,
 ) -> (Vec<WikiExternalDep>, bool) {
-    let mut grouped: BTreeMap<String, WikiExternalDep> = BTreeMap::new();
+    let mut grouped: BTreeMap<(String, String), WikiExternalDep> = BTreeMap::new();
     for entry in uses {
-        let key = match mode {
+        let name = match mode {
             ExternalDepsMode::Symbol => entry.symbol.clone(),
             ExternalDepsMode::Package => entry
                 .external_type
@@ -69,11 +75,16 @@ pub fn aggregate_external_deps(
                 .and_then(external_type_package)
                 .unwrap_or_else(|| package_of_symbol(&entry.symbol)),
         };
+        let label = entry
+            .external_type
+            .as_ref()
+            .map(external_type_label)
+            .unwrap_or_default();
         let slot = grouped
-            .entry(key.clone())
+            .entry((name.clone(), label.clone()))
             .or_insert_with(|| WikiExternalDep {
-                name: key,
-                external_type: entry.external_type.as_ref().map(external_type_label),
+                name,
+                external_type: (!label.is_empty()).then_some(label),
                 used_by: Vec::new(),
                 relations: Vec::new(),
             });
@@ -87,6 +98,17 @@ pub fn aggregate_external_deps(
         dep.relations.dedup();
     }
     let truncated = grouped.len() > limit;
-    let entries: Vec<WikiExternalDep> = grouped.into_values().take(limit).collect();
+    let mut entries: Vec<WikiExternalDep> = grouped.into_values().collect();
+    if truncated {
+        entries.sort_by(|left, right| {
+            right
+                .used_by
+                .len()
+                .cmp(&left.used_by.len())
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        entries.truncate(limit);
+    }
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
     (entries, truncated)
 }

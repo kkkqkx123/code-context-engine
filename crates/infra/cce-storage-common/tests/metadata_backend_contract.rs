@@ -10,8 +10,9 @@
 
 use cce_storage_common::metadb::{
     CheckpointRecord, CheckpointStatus, ChunkRecord, EntityDetailMapping, EntityRecord,
-    FileCheckpointRecord, FileRecord, GenerationOverride, MetadataBackendStore, MetadataStorage,
-    OverrideDisposition, ProjectIndexManifestState, WorkUnitCheckpointRecord, WorkUnitStatus,
+    FileCheckpointRecord, FileRecord, FileSelector, GenerationOverride, MetadataBackendStore,
+    MetadataStorage, OverrideDisposition, ProjectIndexManifestState, WorkUnitCheckpointRecord,
+    WorkUnitStatus,
 };
 use cce_types::CanonicalRelationSnapshot;
 
@@ -109,12 +110,12 @@ async fn run_contract_suite(store: &impl MetadataStorage, tag: &str, project: i6
             .is_none()
     );
     store
-        .project_meta_set_int(project, "active_epoch", 3)
+        .project_meta_set_int(project, "sample_key", 3)
         .await
         .expect("set meta");
     assert_eq!(
         store
-            .project_meta_get_int(project, "active_epoch")
+            .project_meta_get_int(project, "sample_key")
             .await
             .expect("get meta"),
         3
@@ -447,6 +448,114 @@ async fn run_contract_suite(store: &impl MetadataStorage, tag: &str, project: i6
         0
     );
     store.db_size().await.expect("db size probe");
+
+    // Selector paging: exact paths, module prefixes (including the root
+    // pseudo-module and literal wildcard characters) and page totals
+    // must agree across backends.
+    let epoch = 77;
+    store
+        .files_upsert(
+            project,
+            epoch,
+            &[
+                file(project, "README.md"),
+                file(project, "src/main.rs"),
+                file(project, "src/util.rs"),
+                file(project, "src2/other.rs"),
+                file(project, "src%25/lit.rs"),
+            ],
+        )
+        .await
+        .expect("upsert selector files");
+    let all = FileSelector::default();
+    let (page, total) = store
+        .files_page_selected(project, epoch, &all, 2, 0)
+        .await
+        .expect("selector page");
+    assert_eq!(total, 5);
+    assert_eq!(page.len(), 2);
+    assert_eq!(page[0].path, "README.md");
+    let (page2, _) = store
+        .files_page_selected(project, epoch, &all, 2, 2)
+        .await
+        .expect("selector page 2");
+    assert_eq!(page2.len(), 2);
+    assert_ne!(page[0].path, page2[0].path);
+    let light = store
+        .files_selected_light(project, epoch, &all)
+        .await
+        .expect("selector light");
+    assert_eq!(light.len(), 5);
+    let src = FileSelector::new(None, Some("src".to_string()));
+    let (src_page, src_total) = store
+        .files_page_selected(project, epoch, &src, 10, 0)
+        .await
+        .expect("module selector page");
+    assert_eq!(src_total, 2);
+    assert!(src_page.iter().all(|row| row.path.starts_with("src/")));
+    let root = FileSelector::new(None, Some("root".to_string()));
+    let (root_page, root_total) = store
+        .files_page_selected(project, epoch, &root, 10, 0)
+        .await
+        .expect("root selector page");
+    assert_eq!(root_total, 1);
+    assert_eq!(root_page[0].path, "README.md");
+    let exact = FileSelector::new(
+        Some(vec!["src/main.rs".to_string(), "src2/other.rs".to_string()]),
+        None,
+    );
+    let light = store
+        .files_selected_light(project, epoch, &exact)
+        .await
+        .expect("exact light");
+    assert_eq!(light.len(), 2);
+    assert!(exact.matches("src/main.rs"));
+    assert!(!exact.matches("src/util.rs"));
+    assert!(src.matches("src/main.rs"));
+    assert!(!src.matches("src2/other.rs"));
+    assert!(root.matches("README.md"));
+    assert!(!root.matches("src/main.rs"));
+
+    // Visible hashes at a pinned epoch resolve through its parent
+    // chain; an epoch without any manifest errors as not-found.
+    store
+        .files_upsert(project, 3, &[file(project, "pinned.rs")])
+        .await
+        .expect("upsert pinned-epoch file");
+    let op78 = format!("{tag}-op-78");
+    store
+        .manifest_begin_building(project, 78, &op78, None)
+        .await
+        .expect("begin epoch 78");
+    store
+        .manifest_set_parent(project, &op78, Some(3))
+        .await
+        .expect("link epoch 78 to parent 3");
+    store
+        .manifest_mark_candidate_ready(project, &op78)
+        .await
+        .expect("mark epoch 78 ready");
+    store
+        .manifest_activate(project, 78, 0, &op78, None)
+        .await
+        .expect("activate epoch 78");
+    let at78 = store
+        .files_visible_hashes_at(project, 78)
+        .await
+        .expect("visible hashes at 78");
+    assert!(
+        at78.iter().any(|entry| entry.path == "pinned.rs"),
+        "parent file must be inherited at epoch 78"
+    );
+    let at3 = store
+        .files_visible_hashes_at(project, 3)
+        .await
+        .expect("visible hashes at 3");
+    assert!(at3.iter().any(|entry| entry.path == "pinned.rs"));
+    assert!(
+        store.files_visible_hashes_at(project, 999).await.is_err(),
+        "unknown epoch must error, not resolve empty"
+    );
 }
 
 #[test]

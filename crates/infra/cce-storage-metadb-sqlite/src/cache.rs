@@ -38,18 +38,15 @@ pub struct GenerationView {
 impl GenerationView {
     /// Resolve the visible generations of `project_id`.
     ///
-    /// A project without an active manifest was never published: its legacy
-    /// `active_epoch` meta key then records how far indexing got, and a
-    /// missing row legitimately means "nothing indexed yet" (epoch 0, no
-    /// ancestors). Real DB failures propagate instead of degrading into an
-    /// empty view.
+    /// A project without an active manifest was never published, which
+    /// legitimately means "nothing indexed yet" (epoch 0, no ancestors).
+    /// Real DB failures propagate instead of degrading into an empty view.
     pub fn resolve(conn: &Connection, project_id: i64) -> Result<Self, StorageError> {
         let Some(manifest) = ProjectIndexManifestRepository::get_active(conn, project_id)? else {
-            let own_epoch =
-                ProjectRepository::meta_get_int_optional(conn, project_id, "active_epoch")?
-                    .unwrap_or(0);
+            // Never published through a manifest: the visible view is the
+            // empty generation 0. There is no meta-key fallback.
             return Ok(Self {
-                own_epoch,
+                own_epoch: 0,
                 ancestors: Vec::new(),
                 excluded_files: Vec::new(),
             });
@@ -73,6 +70,45 @@ impl GenerationView {
                 .collect();
         Ok(Self {
             own_epoch,
+            ancestors,
+            excluded_files,
+        })
+    }
+
+    /// Resolve the visible generations of one published epoch.
+    ///
+    /// Any epoch without a manifest row was collected or never existed
+    /// and errors as not-found instead of resolving to an empty view.
+    pub fn resolve_at(
+        conn: &Connection,
+        project_id: i64,
+        data_epoch: i64,
+    ) -> Result<Self, StorageError> {
+        let manifest =
+            ProjectIndexManifestRepository::get_by_data_epoch(conn, project_id, data_epoch)?;
+        let Some(manifest) = manifest else {
+            return Err(StorageError::not_found(format!(
+                "generation epoch {data_epoch} for project {project_id}"
+            )));
+        };
+
+        let mut ancestors = Vec::new();
+        let mut current = manifest.parent_data_epoch;
+        while ancestors.len() < GENERATION_VIEW_DEPTH
+            && let Some(epoch) = current
+            && epoch > 0
+        {
+            ancestors.push(epoch);
+            current =
+                ProjectIndexManifestRepository::parent_data_epoch_of(conn, project_id, epoch)?;
+        }
+        let excluded_files =
+            GenerationOverrideRepository::list_for_generation(conn, project_id, data_epoch)?
+                .into_iter()
+                .map(|entry| entry.file_path)
+                .collect();
+        Ok(Self {
+            own_epoch: data_epoch,
             ancestors,
             excluded_files,
         })
@@ -111,16 +147,12 @@ impl FileHashCache {
         GenerationView::resolve(&conn, self.project_id)
     }
 
-    /// Published data epoch; `None` only when the project was never indexed
-    /// and carries no legacy `active_epoch` marker.
+    /// Published data epoch; `None` only when the project was never
+    /// published through a manifest.
     pub fn active_epoch(&self) -> Result<Option<i64>, StorageError> {
         let conn = self.client.read_connection()?;
-        match ProjectIndexManifestRepository::get_active(&conn, self.project_id)? {
-            Some(manifest) => Ok(Some(manifest.data_epoch)),
-            None => {
-                ProjectRepository::meta_get_int_optional(&conn, self.project_id, "active_epoch")
-            }
-        }
+        Ok(ProjectIndexManifestRepository::get_active(&conn, self.project_id)?
+            .map(|manifest| manifest.data_epoch))
     }
 
     /// Epoch baseline hashes are recorded against: the active generation's

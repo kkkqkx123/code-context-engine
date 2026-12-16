@@ -43,7 +43,7 @@ pub use chunk::{ChunkContent, ChunkRecord, EntityDetailMapping};
 pub use contract_graph::ContractFactRecord;
 pub use entity::{
     DbId, EntityFileWrite, EntityRecord, EntityWithFile, FileEnsureEntry, FileEpochEntry,
-    FileHashEntry, FileRecord,
+    FileHashEntry, FileLightRow, FileRecord, FileSelector,
 };
 pub use generation::{
     AdmissionAuditRecord, GenerationGcPlan, GenerationOverride, OverrideDisposition,
@@ -348,6 +348,18 @@ metadata_storage_contract! {
     &self,
     project_id: i64,
     ) -> Result<Vec<FileHashEntry>, StorageError>;
+        /// Visible `(path, content_hash)` pairs of one published generation.
+        ///
+        /// Same inheritance and override rules as the active view, resolved
+        /// for the given epoch instead of the active manifest. Errors with
+        /// a not-found classification when the epoch has no manifest row
+        /// and is not the legacy `active_epoch` marker, so callers can
+        /// distinguish a collected generation from an empty one.
+    fn files_visible_hashes_at(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    ) -> Result<Vec<FileHashEntry>, StorageError>;
         /// Record content hashes at an epoch (idempotent per path).
     fn files_record_hashes(
     &self,
@@ -593,6 +605,26 @@ metadata_storage_contract! {
     limit: i64,
     offset: i64,
     ) -> Result<Vec<FileRecord>, StorageError>;
+        /// Page file rows matching a selector, ordered by path, with the
+        /// total number of matching rows before paging.
+    fn files_page_selected(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    selector: &FileSelector,
+    limit: i64,
+    offset: i64,
+    ) -> Result<(Vec<FileRecord>, i64), StorageError>;
+        /// Lightweight `(path, language, content_hash)` rows matching a
+        /// selector at one epoch, ordered by path. Selection-wide facts
+        /// (totals, language counts, hashes) derive from this listing
+        /// without hydrating full file rows.
+    fn files_selected_light(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    selector: &FileSelector,
+    ) -> Result<Vec<FileLightRow>, StorageError>;
         /// Idempotent batch write of chunk rows (records carry project/epoch).
     fn chunks_upsert(
     &self,

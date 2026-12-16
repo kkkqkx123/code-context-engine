@@ -545,7 +545,6 @@ impl PostgresClient {
             }
             for (key, value) in [
                 ("epoch", data_epoch),
-                ("active_epoch", data_epoch),
                 ("active_relation_epoch", relation_epoch),
                 ("epoch_ready", 1),
             ] {

@@ -200,17 +200,11 @@ impl HotUpdateOperationRuntime {
         let Some(store) = &self.metadata_store else {
             return 0;
         };
-        // Resolve the active epoch through the manifest, falling back to
-        // the legacy meta key for projects never published through one.
+        // Resolve the active epoch through the manifest; an unpublished
+        // project seeds from generation 0.
         let active_epoch = match store.manifest_active(self.project_id).await {
             Ok(Some(manifest)) => manifest.data_epoch,
-            Ok(None) => match store
-                .project_meta_get_int_optional(self.project_id, "active_epoch")
-                .await
-            {
-                Ok(value) => value.unwrap_or(0),
-                Err(_) => return 0,
-            },
+            Ok(None) => 0,
             Err(_) => return 0,
         };
         let project_id = self.project_id;

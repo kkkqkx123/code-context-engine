@@ -330,8 +330,14 @@ impl ProcessorFactory {
                 }
             }
         };
-        let (active_epoch, active_batch) =
-            (read_seed("active_epoch").await, read_seed("batch_id").await);
+        let active_epoch = metadata_store
+            .manifest_active(project_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|manifest| manifest.data_epoch)
+            .unwrap_or(0);
+        let active_batch = read_seed("batch_id").await;
         let mut storage_coordinator = StorageCoordinator::new(project_id)?
             .with_metadata_store(metadata_store.clone())
             .with_epoch(active_epoch)

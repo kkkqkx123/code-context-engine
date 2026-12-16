@@ -16,7 +16,8 @@ pub use cce_storage_common::metadb::{
     AdmissionAuditRecord, BatchCheckpointRecord, CheckpointRecord, CheckpointStatus, ChunkContent,
     ChunkRecord, ContractFactRecord, EntityDetailMapping, EntityFileWrite, EntityRecord,
     EntityWithFile, FileCheckpointRecord, FileEnsureEntry, FileEpochEntry, FileHashEntry,
-    FileRecord, GenerationGcPlan, GenerationOverride, IndexStateProjection, MetadataStorage,
+    FileLightRow, FileRecord, FileSelector, GenerationGcPlan, GenerationOverride,
+    IndexStateProjection, MetadataStorage,
     NewProjectRecord, OverrideDisposition, ProjectIndexManifest, ProjectIndexManifestState,
     ProjectRecord, WorkUnitCheckpointRecord, WorkUnitStatus, assert_metadata_storage,
     validate_checkpoint,
@@ -29,6 +30,67 @@ pub use crate::repo::{
 };
 
 pub use crate::types::{DbId, ProjectUpdateRecord};
+
+/// Build the selector WHERE fragment for sqlite file queries.
+///
+/// Placeholders are numbered continuing from `next`; path lists ride a
+/// JSON array through `json_each` so no host-parameter limit applies.
+/// The module dimension uses character-counted substr equality instead
+/// of LIKE, so `%` and `_` in a prefix stay literal.
+fn files_selector_clause(
+    selector: &FileSelector,
+    next: &mut i64,
+) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+    let mut clause = String::new();
+    let mut values = Vec::new();
+    if let Some(paths) = selector.paths.as_ref() {
+        clause.push_str(&format!(" AND path IN (SELECT value FROM json_each(?{next}))"));
+        *next += 1;
+        let encoded = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_string());
+        values.push(Value::Text(encoded));
+    }
+    if let Some(prefix) = selector.module_prefix.as_ref() {
+        if prefix == "root" {
+            clause.push_str(" AND instr(path, '/') = 0");
+        } else {
+            let with_slash = format!("{prefix}/");
+            let slash_len = with_slash.chars().count() as i64;
+            clause.push_str(&format!(
+                " AND (path = ?{next} OR substr(path, 1, ?{}) = ?{})",
+                *next + 1,
+                *next + 2
+            ));
+            *next += 3;
+            values.push(Value::Text(prefix.clone()));
+            values.push(Value::Integer(slash_len));
+            values.push(Value::Text(with_slash));
+        }
+    }
+    (clause, values)
+}
+
+/// Materialize the visible hash set of one resolved generation view:
+/// ancestors first (oldest to newest), then exclusions, then own rows.
+fn visible_hashes_for_view(
+    conn: &rusqlite::Connection,
+    project_id: i64,
+    view: &crate::cache::GenerationView,
+) -> Result<Vec<FileHashEntry>, StorageError> {
+    let mut stored: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    for epoch in view.ancestors.iter().rev() {
+        SqliteClient::load_file_hashes(conn, project_id, *epoch, &mut stored)?;
+    }
+    for path in &view.excluded_files {
+        stored.remove(path);
+    }
+    SqliteClient::load_file_hashes(conn, project_id, view.own_epoch, &mut stored)?;
+    Ok(stored
+        .into_iter()
+        .map(|(path, content_hash)| FileHashEntry { path, content_hash })
+        .collect())
+}
 
 impl MetadataStorage for SqliteClient {
     async fn ensure_project(&self, project_id: i64, root_path: &str) -> Result<(), StorageError> {
@@ -1374,25 +1436,109 @@ impl MetadataStorage for SqliteClient {
         FileRepository::get_by_project_and_epoch_paged(&conn, project_id, epoch, limit, offset)
     }
 
+    async fn files_page_selected(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        selector: &FileSelector,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<FileRecord>, i64), StorageError> {
+        let conn = self.read_connection()?;
+        let mut values = vec![
+            rusqlite::types::Value::Integer(project_id),
+            rusqlite::types::Value::Integer(epoch),
+        ];
+        let (clause, selector_values) = files_selector_clause(selector, &mut 3);
+        values.extend(selector_values);
+        let total_sql = format!(
+            "SELECT COUNT(*) FROM files WHERE project_id = ?1 AND epoch = ?2{clause}"
+        );
+        let total_refs: Vec<&dyn rusqlite::ToSql> =
+            values.iter().map(|value| value as &dyn rusqlite::ToSql).collect();
+        let total: i64 = conn
+            .query_row(&total_sql, total_refs.as_slice(), |row| row.get(0))
+            .map_err(|error| StorageError::query(format!("files_page_selected count: {error}")))?;
+        let limit_index = values.len() as i64 + 1;
+        values.push(rusqlite::types::Value::Integer(if limit < 0 {
+            i64::MAX
+        } else {
+            limit
+        }));
+        values.push(rusqlite::types::Value::Integer(offset.max(0)));
+        let page_sql = format!(
+            "SELECT id, path, language, category, last_modified, created_at, project_id, content_hash \
+             FROM files WHERE project_id = ?1 AND epoch = ?2{clause} ORDER BY path \
+             LIMIT ?{limit_index} OFFSET ?{}",
+            limit_index + 1
+        );
+        let page_refs: Vec<&dyn rusqlite::ToSql> =
+            values.iter().map(|value| value as &dyn rusqlite::ToSql).collect();
+        let rows = crate::helpers::execute_query(
+            &conn,
+            &page_sql,
+            page_refs.as_slice(),
+            |row| {
+                Ok(FileRecord {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    language: row.get(2)?,
+                    category: row.get(3)?,
+                    last_modified: row.get(4)?,
+                    created_at: row.get(5)?,
+                    project_id: row.get(6)?,
+                    content_hash: row.get(7)?,
+                })
+            },
+        )?;
+        Ok((rows, total))
+    }
+
+    async fn files_selected_light(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        selector: &FileSelector,
+    ) -> Result<Vec<FileLightRow>, StorageError> {
+        let conn = self.read_connection()?;
+        let mut values = vec![
+            rusqlite::types::Value::Integer(project_id),
+            rusqlite::types::Value::Integer(epoch),
+        ];
+        let (clause, selector_values) = files_selector_clause(selector, &mut 3);
+        values.extend(selector_values);
+        let sql = format!(
+            "SELECT path, language, content_hash FROM files \
+             WHERE project_id = ?1 AND epoch = ?2{clause} ORDER BY path"
+        );
+        let refs: Vec<&dyn rusqlite::ToSql> =
+            values.iter().map(|value| value as &dyn rusqlite::ToSql).collect();
+        crate::helpers::execute_query(&conn, &sql, refs.as_slice(), |row| {
+            Ok(FileLightRow {
+                path: row.get(0)?,
+                language: row.get(1)?,
+                content_hash: row.get(2)?,
+            })
+        })
+    }
+
     async fn files_visible_hashes(
         &self,
         project_id: i64,
     ) -> Result<Vec<FileHashEntry>, StorageError> {
         let conn = self.read_connection()?;
         let view = crate::cache::GenerationView::resolve(&conn, project_id)?;
-        let mut stored: std::collections::HashMap<String, Option<String>> =
-            std::collections::HashMap::new();
-        for epoch in view.ancestors.iter().rev() {
-            Self::load_file_hashes(&conn, project_id, *epoch, &mut stored)?;
-        }
-        for path in &view.excluded_files {
-            stored.remove(path);
-        }
-        Self::load_file_hashes(&conn, project_id, view.own_epoch, &mut stored)?;
-        Ok(stored
-            .into_iter()
-            .map(|(path, content_hash)| FileHashEntry { path, content_hash })
-            .collect())
+        visible_hashes_for_view(&conn, project_id, &view)
+    }
+
+    async fn files_visible_hashes_at(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Vec<FileHashEntry>, StorageError> {
+        let conn = self.read_connection()?;
+        let view = crate::cache::GenerationView::resolve_at(&conn, project_id, epoch)?;
+        visible_hashes_for_view(&conn, project_id, &view)
     }
 
     async fn files_record_hashes(
@@ -3150,11 +3296,11 @@ mod tests {
                 .expect("read project")
                 .is_some()
         );
-        MetadataStorage::project_meta_set_int(&client, 1, "active_epoch", 3)
+        MetadataStorage::project_meta_set_int(&client, 1, "sample_key", 3)
             .await
             .expect("set meta");
         assert_eq!(
-            MetadataStorage::project_meta_get_int(&client, 1, "active_epoch")
+            MetadataStorage::project_meta_get_int(&client, 1, "sample_key")
                 .await
                 .expect("get meta"),
             3

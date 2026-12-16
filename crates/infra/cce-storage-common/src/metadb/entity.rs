@@ -14,6 +14,54 @@ pub struct FileHashEntry {
     pub content_hash: Option<String>,
 }
 
+/// Selector narrowing a file listing to exact paths and/or one module.
+///
+/// `module_prefix` matches the first path segment exactly, so `src`
+/// selects `src` itself and everything under `src/` but not `src2/`.
+/// The pseudo-module `root` selects paths without any separator.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileSelector {
+    pub paths: Option<Vec<String>>,
+    pub module_prefix: Option<String>,
+}
+
+impl FileSelector {
+    /// Build a selector, treating empty inputs as absent.
+    pub fn new(paths: Option<Vec<String>>, module_prefix: Option<String>) -> Self {
+        Self {
+            paths: paths.filter(|paths| !paths.is_empty()),
+            module_prefix: module_prefix.filter(|prefix| !prefix.is_empty()),
+        }
+    }
+
+    /// Whether `path` survives both selector dimensions.
+    pub fn matches(&self, path: &str) -> bool {
+        if let Some(wanted) = self.paths.as_ref()
+            && !wanted.iter().any(|candidate| candidate == path)
+        {
+            return false;
+        }
+        if let Some(prefix) = self.module_prefix.as_ref() {
+            if prefix == "root" {
+                if path.contains('/') {
+                    return false;
+                }
+            } else if path != prefix && !path.starts_with(&format!("{prefix}/")) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Lightweight file row: identity, language and content hash only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileLightRow {
+    pub path: String,
+    pub language: String,
+    pub content_hash: Option<String>,
+}
+
 /// File classification row: path identity with its batch and content hash.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileEpochEntry {

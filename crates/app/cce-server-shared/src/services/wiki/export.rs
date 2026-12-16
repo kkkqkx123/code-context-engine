@@ -6,25 +6,25 @@ use super::external::*;
 use super::mermaid::*;
 use super::reading::*;
 use super::selection::*;
-use super::snippet::*;
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cce_api::models::{
     WikiClusters, WikiContextResponse, WikiDepEdge, WikiDepGraph, WikiEntityEntry,
-    WikiExternalDeps, WikiFileEntry, WikiFileHash, WikiFileMetrics, WikiManifest, WikiMermaid,
+    WikiExternalDeps, WikiFileEntry, WikiFileMetrics, WikiManifest, WikiMermaid,
     WikiReadingPath,
 };
 use cce_codegraph::index::snapshot_query::{SnapshotEntityQueryOps, SnapshotSymbolQueryOps};
 use cce_codegraph::index::view::RelationIndexView;
 use cce_config::ExternalDepsMode;
-use cce_orchestrator::query::GraphService;
+use cce_codegraph::index::snapshot_index::LayeredSnapshotIndex;
+use cce_orchestrator::query::{GraphService, RelationSearcher};
 use cce_storage_common::MetadataStorage;
 use cce_storage_common::metadb::{EntityRecord, EntityWithFile};
 use cce_types::{EntityKind, ResolvedRelation, StableSymbolKey, normalize_project_path};
 
-use crate::context::{CachedGraphMetrics, SharedContext};
+use crate::context::{CachedGraphMetrics, SharedContext, WikiGraphCacheKey};
 
 use super::super::relation::{RelationServiceError, relation_access, stable_id};
 
@@ -137,22 +137,6 @@ pub async fn export_context(
         .await
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?
         .ok_or_else(|| RelationServiceError::Execution("no active index manifest".to_string()))?;
-    let mut file_rows = store
-        .files_list(project_id, &[manifest.data_epoch])
-        .await
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
-    file_rows.retain(|row| file_selected(selection, &row.path));
-    if let Some(offset) = selection.file_offset {
-        if offset < file_rows.len() {
-            file_rows = file_rows.split_off(offset);
-        } else {
-            file_rows.clear();
-        }
-    }
-    if let Some(limit) = selection.file_limit {
-        file_rows.truncate(limit);
-    }
-    let selected_files: BTreeSet<String> = file_rows.iter().map(|row| row.path.clone()).collect();
     let want_files = section_enabled(&selection.sections, "files");
     let want_entities = section_enabled(&selection.sections, "entities");
     let want_dep_graph = section_enabled(&selection.sections, "dep_graph");
@@ -161,6 +145,56 @@ pub async fn export_context(
     let want_clusters = section_enabled(&selection.sections, "clusters");
     let want_reading = section_enabled(&selection.sections, "reading_path");
     let want_mermaid_section = section_enabled(&selection.sections, "mermaid");
+    let need_edges_for_page = want_dep_graph
+        || want_external
+        || want_clusters
+        || (want_mermaid_section && options.include_mermaid);
+    // Selection filtering and paging happen in the metadata store. The
+    // lightweight listing still covers the whole selection because
+    // manifest totals, language stats, metrics scope and snippet hashes
+    // are selection-wide facts; only the hydrated payload rows are paged.
+    let selector = cce_storage_common::metadb::FileSelector::new(
+        selection
+            .files
+            .as_ref()
+            .map(|files| files.iter().cloned().collect()),
+        selection.module_prefix.clone(),
+    );
+    let light_rows = store
+        .files_selected_light(project_id, manifest.data_epoch, &selector)
+        .await
+        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+    let selected_paths: Vec<String> = light_rows.iter().map(|row| row.path.clone()).collect();
+    let file_total = light_rows.len();
+    let language_stats =
+        count_selected_languages(light_rows.iter().map(|row| row.language.as_str()));
+    let entry_candidates: BTreeSet<String> = light_rows
+        .iter()
+        .filter(|row| is_entry_candidate(&row.path))
+        .map(|row| row.path.clone())
+        .collect();
+    let selected_files: BTreeSet<String> = selected_paths.iter().cloned().collect();
+    // Index-time hashes for snippet verification, keyed by path.
+    let content_hash_by_path: HashMap<String, Option<String>> = light_rows
+        .iter()
+        .map(|row| (row.path.clone(), row.content_hash.clone()))
+        .collect();
+    let file_rows: Vec<cce_storage_common::metadb::FileRecord> =
+        if want_files || need_edges_for_page {
+            let (rows, _total) = store
+                .files_page_selected(
+                    project_id,
+                    manifest.data_epoch,
+                    &selector,
+                    selection.file_limit.map_or(i64::MAX, |limit| limit as i64),
+                    selection.file_offset.unwrap_or(0) as i64,
+                )
+                .await
+                .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+            rows
+        } else {
+            Vec::new()
+        };
 
     // G: anchor every metadata-side section (files + entity catalog) to one
     // data epoch, and record whether it pairs with the served relation
@@ -172,6 +206,12 @@ pub async fn export_context(
         access.snapshot.relation_epoch,
         selection,
     )?;
+    if !aligned && !selection.allow_cross_epoch {
+        return Err(RelationServiceError::InvalidInput(
+            "data and relation epochs are not aligned; re-list or pass allow_cross_epoch"
+                .to_string(),
+        ));
+    }
 
     let root_path = project_root(state, project_id).await?;
 
@@ -184,33 +224,51 @@ pub async fn export_context(
     // Stable ids already present in the catalog; used to de-duplicate the
     // metadata-supplied type entities against relation-snapshot callables.
     let mut seen_entity_ids: BTreeSet<String> = BTreeSet::new();
-    // Entity base fields are collected synchronously from the snapshot; source
-    // snippets are filled in a second, async pass so export never blocks a
-    // tokio worker on disk IO.
-    let mut snippet_targets: Vec<(usize, String, usize, usize)> = Vec::new();
+    // Snippets are filled after sorting and paging, keyed by stable id,
+    // so only entities that survive paging ever touch disk.
+    let mut snippet_targets: Vec<(String, String, usize, usize)> = Vec::new();
     let mut entities_truncated = false;
     let narrow_files = selection.files.is_some() || selection.module_prefix.is_some();
     if want_entities {
-        index.for_each_function(|id, entity| {
-            if entities.len() >= MAX_WCP_ENTITIES {
-                entities_truncated = true;
-                return;
-            }
+        // Two-phase: collect (file, stable id, entity) heads first and
+        // sort before applying the cap. Snapshot iteration order is not
+        // deterministic, so capping during iteration would keep a
+        // different subset on every run.
+        let mut heads: Vec<(String, String, cce_types::EntityId)> = Vec::new();
+        index.for_each_function(|id, _entity| {
             let file_path = index.get_file_path_by_entity(id).unwrap_or_default();
             if narrow_files && !selected_files.contains(&file_path) {
                 return;
             }
-            let key = index.get_symbol_key_by_entity_id(id);
-            let stable = key
-                .as_ref()
+            let stable = index
+                .get_symbol_key_by_entity_id(id)
                 .map(|key| key.stable_id().0)
                 .unwrap_or_else(|| format!("entity:{}", id.0));
-            let file_path = index.get_file_path_by_entity(id).unwrap_or_default();
+            heads.push((file_path, stable, id));
+        });
+        heads.sort_by(|left, right| {
+            left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+        });
+        heads.dedup_by(|left, right| left.1 == right.1);
+        if heads.len() > MAX_WCP_ENTITIES {
+            entities_truncated = true;
+        }
+        heads.truncate(MAX_WCP_ENTITIES);
+        for (file_path, stable, id) in heads {
+            let Some(entity) = index.get_function_by_entity_id(id) else {
+                continue;
+            };
+            let key = index.get_symbol_key_by_entity_id(id);
             let signature = (!entity.signature.is_empty()).then(|| entity.signature.clone());
             let start_row = entity.span.start_position.row;
             let end_row = entity.span.end_position.row;
-            if options.include_snippets && start_row != usize::MAX {
-                snippet_targets.push((entities.len(), file_path.clone(), start_row, end_row));
+            if options.include_snippets && entity.span.start_byte != usize::MAX {
+                snippet_targets.push((
+                    stable.clone(),
+                    file_path.clone(),
+                    entity.span.start_byte,
+                    entity.span.end_byte,
+                ));
             }
             seen_entity_ids.insert(stable.clone());
             entities.push(WikiEntityEntry {
@@ -228,7 +286,7 @@ pub async fn export_context(
                 doc_comment: entity.doc_comment.clone(),
                 snippet: None,
             });
-        });
+        }
     }
 
     // F: the relation snapshot stores only callable entities. Supplement the
@@ -237,10 +295,16 @@ pub async fn export_context(
     // stable ids are recomputed so downstream joins stay consistent, and
     // `seen_entity_ids` prevents duplicates when a type is also callable.
     if want_entities && !entities_truncated {
-        let meta_entities = store
-            .entities_with_files(project_id, entity_epoch)
-            .await
-            .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        let meta_entities = if narrow_files {
+            store
+                .entities_with_files_in_paths(project_id, entity_epoch, &selected_paths)
+                .await
+        } else {
+            store
+                .entities_with_files(project_id, entity_epoch)
+                .await
+        }
+        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
         for EntityWithFile {
             entity: record,
             file_path,
@@ -273,8 +337,16 @@ pub async fn export_context(
                 .span_end_row
                 .and_then(|value| usize::try_from(value).ok())
                 .unwrap_or(usize::MAX);
-            if options.include_snippets && start_row != usize::MAX {
-                snippet_targets.push((entities.len(), file_path.clone(), start_row, end_row));
+            if options.include_snippets
+                && let Some(start_byte) = record
+                    .span_start_byte
+                    .and_then(|value| usize::try_from(value).ok())
+            {
+                let end_byte = record
+                    .span_end_byte
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(usize::MAX);
+                snippet_targets.push((stable.clone(), file_path.clone(), start_byte, end_byte));
             }
             let scoped_name = record
                 .scoped_name
@@ -295,26 +367,12 @@ pub async fn export_context(
             });
         }
     }
-    if options.include_snippets {
-        let mut snippet_cache: HashMap<String, Option<String>> = HashMap::new();
-        for (entity_index, file_path, start_row, end_row) in snippet_targets {
-            let content = if let Some(cached) = snippet_cache.get(&file_path) {
-                cached.clone()
-            } else {
-                let loaded = read_project_file(&root_path, &file_path).await;
-                snippet_cache.insert(file_path.clone(), loaded.clone());
-                loaded
-            };
-            if let Some(content) = content {
-                entities[entity_index].snippet = snippet_window(&content, start_row, end_row);
-            }
-        }
-    }
     entities.sort_by(|left, right| {
         left.file_path
             .cmp(&right.file_path)
             .then_with(|| left.id.cmp(&right.id))
     });
+    let entity_total = if want_entities { entities.len() } else { 0 };
     if !want_entities {
         entities.clear();
     } else {
@@ -322,8 +380,44 @@ pub async fn export_context(
         let offset = selection.entity_offset.unwrap_or(0).min(total);
         let limit = selection.entity_limit.unwrap_or(total);
         entities = entities.into_iter().skip(offset).take(limit).collect();
-        if offset > 0 || offset + entities.len() < total {
+        if offset + entities.len() < total {
             entities_truncated = true;
+        }
+    }
+    if options.include_snippets
+        && !snippet_targets.is_empty()
+        && let Some(canonical_root) = canonical_project_root(&root_path).await
+    {
+        let targets: HashMap<String, (String, usize, usize)> = snippet_targets
+            .into_iter()
+            .map(|(id, file, start, end)| (id, (file, start, end)))
+            .collect();
+        // Group the surviving entities by file so each file is read
+        // and hash-verified once, however many entities it holds.
+        let mut by_file: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+        for (entity_index, entity) in entities.iter().enumerate() {
+            if let Some((file_path, start_byte, end_byte)) = targets.get(&entity.id) {
+                by_file
+                    .entry(file_path.clone())
+                    .or_default()
+                    .push((entity_index, *start_byte, *end_byte));
+            }
+        }
+        for (file_path, spans) in &by_file {
+            let expected_hash = content_hash_by_path
+                .get(file_path)
+                .and_then(|hash| hash.as_deref());
+            let ranges: Vec<(usize, usize)> =
+                spans.iter().map(|(_, start, end)| (*start, *end)).collect();
+            let Some(snippets) =
+                read_verified_snippets(&canonical_root, file_path, expected_hash, &ranges)
+                    .await
+            else {
+                continue;
+            };
+            for ((entity_index, _, _), snippet) in spans.iter().zip(snippets) {
+                entities[*entity_index].snippet = snippet;
+            }
         }
     }
 
@@ -341,7 +435,7 @@ pub async fn export_context(
     let mut seen_edges: BTreeSet<(String, String, String, String)> = BTreeSet::new();
     let mut dep_truncated = false;
     if need_edges {
-        for row in &file_rows {
+        'files: for row in &file_rows {
             let module = access.searcher.get_module_relations(&row.path);
             let mut file_exports: Vec<String> = module
                 .exports
@@ -362,7 +456,7 @@ pub async fn export_context(
                 push_import_edge(&mut buffers, &row.path, relation, index);
                 if dep_edges.len() >= MAX_WCP_DEP_EDGES {
                     dep_truncated = true;
-                    break;
+                    break 'files;
                 }
             }
             for caller_file in &module.callers {
@@ -388,7 +482,7 @@ pub async fn export_context(
                     });
                     if dep_edges.len() >= MAX_WCP_DEP_EDGES {
                         dep_truncated = true;
-                        break;
+                        break 'files;
                     }
                 }
             }
@@ -415,7 +509,6 @@ pub async fn export_context(
     // a later page asking for more sections still hits a full entry.
     let need_graph = want_metrics || want_clusters || want_reading;
     let cached: Option<Arc<CachedGraphMetrics>> = if need_graph {
-        let graph = GraphService::new(access.searcher.clone());
         let community_options = cce_orchestrator::query::GraphCommunityOptions {
             resolution: config.community.resolution,
             hub_percentile: config.community.hub_percentile,
@@ -434,100 +527,31 @@ pub async fn export_context(
             community_options.max_community_fraction.to_bits(),
             community_options.cohesion_threshold.to_bits(),
         );
-        Some(match state.wiki_graph_cache.get(&cache_key).await {
-            Some(hit) if hit.relation_epoch == access.snapshot.relation_epoch => hit,
-            previous => {
-                let entity_metrics = graph.compute_metrics();
-                let detailed = graph
-                    .communities_detailed_with_options(
-                        &cce_orchestrator::query::GraphFilter::allow_all(),
-                        cce_orchestrator::query::GraphPagination::default(),
-                        community_options,
-                    )
-                    .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
-                let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
-                    .communities
-                    .iter()
-                    .map(|community| community.members.clone())
-                    .collect();
-                if let Some(previous) = previous.as_ref() {
-                    let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
-                    for (index, community) in previous.communities.iter().enumerate() {
-                        for member in &community.members {
-                            previous_map.insert(*member, index);
-                        }
-                    }
-                    groups = cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
-                }
-                let signatures = cce_codegraph::communities::community_fingerprints(&groups);
-                let mut by_members: HashMap<
-                    Vec<cce_types::EntityId>,
-                    (f64, Option<cce_types::EntityId>),
-                > = HashMap::new();
-                for community in &detailed.communities {
-                    let mut members = community.members.clone();
-                    members.sort();
-                    by_members.insert(members, (community.cohesion, community.hub));
-                }
-                let communities = groups
-                    .into_iter()
-                    .zip(signatures)
-                    .map(|(mut members, _signature)| {
-                        members.sort();
-                        let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
-                        crate::context::CachedCommunity {
-                            members,
-                            cohesion,
-                            hub,
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let _ = by_members;
-                let value = Arc::new(CachedGraphMetrics {
-                    relation_epoch: access.snapshot.relation_epoch,
-                    entity_metrics,
-                    communities,
-                });
-                state
-                    .wiki_graph_cache
-                    .insert(cache_key, value.clone())
-                    .await;
-                value
-            }
-        })
+        Some(
+            graph_metrics_for_snapshot(
+                state,
+                cache_key,
+                access.searcher.clone(),
+                community_options,
+                Arc::clone(&access.snapshot.index),
+                access.snapshot.relation_epoch,
+            )
+            .await?,
+        )
     } else {
         None
     };
 
-    // Importance metrics aggregated per file from entity graph metrics,
-    // then narrowed to the current file set so a module page or a file
-    // page never carries the whole-project table.
+    // Per-file metrics were aggregated once when the cache entry was
+    // built; narrow the cached table to the selected file set.
     let mut file_metrics: Vec<WikiFileMetrics> = Vec::new();
     if let Some(cached) = cached.as_ref() {
-        let mut per_file: HashMap<String, (f64, f64, usize)> = HashMap::new();
-        for (id, metrics) in cached.entity_metrics.iter() {
-            if let Some(file) = index.get_file_path_by_entity(*id) {
-                let slot = per_file.entry(file).or_insert((0.0, 0.0, 0));
-                slot.0 += metrics.pagerank;
-                slot.1 += metrics.degree_centrality;
-                slot.2 += 1;
-            }
-        }
-        file_metrics = per_file
+        file_metrics = cached
+            .per_file_metrics
             .iter()
-            .map(|(path, (pagerank, degree, count))| WikiFileMetrics {
-                path: path.clone(),
-                pagerank: *pagerank,
-                degree_centrality: if *count > 0 {
-                    degree / (*count as f64)
-                } else {
-                    0.0
-                },
-                entity_count: *count,
-            })
+            .filter(|entry| selected_files.contains(&entry.path))
+            .cloned()
             .collect();
-        file_metrics.retain(|entry| selected_files.contains(&entry.path));
-        file_metrics.sort_by(|left, right| left.path.cmp(&right.path));
     }
 
     // Communities: modular partition projected to files, largest first.
@@ -537,16 +561,15 @@ pub async fn export_context(
     // The partition stays project-global even for a sliced export; callers
     // narrow with sections instead of receiving a re-cut partition.
     let empty_communities: Vec<crate::context::CachedCommunity> = Vec::new();
-    let communities = cached
-        .as_ref()
-        .map(|cached| &cached.communities)
-        .unwrap_or(&empty_communities);
-    let signatures = cce_codegraph::communities::community_fingerprints(
-        &communities
-            .iter()
-            .map(|community| community.members.clone())
-            .collect::<Vec<_>>(),
-    );
+    let communities = if want_clusters {
+        cached
+            .as_ref()
+            .map(|cached| &cached.communities)
+            .unwrap_or(&empty_communities)
+    } else {
+        &empty_communities
+    };
+    let signatures: &[String] = cached.as_ref().map_or(&[], |cached| &cached.signatures);
     let clusters_truncated = communities.len() > MAX_WCP_CLUSTERS;
     let clusters: Vec<_> = communities
         .iter()
@@ -583,7 +606,7 @@ pub async fn export_context(
         }
     }
     let mut pair_weights: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    for edge in dep_edges.iter() {
+    for edge in dep_edges.iter().filter(|_| want_clusters) {
         if edge.is_external || edge.from_file.is_empty() || edge.to_file.is_empty() {
             continue;
         }
@@ -634,23 +657,17 @@ pub async fn export_context(
         .map(|cluster| cluster.id)
         .collect();
 
-    // Reading path over every project file, with PageRank from the metrics.
-    // Computed from the selected file set so a module page gets a scoped
-    // reading order instead of the full-project order.
-    let entry_candidates: BTreeSet<String> = file_rows
-        .iter()
-        .filter(|row| is_entry_candidate(&row.path))
-        .map(|row| row.path.clone())
-        .collect();
+    // Reading path over the whole selected file set (not the current
+    // page), with PageRank from the metrics.
     let pagerank_by_path: HashMap<String, f64> = file_metrics
         .iter()
         .map(|entry| (entry.path.clone(), entry.pagerank))
         .collect();
-    let reading_files: Vec<(String, f64)> = file_rows
+    let reading_files: Vec<(String, f64)> = selected_paths
         .iter()
-        .map(|row| {
-            let rank = pagerank_by_path.get(&row.path).copied().unwrap_or(0.0);
-            (row.path.clone(), rank)
+        .map(|path| {
+            let rank = pagerank_by_path.get(path).copied().unwrap_or(0.0);
+            (path.clone(), rank)
         })
         .collect();
     let reading_path = if want_reading {
@@ -661,12 +678,6 @@ pub async fn export_context(
         WikiReadingPath::default()
     };
 
-    // Manifest statistics stay coupled to the file selection rather than
-    // the files payload switch, so a dep_graph and clusters only page still
-    // reports the selected scope size. Counting languages is cheap; the
-    // per-file payload stays gated by the section switch to keep slices small.
-    let language_stats =
-        count_selected_languages(file_rows.iter().map(|row| row.language.as_str()));
     let mut files: Vec<WikiFileEntry> = Vec::with_capacity(file_rows.len());
     if want_files {
         for row in &file_rows {
@@ -699,23 +710,6 @@ pub async fn export_context(
     };
 
     let stamp = access.stamp().await;
-    if selection_covers_all(selection) && want_files {
-        let baseline: Vec<WikiFileHash> = file_rows
-            .iter()
-            .map(|row| WikiFileHash {
-                path: row.path.clone(),
-                content_hash: row.content_hash.clone(),
-            })
-            .collect();
-        save_server_baseline(
-            &store,
-            project_id,
-            Some(manifest.data_epoch),
-            Some(stamp.relation_epoch),
-            &baseline,
-        )
-        .await;
-    }
     let empty_nodes: Vec<String> = Vec::new();
     let (dep_nodes_out, dep_edges_out, exports_out, dep_truncated_out) = if want_dep_graph {
         (
@@ -727,30 +721,23 @@ pub async fn export_context(
     } else {
         (empty_nodes, Vec::new(), BTreeMap::new(), false)
     };
-    let (
-        metrics_out,
-        clusters_out,
-        community_edges_out,
-        community_edges_truncated_out,
-        low_cohesion_out,
-        clusters_truncated_out,
-    ) = if want_metrics || want_clusters {
-        let shown_metrics = if want_metrics {
-            file_metrics
-        } else {
-            Vec::new()
-        };
-        (
-            shown_metrics,
-            clusters,
-            community_edges,
-            community_edges_truncated,
-            low_cohesion,
-            clusters_truncated,
-        )
+    let metrics_out = if want_metrics {
+        file_metrics
     } else {
-        (Vec::new(), Vec::new(), Vec::new(), false, Vec::new(), false)
+        Vec::new()
     };
+    let (clusters_out, community_edges_out, community_edges_truncated_out, low_cohesion_out, clusters_truncated_out) =
+        if want_clusters {
+            (
+                clusters,
+                community_edges,
+                community_edges_truncated,
+                low_cohesion,
+                clusters_truncated,
+            )
+        } else {
+            (Vec::new(), Vec::new(), false, Vec::new(), false)
+        };
     Ok(WikiContextResponse {
         success: true,
         manifest: WikiManifest {
@@ -761,8 +748,10 @@ pub async fn export_context(
             entity_epoch,
             epoch_aligned: aligned,
             language_stats,
-            file_count: file_rows.len(),
-            entity_count: entities.len(),
+            file_count: file_total,
+            entity_count: entity_total,
+            file_total,
+            entity_total,
             external_deps_mode: options.external_deps_mode.as_str().to_string(),
             include_snippets: options.include_snippets,
         },
@@ -805,6 +794,147 @@ pub async fn export_context(
     })
 }
 
+/// Return cached graph metrics for one snapshot, building them once
+/// under the per-key build lock when the cache misses or is stale.
+///
+/// Concurrent callers for the same key wait on the lock and re-check the
+/// cache, so one snapshot pays one PageRank + community computation.
+async fn graph_metrics_for_snapshot(
+    state: &SharedContext,
+    cache_key: WikiGraphCacheKey,
+    searcher: Arc<RelationSearcher>,
+    community_options: cce_orchestrator::query::GraphCommunityOptions,
+    snapshot_index: Arc<LayeredSnapshotIndex>,
+    relation_epoch: i64,
+) -> Result<Arc<CachedGraphMetrics>, RelationServiceError> {
+    let lock = state.wiki_graph_build_lock(&cache_key).await;
+    let _guard = lock.lock().await;
+    let result = async {
+        if let Some(hit) = state.wiki_graph_cache.get(&cache_key).await
+            && hit.relation_epoch == relation_epoch
+        {
+            return Ok(hit);
+        }
+        let previous = state.wiki_graph_cache.get(&cache_key).await;
+        let previous_groups: Option<Vec<Vec<cce_types::EntityId>>> = previous.as_ref().map(|entry| {
+            entry
+                .communities
+                .iter()
+                .map(|community| community.members.clone())
+                .collect()
+        });
+        let value = compute_graph_metrics(
+            searcher,
+            community_options,
+            snapshot_index,
+            previous_groups,
+            relation_epoch,
+        )
+        .await?;
+        state
+            .wiki_graph_cache
+            .insert(cache_key, value.clone())
+            .await;
+        Ok(value)
+    }
+    .await;
+    state.release_wiki_graph_build_lock(&cache_key, &lock).await;
+    result
+}
+
+/// Compute PageRank, communities (remapped onto the previous assignment
+/// when present) and the per-file metric table on the blocking pool.
+async fn compute_graph_metrics(
+    searcher: Arc<RelationSearcher>,
+    community_options: cce_orchestrator::query::GraphCommunityOptions,
+    snapshot_index: Arc<LayeredSnapshotIndex>,
+    previous_groups: Option<Vec<Vec<cce_types::EntityId>>>,
+    relation_epoch: i64,
+) -> Result<Arc<CachedGraphMetrics>, RelationServiceError> {
+    let (entity_metrics, communities, signatures, per_file_metrics) =
+        tokio::task::spawn_blocking(move || {
+            let graph = GraphService::new(searcher);
+            let entity_metrics = graph.compute_metrics();
+            let detailed = graph
+                .communities_detailed_with_options(
+                    &cce_orchestrator::query::GraphFilter::allow_all(),
+                    cce_orchestrator::query::GraphPagination::default(),
+                    community_options,
+                )
+                .map_err(|error| error.to_string())?;
+            let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
+                .communities
+                .iter()
+                .map(|community| community.members.clone())
+                .collect();
+            if let Some(previous_groups) = previous_groups.as_ref() {
+                let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
+                for (idx, members) in previous_groups.iter().enumerate() {
+                    for member in members {
+                        previous_map.insert(*member, idx);
+                    }
+                }
+                groups = cce_codegraph::communities::remap_to_previous(&groups, &previous_map);
+            }
+            let signatures = cce_codegraph::communities::community_fingerprints(&groups);
+            let mut by_members: HashMap<
+                Vec<cce_types::EntityId>,
+                (f64, Option<cce_types::EntityId>),
+            > = HashMap::new();
+            for community in &detailed.communities {
+                let mut members = community.members.clone();
+                members.sort();
+                by_members.insert(members, (community.cohesion, community.hub));
+            }
+            let communities = groups
+                .into_iter()
+                .map(|mut members| {
+                    members.sort();
+                    let (cohesion, hub) = by_members.remove(&members).unwrap_or((1.0, None));
+                    crate::context::CachedCommunity {
+                        members,
+                        cohesion,
+                        hub,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut per_file: HashMap<String, (f64, f64, usize)> = HashMap::new();
+            for (id, metrics) in entity_metrics.iter() {
+                if let Some(file) = snapshot_index.get_file_path_by_entity(*id) {
+                    let slot = per_file.entry(file).or_insert((0.0, 0.0, 0));
+                    slot.0 += metrics.pagerank;
+                    slot.1 += metrics.degree_centrality;
+                    slot.2 += 1;
+                }
+            }
+            let mut per_file_metrics: Vec<WikiFileMetrics> = per_file
+                .into_iter()
+                .map(|(path, (pagerank, degree, count))| WikiFileMetrics {
+                    path,
+                    pagerank,
+                    degree_centrality: if count > 0 {
+                        degree / (count as f64)
+                    } else {
+                        0.0
+                    },
+                    entity_count: count,
+                })
+                .collect();
+            per_file_metrics.sort_by(|left, right| left.path.cmp(&right.path));
+            Ok::<_, String>((entity_metrics, communities, signatures, per_file_metrics))
+        })
+        .await
+        .map_err(|error| RelationServiceError::Execution(error.to_string()))?
+        .map_err(RelationServiceError::Execution)?;
+    Ok(Arc::new(CachedGraphMetrics {
+        relation_epoch,
+        entity_metrics,
+        communities,
+        signatures,
+        per_file_metrics,
+    }))
+}
+
 /// Classify file-hash changes into page-level invalidation lists.
 ///
 /// Affected files are the changed set plus their one-hop dependency
@@ -844,7 +974,7 @@ pub(crate) fn push_import_edge(
             .and_then(|id| index.get_file_path_by_entity(id))
             .unwrap_or_default()
     };
-    if relation.is_external || to_file.is_empty() {
+    if relation.is_external {
         buffers.external_uses.push(ExternalUse {
             file: from_file.to_string(),
             symbol: relation.callee_name.clone(),

@@ -60,6 +60,10 @@ pub struct WikiContextQuery {
     /// Pinned relation snapshot epoch; mismatches fail fast like above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_relation_epoch: Option<i64>,
+    /// Allow a package spanning mismatched data/relation generations.
+    /// Absent or false means a misaligned package fails fast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_cross_epoch: Option<bool>,
 }
 
 /// One file's content hash as remembered by a previous export.
@@ -92,6 +96,12 @@ pub struct WikiManifest {
     pub language_stats: BTreeMap<String, usize>,
     pub file_count: usize,
     pub entity_count: usize,
+    /// Selected files before file paging.
+    #[serde(default)]
+    pub file_total: usize,
+    /// Selected entities before entity paging and the package cap.
+    #[serde(default)]
+    pub entity_total: usize,
     /// External dependency presentation mode in effect (`symbol`/`package`).
     pub external_deps_mode: String,
     pub include_snippets: bool,
@@ -290,13 +300,14 @@ pub struct WikiContextResponse {
 
 /// Baseline hashes for an incremental invalidation diff.
 ///
-/// An empty baseline means the server-side baseline recorded by the last
-/// export or diff; callers pass an explicit list only for one-off compares.
+/// Absent baseline means the server-side baseline recorded by the last
+/// diff; callers pass an explicit list only for one-off compares. An
+/// explicit empty list compares against an empty project.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct WikiDiffRequest {
     /// File hashes as recorded by a previous export or diff.
-    #[serde(default)]
-    pub baseline: Vec<WikiFileHash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Vec<WikiFileHash>>,
 }
 
 /// One file-level change classification.

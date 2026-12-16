@@ -10,7 +10,8 @@ use cce_api::models::{WikiDiffResponse, WikiFileHash};
 use cce_codegraph::index::view::RelationIndexView;
 use cce_config::WikiExportConfig;
 use cce_storage_common::MetadataStorage;
-use cce_utils::file::read_file_to_utf8_async;
+
+use super::snippet::snippet_from_span;
 
 use crate::context::SharedContext;
 
@@ -19,7 +20,7 @@ use super::super::relation::{RelationServiceError, relation_access};
 pub async fn diff(
     state: &SharedContext,
     project_id: i64,
-    baseline: &[cce_api::models::WikiFileHash],
+    baseline: Option<&[cce_api::models::WikiFileHash]>,
 ) -> Result<WikiDiffResponse, RelationServiceError> {
     if project_id <= 0 {
         return Err(RelationServiceError::InvalidInput(
@@ -42,18 +43,44 @@ pub async fn diff(
             content_hash: entry.content_hash,
         })
         .collect();
-    let baseline_document = if baseline.is_empty() {
-        load_server_baseline(&store, project_id).await
-    } else {
-        StoredWikiBaseline {
-            version: STORED_WIKI_BASELINE_VERSION,
-            data_epoch: None,
-            relation_epoch: None,
-            saved_at: 0,
-            entries: baseline.to_vec(),
-        }
-    };
-    let changes = classify_changes(&baseline_document.entries, &current);
+    let use_server_baseline = baseline.is_none();
+    // The server-side baseline is a generation pointer: its hashes are
+    // re-resolved from that generation's visible view so both sides of
+    // the comparison share one universe definition. A pointer whose
+    // generation is gone (should not happen while GC pins it) degrades
+    // to an empty baseline.
+    let (baseline_document, baseline_entries): (StoredWikiBaseline, Vec<WikiFileHash>) =
+        match baseline {
+            Some(entries) => (
+                StoredWikiBaseline {
+                    version: STORED_WIKI_BASELINE_VERSION,
+                    data_epoch: None,
+                    relation_epoch: None,
+                    saved_at: 0,
+                },
+                entries.to_vec(),
+            ),
+            None => {
+                let document = load_server_baseline(&store, project_id).await;
+                let entries = match document.data_epoch {
+                    Some(epoch) => store
+                        .files_visible_hashes_at(project_id, epoch)
+                        .await
+                        .map(|rows| {
+                            rows.into_iter()
+                                .map(|entry| WikiFileHash {
+                                    path: entry.path,
+                                    content_hash: entry.content_hash,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                (document, entries)
+            }
+        };
+    let changes = classify_changes(&baseline_entries, &current);
 
     let index = access.snapshot.index.as_ref();
     let mut affected: BTreeSet<String> = BTreeSet::new();
@@ -65,24 +92,31 @@ pub async fn diff(
         for neighbour in index.dependents_of(&change.path) {
             affected.insert(neighbour);
         }
+        // A removed file has no outgoing entry left in the layered view,
+        // but unchanged files still record it as a caller edge target;
+        // union the searcher view so dependents of removed files survive.
+        for neighbour in access.searcher.get_module_relations(&change.path).callers {
+            affected.insert(neighbour);
+        }
     }
     let affected_modules: BTreeSet<String> = affected.iter().map(|path| module_of(path)).collect();
 
     let stamp = access.stamp().await;
-    let manifest_epoch = store
-        .manifest_active(project_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|manifest| manifest.data_epoch);
-    save_server_baseline(
-        &store,
-        project_id,
-        manifest_epoch,
-        Some(stamp.relation_epoch),
-        &current,
-    )
-    .await;
+    if use_server_baseline {
+        let manifest_epoch = store
+            .manifest_active(project_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|manifest| manifest.data_epoch);
+        save_server_baseline(
+            &store,
+            project_id,
+            manifest_epoch,
+            Some(stamp.relation_epoch),
+        )
+        .await;
+    }
     Ok(WikiDiffResponse {
         success: true,
         relation_epoch: stamp.relation_epoch,
@@ -125,10 +159,19 @@ pub(crate) async fn project_root(
         .map_err(|error| RelationServiceError::Project(error.to_string()))
 }
 
-/// Load the server-side wiki baseline recorded by the last export or diff.
+/// Parse a stored baseline envelope; unknown versions degrade to empty.
 ///
-/// Missing or corrupt baselines degrade to an empty entry list with unknown
-/// epochs so a first run reports every visible file as added instead of failing.
+/// Missing or corrupt payloads (including a version this build does not
+/// understand) degrade to an empty entry list with unknown epochs so a
+/// first run reports every visible file as added instead of failing.
+pub(crate) fn parse_stored_baseline(text: &str) -> StoredWikiBaseline {
+    match serde_json::from_str::<StoredWikiBaseline>(text) {
+        Ok(document) if document.version == STORED_WIKI_BASELINE_VERSION => document,
+        _ => StoredWikiBaseline::default(),
+    }
+}
+
+/// Load the server-side wiki baseline recorded by the last diff.
 pub(crate) async fn load_server_baseline(
     store: &cce_orchestrator::index::MetadataStore,
     project_id: i64,
@@ -137,27 +180,26 @@ pub(crate) async fn load_server_baseline(
         .project_meta_get_string_optional(project_id, WIKI_BASELINE_META_KEY)
         .await
         .unwrap_or(None);
-    raw.and_then(|text| serde_json::from_str(&text).ok())
+    raw.map(|text| parse_stored_baseline(&text))
         .unwrap_or_default()
 }
 
-/// Persist the current visible hashes as the server-side wiki baseline.
+/// Persist the baseline generation pointer for this project.
 ///
-/// Failures are swallowed so baseline bookkeeping never breaks an export;
-/// the next run simply falls back to an explicit baseline.
+/// Failures are swallowed so baseline bookkeeping never breaks the diff
+/// that produced it; the next run simply falls back to an explicit
+/// baseline or an empty comparison.
 pub(crate) async fn save_server_baseline(
     store: &cce_orchestrator::index::MetadataStore,
     project_id: i64,
     data_epoch: Option<i64>,
     relation_epoch: Option<i64>,
-    current: &[WikiFileHash],
 ) {
     let document = StoredWikiBaseline {
         version: STORED_WIKI_BASELINE_VERSION,
         data_epoch,
         relation_epoch,
         saved_at: now_unix_secs(),
-        entries: current.to_vec(),
     };
     if let Ok(text) = serde_json::to_string(&document) {
         let _ = store
@@ -201,19 +243,51 @@ pub(crate) fn wiki_path_is_within(path: &Path, root: &Path) -> bool {
     path_parts.all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// Read one project source file for snippet extraction; `None` on any IO
-/// failure or when the resolved path escapes the project root, so export
-/// never breaks on a missing or unreadable file and never follows a
-/// symlink outside the project.
-pub(crate) async fn read_project_file(root: &str, relative: &str) -> Option<String> {
+/// Canonicalize the project root once for a batch of snippet reads.
+pub(crate) async fn canonical_project_root(root: &str) -> Option<std::path::PathBuf> {
+    tokio::fs::canonicalize(root).await.ok()
+}
+
+/// Read verified snippets for one project file.
+///
+/// The caller supplies the already-canonicalized root so a batch pays
+/// root canonicalization once. The file is re-hashed over its current
+/// bytes and only served when it still matches the content hash recorded
+/// at index time: a source file changed after indexing yields no
+/// snippets instead of stale line windows. `None` also covers missing
+/// files and paths escaping the root (including via symlink), so export
+/// never breaks and never reads outside the project. File IO and hashing
+/// run on the blocking pool.
+pub(crate) async fn read_verified_snippets(
+    canonical_root: &Path,
+    relative: &str,
+    expected_hash: Option<&str>,
+    spans: &[(usize, usize)],
+) -> Option<Vec<Option<String>>> {
     if !wiki_relative_accepted(relative) {
         return None;
     }
-    let joined = Path::new(root).join(relative);
-    let canonical_root = tokio::fs::canonicalize(root).await.ok()?;
+    let expected_hash = expected_hash?;
+    let joined = canonical_root.join(relative);
     let canonical_target = tokio::fs::canonicalize(&joined).await.ok()?;
-    if !wiki_path_is_within(&canonical_target, &canonical_root) {
+    if !wiki_path_is_within(&canonical_target, canonical_root) {
         return None;
     }
-    read_file_to_utf8_async(&canonical_target).await.ok()
+    let expected_hash = expected_hash.to_string();
+    let spans: Vec<(usize, usize)> = spans.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&canonical_target).ok()?;
+        if cce_utils::hash::calculate_hash(&bytes) != expected_hash {
+            return None;
+        }
+        Some(
+            spans
+                .iter()
+                .map(|(start, end)| snippet_from_span(&bytes, *start, *end))
+                .collect(),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
 }

@@ -39,6 +39,7 @@ pub fn build_selection(
     entity_offset: Option<usize>,
     expected_data_epoch: Option<i64>,
     expected_relation_epoch: Option<i64>,
+    allow_cross_epoch: Option<bool>,
 ) -> WikiSelection {
     let sections = sections
         .map(|raw| split_selector_list(&raw, true))
@@ -59,6 +60,7 @@ pub fn build_selection(
         entity_offset,
         expected_data_epoch,
         expected_relation_epoch,
+        allow_cross_epoch: allow_cross_epoch.unwrap_or(false),
     }
 }
 
@@ -79,17 +81,6 @@ pub fn file_selected(selection: &WikiSelection, path: &str) -> bool {
         }
     }
     true
-}
-
-/// Whether a selection covers every file rather than a filtered subset.
-///
-/// Server-side baselines are only refreshed on unfiltered exports so a
-/// module-page slice never overwrites the project-wide baseline.
-pub fn selection_covers_all(selection: &WikiSelection) -> bool {
-    selection.module_prefix.is_none()
-        && selection.files.is_none()
-        && selection.file_limit.is_none()
-        && selection.file_offset.is_none()
 }
 
 /// One external reference collected from file-level import relations.
