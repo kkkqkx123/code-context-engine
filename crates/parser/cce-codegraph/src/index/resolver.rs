@@ -90,7 +90,7 @@ impl RelationResolver {
         self
     }
 
-    fn effective_post_processor(&self) -> &RelationPostProcessor {
+    pub(crate) fn effective_post_processor(&self) -> &RelationPostProcessor {
         self.post_processor
             .as_ref()
             .unwrap_or_else(|| global_post_processor())
@@ -722,7 +722,7 @@ impl RelationResolver {
                     let arg_refs: Vec<Option<&TypeShape>> =
                         arg_types.iter().map(|opt| opt.as_ref()).collect();
                     let expected_return =
-                        self.infer_expected_return_type(raw_data, parsed, symbol_table);
+                        self.infer_expected_return_type(raw_data, parsed, symbol_table, cache);
                     if let Some((entity_id, signature)) = overload.resolve_with_score_signature(
                         &arg_refs,
                         expected_return.as_deref(),
@@ -1501,7 +1501,7 @@ impl RelationResolver {
         if let Some(binding) = ctx.and_then(|ctx| ctx.get_variable_type(receiver_name)) {
             return Some(binding.type_name.clone());
         }
-        self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table)
+        self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table, cache)
     }
 
     /// Cross-file receiver type lookup via `call_target` metadata and the
@@ -1516,53 +1516,68 @@ impl RelationResolver {
         receiver_name: &str,
         parsed: &ParsedFile,
         symbol_table: &ProjectSymbolTable,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<String> {
         use std::collections::HashSet;
         const MAX_CHAIN_DEPTH: usize = 5;
-        for entity in &parsed.entities {
-            if entity.name == receiver_name
-                && entity.kind == cce_types::entity::EntityKind::Variable
-                && let Some(target) = entity
-                    .metadata
-                    .get("call_target")
-                    .or_else(|| entity.metadata.get("constructor_type"))
-            {
-                let chain = crate::type_inference::cross_file::parse_call_chain(target);
-                if chain.len() > 1 && chain.len() <= MAX_CHAIN_DEPTH {
-                    let mut visited = HashSet::new();
-                    let mut current_type: Option<String> = None;
-                    let mut cycle = false;
-                    for step in &chain {
-                        if !visited.insert(step.method_name.clone()) {
-                            cycle = true;
-                            break;
-                        }
-                        if let Some(binding) =
-                            symbol_table.get_cross_file_return_type_by_name(&step.method_name)
-                        {
-                            current_type = Some(binding.type_name.clone());
-                        } else if current_type.is_none() {
-                            break;
-                        }
+        // Grouped receiver-target index built once per file: entities are
+        // visited in entity order within each name group, so the first
+        // resolvable target wins exactly like the linear scan it replaces.
+        let targets: Vec<&String> = match cache.and_then(|cache| cache.receiver_targets_for(receiver_name)) {
+            Some(group) => group.iter().collect(),
+            None => parsed
+                .entities
+                .iter()
+                .filter(|entity| {
+                    entity.name == receiver_name
+                        && entity.kind == cce_types::entity::EntityKind::Variable
+                        && (entity.metadata.contains_key("call_target")
+                            || entity.metadata.contains_key("constructor_type"))
+                })
+                .filter_map(|entity| {
+                    entity
+                        .metadata
+                        .get("call_target")
+                        .or_else(|| entity.metadata.get("constructor_type"))
+                })
+                .collect(),
+        };
+        for target in targets {
+            let chain = crate::type_inference::cross_file::parse_call_chain(target);
+            if chain.len() > 1 && chain.len() <= MAX_CHAIN_DEPTH {
+                let mut visited = HashSet::new();
+                let mut current_type: Option<String> = None;
+                let mut cycle = false;
+                for step in &chain {
+                    if !visited.insert(step.method_name.clone()) {
+                        cycle = true;
+                        break;
                     }
-                    if !cycle && let Some(ct) = current_type {
-                        return Some(ct);
+                    if let Some(binding) =
+                        symbol_table.get_cross_file_return_type_by_name(&step.method_name)
+                    {
+                        current_type = Some(binding.type_name.clone());
+                    } else if current_type.is_none() {
+                        break;
                     }
                 }
-                // Stored targets may carry an argument list (`foo(a)`);
-                // receiver lookup uses the stripped callee name.
-                let stripped = crate::type_inference::cross_file::split_call_target(target).0;
-                let simple = stripped
-                    .rsplit(['.', ':', '/'])
-                    .next()
-                    .unwrap_or(&stripped)
-                    .trim();
-                if simple.is_empty() {
-                    continue;
+                if !cycle && let Some(ct) = current_type {
+                    return Some(ct);
                 }
-                if let Some(binding) = symbol_table.get_cross_file_return_type_by_name(simple) {
-                    return Some(binding.type_name.clone());
-                }
+            }
+            // Stored targets may carry an argument list (`foo(a)`);
+            // receiver lookup uses the stripped callee name.
+            let stripped = crate::type_inference::cross_file::split_call_target(target).0;
+            let simple = stripped
+                .rsplit(['.', ':', '/'])
+                .next()
+                .unwrap_or(&stripped)
+                .trim();
+            if simple.is_empty() {
+                continue;
+            }
+            if let Some(binding) = symbol_table.get_cross_file_return_type_by_name(simple) {
+                return Some(binding.type_name.clone());
             }
         }
         None
@@ -1627,6 +1642,7 @@ impl RelationResolver {
         raw_data: &RawRelationData,
         parsed: &ParsedFile,
         symbol_table: &ProjectSymbolTable,
+        cache: Option<&FileResolutionCache>,
     ) -> Option<String> {
         // Heuristic: find a variable whose span contains the call span. The variable's
         // inferred type can serve as the expected return type for overload ranking.
@@ -1653,7 +1669,27 @@ impl RelationResolver {
                 }
             }
         }
-        // Fallback: check for assignment pattern where call_target matches dst_name
+        // Fallback: check for assignment pattern where call_target matches dst_name.
+        // The grouped index (simple callee name -> variable names, entity
+        // order) replaces the whole-file scan; the ctx is fetched once.
+        let dst_simple = raw_data
+            .dst_name
+            .rsplit(['.', ':', '/'])
+            .next()
+            .unwrap_or(&raw_data.dst_name);
+        let grouped = cache.and_then(|cache| cache.call_target_variables(dst_simple));
+        if let Some(var_names) = grouped {
+            let ctx = symbol_table.get_type_inference_context(&parsed.path);
+            for var_name in var_names {
+                if let Some(binding) = ctx.as_ref().and_then(|ctx| ctx.get_variable_type(var_name))
+                    && !binding.type_name.is_empty()
+                    && binding.type_name != "unknown"
+                {
+                    return Some(binding.type_name.clone());
+                }
+            }
+            return None;
+        }
         for entity in &parsed.entities {
             if entity.kind != cce_types::entity::EntityKind::Variable {
                 continue;
@@ -1667,11 +1703,7 @@ impl RelationResolver {
                 // compare against the stripped callee name.
                 let stripped = crate::type_inference::cross_file::split_call_target(target).0;
                 if stripped.rsplit(['.', ':', '/']).next().unwrap_or(&stripped)
-                    == raw_data
-                        .dst_name
-                        .rsplit(['.', ':', '/'])
-                        .next()
-                        .unwrap_or(&raw_data.dst_name)
+                    == dst_simple
                     && let Some(ctx) = symbol_table.get_type_inference_context(&parsed.path)
                     && let Some(binding) = ctx.get_variable_type(&entity.name)
                     && !binding.type_name.is_empty()
@@ -2111,7 +2143,7 @@ impl RelationResolver {
             return Some(return_type);
         }
         self.lookup_inferred_receiver_type(receiver_name, &parsed.path, symbol_table, parsed, cache)
-            .or_else(|| self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table))
+            .or_else(|| self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table, cache))
             .or_else(|| {
                 // Fallback to entity_index lookup
                 let _ = entity_index;

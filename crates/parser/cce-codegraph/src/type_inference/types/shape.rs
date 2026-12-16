@@ -54,7 +54,7 @@ pub fn instantiate_type_shape(
 }
 
 /// Structured type representation for compound types.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TypeShape {
     /// Simple named type (e.g., "String", "int", "Vec<T>")
     Named(String),

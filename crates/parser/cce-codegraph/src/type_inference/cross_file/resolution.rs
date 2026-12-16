@@ -29,41 +29,62 @@ where
     if arg_exprs.is_empty() {
         return None;
     }
-    let return_binding = propagator.get_return_type_by_name(callee_name)?;
-    let return_shape = return_binding
-        .shape
-        .clone()
-        .or_else(|| parse_type_shape(&return_binding.type_name, language))?;
-    if is_identity_any_return(&return_shape) {
-        return refine_identity_any_return(arg_exprs, resolve_arg);
-    }
-    if !shape_contains_param(&return_shape) {
+    // Enumerate every same-name candidate from the overload buckets instead
+    // of the collapsed single-slot name index: multi-file overloads each get
+    // a substitution attempt, and the first fully concrete refinement wins.
+    let candidates = propagator.name_candidates(callee_name);
+    if candidates.is_empty() {
         return None;
     }
-    let param_bindings = propagator.get_parameter_types_by_name(callee_name)?;
-    if param_bindings.is_empty() {
-        return None;
+    for candidate in &candidates {
+        let return_shape = candidate
+            .return_binding
+            .shape
+            .clone()
+            .or_else(|| parse_type_shape(&candidate.return_binding.type_name, language));
+        let Some(return_shape) = return_shape else {
+            continue;
+        };
+        if is_identity_any_return(&return_shape) {
+            if let Some(refined) = refine_identity_any_return(arg_exprs, resolve_arg) {
+                return Some(refined);
+            }
+            continue;
+        }
+        if !shape_contains_param(&return_shape) {
+            continue;
+        }
+        if candidate.param_bindings.is_empty() {
+            continue;
+        }
+        // Arity mismatch must never propagate: the candidate's declared
+        // parameter count has to accept the call shape.
+        if !candidate.arity.accepts(arg_exprs.len()) {
+            continue;
+        }
+        let formal_shapes: Vec<TypeShape> = candidate
+            .param_bindings
+            .iter()
+            .map(|binding| {
+                binding
+                    .shape
+                    .clone()
+                    .or_else(|| parse_type_shape(&binding.type_name, language))
+                    .unwrap_or(TypeShape::Named("unknown".to_string()))
+            })
+            .collect();
+        let actual_shapes: Vec<Option<TypeShape>> =
+            arg_exprs.iter().map(|arg| resolve_arg(arg)).collect();
+        let actual_refs: Vec<Option<&TypeShape>> =
+            actual_shapes.iter().map(|opt| opt.as_ref()).collect();
+        if let Some(substituted) =
+            substitute_call_return_type(&formal_shapes, &return_shape, &actual_refs, language)
+            && !shape_contains_param(&substituted)
+        {
+            return Some((type_shape_to_string(&substituted), substituted));
+        }
     }
-    let formal_shapes: Vec<TypeShape> = param_bindings
-        .iter()
-        .map(|binding| {
-            binding
-                .shape
-                .clone()
-                .or_else(|| parse_type_shape(&binding.type_name, language))
-                .unwrap_or(TypeShape::Named("unknown".to_string()))
-        })
-        .collect();
-    let actual_shapes: Vec<Option<TypeShape>> =
-        arg_exprs.iter().map(|arg| resolve_arg(arg)).collect();
-    let actual_refs: Vec<Option<&TypeShape>> =
-        actual_shapes.iter().map(|opt| opt.as_ref()).collect();
-    let substituted =
-        substitute_call_return_type(&formal_shapes, &return_shape, &actual_refs, language)?;
-    if shape_contains_param(&substituted) {
-        return None;
-    }
-    Some((type_shape_to_string(&substituted), substituted))
+    None
 }
 
 /// Whether a return shape is a bare dynamic passthrough (`Any`/`any`).

@@ -165,15 +165,89 @@ mod tests {
         )
         .expect("overload should resolve");
         assert_eq!(type_name, "String");
-        // Unknown shapes keep the legacy collapsed-slot lookup.
-        let (type_name, _, _) = resolve_single_call_binding(
+        // Unknown shapes on an ambiguous name must abstain deterministically:
+        // several same-name candidates exist and no call-site shape is
+        // available to pick a winner, so the collapsed-slot last-writer-wins
+        // answer is no longer reachable.
+        assert!(resolve_single_call_binding(
             &propagator,
             Language::Kotlin,
             "combine(x, y)",
             &mut |_| None,
         )
-        .expect("legacy lookup should apply");
-        assert_eq!(type_name, "String");
+        .is_none());
+    }
+
+    /// Same-name generic identity overloads across files must refine each
+    /// call site by its own argument shape without crosstalk: every candidate
+    /// triple gets a substitution attempt and the first fully concrete
+    /// refinement wins, regardless of which overload was inserted first.
+    #[test]
+    fn test_generic_identity_overloads_refine_without_crosstalk() {
+        let propagator = CrossFilePropagator::new();
+        let generic_binding = |name: &str, param: Option<&str>| TypeBinding {
+            type_name: name.to_string(),
+            type_entity_id: None,
+            span: dummy_span(),
+            origin: None,
+            shape: Some(match param {
+                Some(p) => TypeShape::Param(p.to_string()),
+                None => TypeShape::Named(name.to_string()),
+            }),
+        };
+        let mut ctx_a = ScopedTypeContext::new(Language::Kotlin);
+        // `identity(x: String): String` — return is NOT generic; the
+        // substitution must fail for an Int call and fall through.
+        ctx_a.add_return_type(EntityId(1), test_binding("String"));
+        ctx_a.add_parameter_types(EntityId(1), vec![test_binding("String")]);
+        propagator.insert_file(
+            "a.kt",
+            &ctx_a,
+            &[Entity::new(
+                EntityId(1),
+                EntityKind::Function,
+                "identity".to_string(),
+                dummy_span(),
+            )],
+        );
+        let mut ctx_b = ScopedTypeContext::new(Language::Kotlin);
+        // `identity(x: T): T` — a real generic passthrough.
+        ctx_b.add_return_type(EntityId(2), generic_binding("T", Some("T")));
+        ctx_b.add_parameter_types(EntityId(2), vec![generic_binding("T", Some("T"))]);
+        propagator.insert_file(
+            "b.kt",
+            &ctx_b,
+            &[Entity::new(
+                EntityId(2),
+                EntityKind::Function,
+                "identity".to_string(),
+                dummy_span(),
+            )],
+        );
+
+        let empty_ctx = ScopedTypeContext::new(Language::Kotlin);
+        let mut resolve_arg = |arg: &str| infer_arg_shape(&empty_ctx, Language::Kotlin, arg);
+        // The String overload accepts the shape directly.
+        let (name, _, shape) = resolve_single_call_binding(
+            &propagator,
+            Language::Kotlin,
+            "identity(\"a\")",
+            &mut resolve_arg,
+        )
+        .expect("String overload should resolve");
+        assert_eq!(name, "String");
+        assert_eq!(shape, Some(TypeShape::Named("String".to_string())));
+        // The Int call must not inherit the String overload's return; the
+        // generic candidate refines `T` to `Int`.
+        let (name, _, shape) = resolve_single_call_binding(
+            &propagator,
+            Language::Kotlin,
+            "identity(1)",
+            &mut resolve_arg,
+        )
+        .expect("generic overload should refine");
+        assert_eq!(name, "Int");
+        assert_eq!(shape, Some(TypeShape::Named("Int".to_string())));
     }
 
     #[test]

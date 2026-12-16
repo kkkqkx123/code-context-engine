@@ -36,6 +36,20 @@ struct OverloadResolutionKey {
 
 const OVERLOAD_CACHE_LIMIT: usize = 16_384;
 
+/// One same-name candidate enumerated from the overload buckets.
+///
+/// The shared kernel for by-name resolution: the (return binding,
+/// parameter bindings, declared arity) triple every shaped consumer needs,
+/// instead of the collapsed single-slot name index that keeps only one
+/// binding per name.
+#[derive(Debug, Clone)]
+pub struct NameCandidate {
+    pub entity_id: EntityId,
+    pub return_binding: TypeBinding,
+    pub param_bindings: Vec<TypeBinding>,
+    pub arity: super::overload::ParamArity,
+}
+
 /// Cross-file return-type propagator.
 ///
 /// Holds a global cache of function return types (`High`/`Medium` confidence)
@@ -175,8 +189,11 @@ impl CrossFilePropagator {
     ///
     /// Only `High` and `Medium` confidence bindings are cached. The file's
     /// previous entries are removed first so the call is idempotent.
-    pub fn insert_file(&self, file_path: &str, ctx: &ScopedTypeContext, entities: &[Entity]) {
+    /// Returns whether any existing return binding actually changed (or a
+    /// new one appeared), so write-back rounds can detect a fixpoint.
+    pub fn insert_file(&self, file_path: &str, ctx: &ScopedTypeContext, entities: &[Entity]) -> bool {
         let normalized = normalize_project_path(file_path);
+        let mut changed = false;
         // A fresh file needs no removal. Rebuilding collapsed name indexes
         // from every other file on every insertion turns a full build into
         // quadratic work; only replacements of an existing contribution pay
@@ -208,6 +225,14 @@ impl CrossFilePropagator {
             };
 
             let binding_clone = (*binding).clone();
+            if self
+                .return_type_cache
+                .get(entity_id)
+                .map(|existing| *existing != binding_clone)
+                .unwrap_or(true)
+            {
+                changed = true;
+            }
             self.return_type_cache
                 .insert(*entity_id, binding_clone.clone());
             self.name_index
@@ -306,6 +331,7 @@ impl CrossFilePropagator {
         if !file_field_entries.is_empty() {
             self.file_field_index.insert(normalized, file_field_entries);
         }
+        changed
     }
 
     /// Remove all cached entries contributed by a file.
@@ -417,9 +443,53 @@ impl CrossFilePropagator {
         None
     }
 
+    /// Enumerate every same-name candidate from the overload buckets.
+    ///
+    /// The shared kernel behind shaped by-name resolution: returns all
+    /// (return binding, parameter bindings, arity) triples registered for
+    /// the name instead of the single collapsed slot.
+    pub fn name_candidates(&self, name: &str) -> Vec<NameCandidate> {
+        let mut candidates = Vec::new();
+        let Some(arities) = self.name_arities.get(name) else {
+            return candidates;
+        };
+        for arity in arities.iter() {
+            let Some(ids) = self.name_to_ids.get(&(name.to_string(), arity.clone())) else {
+                continue;
+            };
+            for entity_id in ids.iter() {
+                let Some(return_binding) = self.return_type_cache.get(entity_id) else {
+                    continue;
+                };
+                let param_bindings = self
+                    .param_type_cache
+                    .get(entity_id)
+                    .map(|v| v.clone())
+                    .unwrap_or_default();
+                candidates.push(NameCandidate {
+                    entity_id: *entity_id,
+                    return_binding: return_binding.clone(),
+                    param_bindings,
+                    arity: arity.clone(),
+                });
+            }
+        }
+        candidates
+    }
+
     /// Get return type by simple function name.
+    ///
+    /// Deterministic abstention aligned with the project-level unique-winner
+    /// principle: several same-name candidates (multi-file overloads) return
+    /// `None` because the collapsed single slot cannot pick between them.
+    /// A single candidate wins; the collapsed name slot only stays reachable
+    /// when no overload buckets were registered for the name.
     pub fn get_return_type_by_name(&self, name: &str) -> Option<TypeBinding> {
-        self.name_index.get(name).map(|v| v.clone())
+        match self.name_candidates(name).as_slice() {
+            [one] => Some(one.return_binding.clone()),
+            [] => self.name_index.get(name).map(|v| v.clone()),
+            _ => None,
+        }
     }
 
     /// Resolve a cross-file call target with overload awareness.
@@ -533,8 +603,17 @@ impl CrossFilePropagator {
     }
 
     /// Get parameter types by function name.
+    ///
+    /// Same deterministic abstention as [`Self::get_return_type_by_name`]:
+    /// multiple same-name candidates return `None`; a single candidate wins;
+    /// the collapsed slot only stays reachable when no overload buckets
+    /// were registered for the name.
     pub fn get_parameter_types_by_name(&self, name: &str) -> Option<Vec<TypeBinding>> {
-        self.param_name_index.get(name).map(|v| v.clone())
+        match self.name_candidates(name).as_slice() {
+            [one] => Some(one.param_bindings.clone()),
+            [] => self.param_name_index.get(name).map(|v| v.clone()),
+            _ => None,
+        }
     }
 
     /// Get all parameter types contributed by a file.

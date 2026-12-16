@@ -57,6 +57,27 @@ pub trait SymbolExtractor: Send + Sync {
             }
         }
 
+        // tsconfig alias hits rewrite the source the same way relative
+        // imports do: the specifier stops being an alias and becomes a
+        // project-relative module path, so downstream classification and
+        // target resolution see one canonical form.
+        if let Some(aliases) = &context.ts_aliases {
+            for import in &mut imports {
+                if !import.is_relative
+                    && !import.source.starts_with("./")
+                    && !import.source.starts_with("../")
+                    && let Some(resolved) = aliases.resolve(
+                        &import.source,
+                        std::path::Path::new(
+                            &context.project_root.to_string_lossy().replace('\\', "/"),
+                        ),
+                    )
+                {
+                    import.source = resolved;
+                }
+            }
+        }
+
         imports
     }
 

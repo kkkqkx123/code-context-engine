@@ -15,6 +15,32 @@ use super::resolution::{candidate_downgrades_existing, resolve_single_call_bindi
 const MAX_ITERATIONS: usize = 10;
 const MAX_CHAIN_DEPTH: usize = 5;
 
+/// By-name return lookup for a chain step, shaped when possible.
+///
+/// The chain step carries its argument texts, so they feed the shared
+/// overload scoring kernel (`infer_arg_shape` + `resolve_overload_by_name`)
+/// before the collapsed single-slot lookup is consulted — a middle chain
+/// step that names a multi-file overload resolves by shape instead of by
+/// last-writer-wins.
+fn chain_step_return_binding(
+    propagator: &CrossFilePropagator,
+    ctx: &ScopedTypeContext,
+    language: Language,
+    method_name: &str,
+    args: &[String],
+) -> Option<TypeBinding> {
+    if !args.is_empty() {
+        if let Some(winner) =
+            propagator.resolve_overload_by_name(method_name, args, language, &mut |arg| {
+                infer_arg_shape(ctx, language, arg)
+            })
+        {
+            return Some(winner);
+        }
+    }
+    propagator.get_return_type_by_name(method_name)
+}
+
 /// Whether a call root (callee or chain receiver) is declared in the
 /// caller's own file.
 ///
@@ -165,7 +191,13 @@ pub fn propagate_variable_types(
                                 {
                                     current_binding = Some(var_binding.clone());
                                 } else if let Some(binding) =
-                                    propagator.get_return_type_by_name(&step.method_name)
+                                    chain_step_return_binding(
+                                        propagator,
+                                        ctx,
+                                        language,
+                                        &step.method_name,
+                                        &step.args,
+                                    )
                                 {
                                     current_binding = Some(binding.clone());
                                 } else if let Some(binding) =
@@ -209,7 +241,13 @@ pub fn propagate_variable_types(
                                     {
                                         current_binding = Some(binding.clone());
                                     } else if let Some(binding) =
-                                        propagator.get_return_type_by_name(&step.method_name)
+                                        chain_step_return_binding(
+                                            propagator,
+                                            ctx,
+                                            language,
+                                            &step.method_name,
+                                            &step.args,
+                                        )
                                     {
                                         current_binding = Some(binding.clone());
                                     } else {

@@ -12,7 +12,7 @@ use super::shape::{TypeShape, type_shape_to_string};
 use crate::type_inference::generics;
 
 /// A single scope frame containing variable bindings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ScopeFrame {
     /// Variable bindings in this scope
     pub bindings: HashMap<String, TypeBinding>,
@@ -32,7 +32,7 @@ pub struct ScopeFrame {
 /// - Variables are looked up from innermost to outermost scope
 /// - New bindings in inner scopes shadow outer bindings
 /// - Popping a scope restores visibility of outer bindings
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ScopedTypeContext {
     /// Scope frames stack. `frames[0]` is the outermost scope.
     frames: Vec<ScopeFrame>,

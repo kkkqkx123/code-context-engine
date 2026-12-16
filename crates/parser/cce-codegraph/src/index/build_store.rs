@@ -92,7 +92,8 @@ impl BuildRelationStore {
                  CREATE TABLE modules (\
                     path TEXT PRIMARY KEY, package_id TEXT NOT NULL,\
                     module_path TEXT NOT NULL, namespace TEXT NOT NULL,\
-                    record_json TEXT NOT NULL, type_index_json TEXT NOT NULL);\
+                    record_json TEXT NOT NULL, type_index_json TEXT NOT NULL,\
+                    record_bytes INTEGER NOT NULL, inference_json TEXT);\
                  CREATE INDEX modules_by_path ON modules(module_path);\
                  CREATE TABLE module_exports (\
                     name TEXT NOT NULL, path TEXT NOT NULL,\
@@ -273,8 +274,8 @@ impl BuildRelationStore {
         let guard = self.connection.lock().map_err(|error| error.to_string())?;
         guard
             .prepare_cached(
-                "INSERT OR REPLACE INTO modules(path, package_id, module_path, namespace, record_json, type_index_json) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR REPLACE INTO modules(path, package_id, module_path, namespace, record_json, type_index_json, record_bytes) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )
             .map_err(|error| error.to_string())?
             .execute(params![
@@ -283,7 +284,8 @@ impl BuildRelationStore {
                 record.module_path,
                 namespace,
                 json,
-                type_json
+                type_json,
+                json.len() as i64
             ])
             .map_err(|error| error.to_string())?;
         // The store file is recreated for every operation, so the first
@@ -398,20 +400,81 @@ impl BuildRelationStore {
     }
 
     pub fn module_record(&self, path: &str) -> Option<ModuleRecord> {
+        self.module_record_with_bytes(path)
+            .map(|(record, _)| record)
+    }
+
+    /// Read one module record together with its stored serialized length,
+    /// so callers that need the byte size (working-set accounting) avoid
+    /// re-serializing the record just to measure it.
+    pub fn module_record_with_bytes(&self, path: &str) -> Option<(ModuleRecord, u64)> {
         let guard = self.connection.lock().ok()?;
-        let json = guard
+        let (json, stored_bytes) = guard
             .query_row(
-                "SELECT record_json FROM modules WHERE path = ?1",
+                "SELECT record_json, record_bytes FROM modules WHERE path = ?1",
                 params![path],
-                |row| row.get::<_, String>(0),
+                |row| {
+                    let json: String = row.get(0)?;
+                    let bytes: i64 = row.get(1)?;
+                    Ok((json, bytes))
+                },
             )
             .optional()
             .ok()
             .flatten()?;
-        Self::decode(&json).ok()
+        let record = Self::decode(&json).ok()?;
+        // Rows written before the byte column existed measure on the fly.
+        let bytes = if stored_bytes >= 0 {
+            stored_bytes as u64
+        } else {
+            serde_json::to_string(&record).ok()?.len() as u64
+        };
+        Some((record, bytes))
     }
 
-    /// Read one file's type-member index without decoding its full record.
+    /// Persist one module's type-inference context as a narrow column.
+    ///
+    /// Called from the registration pass right before it forgets the
+    /// context, so the resolution pass can deserialize and install it
+    /// instead of running the two-pass inference again. Hot-update sparse
+    /// builds without a module record have no row to update and are
+    /// skipped (the resolution pass falls back to on-the-fly inference).
+    pub fn write_inference_context(
+        &self,
+        path: &str,
+        context: &crate::type_inference::TypeInferenceContext,
+    ) {
+        let json = match serde_json::to_string(context) {
+            Ok(json) => json,
+            Err(_) => return,
+        };
+        if let Ok(guard) = self.connection.lock() {
+            let _ = guard.execute(
+                "UPDATE modules SET inference_json = ?1 WHERE path = ?2",
+                params![json, path],
+            );
+        }
+    }
+
+    /// Read one module's stored type-inference context, if any.
+    pub fn inference_context(
+        &self,
+        path: &str,
+    ) -> Option<crate::type_inference::TypeInferenceContext> {
+        let guard = self.connection.lock().ok()?;
+        let json = guard
+            .query_row(
+                "SELECT inference_json FROM modules WHERE path = ?1",
+                params![path],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()??;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Read one module's type-member index without decoding its full record.
     ///
     /// The global type rebuild only needs the type projection, so it reads
     /// the narrow column instead of paying a full record decode per file.

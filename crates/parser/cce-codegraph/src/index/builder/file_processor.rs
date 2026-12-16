@@ -7,6 +7,7 @@ use super::macro_body_call_extractor::extract_macro_body_calls;
 use crate::index::build_view::{BuildEntityView, BuildIndexSink};
 use crate::index::core::ExportInfo;
 use crate::index::resolver::FileResolutionCache;
+use crate::index::resolver::RelationPostProcessor;
 use crate::index::resolver::RelationResolver;
 use crate::index::{LocalCall, LocalCallResolver, LocalCallResolverConfig};
 use crate::symbol_table::ProjectSymbolTable;
@@ -449,9 +450,13 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
         local_call_resolver.set_metrics(self.metrics.clone());
         let local_calls = local_call_resolver.resolve_from_parsed_file(file);
 
-        let local_call_spans: HashSet<(EntityId, usize)> = local_calls
+        // Candidate hints: the local resolver's scope-chain selection stays
+        // in the loop as a hint generation strategy, but no longer decides
+        // the final edge. Span dedup turns from "skip" into "consumed hint"
+        // accounting; the key stays (caller, span start).
+        let mut local_hints: HashMap<(EntityId, usize), &LocalCall> = local_calls
             .iter()
-            .map(|lc| (lc.caller, lc.span.start_byte))
+            .map(|lc| ((lc.caller, lc.span.start_byte), lc))
             .collect();
         // Span-mismatch diagnostics grouped by caller: scanning every
         // local call for every raw relation was quadratic per file.
@@ -469,6 +474,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
         // target; the survivors below are the ones the canonical graph keeps.
         let entity_map: HashMap<EntityId, &Entity> =
             file.entities.iter().map(|e| (e.id, e)).collect();
+        let post_processor = resolver.effective_post_processor();
         let mut resolved_raw: Vec<ResolvedRelation> = Vec::new();
         for raw_data in &file.raw_relations {
             // File-scoped edges (imports, uses, module-level calls) are
@@ -493,9 +499,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                 continue;
             }
             let call_key = (raw_data.src, raw_data.span.start_byte);
-            if local_call_spans.contains(&call_key) {
-                continue;
-            }
+            let local_hint = local_hints.get(&call_key).copied();
             for local_call in local_calls_by_caller
                 .get(&raw_data.src)
                 .map(|calls| calls.iter())
@@ -515,60 +519,76 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                     );
                 }
             }
-            if let Some(resolved) = resolver.resolve_with_scope_map(
+            let resolved_opt = resolver.resolve_with_scope_map(
                 raw_data,
                 file,
                 project_symbols,
                 self.index,
                 &entity_map,
                 file_cache,
-            ) {
-                let extra_edges = resolver.synthesize_hof_callback_edges(
-                    raw_data,
-                    file,
-                    project_symbols,
-                    self.index,
-                    &entity_map,
-                    &resolved,
-                );
-                resolved_raw.push(remap_resolved(resolved));
-                // Synthesized edges carry a global caller (the HOF's
-                // resolved entity id); they must NOT go through the local
-                // caller remap — re-remapping a global id corrupts the edge
-                // when it numerically collides with a parsed-local id (see
-                // the remap_resolved comment above).
-                resolved_raw.extend(extra_edges);
+            );
+            // The hint is consumed either way: the resolver decided, so its
+            // verdict (edge to a possibly different target, or a filtered
+            // drop) replaces the skip that used to live here.
+            local_hints.remove(&call_key);
+            match resolved_opt {
+                Some(resolved) => {
+                    let extra_edges = resolver.synthesize_hof_callback_edges(
+                        raw_data,
+                        file,
+                        project_symbols,
+                        self.index,
+                        &entity_map,
+                        &resolved,
+                    );
+                    resolved_raw.push(remap_resolved(resolved));
+                    // Synthesized edges carry a global caller (the HOF's
+                    // resolved entity id); they must NOT go through the local
+                    // caller remap — re-remapping a global id corrupts the edge
+                    // when it numerically collides with a parsed-local id (see
+                    // the remap_resolved comment above).
+                    resolved_raw.extend(extra_edges);
+                }
+                None => {
+                    // The resolver has no opinion (unresolvable or filtered).
+                    // Fall back to the local candidate edge, still gated by
+                    // the unified post-processing filters; shadowing checks
+                    // inside the resolver keep the power to overturn the
+                    // candidate whenever they reach a verdict.
+                    if let Some(local_call) = local_hint {
+                        if let Some(edge) = Self::assemble_local_edge(
+                            local_call,
+                            file,
+                            project_symbols,
+                            &entity_map,
+                            post_processor,
+                            self.metrics.as_deref(),
+                            &remap_id,
+                        ) {
+                            resolved_raw.push(edge);
+                        }
+                    }
+                }
             }
         }
 
         let mut all_relations: Vec<ResolvedRelation> =
             Vec::with_capacity(local_calls.len() + resolved_raw.len());
-        // Local calls are derived directly from `ParsedFile` data, so both
-        // the caller and the callee still live in the ParsedFile-local ID
-        // space and need the full remap.
-        all_relations.extend(local_calls.iter().map(|local_call| {
-            remap_resolved(ResolvedRelation {
-                caller: local_call.caller,
-                callee_id: Some(remap_id(local_call.callee)),
-                // Canonical simple name, matching the cross-file resolver:
-                // the raw written path (`self.foo`) would not match
-                // call-chain queries keyed by simple name.
-                callee_name: entity_map
-                    .get(&local_call.callee)
-                    .map(|entity| entity.name.clone())
-                    .unwrap_or_else(|| local_call.callee_name.clone()),
-                relation_type: local_call.relation_type,
-                span: local_call.span,
-                is_external: false,
-                external_type: None,
-                callee_symbol: None,
-                stdlib_category: None,
-                owner_type: None,
-                call_context: CallContext::Direct,
-                overload_signature: None,
-                call_frequency: 1,
-                cfg_condition: None,
-            })
+        // Remaining (unconsumed) hints have no raw relation with a matching
+        // span; they still land through the same unified post-processing
+        // filters. Local calls are derived directly from `ParsedFile` data,
+        // so both the caller and the callee still live in the ParsedFile-local
+        // ID space and need the full remap inside `assemble_local_edge`.
+        all_relations.extend(local_hints.values().filter_map(|local_call| {
+            Self::assemble_local_edge(
+                local_call,
+                file,
+                project_symbols,
+                &entity_map,
+                post_processor,
+                self.metrics.as_deref(),
+                &remap_id,
+            )
         }));
         all_relations.extend(resolved_raw);
 
@@ -747,6 +767,77 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
 
     fn spans_overlap(a: &cce_types::Span, b: &cce_types::Span) -> bool {
         a.start_byte <= b.end_byte && b.start_byte <= a.end_byte
+    }
+
+    /// Assemble a local candidate edge, gated by the same post-processing
+    /// filters the cross-file resolver applies: the clone and debug/log
+    /// filter decisions must gate local edges too, otherwise a call escapes
+    /// filtering only because its target happens to live in the same file.
+    /// Local targets are always non-external and non-stdlib; a clone-filtered
+    /// edge degrades to an external edge exactly like the cross-file path,
+    /// and a debug-filtered edge is dropped with the same metric. Caller and
+    /// callee live in the ParsedFile-local ID space and get the full remap.
+    #[allow(clippy::too_many_arguments)]
+    fn assemble_local_edge<F>(
+        local_call: &LocalCall,
+        file: &cce_types::ParsedFile,
+        project_symbols: &ProjectSymbolTable,
+        entity_map: &HashMap<EntityId, &Entity>,
+        post_processor: &RelationPostProcessor,
+        metrics: Option<&RelationMetrics>,
+        remap: &F,
+    ) -> Option<ResolvedRelation>
+    where
+        F: Fn(EntityId) -> EntityId,
+    {
+        let clone_filtered = post_processor.should_filter_rust_clone_auto(
+            &local_call.callee_name,
+            file.language,
+            file,
+            project_symbols,
+            None,
+            true,
+        );
+        let callee_id = if clone_filtered {
+            None
+        } else {
+            Some(remap(local_call.callee))
+        };
+        let is_external = callee_id.is_none();
+        if post_processor.should_filter_relation(
+            &local_call.callee_name,
+            file.language,
+            is_external,
+            false,
+            true,
+        ) {
+            if let Some(metrics) = metrics {
+                metrics.debug_filtered.increment();
+            }
+            return None;
+        }
+        Some(ResolvedRelation {
+            caller: remap(local_call.caller),
+            callee_id,
+            // Canonical simple name, matching the cross-file resolver: the
+            // raw written path (`self.foo`) would not match call-chain
+            // queries keyed by simple name.
+            callee_name: entity_map
+                .get(&local_call.callee)
+                .map(|entity| entity.name.clone())
+                .unwrap_or_else(|| local_call.callee_name.clone()),
+            relation_type: local_call.relation_type,
+            span: local_call.span,
+            is_external,
+            external_type: None,
+            callee_symbol: None,
+            stdlib_category: None,
+            owner_type: None,
+            call_context: CallContext::Direct,
+            overload_signature: None,
+            call_frequency: 1,
+            cfg_condition: None,
+        })
     }
 
     /// Check if two spans are close enough to be considered the same call site.

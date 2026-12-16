@@ -129,6 +129,20 @@ pub fn project_package_name(project_root: &Path) -> String {
         .unwrap_or_else(|| "default".to_string())
 }
 
+/// One file's registration work, computed without touching shared state.
+///
+/// Produced by [`SymbolBuildSession::prepare_file`] (worker threads),
+/// consumed by [`SymbolBuildSession::apply_file`] (main thread, spool
+/// order). Every field is self-contained and movable.
+pub struct PreparedSymbolFile {
+    module_table: ModuleSymbolTable,
+    local_table: LocalSymbolTable,
+    type_ctx: crate::type_inference::TypeInferenceContext,
+    overload_entries: Vec<((String, EntityId), OverloadCandidateTypes)>,
+    flat_rows: Vec<(String, EntityId, String, String, ParamArity)>,
+    is_propagation_candidate: bool,
+}
+
 /// One streaming symbol-table build. Files are fed in spool order and
 /// released after registration; only the resulting symbol indexes are kept.
 pub struct SymbolBuildSession<'a> {
@@ -142,6 +156,10 @@ pub struct SymbolBuildSession<'a> {
     stream_contexts: bool,
     local_symbols: Option<Arc<LocalSymbolStore>>,
     file_count: usize,
+    /// Spool entry indices of files whose variables/fields carry a
+    /// cross-file call target; the bounded propagation write-back rounds
+    /// only decode these files.
+    propagation_candidates: Vec<usize>,
     /// Overload candidate types harvested from each file's inference
     /// context before a streaming build forgets it; consumed by the
     /// finish-time overload rebuild.
@@ -167,8 +185,16 @@ impl<'a> SymbolBuildSession<'a> {
             stream_contexts,
             local_symbols,
             file_count: 0,
+            propagation_candidates: Vec::new(),
             overload_infos: HashMap::new(),
         }
+    }
+
+    /// Take the spool entry indices recorded by the cheap cross-file
+    /// propagation candidate pre-screen; empty when no file qualifies,
+    /// which lets the write-back rounds short-circuit at zero cost.
+    pub fn take_propagation_candidates(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.propagation_candidates)
     }
 
     fn package_name(&self) -> String {
@@ -207,11 +233,21 @@ impl<'a> SymbolBuildSession<'a> {
         file: &ParsedFile,
         project_symbols: &ProjectSymbolTable,
     ) -> Result<(), String> {
-        let file_started = Instant::now();
-        self.file_count += 1;
-        let package_name = project_symbols.package_name_for(file);
-        let package = self.package_for(project_symbols, file);
+        let prepared = self.prepare_file(file, project_symbols)?;
+        self.apply_file(prepared, file, project_symbols)
+    }
 
+    /// Pure-computation half of [`Self::add_file`]: module table
+    /// construction, import/re-export wiring, type index, two-pass
+    /// inference, overload harvest and flat symbol rows. Shares no mutable
+    /// session state, so worker threads can run it concurrently while the
+    /// main thread applies results in spool order.
+    pub fn prepare_file(
+        &self,
+        file: &ParsedFile,
+        project_symbols: &ProjectSymbolTable,
+    ) -> Result<PreparedSymbolFile, String> {
+        let package_name = project_symbols.package_name_for(file);
         let module_path = project_symbols.module_path_for(file);
 
         let mut module_table = ModuleSymbolTable::new(
@@ -246,12 +282,6 @@ impl<'a> SymbolBuildSession<'a> {
         self.owner.wire_reexports(file, &mut module_table);
 
         let local_table = LocalSymbolTable::from_parsed_file(file);
-        if let Some(store) = &self.local_symbols {
-            store.insert(&file.path, &local_table)?;
-            module_table.set_disk_local_table(&file.path, Arc::clone(store));
-        } else {
-            module_table.set_local_table(local_table);
-        }
 
         let type_index = build_file_type_index(file, &module_path, &package_name);
         let type_ctx = infer_file_type_context(file, &type_index);
@@ -259,12 +289,12 @@ impl<'a> SymbolBuildSession<'a> {
         // resident. Streaming builds forget the context below, so the
         // finish-time rebuild would otherwise see only unknown types.
         let normalized_file = normalize_project_path(&file.path);
+        let mut overload_entries = Vec::new();
         for type_entry in type_index.all_types() {
             for members in type_entry.members.values() {
                 for member in members {
                     if let Some(info) = overload_info_from_ctx(&type_ctx, member.entity_id) {
-                        self.overload_infos
-                            .insert((normalized_file.clone(), member.entity_id), info);
+                        overload_entries.push(((normalized_file.clone(), member.entity_id), info));
                     }
                 }
             }
@@ -275,6 +305,98 @@ impl<'a> SymbolBuildSession<'a> {
             .iter()
             .map(|entity| (entity.id, type_ctx.param_arity(entity.id)))
             .collect();
+
+        let mut flat_rows = Vec::new();
+        for entity in &file.entities {
+            if self.owner.is_entity_exported(entity, file.language) {
+                let qualified_name =
+                    format!("{}::{}", normalize_project_path(&file.path), entity.name);
+                flat_rows.push((
+                    qualified_name,
+                    entity.id,
+                    file.path.clone(),
+                    file.path.clone(),
+                    symbol_arities.get(&entity.id).copied().unwrap_or_default(),
+                ));
+            }
+        }
+        for export in &exports {
+            let qualified_name = format!(
+                "{}::{}",
+                normalize_project_path(&file.path),
+                export.function_name
+            );
+            flat_rows.push((
+                qualified_name,
+                export.function_id,
+                file.path.clone(),
+                file.path.clone(),
+                symbol_arities
+                    .get(&export.function_id)
+                    .copied()
+                    .unwrap_or_default(),
+            ));
+        }
+
+        // Cheap cross-file propagation candidate pre-screen: a file whose
+        // variables/fields carry a call target participates in the bounded
+        // write-back rounds. Files without one never enter a round.
+        let is_propagation_candidate = file.entities.iter().any(|entity| {
+            matches!(
+                entity.kind,
+                cce_types::entity::EntityKind::Variable
+                    | cce_types::entity::EntityKind::Field
+                    | cce_types::entity::EntityKind::Property
+            ) && (entity.metadata.contains_key("call_target")
+                || entity.metadata.contains_key("constructor_type"))
+        });
+
+        Ok(PreparedSymbolFile {
+            module_table,
+            local_table,
+            type_ctx,
+            overload_entries,
+            flat_rows,
+            is_propagation_candidate,
+        })
+    }
+
+    /// Ordering-sensitive half of [`Self::add_file`]: local-table disk
+    /// write, package installation inside the build transaction,
+    /// context registration with propagator insertion and flat-symbol
+    /// accumulation. Must run on the calling thread in spool order so the
+    /// outcome matches the sequential path exactly.
+    pub fn apply_file(
+        &mut self,
+        prepared: PreparedSymbolFile,
+        file: &ParsedFile,
+        project_symbols: &ProjectSymbolTable,
+    ) -> Result<(), String> {
+        let file_started = Instant::now();
+        if prepared.is_propagation_candidate {
+            self.propagation_candidates.push(self.file_count);
+        }
+        self.file_count += 1;
+        let PreparedSymbolFile {
+            mut module_table,
+            local_table,
+            type_ctx,
+            overload_entries,
+            flat_rows,
+            ..
+        } = prepared;
+
+        let package = self.package_for(project_symbols, file);
+        for ((normalized_file, entity_id), info) in overload_entries {
+            self.overload_infos.insert((normalized_file, entity_id), info);
+        }
+
+        if let Some(store) = &self.local_symbols {
+            store.insert(&file.path, &local_table)?;
+            module_table.set_disk_local_table(&file.path, Arc::clone(store));
+        } else {
+            module_table.set_local_table(local_table);
+        }
 
         // The build transaction starts after the local-table write above and
         // commits before this function returns, so it never spans a local
@@ -290,48 +412,25 @@ impl<'a> SymbolBuildSession<'a> {
         if path_collision {
             self.owner.record_module_path_conflict();
         }
+        let type_ctx = prepared.type_ctx;
+        if self.stream_contexts {
+            // Persist the resident context before forgetting it: the
+            // resolution pass deserializes this snapshot instead of
+            // running the two-pass inference a second time.
+            if let Some(view) = &self.owner.build_view {
+                view.store().write_inference_context(&file.path, &type_ctx);
+            }
+        }
         project_symbols.set_type_inference_context(&file.path, type_ctx);
         project_symbols.insert_cross_file_for_file(file);
         if self.stream_contexts {
             project_symbols.forget_type_inference_context(&file.path);
         }
-
-        let flat_started = Instant::now();
-        for entity in &file.entities {
-            if self.owner.is_entity_exported(entity, file.language) {
-                let qualified_name =
-                    format!("{}::{}", normalize_project_path(&file.path), entity.name);
-                self.flat_symbols.push((
-                    qualified_name,
-                    entity.id,
-                    file.path.clone(),
-                    file.path.clone(),
-                    symbol_arities.get(&entity.id).copied().unwrap_or_default(),
-                ));
-            }
-        }
-        for export in &exports {
-            let qualified_name = format!(
-                "{}::{}",
-                normalize_project_path(&file.path),
-                export.function_name
-            );
-            self.flat_symbols.push((
-                qualified_name,
-                export.function_id,
-                file.path.clone(),
-                file.path.clone(),
-                symbol_arities
-                    .get(&export.function_id)
-                    .copied()
-                    .unwrap_or_default(),
-            ));
-        }
+        self.flat_symbols.extend(flat_rows);
         if self.owner.build_view.is_some() {
             project_symbols.insert_symbols_bulk_with_arity(self.flat_symbols.drain(..));
         }
         self.owner.commit_symbol_write_batch()?;
-        self.flat_elapsed += flat_started.elapsed();
         self.modules_elapsed += file_started.elapsed();
         Ok(())
     }
@@ -440,6 +539,20 @@ impl SymbolTableBuilder {
     pub fn with_build_view(&mut self, view: Option<Arc<BuildSymbolView>>) -> &mut Self {
         self.build_view = view;
         self
+    }
+
+    /// Read one file's already-persisted type index from the build store's
+    /// narrow column. Registration wrote the module record before this read,
+    /// so the resolution pass can reuse the index instead of rebuilding it;
+    /// misses (hot-update sparse builds and side paths without a view) fall
+    /// back to on-the-fly construction.
+    pub fn persisted_type_index(
+        &self,
+        path: &str,
+    ) -> Option<crate::symbol_table::TypeMemberIndex> {
+        self.build_view
+            .as_ref()
+            .and_then(|view| view.module_type_index(path))
     }
 
     /// Open the per-file build transaction. Local-table writes always happen

@@ -101,6 +101,15 @@ pub struct FileResolutionCache {
     /// index is frozen while a file resolves, so the guess is stable
     /// for the file. Dropped with the file.
     receiver_owners: RefCell<HashMap<String, Option<String>>>,
+    /// Variable entities carrying a call/constructor target, grouped by
+    /// entity name in entity order. Replaces the whole-file variable scan
+    /// in cross-file receiver-type lookup; the first resolvable target
+    /// still wins because each group keeps entity order.
+    receiver_targets: HashMap<String, Vec<String>>,
+    /// Variable entity names grouped by the simple callee name of their
+    /// call target, in entity order. Replaces the whole-file fallback scan
+    /// in expected-return-type inference.
+    call_target_variables: HashMap<String, Vec<String>>,
 }
 
 /// Full-miss memo key.
@@ -174,6 +183,35 @@ impl FileResolutionCache {
             let is_mixin_attach = raw.dst_name == "mixin" || raw.dst_name.ends_with(".assign");
             is_mixin_attach && raw.relation_type.is_call()
         });
+        let mut receiver_targets: HashMap<String, Vec<String>> = HashMap::new();
+        let mut call_target_variables: HashMap<String, Vec<String>> = HashMap::new();
+        for entity in &parsed.entities {
+            if entity.kind != EntityKind::Variable {
+                continue;
+            }
+            if let Some(target) = entity
+                .metadata
+                .get("call_target")
+                .or_else(|| entity.metadata.get("constructor_type"))
+            {
+                receiver_targets
+                    .entry(entity.name.clone())
+                    .or_default()
+                    .push(target.clone());
+                let stripped = crate::type_inference::cross_file::split_call_target(target).0;
+                let simple = stripped
+                    .rsplit(['.', ':', '/'])
+                    .next()
+                    .unwrap_or(&stripped)
+                    .trim();
+                if !simple.is_empty() {
+                    call_target_variables
+                        .entry(simple.to_string())
+                        .or_default()
+                        .push(entity.name.clone());
+                }
+            }
+        }
         Self {
             import_aliases,
             entity_return_types,
@@ -189,6 +227,8 @@ impl FileResolutionCache {
             scope_chains: RefCell::new(HashMap::new()),
             local_table,
             receiver_owners: RefCell::new(HashMap::new()),
+            receiver_targets,
+            call_target_variables,
         }
     }
 
@@ -200,6 +240,19 @@ impl FileResolutionCache {
     /// First recorded return type for one entity name.
     pub(crate) fn entity_return_type(&self, name: &str) -> Option<&str> {
         self.entity_return_types.get(name).map(String::as_str)
+    }
+
+    /// Call targets of the named variable entity, in entity order. Replaces
+    /// the whole-file variable scan in cross-file receiver-type lookup.
+    pub(crate) fn receiver_targets_for(&self, name: &str) -> Option<&Vec<String>> {
+        self.receiver_targets.get(name)
+    }
+
+    /// Variable entity names whose call target's simple callee name
+    /// matches, in entity order. Replaces the whole-file fallback scan in
+    /// expected-return-type inference.
+    pub(crate) fn call_target_variables(&self, simple_callee: &str) -> Option<&Vec<String>> {
+        self.call_target_variables.get(simple_callee)
     }
 
     /// Shared reference to the prefetched inference context.

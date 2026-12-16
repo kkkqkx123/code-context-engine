@@ -6,7 +6,7 @@ use super::origin::{InferenceOrigin, origin_priority};
 use super::shape::TypeShape;
 
 /// A single type binding: a variable or parameter name maps to a type.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TypeBinding {
     /// The type's qualified name (e.g., "path::to::Struct", "builtins.int")
     pub type_name: String,

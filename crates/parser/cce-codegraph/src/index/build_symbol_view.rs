@@ -216,10 +216,9 @@ impl BuildSymbolView {
             self.module_hits.fetch_add(1, Ordering::Relaxed);
             return Some(module);
         }
-        let record = self.store.module_record(path)?;
-        let bytes = serde_json::to_string(&record)
-            .map(|json| json.len() as u64)
-            .unwrap_or(0);
+        // The serialized length was stored alongside the record at write
+        // time; no re-serialization just to measure it.
+        let (record, bytes) = self.store.module_record_with_bytes(path)?;
         let module = Arc::new(ModuleSymbolTable::from_disk_record(
             record,
             path,

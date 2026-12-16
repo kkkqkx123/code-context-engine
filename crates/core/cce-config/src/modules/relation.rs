@@ -203,6 +203,14 @@ pub struct RelationConfig {
     /// large directories (`target/`, `node_modules/`, `.git/`, etc.).
     pub manifest_scan_depth: usize,
 
+    /// Worker count for the parallel symbol-register pass (0 = automatic) (affects index construction).
+    ///
+    /// Zero picks the shared spool parallelism derived from the entry count;
+    /// one forces the sequential path so equivalence tests can compare the
+    /// two registration orders bit for bit.
+    #[serde(default)]
+    pub symbol_register_parallel: usize,
+
     /// Framework semantic extraction settings used by the contract graph.
     pub semantic: SemanticIndexConfig,
 

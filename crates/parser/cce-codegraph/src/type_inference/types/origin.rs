@@ -1,7 +1,7 @@
 //! Inference origin tags and priority ranking.
 
 /// Origin tag for a type inference binding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum InferenceOrigin {
     TypeAnnotation,
     ConstructorCall,

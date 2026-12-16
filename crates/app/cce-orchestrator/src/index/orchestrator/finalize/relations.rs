@@ -167,6 +167,10 @@ impl IndexOrchestrator {
         }
         let replay_elapsed = symbols_started.elapsed();
         record_pass(replay_elapsed, total_bytes);
+        // Cross-file propagation write-back candidates, pre-screened during
+        // registration (cheap entity-metadata scan); must be taken before
+        // the session is consumed by finish().
+        let propagation_candidates = session.take_propagation_candidates();
         let symbol_timings = session.finish(project_symbols);
         // External package symbols must be resident before entity
         // registration so resolution can hit loaded external tables; the
@@ -187,6 +191,65 @@ impl IndexOrchestrator {
         ctx.stages.symbol_flat_ms += symbol_timings.flat_ms;
         ctx.stages.symbol_cross_file_ms += symbol_timings.cross_file_ms;
         ctx.stages.relation_symbols_ms += symbols_ms;
+
+        // Bounded cross-file propagation write-back rounds. Streaming
+        // registration inserts return bindings from each file's own two-pass
+        // inference only, so a function whose return type depends on a
+        // variable fed by another file's call (`w = make(); return w;`)
+        // stays unresolved and any chain longer than one hop breaks. Each
+        // round decodes only the pre-screened candidate files, installs
+        // their inference context with the intra-file fixpoint propagation,
+        // and re-inserts the propagated return bindings; a round where no
+        // binding changed means the propagator is static. The rounds only
+        // update the propagator (plus candidate context residency), never
+        // any persisted index, so ordering relative to entity registration
+        // is irrelevant and the pass is safely reentrant.
+        if !propagation_candidates.is_empty() {
+            let max_rounds = self.relation_config.max_propagation_depth;
+            let mut rounds = 0usize;
+            for _ in 0..max_rounds {
+                rounds += 1;
+                let mut changed = false;
+                for &index in &propagation_candidates {
+                    match spool.decode_entry(index) {
+                        Ok(parsed) => {
+                            let persisted = symbol_view.module_type_index(&parsed.path);
+                            install_type_context(
+                                &parsed,
+                                project_symbols,
+                                persisted,
+                                symbol_view.store().inference_context(&parsed.path),
+                            );
+                            changed |= project_symbols.insert_cross_file_for_file(&parsed);
+                            // Refresh the stored snapshot so the resolution
+                            // pass sees the propagated version.
+                            if let Some(ctx) =
+                                project_symbols.get_type_inference_context(&parsed.path)
+                            {
+                                symbol_view
+                                    .store()
+                                    .write_inference_context(&parsed.path, &ctx);
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                index,
+                                error = %error,
+                                "Propagation write-back round failed to decode candidate"
+                            );
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            tracing::debug!(
+                rounds,
+                candidates = propagation_candidates.len(),
+                "Propagation write-back rounds finished"
+            );
+        }
 
         // No separate propagation replay: propagator contributions were
         // installed during symbol registration, and cross-file variable
@@ -255,7 +318,9 @@ impl IndexOrchestrator {
                 eprintln!("[relation-rss] pass=relation_resolution files={seen}");
             }
             let infer_started = Instant::now();
-            install_type_context(parsed, project_symbols);
+            let persisted_type_index = symbol_view.module_type_index(&parsed.path);
+            let persisted_ctx = symbol_view.store().inference_context(&parsed.path);
+            install_type_context(parsed, project_symbols, persisted_type_index, persisted_ctx);
             resolve_infer_ms.fetch_add(
                 infer_started.elapsed().as_millis() as u64,
                 std::sync::atomic::Ordering::Relaxed,

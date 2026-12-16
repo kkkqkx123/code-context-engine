@@ -191,11 +191,89 @@ impl RelationBuildSpool {
         Ok(self.entries.len())
     }
 
-    fn decode_entry(&self, index: usize) -> Result<ParsedFile, RelationBuildSpoolError> {
+    pub(crate) fn decode_entry(
+        &self,
+        index: usize,
+    ) -> Result<ParsedFile, RelationBuildSpoolError> {
         let encoded = fs::read(&self.entries[index])?;
         let snapshot: RelBuildEntrySnapshot = deserialize_from_cache(&encoded)
             .map_err(|e| RelationBuildSpoolError::Serialization(e.to_string()))?;
         Ok(snapshot.to_parsed())
+    }
+
+    /// Decode and prepare every entry on worker threads, collecting the
+    /// results in insertion order.
+    ///
+    /// The prepare step must share no mutable state (pure computation per
+    /// file); the caller applies the ordered results on its own thread so
+    /// store writes and global counters stay sequential and bit-identical
+    /// to the sequential path.
+    pub(crate) fn map_parallel_decode<T: Send>(
+        &self,
+        workers: usize,
+        prepare: &(dyn Fn(ParsedFile) -> T + Sync),
+    ) -> Result<Vec<T>, RelationBuildSpoolError> {
+        if workers <= 1 || self.entries.len() < 2 {
+            let mut prepared = Vec::with_capacity(self.entries.len());
+            for index in 0..self.entries.len() {
+                let parsed = self.decode_entry(index)?;
+                prepared.push(prepare(parsed));
+            }
+            return Ok(prepared);
+        }
+        use std::sync::Mutex;
+        let workers = workers.min(self.entries.len());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Mutex<Vec<Option<T>>> =
+            Mutex::new((0..self.entries.len()).map(|_| None).collect());
+        let first_error: Mutex<Option<RelationBuildSpoolError>> = Mutex::new(None);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                loop {
+                    if first_error.lock().map(|g| g.is_some()).unwrap_or(true) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if index >= self.entries.len() {
+                        break;
+                    }
+                    let outcome = self.decode_entry(index).map(|parsed| prepare(parsed));
+                    match outcome {
+                        Ok(value) => {
+                            if let Ok(mut slots) = results.lock() {
+                                slots[index] = Some(value);
+                            }
+                        }
+                        Err(error) => {
+                            if let Ok(mut slot) = first_error.lock()
+                                && slot.is_none()
+                            {
+                                *slot = Some(error);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        match first_error.into_inner() {
+            Ok(Some(error)) => Err(error),
+            _ => {
+                let mut slots = results.into_inner().map_err(|_| {
+                    RelationBuildSpoolError::Serialization("prepare results poisoned".to_string())
+                })?;
+                slots
+                    .drain(..)
+                    .map(|slot| {
+                        slot.ok_or_else(|| {
+                            RelationBuildSpoolError::Serialization(
+                                "prepare result missing".to_string(),
+                            )
+                        })
+                    })
+                    .collect()
+            }
+        }
     }
 
     /// Replay entries with parallel decode but strictly ordered visit.

@@ -434,14 +434,17 @@ impl ProjectSymbolTable {
     /// Insert one file's return types into the cross-file cache without
     /// propagating them. Streaming symbol builds call this as each file is
     /// decoded so the full parsed set never needs to be retained.
-    pub fn insert_cross_file_for_file(&self, file: &cce_types::ParsedFile) {
+    /// Returns whether any existing return binding changed.
+    pub fn insert_cross_file_for_file(&self, file: &cce_types::ParsedFile) -> bool {
         let normalized = normalize_project_path(&file.path);
         self.type_inference_contexts
             .entry(normalized.clone())
             .or_insert_with(|| TypeInferenceContext::new(file.language));
         if let Some(ctx) = self.type_inference_contexts.get(&normalized) {
             self.cross_file_propagator
-                .insert_file(&file.path, &ctx, &file.entities);
+                .insert_file(&file.path, &ctx, &file.entities)
+        } else {
+            false
         }
     }
 

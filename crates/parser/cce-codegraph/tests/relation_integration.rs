@@ -294,6 +294,45 @@ fn test_index_builder_add_parsed_files_single_file() {
     assert_eq!(relations.unwrap().len(), 1);
 }
 
+/// A local edge must pass through the same post-processing filters as a
+/// cross-file edge. Here `value.clone` resolves locally because the file
+/// carries a callable literally named `value.clone`; without the unified
+/// filter the edge would land as a resolved local edge, while the
+/// cross-file resolver would degrade the same call to an external edge via
+/// the Rust clone-on-generic-receiver filter.
+#[test]
+fn test_local_edge_clone_filter_matches_cross_file_semantics() {
+    let builder = IndexBuilder::new();
+
+    let entities = vec![
+        create_function(0, "use_value", 0, 40),
+        create_function(1, "value.clone", 41, 60),
+        create_entity(2, EntityKind::Variable, "value", 0, 10),
+    ];
+
+    let raw_relations = vec![make_raw_relation(0, "value.clone", RelationType::DirectCall)];
+
+    let parsed = make_parsed_file(
+        Language::Rust,
+        "src/lib.rs",
+        "fn use_value() { value.clone(); }",
+        entities,
+        raw_relations,
+    );
+
+    builder.add_parsed_file(&parsed);
+    let index = builder.build();
+
+    let relations = index.get_resolved_relations_by_caller(EntityId(0));
+    assert!(relations.is_some());
+    let relations = relations.unwrap();
+    assert_eq!(relations.len(), 1);
+    // The unified filter degrades the local edge to an external one,
+    // exactly as the cross-file resolver does for the same call.
+    assert!(relations[0].is_external);
+    assert!(relations[0].callee_id.is_none());
+}
+
 #[test]
 fn test_index_builder_with_external_packages() {
     let mut builder = IndexBuilder::new();

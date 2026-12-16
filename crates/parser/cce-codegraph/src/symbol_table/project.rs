@@ -269,11 +269,13 @@ pub struct ProjectSymbolTable {
     /// Whether incremental type changes invalidated the derived overload sets.
     overload_sets_dirty: Arc<AtomicBool>,
 
-    /// Overload sets indexed by (owner_type, method_name)
-    overload_sets: DashMap<(String, String), OverloadSet>,
+    /// Overload sets indexed by (owner_type, method_name). Each set is one
+    /// immutable instance published at build time; readers share it by
+    /// reference count instead of cloning the whole set per lookup.
+    overload_sets: DashMap<(String, String), Arc<OverloadSet>>,
 
     /// Overload sets indexed by simple name (for bare name resolution)
-    overload_by_name: DashMap<String, Vec<OverloadSet>>,
+    overload_by_name: DashMap<String, Vec<Arc<OverloadSet>>>,
 
     /// Call frequency for symbols: entity_id -> count
     /// Used for ranking candidates by usage frequency
@@ -737,11 +739,11 @@ impl ProjectSymbolTable {
     }
 
     /// Get an overload set for a given owner and method.
-    pub fn get_overload_set(&self, owner_type: &str, method_name: &str) -> Option<OverloadSet> {
+    pub fn get_overload_set(&self, owner_type: &str, method_name: &str) -> Option<Arc<OverloadSet>> {
         self.ensure_overload_sets();
         self.overload_sets
             .get(&(owner_type.to_string(), method_name.to_string()))
-            .map(|s| s.clone())
+            .map(|s| Arc::clone(s.value()))
     }
 
     /// Build overload sets from the global type index.
@@ -802,19 +804,20 @@ impl ProjectSymbolTable {
                     set.add_candidate(candidate);
                 }
                 if set.candidates.len() > 1 {
+                    let shared = Arc::new(set);
                     self.overload_sets
-                        .insert((owner.clone(), method_name.clone()), set.clone());
+                        .insert((owner.clone(), method_name.clone()), Arc::clone(&shared));
                     self.overload_by_name
                         .entry(method_name.clone())
                         .or_default()
-                        .push(set);
+                        .push(shared);
                 }
             }
         }
     }
 
     /// Get overload sets by simple name
-    pub fn get_overload_sets_by_name(&self, name: &str) -> Vec<OverloadSet> {
+    pub fn get_overload_sets_by_name(&self, name: &str) -> Vec<Arc<OverloadSet>> {
         self.ensure_overload_sets();
         self.overload_by_name
             .get(name)

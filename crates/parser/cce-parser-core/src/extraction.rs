@@ -10,6 +10,18 @@ use std::path::{Path, PathBuf};
 use cce_types::language::Language;
 use cce_types::path::normalize_project_path;
 
+mod tsconfig_aliases;
+use tsconfig_aliases::TsconfigAliases;
+
+/// Whether the language belongs to the JS import family whose specifiers
+/// participate in tsconfig alias resolution.
+fn is_js_family(language: Language) -> bool {
+    matches!(
+        language,
+        Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx
+    )
+}
+
 /// Context information for symbol extraction.
 ///
 /// Provides necessary context for resolving imports and exports,
@@ -26,6 +38,9 @@ pub struct ExtractionContext {
     pub package_declaration: Option<String>,
     /// Project configuration.
     pub config: ExtractionConfig,
+    /// TypeScript/JavaScript tsconfig alias table (baseUrl + paths),
+    /// discovered at context creation; none when no tsconfig defines one.
+    pub ts_aliases: Option<TsconfigAliases>,
 }
 
 impl Default for ExtractionContext {
@@ -36,6 +51,7 @@ impl Default for ExtractionContext {
             current_module: None,
             package_declaration: None,
             config: ExtractionConfig::default(),
+            ts_aliases: None,
         }
     }
 }
@@ -47,6 +63,16 @@ impl ExtractionContext {
             ModulePathResolver::new(project_root.clone()).module_path(&file_path, language, None);
         let package_declaration = None;
         let config = ExtractionConfig::default();
+        // tsconfig discovery is only meaningful for the JS import family.
+        let ts_aliases = if is_js_family(language) {
+            TsconfigAliases::discover(
+                file_path
+                    .parent()
+                    .unwrap_or(Path::new(".")),
+            )
+        } else {
+            None
+        };
 
         Self {
             file_path,
@@ -54,6 +80,7 @@ impl ExtractionContext {
             current_module,
             package_declaration,
             config,
+            ts_aliases,
         }
     }
 
@@ -73,6 +100,15 @@ impl ExtractionContext {
         match language {
             Language::Python => self.resolve_python_relative(relative_path),
             Language::JavaScript | Language::TypeScript | Language::Jsx | Language::Tsx => {
+                // tsconfig alias targets resolve first: an alias hit is a
+                // project-local path, not a relative navigation.
+                if let Some(aliases) = &self.ts_aliases
+                    && !Self::is_relative_specifier(relative_path, language)
+                    && let Some(resolved) =
+                        aliases.resolve(relative_path, Path::new(&self.project_root.to_string_lossy().replace('\\', "/")))
+                {
+                    return Some(resolved);
+                }
                 self.resolve_js_relative(relative_path)
             }
             Language::Rust => self.resolve_rust_relative(relative_path),
@@ -107,6 +143,17 @@ impl ExtractionContext {
     /// known project package.
     pub fn is_internal_import(&self, import_path: &str, language: Language) -> bool {
         if Self::is_relative_specifier(import_path, language) {
+            return true;
+        }
+        // A tsconfig alias hit is internal by construction: the specifier
+        // resolves to a project-relative module path.
+        if is_js_family(language)
+            && !import_path.starts_with('.')
+            && let Some(aliases) = &self.ts_aliases
+            && aliases
+                .resolve(import_path, Path::new(&self.project_root.to_string_lossy().replace('\\', "/")))
+                .is_some()
+        {
             return true;
         }
         if matches!(language, Language::Dart) && import_path.starts_with("dart:") {
@@ -619,7 +666,11 @@ impl ModulePathResolver {
         match language {
             Language::Rust => {
                 if let Some((crate_dir, _name)) = self.nearest_cargo_crate(&abs) {
-                    let src_dir = crate_dir.join("src");
+                    // A `[lib] path` declaration moves the module root to
+                    // the declared source file's directory; the default is
+                    // the crate's `src/`.
+                    let lib_src = read_cargo_lib_src_dir(&crate_dir.join("Cargo.toml"));
+                    let src_dir = lib_src.unwrap_or_else(|| crate_dir.join("src"));
                     let base = if abs.starts_with(&src_dir) {
                         src_dir
                     } else {
@@ -656,6 +707,36 @@ impl ModulePathResolver {
                     return Some(format!("{declared}.{stem}"));
                 }
             }
+            Language::CSharp => {
+                // C# module paths follow the Java mechanism: the first
+                // `namespace` declaration joined with the file stem.
+                if let Some(source) = source
+                    && let Some(declared) = scan_namespace_declaration(source)
+                    && let Some(stem) = file_path.file_stem().map(|s| s.to_string_lossy())
+                    && !stem.is_empty()
+                {
+                    return Some(format!("{declared}.{stem}"));
+                }
+            }
+            Language::Python => {
+                // src-layout projects declare packages through __init__.py
+                // markers: walk up the marker chain to the top package
+                // directory and compute the module path from there, so the
+                // `src` prefix does not leak into the module path. Files
+                // without a marker chain fall back to the path logic.
+                if let Some(top_package_dir) = Self::python_top_package_dir(&abs) {
+                    if let Ok(relative) = abs.strip_prefix(&top_package_dir) {
+                        let text = relative.to_string_lossy().replace('\\', "/");
+                        let module = text
+                            .trim_end_matches(".py")
+                            .trim_end_matches("/__init__")
+                            .replace('/', ".");
+                        if !module.is_empty() {
+                            return Some(module);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         determine_module_path(file_path, &self.root, language)
@@ -663,11 +744,38 @@ impl ModulePathResolver {
 
     /// Declared package/crate/module name owning a file, when the
     /// project's manifests declare one below the root.
-    pub fn package_name(&self, file_path: &Path, language: Language) -> Option<String> {
-        let abs = self.absolute(file_path);
+    pub fn package_name(&self, file_path: &Path, language: Language) -> Option<String> {        let abs = self.absolute(file_path);
         match language {
             Language::Rust => self.nearest_cargo_crate(&abs).map(|(_, name)| name),
             Language::Go => self.nearest_go_module(&abs).map(|(_, name)| name),
+            Language::Java | Language::Kotlin | Language::Scala | Language::Groovy => {
+                // Multi-module builds declare the project name in the
+                // nearest Maven POM or Gradle settings file; a manifest
+                // without one falls back to the path logic.
+                for dir in self.ancestors(&abs) {
+                    if dir.join("pom.xml").is_file() {
+                        if let Some(name) = read_pom_artifact_id(&dir.join("pom.xml")) {
+                            return Some(name);
+                        }
+                    }
+                    for settings in ["settings.gradle", "settings.gradle.kts"] {
+                        if dir.join(settings).is_file()
+                            && let Some(name) =
+                                read_gradle_root_project_name(&dir.join(settings))
+                        {
+                            return Some(name);
+                        }
+                    }
+                }
+                None
+            }
+            Language::CSharp | Language::Php => {
+                // C# and PHP declare their owning namespace in the file; the
+                // namespace IS the package name (PHP module paths keep the
+                // file-path format, so only the package name changes).
+                let text = std::fs::read_to_string(&abs).ok()?;
+                scan_namespace_declaration(&text)
+            }
             Language::JavaScript
             | Language::TypeScript
             | Language::Jsx
@@ -676,6 +784,28 @@ impl ModulePathResolver {
             | Language::Svelte => self.nearest_package_json_name(&abs).map(|(_, name)| name),
             _ => None,
         }
+    }
+
+    /// Top package directory of a Python file, following the
+    /// `__init__.py` marker chain upward. Returns none when the file's
+    /// directory chain carries no marker (namespace packages), letting
+    /// callers fall back to the plain path logic.
+    fn python_top_package_dir(file: &Path) -> Option<PathBuf> {
+        let dir = file.parent()?;
+        if !dir.join("__init__.py").is_file() {
+            return None;
+        }
+        let mut top = dir;
+        let mut current = dir.parent();
+        while let Some(parent) = current {
+            if parent.join("__init__.py").is_file() {
+                top = parent;
+                current = parent.parent();
+            } else {
+                break;
+            }
+        }
+        Some(top.to_path_buf())
     }
 }
 
@@ -693,6 +823,27 @@ fn scan_package_declaration(source: &str) -> Option<String> {
                 && declared
                     .chars()
                     .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '$'))
+            {
+                return Some(declared.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// First `namespace A.B` / `namespace A\B` declaration in source text.
+///
+/// Line-oriented like [`scan_package_declaration`]; C# and PHP namespace
+/// declarations precede all other code in the file.
+fn scan_namespace_declaration(source: &str) -> Option<String> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("namespace ") {
+            let declared = rest.trim().trim_end_matches(';').trim();
+            if !declared.is_empty()
+                && declared
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '\\'))
             {
                 return Some(declared.to_string());
             }
@@ -721,6 +872,89 @@ fn read_cargo_package_name(manifest: &Path) -> Option<String> {
                 return Some(name.to_string());
             }
             return None;
+        }
+    }
+    None
+}
+
+/// `[lib] path` from a Cargo manifest, when the lib target uses a
+/// non-default source file. Returns the parent directory of the declared
+/// lib path: that directory is the crate's module root, replacing the
+/// default `src/`.
+fn read_cargo_lib_src_dir(manifest: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let mut in_lib = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_lib = trimmed == "[lib]";
+            continue;
+        }
+        if in_lib && trimmed.starts_with("path") {
+            let value = trimmed.split_once('=').map(|(_, v)| v.trim())?;
+            let path = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))?;
+            if path.is_empty() {
+                return None;
+            }
+            return Some(PathBuf::from(path).parent()?.to_path_buf());
+        }
+    }
+    None
+}
+
+/// Maven artifactId from the nearest `pom.xml`, skipping the artifactId
+/// inside a `<parent>` block (the parent's artifactId is not this
+/// project's name). Line-wise: `<artifactId>` inside `<parent>` closes
+/// before the project's own coordinates in well-formed POMs.
+fn read_pom_artifact_id(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let mut in_parent = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("<parent>") {
+            in_parent = true;
+            continue;
+        }
+        if in_parent {
+            if trimmed.contains("</parent>") {
+                in_parent = false;
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("<artifactId>") {
+            let name = rest
+                .strip_suffix("</artifactId>")
+                .map(|s| s.trim())
+                .unwrap_or("");
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// `rootProject.name` from a Gradle settings file, read line-wise for
+/// both Groovy (`rootProject.name = "x"`) and Kotlin
+/// (`rootProject.name = "x"`) syntax.
+fn read_gradle_root_project_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("rootProject.name") {
+            let value = rest.trim().trim_start_matches('=').trim();
+            let name = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')));
+            if let Some(name) = name
+                && !name.is_empty()
+            {
+                return Some(name.to_string());
+            }
         }
     }
     None
@@ -1208,6 +1442,7 @@ mod tests {
                 project_packages: vec!["com.example".to_string(), "myapp".to_string()],
                 ..Default::default()
             },
+            ts_aliases: None,
         };
         assert!(context.is_internal_import("./utils", Language::TypeScript));
         assert!(context.is_internal_import("../shared", Language::JavaScript));
