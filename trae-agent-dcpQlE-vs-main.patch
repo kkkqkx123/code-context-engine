@@ -1,0 +1,1181 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 67372c7..b2b29e7 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -899,6 +899,7 @@ dependencies = [
+  "cce-metrics",
+  "cce-types",
+  "serde",
++ "serde_json",
+  "tracing",
+  "tree-sitter",
+  "tree-sitter-javascript",
+diff --git a/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs b/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs
+index 6734958..f305be1 100644
+--- a/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs
++++ b/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs
+@@ -143,16 +143,34 @@ impl IndexOrchestrator {
+         let symbols_started = Instant::now();
+         let mut symbol_build_error = None;
+         let mut symbol_files = 0usize;
++        // Pure per-file preparation runs on worker threads; application
++        // (local-table writes, package installation, propagator insertion)
++        // stays on this thread in spool order, so the symbol indexes and
++        // propagation candidates are bit-identical to the sequential pass.
++        let preparer = symbol_builder.preparer();
++        let register_workers = registration_workers(
++            self.relation_config.symbol_register_parallel,
++            spool.entry_count(),
++        );
+         spool
+-            .for_each_parallel_decode(spool_workers(spool.entry_count()), |parsed| {
+-                if symbol_build_error.is_none() {
+-                    symbol_build_error = session.add_file(parsed, project_symbols).err();
+-                }
+-                symbol_files += 1;
+-                if rss_trace && symbol_files.is_multiple_of(10000) {
+-                    eprintln!("[relation-rss] pass=symbol_register files={symbol_files}");
+-                }
+-            })
++            .for_each_parallel_prepare(
++                register_workers,
++                &|parsed| preparer.prepare(parsed, project_symbols),
++                |prepared, parsed| {
++                    if symbol_build_error.is_none() {
++                        symbol_build_error = match prepared {
++                            Ok(prepared) => {
++                                session.apply_file(prepared, parsed, project_symbols).err()
++                            }
++                            Err(error) => Some(error),
++                        };
++                    }
++                    symbol_files += 1;
++                    if rss_trace && symbol_files.is_multiple_of(10000) {
++                        eprintln!("[relation-rss] pass=symbol_register files={symbol_files}");
++                    }
++                },
++            )
+             .map_err(|error| {
+                 OrchestratorError::index(
+                     "relation_build_spool",
+@@ -268,13 +286,26 @@ impl IndexOrchestrator {
+             .with_shard_items(self.relation_config.shard.max_shard_items)
+             .with_fingerprint_chunk_bytes(self.relation_config.artifact_chunk_bytes);
+         let t0 = Instant::now();
++        // Same two-stage shape as the symbol pass: pure registration inputs
++        // are prepared on workers, then the entity ID range is reserved and
++        // every write happens here in spool order. Plugin symbols replay
++        // serially after their file because plugin thread safety is not
++        // proven.
++        let entity_workers = registration_workers(
++            self.relation_config.symbol_register_parallel,
++            spool.entry_count(),
++        );
+         let registered_files = spool
+-            .for_each_parallel_decode(spool_workers(spool.entry_count()), |parsed| {
+-                builder.register_file_entities(parsed);
+-                if plugin_enabled {
+-                    builder.register_file_plugin_symbols(parsed, project_symbols);
+-                }
+-            })
++            .for_each_parallel_prepare(
++                entity_workers,
++                &|parsed| builder.prepare_file_entities(parsed),
++                |prepared, parsed| {
++                    builder.apply_file_entities(parsed, prepared);
++                    if plugin_enabled {
++                        builder.register_file_plugin_symbols(parsed, project_symbols);
++                    }
++                },
++            )
+             .map_err(|error| {
+                 OrchestratorError::index(
+                     "relation_build_spool",
+@@ -697,3 +728,15 @@ fn spool_workers(entry_count: usize) -> usize {
+         .unwrap_or(1)
+         .min(8)
+ }
++
++/// Worker count for the registration passes.
++///
++/// Zero defers to [`spool_workers`]; one forces the sequential path so
++/// equivalence tests can compare both registration orders bit for bit;
++/// explicit values above one are honored and clamped to the spool length.
++fn registration_workers(configured: usize, entry_count: usize) -> usize {
++    match configured {
++        0 => spool_workers(entry_count),
++        workers => workers.min(entry_count.max(1)),
++    }
++}
+diff --git a/crates/app/cce-orchestrator/src/index/relation_build_spool.rs b/crates/app/cce-orchestrator/src/index/relation_build_spool.rs
+index 4411a12..99f3637 100644
+--- a/crates/app/cce-orchestrator/src/index/relation_build_spool.rs
++++ b/crates/app/cce-orchestrator/src/index/relation_build_spool.rs
+@@ -201,79 +201,85 @@ impl RelationBuildSpool {
+         Ok(snapshot.to_parsed())
+     }
+ 
+-    /// Decode and prepare every entry on worker threads, collecting the
+-    /// results in insertion order.
++    /// Decode and prepare entries on worker threads, apply them on the
++    /// calling thread in insertion order.
+     ///
+     /// The prepare step must share no mutable state (pure computation per
+-    /// file); the caller applies the ordered results on its own thread so
+-    /// store writes and global counters stay sequential and bit-identical
+-    /// to the sequential path.
+-    pub(crate) fn map_parallel_decode<T: Send>(
++    /// file) so workers can run it concurrently; the caller applies the
++    /// ordered results on its own thread so store writes and global counters
++    /// stay sequential and bit-identical to the sequential path. The
++    /// reordering buffer is bounded by the channel capacity plus the worker
++    /// count, so a large spool never materializes every prepared file at
++    /// once.
++    pub(crate) fn for_each_parallel_prepare<T: Send>(
+         &self,
+         workers: usize,
+-        prepare: &(dyn Fn(ParsedFile) -> T + Sync),
+-    ) -> Result<Vec<T>, RelationBuildSpoolError> {
++        prepare: &(dyn Fn(&ParsedFile) -> T + Sync),
++        mut apply: impl FnMut(T, &ParsedFile),
++    ) -> Result<usize, RelationBuildSpoolError> {
+         if workers <= 1 || self.entries.len() < 2 {
+-            let mut prepared = Vec::with_capacity(self.entries.len());
+-            for index in 0..self.entries.len() {
+-                let parsed = self.decode_entry(index)?;
+-                prepared.push(prepare(parsed));
+-            }
+-            return Ok(prepared);
++            let mut visited = 0usize;
++            self.for_each(|parsed| {
++                let prepared = prepare(parsed);
++                apply(prepared, parsed);
++                visited += 1;
++            })?;
++            return Ok(visited);
+         }
+-        use std::sync::Mutex;
++        use std::collections::BTreeMap;
++        use std::sync::atomic::{AtomicUsize, Ordering};
++        use std::sync::mpsc::sync_channel;
+         let workers = workers.min(self.entries.len());
+-        let next = std::sync::atomic::AtomicUsize::new(0);
+-        let results: Mutex<Vec<Option<T>>> =
+-            Mutex::new((0..self.entries.len()).map(|_| None).collect());
+-        let first_error: Mutex<Option<RelationBuildSpoolError>> = Mutex::new(None);
++        let (sender, receiver) = sync_channel::<(
++            usize,
++            Result<(T, ParsedFile), RelationBuildSpoolError>,
++        )>(workers.saturating_mul(2));
++        let next = AtomicUsize::new(0);
++        let entries = &self.entries;
+         std::thread::scope(|scope| {
+             for _ in 0..workers {
+-                loop {
+-                    if first_error.lock().map(|g| g.is_some()).unwrap_or(true) {
+-                        break;
+-                    }
+-                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+-                    if index >= self.entries.len() {
+-                        break;
+-                    }
+-                    let outcome = self.decode_entry(index).map(|parsed| prepare(parsed));
+-                    match outcome {
+-                        Ok(value) => {
+-                            if let Ok(mut slots) = results.lock() {
+-                                slots[index] = Some(value);
+-                            }
++                let sender = sender.clone();
++                let next = &next;
++                scope.spawn(move || {
++                    loop {
++                        let index = next.fetch_add(1, Ordering::Relaxed);
++                        if index >= entries.len() {
++                            break;
+                         }
+-                        Err(error) => {
+-                            if let Ok(mut slot) = first_error.lock()
+-                                && slot.is_none()
+-                            {
+-                                *slot = Some(error);
+-                            }
++                        let outcome = self.decode_entry(index).map(|parsed| {
++                            let prepared = prepare(&parsed);
++                            (prepared, parsed)
++                        });
++                        if sender.send((index, outcome)).is_err() {
+                             break;
+                         }
+                     }
+-                }
++                });
+             }
+-        });
+-        match first_error.into_inner() {
+-            Ok(Some(error)) => Err(error),
+-            _ => {
+-                let mut slots = results.into_inner().map_err(|_| {
+-                    RelationBuildSpoolError::Serialization("prepare results poisoned".to_string())
+-                })?;
+-                slots
+-                    .drain(..)
+-                    .map(|slot| {
+-                        slot.ok_or_else(|| {
+-                            RelationBuildSpoolError::Serialization(
+-                                "prepare result missing".to_string(),
+-                            )
+-                        })
+-                    })
+-                    .collect()
++            drop(sender);
++            let mut pending: BTreeMap<usize, Result<(T, ParsedFile), RelationBuildSpoolError>> =
++                BTreeMap::new();
++            let mut expected = 0usize;
++            while expected < entries.len() {
++                if let Some(result) = pending.remove(&expected) {
++                    let (prepared, parsed) = result?;
++                    apply(prepared, &parsed);
++                    expected += 1;
++                    continue;
++                }
++                match receiver.recv() {
++                    Ok((index, result)) => {
++                        pending.insert(index, result);
++                    }
++                    Err(_) => {
++                        return Err(RelationBuildSpoolError::Serialization(
++                            "spool prepare workers terminated early".to_string(),
++                        ));
++                    }
++                }
+             }
+-        }
++            Ok(entries.len())
++        })
+     }
+ 
+     /// Replay entries with parallel decode but strictly ordered visit.
+@@ -630,6 +636,57 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn parallel_prepare_applies_in_insertion_order() {
++        let root = tempfile::tempdir().expect("temp dir");
++        let project_root = root.path().join("project");
++        let project_symbols = ProjectSymbolTable::new(PathBuf::from("."));
++        let mut spool = RelationBuildSpool::new(7, &project_root, project_symbols)
++            .expect("relation build spool should be created");
++        let names = [
++            "one.rs", "two.rs", "three.rs", "four.rs", "five.rs", "six.rs",
++        ];
++        for name in names {
++            let mut parsed = sample_snapshot().to_parsed();
++            parsed.path = name.to_string();
++            spool.append(&parsed).expect("parsed file should spool");
++        }
++
++        let prepared_paths = std::sync::Mutex::new(Vec::new());
++        let applied = std::sync::Mutex::new(Vec::new());
++        let count = spool
++            .for_each_parallel_prepare(
++                4,
++                &|parsed| {
++                    prepared_paths
++                        .lock()
++                        .expect("prepared lock")
++                        .push(parsed.path.clone());
++                    parsed.path.to_uppercase()
++                },
++                |prepared, parsed| {
++                    applied
++                        .lock()
++                        .expect("applied lock")
++                        .push((prepared, parsed.path.clone()));
++                },
++            )
++            .expect("parallel prepare replay should succeed");
++
++        assert_eq!(count, names.len());
++        let applied = applied.into_inner().expect("applied lock");
++        let applied_paths: Vec<&str> = applied.iter().map(|(_, path)| path.as_str()).collect();
++        assert_eq!(applied_paths, names);
++        for (prepared, path) in &applied {
++            assert_eq!(prepared, &path.to_uppercase());
++        }
++        let mut prepared_paths = prepared_paths.into_inner().expect("prepared lock");
++        prepared_paths.sort();
++        let mut expected: Vec<String> = names.iter().map(|name| name.to_string()).collect();
++        expected.sort();
++        assert_eq!(prepared_paths, expected);
++    }
++
+     #[test]
+     fn new_spool_removes_orphaned_directory_from_crashed_run() {
+         let root = tempfile::tempdir().expect("temp dir");
+diff --git a/crates/core/cce-config/src/modules/relation.rs b/crates/core/cce-config/src/modules/relation.rs
+index 0dd10ce..b468687 100644
+--- a/crates/core/cce-config/src/modules/relation.rs
++++ b/crates/core/cce-config/src/modules/relation.rs
+@@ -203,11 +203,13 @@ pub struct RelationConfig {
+     /// large directories (`target/`, `node_modules/`, `.git/`, etc.).
+     pub manifest_scan_depth: usize,
+ 
+-    /// Worker count for the parallel symbol-register pass (0 = automatic) (affects index construction).
++    /// Worker count for the parallel registration passes (0 = automatic) (affects index construction).
+     ///
+-    /// Zero picks the shared spool parallelism derived from the entry count;
+-    /// one forces the sequential path so equivalence tests can compare the
+-    /// two registration orders bit for bit.
++    /// The symbol and entity registration passes prepare files on worker
++    /// threads and apply them in spool order. Zero picks the shared spool
++    /// parallelism derived from the entry count; one forces the sequential
++    /// path so equivalence tests can compare both registration orders bit
++    /// for bit.
+     #[serde(default)]
+     pub symbol_register_parallel: usize,
+ 
+@@ -241,6 +243,7 @@ impl Default for RelationConfig {
+             plugin_symbols_enabled: false,
+             plugin_symbol_extract_enabled: false,
+             manifest_scan_depth: 0,
++            symbol_register_parallel: 0,
+             semantic: SemanticIndexConfig::default(),
+             index: IndexConfig::default(),
+             artifact_chunk_bytes: default_artifact_chunk_bytes(),
+@@ -309,6 +312,7 @@ impl RelationConfig {
+             plugin_symbols_enabled: false,
+             plugin_symbol_extract_enabled: false,
+             manifest_scan_depth: 0,
++            symbol_register_parallel: 0,
+             semantic: SemanticIndexConfig::default(),
+             index: IndexConfig::small_codebase(),
+             artifact_chunk_bytes: default_artifact_chunk_bytes(),
+@@ -327,6 +331,7 @@ impl RelationConfig {
+             plugin_symbols_enabled: false,
+             plugin_symbol_extract_enabled: false,
+             manifest_scan_depth: 0,
++            symbol_register_parallel: 0,
+             semantic: SemanticIndexConfig::default(),
+             index: IndexConfig::large_codebase(),
+             artifact_chunk_bytes: 16 * 1024 * 1024,
+@@ -345,6 +350,7 @@ impl RelationConfig {
+             plugin_symbols_enabled: false,
+             plugin_symbol_extract_enabled: false,
+             manifest_scan_depth: 0,
++            symbol_register_parallel: 0,
+             semantic: SemanticIndexConfig::disabled(),
+             index: IndexConfig::disabled(),
+             artifact_chunk_bytes: default_artifact_chunk_bytes(),
+diff --git a/crates/infra/cce-llm-client/src/suite.rs b/crates/infra/cce-llm-client/src/suite.rs
+index 4ad73ee..a994884 100644
+--- a/crates/infra/cce-llm-client/src/suite.rs
++++ b/crates/infra/cce-llm-client/src/suite.rs
+@@ -475,6 +475,7 @@ pub fn chat_profile(
+         )),
+         parameters: None,
+         generation: None,
++        supported_thinking_levels: Vec::new(),
+         timeout: Some(connection.timeout_secs),
+         max_retries: Some(connection.max_retries),
+         retry_delay: Some(connection.retry_delay_ms),
+diff --git a/crates/parser/cce-codegraph/src/index/build_store.rs b/crates/parser/cce-codegraph/src/index/build_store.rs
+index 84f8d70..013ef8f 100644
+--- a/crates/parser/cce-codegraph/src/index/build_store.rs
++++ b/crates/parser/cce-codegraph/src/index/build_store.rs
+@@ -1714,6 +1714,13 @@ impl BuildIndexSink for BuildRelationStore {
+         EntityId(self.next_sequence.fetch_add(1, Ordering::Relaxed))
+     }
+ 
++    fn allocate_entity_id_range(&self, count: usize) -> EntityId {
++        EntityId(
++            self.next_sequence
++                .fetch_add(count as u64, Ordering::Relaxed),
++        )
++    }
++
+     fn record_contract_facts(&self, file: &str, facts: Vec<cce_contract::SemanticFact>) {
+         BuildRelationStore::record_contract_facts(self, file, facts);
+     }
+diff --git a/crates/parser/cce-codegraph/src/index/build_view.rs b/crates/parser/cce-codegraph/src/index/build_view.rs
+index 36e49dc..ffec068 100644
+--- a/crates/parser/cce-codegraph/src/index/build_view.rs
++++ b/crates/parser/cce-codegraph/src/index/build_view.rs
+@@ -27,6 +27,18 @@ pub trait BuildEntityView: Send + Sync {
+ pub trait BuildIndexSink: BuildEntityView {
+     fn add_file(&self, file: FileInfo);
+     fn allocate_entity_id(&self) -> EntityId;
++    /// Reserve `count` consecutive entity IDs and return the first.
++    ///
++    /// Registration reserves one range per file so a prepared canonical
++    /// entity set receives the same IDs the sequential path assigns.
++    /// `count` is always positive.
++    fn allocate_entity_id_range(&self, count: usize) -> EntityId {
++        let first = self.allocate_entity_id();
++        for _ in 1..count {
++            self.allocate_entity_id();
++        }
++        first
++    }
+     fn add_entities_with_paths(&self, entities: Vec<(EntityId, Entity, String)>);
+     fn function_contains(&self, id: EntityId) -> bool;
+     fn register_symbol_key(
+@@ -83,6 +95,10 @@ impl BuildIndexSink for super::core::RelationIndex {
+         super::core::RelationIndex::allocate_entity_id(self)
+     }
+ 
++    fn allocate_entity_id_range(&self, count: usize) -> EntityId {
++        super::core::RelationIndex::allocate_entity_id_range(self, count)
++    }
++
+     fn add_entities_with_paths(&self, entities: Vec<(EntityId, Entity, String)>) {
+         use super::EntityIndexOps;
+         EntityIndexOps::add_functions_with_paths(self, entities);
+diff --git a/crates/parser/cce-codegraph/src/index/builder.rs b/crates/parser/cce-codegraph/src/index/builder.rs
+index 34ac7d1..4d25aaf 100644
+--- a/crates/parser/cce-codegraph/src/index/builder.rs
++++ b/crates/parser/cce-codegraph/src/index/builder.rs
+@@ -14,9 +14,10 @@ mod plugin_symbol_replay;
+ mod symbol_table;
+ 
+ pub use config::BuilderConfig;
++pub use file_processor::PreparedFileCore;
+ pub use symbol_table::{
+-    SymbolBuildSession, SymbolBuildTimings, SymbolTableBuilder, build_file_type_index,
+-    file_module_path, infer_file_type_context, project_package_name,
++    SymbolBuildSession, SymbolBuildTimings, SymbolFilePreparer, SymbolTableBuilder,
++    build_file_type_index, file_module_path, infer_file_type_context, project_package_name,
+ };
+ 
+ use super::build_store::BuildRelationStore;
+@@ -563,14 +564,29 @@ impl IndexBuilder {
+             .get_or_init(|| Mutex::new(cce_parser_core::AstParser::new()))
+     }
+ 
++    /// Compute one file's registration inputs without touching the index.
++    ///
++    /// Workers may run this concurrently; [`Self::apply_file_entities`]
++    /// consumes the result on the applying thread in spool order.
++    pub fn prepare_file_entities(&self, file: &ParsedFile) -> PreparedFileCore {
++        self.make_file_processor(&self.config)
++            .prepare_file_core(file)
++    }
++
++    /// Apply a prepared file's registration inputs to the index.
++    pub fn apply_file_entities(&self, file: &ParsedFile, prepared: PreparedFileCore) {
++        self.make_file_processor(&self.config)
++            .apply_prepared_file_core(file, prepared);
++    }
++
+     /// Register file metadata, dependencies, imports, exports, and entities.
+     ///
+     /// All files must pass through this stage before
+     /// [`Self::resolve_file_relations`] runs so cross-file target entities are
+     /// available regardless of batch order.
+     pub fn register_file_entities(&self, file: &ParsedFile) {
+-        let processor = self.make_file_processor(&self.config);
+-        processor.index_file_core(file);
++        let prepared = self.prepare_file_entities(file);
++        self.apply_file_entities(file, prepared);
+     }
+ 
+     /// Global entity IDs that can own relations in `file`.
+@@ -861,8 +877,24 @@ impl DiskRelationBuilder {
+         processor
+     }
+ 
++    /// Compute one file's registration inputs without touching the store.
++    pub fn prepare_file_entities(&self, file: &cce_types::ParsedFile) -> PreparedFileCore {
++        self.make_file_processor().prepare_file_core(file)
++    }
++
++    /// Apply a prepared file's registration inputs to the build store.
++    pub fn apply_file_entities(
++        &self,
++        file: &cce_types::ParsedFile,
++        prepared: PreparedFileCore,
++    ) {
++        self.make_file_processor()
++            .apply_prepared_file_core(file, prepared);
++    }
++
+     pub fn register_file_entities(&self, file: &cce_types::ParsedFile) {
+-        self.make_file_processor().index_file_core(file);
++        let prepared = self.prepare_file_entities(file);
++        self.apply_file_entities(file, prepared);
+     }
+ 
+     pub fn resolve_file_relations(
+@@ -1135,6 +1167,62 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn prepared_entity_registration_matches_direct_registration() {
++        // Prepared registration must reproduce the sequential path exactly:
++        // one contiguous ID range per file keeps global IDs aligned even when
++        // preparation runs out of order on worker threads.
++        let sample_files = || {
++            let mut first = ParsedFile::new(Language::Rust, "a.rs".to_string(), "");
++            first.add_entity(create_test_function_entity(1, "first"));
++            first.add_entity(create_test_function_entity(2, "second"));
++            let mut second = ParsedFile::new(Language::Rust, "b.rs".to_string(), "");
++            // Same span and simple name: the alias collapses onto the
++            // canonical entity and keeps only a remap entry.
++            second.add_entity(create_test_function_entity(1, "shared"));
++            second.add_entity(create_test_function_entity(2, "shared"));
++            second.add_entity(create_test_function_entity(3, "only"));
++            vec![first, second]
++        };
++
++        let direct_builder = IndexBuilder::new();
++        for file in sample_files() {
++            direct_builder.register_file_entities(&file);
++        }
++        let direct = direct_builder.build();
++
++        let prepared_builder = IndexBuilder::new();
++        let files = sample_files();
++        let prepared_files: Vec<_> = std::thread::scope(|scope| {
++            let handles: Vec<_> = files
++                .iter()
++                .map(|file| {
++                    let builder = &prepared_builder;
++                    scope.spawn(move || builder.prepare_file_entities(file))
++                })
++                .collect();
++            handles
++                .into_iter()
++                .map(|handle| handle.join().expect("prepare worker"))
++                .collect()
++        });
++        for (file, prepared) in files.iter().zip(prepared_files) {
++            prepared_builder.apply_file_entities(file, prepared);
++        }
++        let prepared = prepared_builder.build();
++
++        assert_eq!(direct.function_count(), prepared.function_count());
++        for file in &files {
++            let normalized = cce_types::normalize_project_path(&file.path);
++            assert_eq!(
++                direct.entity_id_remap_for(&normalized),
++                prepared.entity_id_remap_for(&normalized),
++                "entity IDs must match the sequential path for {}",
++                file.path
++            );
++        }
++    }
++
+     #[test]
+     fn streamed_build_matches_complete_input_build() {
+         let mut caller = ParsedFile::new(Language::Rust, "caller.rs".to_string(), "fn caller() {}");
+diff --git a/crates/parser/cce-codegraph/src/index/builder/file_processor.rs b/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
+index 29039f2..3acda41 100644
+--- a/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
++++ b/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
+@@ -23,6 +23,24 @@ use sha2::{Digest, Sha256};
+ use std::collections::{HashMap, HashSet};
+ use std::sync::{Arc, Mutex};
+ 
++/// One file's registration inputs, computed without touching the index.
++///
++/// Produced by [`FileProcessor::prepare_file_core`] on worker threads and
++/// consumed by [`FileProcessor::apply_prepared_file_core`] on the applying
++/// thread in spool order.
++pub struct PreparedFileCore {
++    facts: Vec<cce_contract::SemanticFact>,
++    imports: ImportTable,
++    exports: Vec<ExportInfo>,
++    dependencies: Vec<String>,
++    normalized_path: String,
++    canonical_ids: Vec<EntityId>,
++    alias_to_canonical: HashMap<EntityId, EntityId>,
++    merged_children: HashMap<EntityId, Vec<EntityId>>,
++    merged_parent: HashMap<EntityId, Option<EntityId>>,
++    scoped_names: HashMap<EntityId, String>,
++}
++
+ /// File processor for handling parsed files
+ pub struct FileProcessor<'a, I: BuildIndexSink> {
+     index: &'a I,
+@@ -71,24 +89,32 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+         }
+     }
+ 
+-    /// Index file metadata, imports, exports, and function entities.
++    /// Register one file's metadata, imports, exports, and entities.
+     pub fn index_file_core(&self, file: &ParsedFile) {
+-        // Semantic facts are file-scoped and independent of symbol resolution,
+-        // so they are recorded before any relation work. Hot updates replace
+-        // the facts of the changed file and keep the rest.
+-        // The scanner's language label drives extractor dispatch; the path is
+-        // only a fallback for custom or unknown languages.
+-        if self.config.policy.semantic_enabled {
+-            let facts = cce_contract::extract_file(
++        let prepared = self.prepare_file_core(file);
++        self.apply_prepared_file_core(file, prepared);
++    }
++
++    /// Pure-computation half of [`Self::index_file_core`].
++    ///
++    /// Semantic facts, imports, exports, dependencies and the canonical
++    /// entity set depend on the parsed file alone, so workers can compute
++    /// them while the index stays owned by the applying thread.
++    pub fn prepare_file_core(&self, file: &ParsedFile) -> PreparedFileCore {
++        // Semantic facts are file-scoped and independent of symbol
++        // resolution. The scanner's language label drives extractor
++        // dispatch; the path is only a fallback for custom or unknown
++        // languages.
++        let facts = if self.config.policy.semantic_enabled {
++            cce_contract::extract_file(
+                 &file.path,
+                 &file.language.to_string(),
+                 &file.source,
+                 &self.config.semantic,
+-            );
+-            self.index.record_contract_facts(&file.path, facts);
++            )
+         } else {
+-            self.index.record_contract_facts(&file.path, Vec::new());
+-        }
++            Vec::new()
++        };
+         if file.import_table.is_none() && self.config.policy.analyze_imports {
+             let is_custom_fallback = self.config.policy.symbol_extract_enabled
+                 && matches!(file.language, cce_types::language::Language::Custom(_));
+@@ -127,11 +153,50 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+             self.extract_imports_fallback(file)
+         };
+ 
+-        let mut exports: Vec<ExportInfo> = if self.config.policy.analyze_imports {
++        let exports: Vec<ExportInfo> = if self.config.policy.analyze_imports {
+             crate::helpers::extract_exports_from_entities(&file.entities, &file.language)
+         } else {
+             Vec::new()
+         };
++
++        let dependencies: Vec<String> = if self.config.policy.track_cross_file_deps {
++            crate::helpers::extract_dependencies_from_imports(&imports)
++        } else {
++            Vec::new()
++        };
++
++        let canonical = canonical_entities(file);
++        PreparedFileCore {
++            facts,
++            imports,
++            exports,
++            dependencies,
++            normalized_path: canonical.normalized_path,
++            canonical_ids: canonical.canonical_ids,
++            alias_to_canonical: canonical.alias_to_canonical,
++            merged_children: canonical.merged_children,
++            merged_parent: canonical.merged_parent,
++            scoped_names: file.resolve_all_scoped_names(),
++        }
++    }
++
++    /// Ordering-sensitive half of [`Self::index_file_core`]: contract facts,
++    /// plugin exports, file metadata, entity ID allocation and every index
++    /// write. Must run in spool order so global IDs stay deterministic.
++    pub fn apply_prepared_file_core(&self, file: &ParsedFile, prepared: PreparedFileCore) {
++        let PreparedFileCore {
++            facts,
++            imports,
++            mut exports,
++            dependencies,
++            normalized_path,
++            canonical_ids,
++            alias_to_canonical,
++            merged_children,
++            merged_parent,
++            scoped_names,
++        } = prepared;
++        self.index.record_contract_facts(&file.path, facts);
+         // Merge plugin-declared exports when the SymbolExtract gate is on.
+         // Matching is by entity name; unmatched declarations are skipped by
+         // the helper so they never abort the build.
+@@ -153,14 +218,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+             }
+         }
+ 
+-        let dependencies: Vec<String> = if self.config.policy.track_cross_file_deps {
+-            crate::helpers::extract_dependencies_from_imports(&imports)
+-        } else {
+-            Vec::new()
+-        };
+-
+         // 1. Add file info
+-        let normalized_path = normalize_project_path(&file.path);
+         let file_info = FileInfo {
+             id: normalized_path.clone(),
+             path: normalized_path.clone(),
+@@ -196,118 +254,25 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+         // 2. Add relation-addressable entities with globally unique IDs.
+         // ParsedFile-local EntityIds are remapped to process-unique IDs
+         // to prevent collisions when multiple files share overlapping local IDs
+-        // (e.g. during concurrent hot-update reparsing).
+-        // Same-span alias canonicalization: one file may carry two local
+-        // entities for one function (`app.handle` vs `handle` share
+-        // byte-identical spans and the same simple name). They are one
+-        // addressable node, so they share one global ID; the alias keeps
+-        // only its remap entry. Unavailable spans never merge. Within a
+-        // group the canonical entity prefers function-like kinds with the
+-        // same priority the extractor dedup uses, so a surviving Variable
+-        // can never shadow the Method it aliases.
++        // (e.g. during concurrent hot-update reparsing). One contiguous
++        // range is reserved per file, so the prepared canonical set receives
++        // exactly the IDs the sequential path would hand out. Same-span
++        // aliases resolve to their group's canonical global ID and keep only
++        // a remap entry; unavailable spans never merge.
++        let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
++            file.entities.iter().map(|e| (e.id, e)).collect();
+         let mut remap: HashMap<EntityId, EntityId> = HashMap::with_capacity(file.entities.len());
+-        let mut canonical_ids: Vec<EntityId> = Vec::with_capacity(file.entities.len());
+-        let mut merged_children: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
+-        let mut merged_parent: HashMap<EntityId, Option<EntityId>> = HashMap::new();
+-        {
+-            let priority = |kind: &cce_types::EntityKind| -> u8 {
+-                use cce_types::EntityKind as Kind;
+-                match kind {
+-                    Kind::Method => 11,
+-                    Kind::Function => 10,
+-                    Kind::Class | Kind::Struct | Kind::Enum | Kind::Trait | Kind::Interface => 9,
+-                    _ if kind.is_function_like() => 10,
+-                    _ => 0,
+-                }
+-            };
+-            let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
+-                file.entities.iter().map(|e| (e.id, e)).collect();
+-            let mut groups: HashMap<(usize, usize, String), Vec<EntityId>> = HashMap::new();
+-            for entity in &file.entities {
+-                if !entity.span.is_available() {
+-                    canonical_ids.push(entity.id);
+-                    continue;
+-                }
+-                let simple = entity
+-                    .name
+-                    .rsplit(['.', ':'])
+-                    .next()
+-                    .unwrap_or(entity.name.as_str())
+-                    .to_string();
+-                groups
+-                    .entry((entity.span.start_byte, entity.span.end_byte, simple))
+-                    .or_default()
+-                    .push(entity.id);
+-            }
+-            let mut ordered_keys: Vec<(usize, usize, String)> = groups.keys().cloned().collect();
+-            ordered_keys.sort();
+-            let mut canonical_set: HashMap<EntityId, bool> = HashMap::new();
+-            let mut alias_to_canonical: HashMap<EntityId, EntityId> = HashMap::new();
+-            for key in ordered_keys {
+-                let ids = groups.remove(&key).unwrap_or_default();
+-                if ids.len() <= 1 {
+-                    if let Some(id) = ids.first() {
+-                        canonical_set.insert(*id, true);
+-                    }
+-                    continue;
+-                }
+-                let mut best = ids[0];
+-                let mut best_score = 0u8;
+-                let mut first = true;
+-                for id in &ids {
+-                    let score = local_to_entity
+-                        .get(id)
+-                        .map(|e| priority(&e.kind))
+-                        .unwrap_or(0);
+-                    if first || score > best_score {
+-                        best_score = score;
+-                        best = *id;
+-                        first = false;
+-                    }
+-                }
+-                canonical_set.insert(best, true);
+-                let mut children_union: Vec<EntityId> = Vec::new();
+-                let mut parent_choice: Option<EntityId> = None;
+-                for id in &ids {
+-                    if *id == best {
+-                        continue;
+-                    }
+-                    alias_to_canonical.insert(*id, best);
+-                }
+-                for id in &ids {
+-                    if let Some(entity) = local_to_entity.get(id) {
+-                        if parent_choice.is_none() {
+-                            parent_choice = entity.parent;
+-                        }
+-                        for child in &entity.children {
+-                            if !children_union.contains(child) {
+-                                children_union.push(*child);
+-                            }
+-                        }
+-                    }
+-                }
+-                if !children_union.is_empty() {
+-                    merged_children.insert(best, children_union);
+-                }
+-                merged_parent.insert(best, parent_choice);
+-            }
+-            for entity in &file.entities {
+-                if entity.span.is_available() && canonical_set.contains_key(&entity.id) {
+-                    canonical_ids.push(entity.id);
+-                }
++        if !canonical_ids.is_empty() {
++            let base = BuildIndexSink::allocate_entity_id_range(self.index, canonical_ids.len());
++            for (offset, local_id) in canonical_ids.iter().enumerate() {
++                remap.insert(*local_id, EntityId(base.0 + offset as u64));
+             }
+-            for local_id in &canonical_ids {
+-                let new_id = self.index.allocate_entity_id();
+-                remap.insert(*local_id, new_id);
+-            }
+-            for (alias_local, canonical_local) in alias_to_canonical {
+-                if let Some(canonical_global) = remap.get(&canonical_local).copied() {
+-                    remap.insert(alias_local, canonical_global);
+-                }
++        }
++        for (alias_local, canonical_local) in alias_to_canonical {
++            if let Some(canonical_global) = remap.get(&canonical_local).copied() {
++                remap.insert(alias_local, canonical_global);
+             }
+         }
+-        let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
+-            file.entities.iter().map(|e| (e.id, e)).collect();
+         let remapped_entities: Vec<(EntityId, cce_types::Entity, String)> = canonical_ids
+             .iter()
+             .filter_map(|local_id| local_to_entity.get(local_id))
+@@ -343,7 +308,6 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+             .collect();
+         BuildIndexSink::add_entities_with_paths(self.index, remapped_entities);
+ 
+-        let scoped_names = file.resolve_all_scoped_names();
+         let canonical_lookup: std::collections::HashSet<EntityId> =
+             canonical_ids.iter().copied().collect();
+         for entity in file
+@@ -910,3 +874,123 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+         resolver
+     }
+ }
++
++/// Canonical entity grouping for one file.
++///
++/// Built without touching the index so it can travel from a preparing
++/// worker to the applying thread together with the rest of the file's
++/// registration inputs.
++struct CanonicalEntities {
++    normalized_path: String,
++    canonical_ids: Vec<EntityId>,
++    alias_to_canonical: HashMap<EntityId, EntityId>,
++    merged_children: HashMap<EntityId, Vec<EntityId>>,
++    merged_parent: HashMap<EntityId, Option<EntityId>>,
++}
++
++/// Canonical entity set for one file.
++///
++/// Same-span aliases (`app.handle` vs `handle`) collapse onto one canonical
++/// local ID; the merged child lists and parent choice travel with the set so
++/// the applying thread can rebuild entities without redoing the grouping.
++/// Unavailable spans never merge. Within a group the canonical entity
++/// prefers function-like kinds with the same priority the extractor dedup
++/// uses, so a surviving Variable can never shadow the Method it aliases.
++fn canonical_entities(file: &ParsedFile) -> CanonicalEntities {
++    let mut canonical_ids: Vec<EntityId> = Vec::with_capacity(file.entities.len());
++    let mut merged_children: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
++    let mut merged_parent: HashMap<EntityId, Option<EntityId>> = HashMap::new();
++    let priority = |kind: &cce_types::EntityKind| -> u8 {
++        use cce_types::EntityKind as Kind;
++        match kind {
++            Kind::Method => 11,
++            Kind::Function => 10,
++            Kind::Class | Kind::Struct | Kind::Enum | Kind::Trait | Kind::Interface => 9,
++            _ if kind.is_function_like() => 10,
++            _ => 0,
++        }
++    };
++    let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
++        file.entities.iter().map(|e| (e.id, e)).collect();
++    let mut groups: HashMap<(usize, usize, String), Vec<EntityId>> = HashMap::new();
++    for entity in &file.entities {
++        if !entity.span.is_available() {
++            canonical_ids.push(entity.id);
++            continue;
++        }
++        let simple = entity
++            .name
++            .rsplit(['.', ':'])
++            .next()
++            .unwrap_or(entity.name.as_str())
++            .to_string();
++        groups
++            .entry((entity.span.start_byte, entity.span.end_byte, simple))
++            .or_default()
++            .push(entity.id);
++    }
++    let mut ordered_keys: Vec<(usize, usize, String)> = groups.keys().cloned().collect();
++    ordered_keys.sort();
++    let mut canonical_set: HashMap<EntityId, bool> = HashMap::new();
++    let mut alias_to_canonical: HashMap<EntityId, EntityId> = HashMap::new();
++    for key in ordered_keys {
++        let ids = groups.remove(&key).unwrap_or_default();
++        if ids.len() <= 1 {
++            if let Some(id) = ids.first() {
++                canonical_set.insert(*id, true);
++            }
++            continue;
++        }
++        let mut best = ids[0];
++        let mut best_score = 0u8;
++        let mut first = true;
++        for id in &ids {
++            let score = local_to_entity
++                .get(id)
++                .map(|e| priority(&e.kind))
++                .unwrap_or(0);
++            if first || score > best_score {
++                best_score = score;
++                best = *id;
++                first = false;
++            }
++        }
++        canonical_set.insert(best, true);
++        let mut children_union: Vec<EntityId> = Vec::new();
++        let mut parent_choice: Option<EntityId> = None;
++        for id in &ids {
++            if *id == best {
++                continue;
++            }
++            alias_to_canonical.insert(*id, best);
++        }
++        for id in &ids {
++            if let Some(entity) = local_to_entity.get(id) {
++                if parent_choice.is_none() {
++                    parent_choice = entity.parent;
++                }
++                for child in &entity.children {
++                    if !children_union.contains(child) {
++                        children_union.push(*child);
++                    }
++                }
++            }
++        }
++        if !children_union.is_empty() {
++            merged_children.insert(best, children_union);
++        }
++        merged_parent.insert(best, parent_choice);
++    }
++    for entity in &file.entities {
++        if entity.span.is_available() && canonical_set.contains_key(&entity.id) {
++            canonical_ids.push(entity.id);
++        }
++    }
++    CanonicalEntities {
++        normalized_path: normalize_project_path(&file.path),
++        canonical_ids,
++        alias_to_canonical,
++        merged_children,
++        merged_parent,
++    }
++}
+diff --git a/crates/parser/cce-codegraph/src/index/builder/symbol_table.rs b/crates/parser/cce-codegraph/src/index/builder/symbol_table.rs
+index b0a993a..09ebf1a 100644
+--- a/crates/parser/cce-codegraph/src/index/builder/symbol_table.rs
++++ b/crates/parser/cce-codegraph/src/index/builder/symbol_table.rs
+@@ -143,6 +143,20 @@ pub struct PreparedSymbolFile {
+     is_propagation_candidate: bool,
+ }
+ 
++/// Detached pure-computation half of one streaming symbol build.
++///
++/// Holds only the shared builder, so worker threads can prepare files while
++/// the mutable [`SymbolBuildSession`] stays on the applying thread.
++pub struct SymbolFilePreparer<'a> {
++    owner: &'a SymbolTableBuilder,
++}
++
++impl<'a> SymbolFilePreparer<'a> {
++    pub fn new(owner: &'a SymbolTableBuilder) -> Self {
++        Self { owner }
++    }
++}
++
+ /// One streaming symbol-table build. Files are fed in spool order and
+ /// released after registration; only the resulting symbol indexes are kept.
+ pub struct SymbolBuildSession<'a> {
+@@ -237,15 +251,24 @@ impl<'a> SymbolBuildSession<'a> {
+         self.apply_file(prepared, file, project_symbols)
+     }
+ 
+-    /// Pure-computation half of [`Self::add_file`]: module table
+-    /// construction, import/re-export wiring, type index, two-pass
+-    /// inference, overload harvest and flat symbol rows. Shares no mutable
+-    /// session state, so worker threads can run it concurrently while the
+-    /// main thread applies results in spool order.
++    /// Pure-computation half of [`Self::add_file`]; the computation lives on
++    /// [`SymbolFilePreparer`] so worker threads can run it while the main
++    /// thread owns this session mutably.
+     pub fn prepare_file(
+         &self,
+         file: &ParsedFile,
+         project_symbols: &ProjectSymbolTable,
++    ) -> Result<PreparedSymbolFile, String> {
++        SymbolFilePreparer::new(self.owner).prepare(file, project_symbols)
++    }
++}
++
++impl<'a> SymbolFilePreparer<'a> {
++    /// Compute one file's registration inputs without touching shared state.
++    pub fn prepare(
++        &self,
++        file: &ParsedFile,
++        project_symbols: &ProjectSymbolTable,
+     ) -> Result<PreparedSymbolFile, String> {
+         let package_name = project_symbols.package_name_for(file);
+         let module_path = project_symbols.module_path_for(file);
+@@ -360,7 +383,9 @@ impl<'a> SymbolBuildSession<'a> {
+             is_propagation_candidate,
+         })
+     }
++}
+ 
++impl<'a> SymbolBuildSession<'a> {
+     /// Ordering-sensitive half of [`Self::add_file`]: local-table disk
+     /// write, package installation inside the build transaction,
+     /// context registration with propagator insertion and flat-symbol
+@@ -412,7 +437,6 @@ impl<'a> SymbolBuildSession<'a> {
+         if path_collision {
+             self.owner.record_module_path_conflict();
+         }
+-        let type_ctx = prepared.type_ctx;
+         if self.stream_contexts {
+             // Persist the resident context before forgetting it: the
+             // resolution pass deserializes this snapshot instead of
+@@ -555,6 +579,11 @@ impl SymbolTableBuilder {
+             .and_then(|view| view.module_type_index(path))
+     }
+ 
++    /// Detached preparer for the parallel registration pass.
++    pub fn preparer(&self) -> SymbolFilePreparer<'_> {
++        SymbolFilePreparer::new(self)
++    }
++
+     /// Open the per-file build transaction. Local-table writes always happen
+     /// before this point: both stores share one SQLite file on separate
+     /// connections, so a local write inside an open build transaction would
+@@ -1213,4 +1242,94 @@ mod tests {
+         );
+         assert!(candidates.iter().all(|c| c.arity.known));
+     }
++
++    #[test]
++    fn parallel_prepare_matches_sequential_streaming_registration() {
++        // Workers prepare files concurrently while the main thread applies
++        // them in spool order; the resulting symbol indexes must match the
++        // sequential registration path exactly.
++        let build = |parallel: bool| {
++            let root = tempfile::tempdir().expect("temp dir");
++            let store = Arc::new(
++                BuildRelationStore::new(root.path().join("symbols.sqlite3"))
++                    .expect("store must open"),
++            );
++            let view = Arc::new(BuildSymbolView::new(
++                Arc::clone(&store),
++                &cce_config::SymbolResolutionConfig::default(),
++            ));
++            let project = ProjectSymbolTable::new(PathBuf::from("/project"));
++            project.attach_build_view(Arc::clone(&view));
++            let files: Vec<ParsedFile> = (0..6)
++                .map(|index| {
++                    let mut file = ParsedFile::new(
++                        Language::Rust,
++                        format!("src/f{index}.rs"),
++                        format!("pub fn f{index}() {{}}"),
++                    );
++                    let mut entity = Entity {
++                        id: EntityId(1),
++                        kind: EntityKind::Function,
++                        name: format!("f{index}"),
++                        modifiers: vec!["pub".to_string()],
++                        ..Entity::default()
++                    };
++                    entity.span = Span::default();
++                    file.add_entity(entity);
++                    file
++                })
++                .collect();
++
++            let mut builder = SymbolTableBuilder::new(PathBuf::from("/project"));
++            builder.with_build_view(Some(Arc::clone(&view)));
++            let mut session = builder.begin_streaming_build();
++            if parallel {
++                let preparer = builder.preparer();
++                let prepared: Vec<_> = std::thread::scope(|scope| {
++                    let handles: Vec<_> = files
++                        .iter()
++                        .map(|file| {
++                            let preparer = &preparer;
++                            let project = &project;
++                            scope.spawn(move || preparer.prepare(file, project).expect("prepare"))
++                        })
++                        .collect();
++                    handles
++                        .into_iter()
++                        .map(|handle| handle.join().expect("prepare worker"))
++                        .collect()
++                });
++                for (prepared, file) in prepared.into_iter().zip(files.iter()) {
++                    session
++                        .apply_file(prepared, file, &project)
++                        .expect("apply prepared file");
++                }
++            } else {
++                for file in &files {
++                    session.add_file(file, &project).expect("file registration");
++                }
++            }
++            session.finish(&project);
++            (root, store, project, files)
++        };
++
++        let (_root_seq, store_seq, project_seq, files) = build(false);
++        let (_root_par, store_par, project_par, _files) = build(true);
++
++        assert_eq!(store_seq.module_count(), store_par.module_count());
++        assert_eq!(
++            format!("{:?}", project_seq.capacity_counts()),
++            format!("{:?}", project_par.capacity_counts())
++        );
++        for file in &files {
++            for project in [&project_seq, &project_par] {
++                let package = project
++                    .get_package_for_file(&file.path)
++                    .expect("package routed by file");
++                let module = package.get_module(&file.path).expect("module registered");
++                let name = file.entities[0].name.as_str();
++                assert!(module.has_export(name));
++            }
++        }
++    }
+ }
+diff --git a/crates/parser/cce-codegraph/src/index/core.rs b/crates/parser/cce-codegraph/src/index/core.rs
+index 5a0d1b4..eadd3ba 100644
+--- a/crates/parser/cce-codegraph/src/index/core.rs
++++ b/crates/parser/cce-codegraph/src/index/core.rs
+@@ -361,6 +361,18 @@ impl RelationIndex {
+         EntityId(self.entity_id_counter.fetch_add(1, Ordering::Relaxed))
+     }
+ 
++    /// Reserve `count` consecutive entity IDs and return the first.
++    ///
++    /// Equivalent to calling [`Self::allocate_entity_id`] `count` times, but
++    /// a single atomic step so a per-file range can be handed out before the
++    /// entities are inserted.
++    pub fn allocate_entity_id_range(&self, count: usize) -> EntityId {
++        EntityId(
++            self.entity_id_counter
++                .fetch_add(count as u64, Ordering::Relaxed),
++        )
++    }
++
+     /// The entity ID the counter starts from: next allocatable ID.
+     ///
+     /// Used by `detached_clone` and by the sparse-candidate hot-update path
