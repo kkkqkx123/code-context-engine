@@ -356,6 +356,12 @@ pre code {
 	background: var(--white);
 	color: var(--gray-600);
 	border-radius: var(--radius-none);
+	/* Segmented switching follows the sidebar pace (--duration-fast), not the
+	   slower CTA pace inherited from .btn, so the selected state settles
+	   promptly instead of lingering through a long crossfade. */
+	transition:
+		background-color var(--duration-fast),
+		color var(--duration-fast);
 }
 
 .btn-tab:hover:not(:disabled) {
@@ -366,6 +372,17 @@ pre code {
 .btn-tab.active {
 	background: var(--black);
 	color: var(--white);
+}
+
+/* Hovering the selected tab is a no-op, as in the sidebar nav: the inverted
+   neutral pair is reasserted so the hover surface can never be paired with
+   the selected text colour. Through the token remap this stays a dark
+   surface with light text in the light theme and reverses in the dark
+   theme, keeping both states neutral and high-contrast in either mode. */
+.btn-tab.active:hover:not(:disabled) {
+	background: var(--black);
+	color: var(--white);
+	transform: none;
 }
 
 .btn-tab:last-child {
