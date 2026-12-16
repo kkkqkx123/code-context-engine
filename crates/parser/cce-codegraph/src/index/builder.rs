@@ -14,9 +14,10 @@ mod plugin_symbol_replay;
 mod symbol_table;
 
 pub use config::BuilderConfig;
+pub use file_processor::PreparedFileCore;
 pub use symbol_table::{
-    SymbolBuildSession, SymbolBuildTimings, SymbolTableBuilder, build_file_type_index,
-    file_module_path, infer_file_type_context, project_package_name,
+    SymbolBuildSession, SymbolBuildTimings, SymbolFilePreparer, SymbolTableBuilder,
+    build_file_type_index, file_module_path, infer_file_type_context, project_package_name,
 };
 
 use super::build_store::BuildRelationStore;
@@ -563,14 +564,29 @@ impl IndexBuilder {
             .get_or_init(|| Mutex::new(cce_parser_core::AstParser::new()))
     }
 
+    /// Compute one file's registration inputs without touching the index.
+    ///
+    /// Workers may run this concurrently; [`Self::apply_file_entities`]
+    /// consumes the result on the applying thread in spool order.
+    pub fn prepare_file_entities(&self, file: &ParsedFile) -> PreparedFileCore {
+        self.make_file_processor(&self.config)
+            .prepare_file_core(file)
+    }
+
+    /// Apply a prepared file's registration inputs to the index.
+    pub fn apply_file_entities(&self, file: &ParsedFile, prepared: PreparedFileCore) {
+        self.make_file_processor(&self.config)
+            .apply_prepared_file_core(file, prepared);
+    }
+
     /// Register file metadata, dependencies, imports, exports, and entities.
     ///
     /// All files must pass through this stage before
     /// [`Self::resolve_file_relations`] runs so cross-file target entities are
     /// available regardless of batch order.
     pub fn register_file_entities(&self, file: &ParsedFile) {
-        let processor = self.make_file_processor(&self.config);
-        processor.index_file_core(file);
+        let prepared = self.prepare_file_entities(file);
+        self.apply_file_entities(file, prepared);
     }
 
     /// Global entity IDs that can own relations in `file`.
@@ -861,8 +877,24 @@ impl DiskRelationBuilder {
         processor
     }
 
+    /// Compute one file's registration inputs without touching the store.
+    pub fn prepare_file_entities(&self, file: &cce_types::ParsedFile) -> PreparedFileCore {
+        self.make_file_processor().prepare_file_core(file)
+    }
+
+    /// Apply a prepared file's registration inputs to the build store.
+    pub fn apply_file_entities(
+        &self,
+        file: &cce_types::ParsedFile,
+        prepared: PreparedFileCore,
+    ) {
+        self.make_file_processor()
+            .apply_prepared_file_core(file, prepared);
+    }
+
     pub fn register_file_entities(&self, file: &cce_types::ParsedFile) {
-        self.make_file_processor().index_file_core(file);
+        let prepared = self.prepare_file_entities(file);
+        self.apply_file_entities(file, prepared);
     }
 
     pub fn resolve_file_relations(
@@ -1133,6 +1165,62 @@ mod tests {
             0,
             "custom languages must not fall back to a tree-sitter parse"
         );
+    }
+
+    #[test]
+    fn prepared_entity_registration_matches_direct_registration() {
+        // Prepared registration must reproduce the sequential path exactly:
+        // one contiguous ID range per file keeps global IDs aligned even when
+        // preparation runs out of order on worker threads.
+        let sample_files = || {
+            let mut first = ParsedFile::new(Language::Rust, "a.rs".to_string(), "");
+            first.add_entity(create_test_function_entity(1, "first"));
+            first.add_entity(create_test_function_entity(2, "second"));
+            let mut second = ParsedFile::new(Language::Rust, "b.rs".to_string(), "");
+            // Same span and simple name: the alias collapses onto the
+            // canonical entity and keeps only a remap entry.
+            second.add_entity(create_test_function_entity(1, "shared"));
+            second.add_entity(create_test_function_entity(2, "shared"));
+            second.add_entity(create_test_function_entity(3, "only"));
+            vec![first, second]
+        };
+
+        let direct_builder = IndexBuilder::new();
+        for file in sample_files() {
+            direct_builder.register_file_entities(&file);
+        }
+        let direct = direct_builder.build();
+
+        let prepared_builder = IndexBuilder::new();
+        let files = sample_files();
+        let prepared_files: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = files
+                .iter()
+                .map(|file| {
+                    let builder = &prepared_builder;
+                    scope.spawn(move || builder.prepare_file_entities(file))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("prepare worker"))
+                .collect()
+        });
+        for (file, prepared) in files.iter().zip(prepared_files) {
+            prepared_builder.apply_file_entities(file, prepared);
+        }
+        let prepared = prepared_builder.build();
+
+        assert_eq!(direct.function_count(), prepared.function_count());
+        for file in &files {
+            let normalized = cce_types::normalize_project_path(&file.path);
+            assert_eq!(
+                direct.entity_id_remap_for(&normalized),
+                prepared.entity_id_remap_for(&normalized),
+                "entity IDs must match the sequential path for {}",
+                file.path
+            );
+        }
     }
 
     #[test]

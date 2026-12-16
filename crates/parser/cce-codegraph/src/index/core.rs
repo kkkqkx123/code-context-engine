@@ -361,6 +361,18 @@ impl RelationIndex {
         EntityId(self.entity_id_counter.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// Reserve `count` consecutive entity IDs and return the first.
+    ///
+    /// Equivalent to calling [`Self::allocate_entity_id`] `count` times, but
+    /// a single atomic step so a per-file range can be handed out before the
+    /// entities are inserted.
+    pub fn allocate_entity_id_range(&self, count: usize) -> EntityId {
+        EntityId(
+            self.entity_id_counter
+                .fetch_add(count as u64, Ordering::Relaxed),
+        )
+    }
+
     /// The entity ID the counter starts from: next allocatable ID.
     ///
     /// Used by `detached_clone` and by the sparse-candidate hot-update path

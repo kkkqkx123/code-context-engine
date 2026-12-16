@@ -475,6 +475,7 @@ pub fn chat_profile(
         )),
         parameters: None,
         generation: None,
+        supported_thinking_levels: Vec::new(),
         timeout: Some(connection.timeout_secs),
         max_retries: Some(connection.max_retries),
         retry_delay: Some(connection.retry_delay_ms),

@@ -1714,6 +1714,13 @@ impl BuildIndexSink for BuildRelationStore {
         EntityId(self.next_sequence.fetch_add(1, Ordering::Relaxed))
     }
 
+    fn allocate_entity_id_range(&self, count: usize) -> EntityId {
+        EntityId(
+            self.next_sequence
+                .fetch_add(count as u64, Ordering::Relaxed),
+        )
+    }
+
     fn record_contract_facts(&self, file: &str, facts: Vec<cce_contract::SemanticFact>) {
         BuildRelationStore::record_contract_facts(self, file, facts);
     }

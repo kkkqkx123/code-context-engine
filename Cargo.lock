@@ -899,6 +899,7 @@ dependencies = [
  "cce-metrics",
  "cce-types",
  "serde",
+ "serde_json",
  "tracing",
  "tree-sitter",
  "tree-sitter-javascript",

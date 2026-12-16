@@ -143,16 +143,34 @@ impl IndexOrchestrator {
         let symbols_started = Instant::now();
         let mut symbol_build_error = None;
         let mut symbol_files = 0usize;
+        // Pure per-file preparation runs on worker threads; application
+        // (local-table writes, package installation, propagator insertion)
+        // stays on this thread in spool order, so the symbol indexes and
+        // propagation candidates are bit-identical to the sequential pass.
+        let preparer = symbol_builder.preparer();
+        let register_workers = registration_workers(
+            self.relation_config.symbol_register_parallel,
+            spool.entry_count(),
+        );
         spool
-            .for_each_parallel_decode(spool_workers(spool.entry_count()), |parsed| {
-                if symbol_build_error.is_none() {
-                    symbol_build_error = session.add_file(parsed, project_symbols).err();
-                }
-                symbol_files += 1;
-                if rss_trace && symbol_files.is_multiple_of(10000) {
-                    eprintln!("[relation-rss] pass=symbol_register files={symbol_files}");
-                }
-            })
+            .for_each_parallel_prepare(
+                register_workers,
+                &|parsed| preparer.prepare(parsed, project_symbols),
+                |prepared, parsed| {
+                    if symbol_build_error.is_none() {
+                        symbol_build_error = match prepared {
+                            Ok(prepared) => {
+                                session.apply_file(prepared, parsed, project_symbols).err()
+                            }
+                            Err(error) => Some(error),
+                        };
+                    }
+                    symbol_files += 1;
+                    if rss_trace && symbol_files.is_multiple_of(10000) {
+                        eprintln!("[relation-rss] pass=symbol_register files={symbol_files}");
+                    }
+                },
+            )
             .map_err(|error| {
                 OrchestratorError::index(
                     "relation_build_spool",
@@ -268,13 +286,26 @@ impl IndexOrchestrator {
             .with_shard_items(self.relation_config.shard.max_shard_items)
             .with_fingerprint_chunk_bytes(self.relation_config.artifact_chunk_bytes);
         let t0 = Instant::now();
+        // Same two-stage shape as the symbol pass: pure registration inputs
+        // are prepared on workers, then the entity ID range is reserved and
+        // every write happens here in spool order. Plugin symbols replay
+        // serially after their file because plugin thread safety is not
+        // proven.
+        let entity_workers = registration_workers(
+            self.relation_config.symbol_register_parallel,
+            spool.entry_count(),
+        );
         let registered_files = spool
-            .for_each_parallel_decode(spool_workers(spool.entry_count()), |parsed| {
-                builder.register_file_entities(parsed);
-                if plugin_enabled {
-                    builder.register_file_plugin_symbols(parsed, project_symbols);
-                }
-            })
+            .for_each_parallel_prepare(
+                entity_workers,
+                &|parsed| builder.prepare_file_entities(parsed),
+                |prepared, parsed| {
+                    builder.apply_file_entities(parsed, prepared);
+                    if plugin_enabled {
+                        builder.register_file_plugin_symbols(parsed, project_symbols);
+                    }
+                },
+            )
             .map_err(|error| {
                 OrchestratorError::index(
                     "relation_build_spool",
@@ -696,4 +727,16 @@ fn spool_workers(entry_count: usize) -> usize {
         .map(|n| n.get())
         .unwrap_or(1)
         .min(8)
+}
+
+/// Worker count for the registration passes.
+///
+/// Zero defers to [`spool_workers`]; one forces the sequential path so
+/// equivalence tests can compare both registration orders bit for bit;
+/// explicit values above one are honored and clamped to the spool length.
+fn registration_workers(configured: usize, entry_count: usize) -> usize {
+    match configured {
+        0 => spool_workers(entry_count),
+        workers => workers.min(entry_count.max(1)),
+    }
 }

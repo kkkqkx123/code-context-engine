@@ -201,79 +201,85 @@ impl RelationBuildSpool {
         Ok(snapshot.to_parsed())
     }
 
-    /// Decode and prepare every entry on worker threads, collecting the
-    /// results in insertion order.
+    /// Decode and prepare entries on worker threads, apply them on the
+    /// calling thread in insertion order.
     ///
     /// The prepare step must share no mutable state (pure computation per
-    /// file); the caller applies the ordered results on its own thread so
-    /// store writes and global counters stay sequential and bit-identical
-    /// to the sequential path.
-    pub(crate) fn map_parallel_decode<T: Send>(
+    /// file) so workers can run it concurrently; the caller applies the
+    /// ordered results on its own thread so store writes and global counters
+    /// stay sequential and bit-identical to the sequential path. The
+    /// reordering buffer is bounded by the channel capacity plus the worker
+    /// count, so a large spool never materializes every prepared file at
+    /// once.
+    pub(crate) fn for_each_parallel_prepare<T: Send>(
         &self,
         workers: usize,
-        prepare: &(dyn Fn(ParsedFile) -> T + Sync),
-    ) -> Result<Vec<T>, RelationBuildSpoolError> {
+        prepare: &(dyn Fn(&ParsedFile) -> T + Sync),
+        mut apply: impl FnMut(T, &ParsedFile),
+    ) -> Result<usize, RelationBuildSpoolError> {
         if workers <= 1 || self.entries.len() < 2 {
-            let mut prepared = Vec::with_capacity(self.entries.len());
-            for index in 0..self.entries.len() {
-                let parsed = self.decode_entry(index)?;
-                prepared.push(prepare(parsed));
-            }
-            return Ok(prepared);
+            let mut visited = 0usize;
+            self.for_each(|parsed| {
+                let prepared = prepare(parsed);
+                apply(prepared, parsed);
+                visited += 1;
+            })?;
+            return Ok(visited);
         }
-        use std::sync::Mutex;
+        use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc::sync_channel;
         let workers = workers.min(self.entries.len());
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let results: Mutex<Vec<Option<T>>> =
-            Mutex::new((0..self.entries.len()).map(|_| None).collect());
-        let first_error: Mutex<Option<RelationBuildSpoolError>> = Mutex::new(None);
+        let (sender, receiver) = sync_channel::<(
+            usize,
+            Result<(T, ParsedFile), RelationBuildSpoolError>,
+        )>(workers.saturating_mul(2));
+        let next = AtomicUsize::new(0);
+        let entries = &self.entries;
         std::thread::scope(|scope| {
             for _ in 0..workers {
-                loop {
-                    if first_error.lock().map(|g| g.is_some()).unwrap_or(true) {
-                        break;
-                    }
-                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if index >= self.entries.len() {
-                        break;
-                    }
-                    let outcome = self.decode_entry(index).map(|parsed| prepare(parsed));
-                    match outcome {
-                        Ok(value) => {
-                            if let Ok(mut slots) = results.lock() {
-                                slots[index] = Some(value);
-                            }
+                let sender = sender.clone();
+                let next = &next;
+                scope.spawn(move || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= entries.len() {
+                            break;
                         }
-                        Err(error) => {
-                            if let Ok(mut slot) = first_error.lock()
-                                && slot.is_none()
-                            {
-                                *slot = Some(error);
-                            }
+                        let outcome = self.decode_entry(index).map(|parsed| {
+                            let prepared = prepare(&parsed);
+                            (prepared, parsed)
+                        });
+                        if sender.send((index, outcome)).is_err() {
                             break;
                         }
                     }
+                });
+            }
+            drop(sender);
+            let mut pending: BTreeMap<usize, Result<(T, ParsedFile), RelationBuildSpoolError>> =
+                BTreeMap::new();
+            let mut expected = 0usize;
+            while expected < entries.len() {
+                if let Some(result) = pending.remove(&expected) {
+                    let (prepared, parsed) = result?;
+                    apply(prepared, &parsed);
+                    expected += 1;
+                    continue;
+                }
+                match receiver.recv() {
+                    Ok((index, result)) => {
+                        pending.insert(index, result);
+                    }
+                    Err(_) => {
+                        return Err(RelationBuildSpoolError::Serialization(
+                            "spool prepare workers terminated early".to_string(),
+                        ));
+                    }
                 }
             }
-        });
-        match first_error.into_inner() {
-            Ok(Some(error)) => Err(error),
-            _ => {
-                let mut slots = results.into_inner().map_err(|_| {
-                    RelationBuildSpoolError::Serialization("prepare results poisoned".to_string())
-                })?;
-                slots
-                    .drain(..)
-                    .map(|slot| {
-                        slot.ok_or_else(|| {
-                            RelationBuildSpoolError::Serialization(
-                                "prepare result missing".to_string(),
-                            )
-                        })
-                    })
-                    .collect()
-            }
-        }
+            Ok(entries.len())
+        })
     }
 
     /// Replay entries with parallel decode but strictly ordered visit.
@@ -628,6 +634,57 @@ mod tests {
                 "five.rs", "four.rs", "one.rs", "six.rs", "three.rs", "two.rs"
             ]
         );
+    }
+
+    #[test]
+    fn parallel_prepare_applies_in_insertion_order() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let project_root = root.path().join("project");
+        let project_symbols = ProjectSymbolTable::new(PathBuf::from("."));
+        let mut spool = RelationBuildSpool::new(7, &project_root, project_symbols)
+            .expect("relation build spool should be created");
+        let names = [
+            "one.rs", "two.rs", "three.rs", "four.rs", "five.rs", "six.rs",
+        ];
+        for name in names {
+            let mut parsed = sample_snapshot().to_parsed();
+            parsed.path = name.to_string();
+            spool.append(&parsed).expect("parsed file should spool");
+        }
+
+        let prepared_paths = std::sync::Mutex::new(Vec::new());
+        let applied = std::sync::Mutex::new(Vec::new());
+        let count = spool
+            .for_each_parallel_prepare(
+                4,
+                &|parsed| {
+                    prepared_paths
+                        .lock()
+                        .expect("prepared lock")
+                        .push(parsed.path.clone());
+                    parsed.path.to_uppercase()
+                },
+                |prepared, parsed| {
+                    applied
+                        .lock()
+                        .expect("applied lock")
+                        .push((prepared, parsed.path.clone()));
+                },
+            )
+            .expect("parallel prepare replay should succeed");
+
+        assert_eq!(count, names.len());
+        let applied = applied.into_inner().expect("applied lock");
+        let applied_paths: Vec<&str> = applied.iter().map(|(_, path)| path.as_str()).collect();
+        assert_eq!(applied_paths, names);
+        for (prepared, path) in &applied {
+            assert_eq!(prepared, &path.to_uppercase());
+        }
+        let mut prepared_paths = prepared_paths.into_inner().expect("prepared lock");
+        prepared_paths.sort();
+        let mut expected: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        expected.sort();
+        assert_eq!(prepared_paths, expected);
     }
 
     #[test]
