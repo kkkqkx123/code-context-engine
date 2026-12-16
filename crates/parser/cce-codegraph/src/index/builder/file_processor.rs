@@ -23,6 +23,24 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+/// One file's registration inputs, computed without touching the index.
+///
+/// Produced by [`FileProcessor::prepare_file_core`] on worker threads and
+/// consumed by [`FileProcessor::apply_prepared_file_core`] on the applying
+/// thread in spool order.
+pub struct PreparedFileCore {
+    facts: Vec<cce_contract::SemanticFact>,
+    imports: ImportTable,
+    exports: Vec<ExportInfo>,
+    dependencies: Vec<String>,
+    normalized_path: String,
+    canonical_ids: Vec<EntityId>,
+    alias_to_canonical: HashMap<EntityId, EntityId>,
+    merged_children: HashMap<EntityId, Vec<EntityId>>,
+    merged_parent: HashMap<EntityId, Option<EntityId>>,
+    scoped_names: HashMap<EntityId, String>,
+}
+
 /// File processor for handling parsed files
 pub struct FileProcessor<'a, I: BuildIndexSink> {
     index: &'a I,
@@ -71,24 +89,32 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
         }
     }
 
-    /// Index file metadata, imports, exports, and function entities.
+    /// Register one file's metadata, imports, exports, and entities.
     pub fn index_file_core(&self, file: &ParsedFile) {
-        // Semantic facts are file-scoped and independent of symbol resolution,
-        // so they are recorded before any relation work. Hot updates replace
-        // the facts of the changed file and keep the rest.
-        // The scanner's language label drives extractor dispatch; the path is
-        // only a fallback for custom or unknown languages.
-        if self.config.policy.semantic_enabled {
-            let facts = cce_contract::extract_file(
+        let prepared = self.prepare_file_core(file);
+        self.apply_prepared_file_core(file, prepared);
+    }
+
+    /// Pure-computation half of [`Self::index_file_core`].
+    ///
+    /// Semantic facts, imports, exports, dependencies and the canonical
+    /// entity set depend on the parsed file alone, so workers can compute
+    /// them while the index stays owned by the applying thread.
+    pub fn prepare_file_core(&self, file: &ParsedFile) -> PreparedFileCore {
+        // Semantic facts are file-scoped and independent of symbol
+        // resolution. The scanner's language label drives extractor
+        // dispatch; the path is only a fallback for custom or unknown
+        // languages.
+        let facts = if self.config.policy.semantic_enabled {
+            cce_contract::extract_file(
                 &file.path,
                 &file.language.to_string(),
                 &file.source,
                 &self.config.semantic,
-            );
-            self.index.record_contract_facts(&file.path, facts);
+            )
         } else {
-            self.index.record_contract_facts(&file.path, Vec::new());
-        }
+            Vec::new()
+        };
         if file.import_table.is_none() && self.config.policy.analyze_imports {
             let is_custom_fallback = self.config.policy.symbol_extract_enabled
                 && matches!(file.language, cce_types::language::Language::Custom(_));
@@ -127,11 +153,50 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             self.extract_imports_fallback(file)
         };
 
-        let mut exports: Vec<ExportInfo> = if self.config.policy.analyze_imports {
+        let exports: Vec<ExportInfo> = if self.config.policy.analyze_imports {
             crate::helpers::extract_exports_from_entities(&file.entities, &file.language)
         } else {
             Vec::new()
         };
+
+        let dependencies: Vec<String> = if self.config.policy.track_cross_file_deps {
+            crate::helpers::extract_dependencies_from_imports(&imports)
+        } else {
+            Vec::new()
+        };
+
+        let canonical = canonical_entities(file);
+        PreparedFileCore {
+            facts,
+            imports,
+            exports,
+            dependencies,
+            normalized_path: canonical.normalized_path,
+            canonical_ids: canonical.canonical_ids,
+            alias_to_canonical: canonical.alias_to_canonical,
+            merged_children: canonical.merged_children,
+            merged_parent: canonical.merged_parent,
+            scoped_names: file.resolve_all_scoped_names(),
+        }
+    }
+
+    /// Ordering-sensitive half of [`Self::index_file_core`]: contract facts,
+    /// plugin exports, file metadata, entity ID allocation and every index
+    /// write. Must run in spool order so global IDs stay deterministic.
+    pub fn apply_prepared_file_core(&self, file: &ParsedFile, prepared: PreparedFileCore) {
+        let PreparedFileCore {
+            facts,
+            imports,
+            mut exports,
+            dependencies,
+            normalized_path,
+            canonical_ids,
+            alias_to_canonical,
+            merged_children,
+            merged_parent,
+            scoped_names,
+        } = prepared;
+        self.index.record_contract_facts(&file.path, facts);
         // Merge plugin-declared exports when the SymbolExtract gate is on.
         // Matching is by entity name; unmatched declarations are skipped by
         // the helper so they never abort the build.
@@ -153,14 +218,7 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             }
         }
 
-        let dependencies: Vec<String> = if self.config.policy.track_cross_file_deps {
-            crate::helpers::extract_dependencies_from_imports(&imports)
-        } else {
-            Vec::new()
-        };
-
         // 1. Add file info
-        let normalized_path = normalize_project_path(&file.path);
         let file_info = FileInfo {
             id: normalized_path.clone(),
             path: normalized_path.clone(),
@@ -196,118 +254,25 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
         // 2. Add relation-addressable entities with globally unique IDs.
         // ParsedFile-local EntityIds are remapped to process-unique IDs
         // to prevent collisions when multiple files share overlapping local IDs
-        // (e.g. during concurrent hot-update reparsing).
-        // Same-span alias canonicalization: one file may carry two local
-        // entities for one function (`app.handle` vs `handle` share
-        // byte-identical spans and the same simple name). They are one
-        // addressable node, so they share one global ID; the alias keeps
-        // only its remap entry. Unavailable spans never merge. Within a
-        // group the canonical entity prefers function-like kinds with the
-        // same priority the extractor dedup uses, so a surviving Variable
-        // can never shadow the Method it aliases.
-        let mut remap: HashMap<EntityId, EntityId> = HashMap::with_capacity(file.entities.len());
-        let mut canonical_ids: Vec<EntityId> = Vec::with_capacity(file.entities.len());
-        let mut merged_children: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
-        let mut merged_parent: HashMap<EntityId, Option<EntityId>> = HashMap::new();
-        {
-            let priority = |kind: &cce_types::EntityKind| -> u8 {
-                use cce_types::EntityKind as Kind;
-                match kind {
-                    Kind::Method => 11,
-                    Kind::Function => 10,
-                    Kind::Class | Kind::Struct | Kind::Enum | Kind::Trait | Kind::Interface => 9,
-                    _ if kind.is_function_like() => 10,
-                    _ => 0,
-                }
-            };
-            let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
-                file.entities.iter().map(|e| (e.id, e)).collect();
-            let mut groups: HashMap<(usize, usize, String), Vec<EntityId>> = HashMap::new();
-            for entity in &file.entities {
-                if !entity.span.is_available() {
-                    canonical_ids.push(entity.id);
-                    continue;
-                }
-                let simple = entity
-                    .name
-                    .rsplit(['.', ':'])
-                    .next()
-                    .unwrap_or(entity.name.as_str())
-                    .to_string();
-                groups
-                    .entry((entity.span.start_byte, entity.span.end_byte, simple))
-                    .or_default()
-                    .push(entity.id);
-            }
-            let mut ordered_keys: Vec<(usize, usize, String)> = groups.keys().cloned().collect();
-            ordered_keys.sort();
-            let mut canonical_set: HashMap<EntityId, bool> = HashMap::new();
-            let mut alias_to_canonical: HashMap<EntityId, EntityId> = HashMap::new();
-            for key in ordered_keys {
-                let ids = groups.remove(&key).unwrap_or_default();
-                if ids.len() <= 1 {
-                    if let Some(id) = ids.first() {
-                        canonical_set.insert(*id, true);
-                    }
-                    continue;
-                }
-                let mut best = ids[0];
-                let mut best_score = 0u8;
-                let mut first = true;
-                for id in &ids {
-                    let score = local_to_entity
-                        .get(id)
-                        .map(|e| priority(&e.kind))
-                        .unwrap_or(0);
-                    if first || score > best_score {
-                        best_score = score;
-                        best = *id;
-                        first = false;
-                    }
-                }
-                canonical_set.insert(best, true);
-                let mut children_union: Vec<EntityId> = Vec::new();
-                let mut parent_choice: Option<EntityId> = None;
-                for id in &ids {
-                    if *id == best {
-                        continue;
-                    }
-                    alias_to_canonical.insert(*id, best);
-                }
-                for id in &ids {
-                    if let Some(entity) = local_to_entity.get(id) {
-                        if parent_choice.is_none() {
-                            parent_choice = entity.parent;
-                        }
-                        for child in &entity.children {
-                            if !children_union.contains(child) {
-                                children_union.push(*child);
-                            }
-                        }
-                    }
-                }
-                if !children_union.is_empty() {
-                    merged_children.insert(best, children_union);
-                }
-                merged_parent.insert(best, parent_choice);
-            }
-            for entity in &file.entities {
-                if entity.span.is_available() && canonical_set.contains_key(&entity.id) {
-                    canonical_ids.push(entity.id);
-                }
-            }
-            for local_id in &canonical_ids {
-                let new_id = self.index.allocate_entity_id();
-                remap.insert(*local_id, new_id);
-            }
-            for (alias_local, canonical_local) in alias_to_canonical {
-                if let Some(canonical_global) = remap.get(&canonical_local).copied() {
-                    remap.insert(alias_local, canonical_global);
-                }
-            }
-        }
+        // (e.g. during concurrent hot-update reparsing). One contiguous
+        // range is reserved per file, so the prepared canonical set receives
+        // exactly the IDs the sequential path would hand out. Same-span
+        // aliases resolve to their group's canonical global ID and keep only
+        // a remap entry; unavailable spans never merge.
         let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
             file.entities.iter().map(|e| (e.id, e)).collect();
+        let mut remap: HashMap<EntityId, EntityId> = HashMap::with_capacity(file.entities.len());
+        if !canonical_ids.is_empty() {
+            let base = BuildIndexSink::allocate_entity_id_range(self.index, canonical_ids.len());
+            for (offset, local_id) in canonical_ids.iter().enumerate() {
+                remap.insert(*local_id, EntityId(base.0 + offset as u64));
+            }
+        }
+        for (alias_local, canonical_local) in alias_to_canonical {
+            if let Some(canonical_global) = remap.get(&canonical_local).copied() {
+                remap.insert(alias_local, canonical_global);
+            }
+        }
         let remapped_entities: Vec<(EntityId, cce_types::Entity, String)> = canonical_ids
             .iter()
             .filter_map(|local_id| local_to_entity.get(local_id))
@@ -343,7 +308,6 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             .collect();
         BuildIndexSink::add_entities_with_paths(self.index, remapped_entities);
 
-        let scoped_names = file.resolve_all_scoped_names();
         let canonical_lookup: std::collections::HashSet<EntityId> =
             canonical_ids.iter().copied().collect();
         for entity in file
@@ -908,5 +872,125 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             resolver.with_external_dependencies(dependencies.clone());
         }
         resolver
+    }
+}
+
+/// Canonical entity grouping for one file.
+///
+/// Built without touching the index so it can travel from a preparing
+/// worker to the applying thread together with the rest of the file's
+/// registration inputs.
+struct CanonicalEntities {
+    normalized_path: String,
+    canonical_ids: Vec<EntityId>,
+    alias_to_canonical: HashMap<EntityId, EntityId>,
+    merged_children: HashMap<EntityId, Vec<EntityId>>,
+    merged_parent: HashMap<EntityId, Option<EntityId>>,
+}
+
+/// Canonical entity set for one file.
+///
+/// Same-span aliases (`app.handle` vs `handle`) collapse onto one canonical
+/// local ID; the merged child lists and parent choice travel with the set so
+/// the applying thread can rebuild entities without redoing the grouping.
+/// Unavailable spans never merge. Within a group the canonical entity
+/// prefers function-like kinds with the same priority the extractor dedup
+/// uses, so a surviving Variable can never shadow the Method it aliases.
+fn canonical_entities(file: &ParsedFile) -> CanonicalEntities {
+    let mut canonical_ids: Vec<EntityId> = Vec::with_capacity(file.entities.len());
+    let mut merged_children: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
+    let mut merged_parent: HashMap<EntityId, Option<EntityId>> = HashMap::new();
+    let priority = |kind: &cce_types::EntityKind| -> u8 {
+        use cce_types::EntityKind as Kind;
+        match kind {
+            Kind::Method => 11,
+            Kind::Function => 10,
+            Kind::Class | Kind::Struct | Kind::Enum | Kind::Trait | Kind::Interface => 9,
+            _ if kind.is_function_like() => 10,
+            _ => 0,
+        }
+    };
+    let local_to_entity: HashMap<EntityId, &cce_types::Entity> =
+        file.entities.iter().map(|e| (e.id, e)).collect();
+    let mut groups: HashMap<(usize, usize, String), Vec<EntityId>> = HashMap::new();
+    for entity in &file.entities {
+        if !entity.span.is_available() {
+            canonical_ids.push(entity.id);
+            continue;
+        }
+        let simple = entity
+            .name
+            .rsplit(['.', ':'])
+            .next()
+            .unwrap_or(entity.name.as_str())
+            .to_string();
+        groups
+            .entry((entity.span.start_byte, entity.span.end_byte, simple))
+            .or_default()
+            .push(entity.id);
+    }
+    let mut ordered_keys: Vec<(usize, usize, String)> = groups.keys().cloned().collect();
+    ordered_keys.sort();
+    let mut canonical_set: HashMap<EntityId, bool> = HashMap::new();
+    let mut alias_to_canonical: HashMap<EntityId, EntityId> = HashMap::new();
+    for key in ordered_keys {
+        let ids = groups.remove(&key).unwrap_or_default();
+        if ids.len() <= 1 {
+            if let Some(id) = ids.first() {
+                canonical_set.insert(*id, true);
+            }
+            continue;
+        }
+        let mut best = ids[0];
+        let mut best_score = 0u8;
+        let mut first = true;
+        for id in &ids {
+            let score = local_to_entity
+                .get(id)
+                .map(|e| priority(&e.kind))
+                .unwrap_or(0);
+            if first || score > best_score {
+                best_score = score;
+                best = *id;
+                first = false;
+            }
+        }
+        canonical_set.insert(best, true);
+        let mut children_union: Vec<EntityId> = Vec::new();
+        let mut parent_choice: Option<EntityId> = None;
+        for id in &ids {
+            if *id == best {
+                continue;
+            }
+            alias_to_canonical.insert(*id, best);
+        }
+        for id in &ids {
+            if let Some(entity) = local_to_entity.get(id) {
+                if parent_choice.is_none() {
+                    parent_choice = entity.parent;
+                }
+                for child in &entity.children {
+                    if !children_union.contains(child) {
+                        children_union.push(*child);
+                    }
+                }
+            }
+        }
+        if !children_union.is_empty() {
+            merged_children.insert(best, children_union);
+        }
+        merged_parent.insert(best, parent_choice);
+    }
+    for entity in &file.entities {
+        if entity.span.is_available() && canonical_set.contains_key(&entity.id) {
+            canonical_ids.push(entity.id);
+        }
+    }
+    CanonicalEntities {
+        normalized_path: normalize_project_path(&file.path),
+        canonical_ids,
+        alias_to_canonical,
+        merged_children,
+        merged_parent,
     }
 }

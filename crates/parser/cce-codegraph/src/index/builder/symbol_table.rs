@@ -143,6 +143,20 @@ pub struct PreparedSymbolFile {
     is_propagation_candidate: bool,
 }
 
+/// Detached pure-computation half of one streaming symbol build.
+///
+/// Holds only the shared builder, so worker threads can prepare files while
+/// the mutable [`SymbolBuildSession`] stays on the applying thread.
+pub struct SymbolFilePreparer<'a> {
+    owner: &'a SymbolTableBuilder,
+}
+
+impl<'a> SymbolFilePreparer<'a> {
+    pub fn new(owner: &'a SymbolTableBuilder) -> Self {
+        Self { owner }
+    }
+}
+
 /// One streaming symbol-table build. Files are fed in spool order and
 /// released after registration; only the resulting symbol indexes are kept.
 pub struct SymbolBuildSession<'a> {
@@ -237,12 +251,21 @@ impl<'a> SymbolBuildSession<'a> {
         self.apply_file(prepared, file, project_symbols)
     }
 
-    /// Pure-computation half of [`Self::add_file`]: module table
-    /// construction, import/re-export wiring, type index, two-pass
-    /// inference, overload harvest and flat symbol rows. Shares no mutable
-    /// session state, so worker threads can run it concurrently while the
-    /// main thread applies results in spool order.
+    /// Pure-computation half of [`Self::add_file`]; the computation lives on
+    /// [`SymbolFilePreparer`] so worker threads can run it while the main
+    /// thread owns this session mutably.
     pub fn prepare_file(
+        &self,
+        file: &ParsedFile,
+        project_symbols: &ProjectSymbolTable,
+    ) -> Result<PreparedSymbolFile, String> {
+        SymbolFilePreparer::new(self.owner).prepare(file, project_symbols)
+    }
+}
+
+impl<'a> SymbolFilePreparer<'a> {
+    /// Compute one file's registration inputs without touching shared state.
+    pub fn prepare(
         &self,
         file: &ParsedFile,
         project_symbols: &ProjectSymbolTable,
@@ -360,7 +383,9 @@ impl<'a> SymbolBuildSession<'a> {
             is_propagation_candidate,
         })
     }
+}
 
+impl<'a> SymbolBuildSession<'a> {
     /// Ordering-sensitive half of [`Self::add_file`]: local-table disk
     /// write, package installation inside the build transaction,
     /// context registration with propagator insertion and flat-symbol
@@ -412,7 +437,6 @@ impl<'a> SymbolBuildSession<'a> {
         if path_collision {
             self.owner.record_module_path_conflict();
         }
-        let type_ctx = prepared.type_ctx;
         if self.stream_contexts {
             // Persist the resident context before forgetting it: the
             // resolution pass deserializes this snapshot instead of
@@ -553,6 +577,11 @@ impl SymbolTableBuilder {
         self.build_view
             .as_ref()
             .and_then(|view| view.module_type_index(path))
+    }
+
+    /// Detached preparer for the parallel registration pass.
+    pub fn preparer(&self) -> SymbolFilePreparer<'_> {
+        SymbolFilePreparer::new(self)
     }
 
     /// Open the per-file build transaction. Local-table writes always happen
@@ -1212,5 +1241,95 @@ mod tests {
             "harvested parameter types survive streaming forget: {candidates:?}"
         );
         assert!(candidates.iter().all(|c| c.arity.known));
+    }
+
+    #[test]
+    fn parallel_prepare_matches_sequential_streaming_registration() {
+        // Workers prepare files concurrently while the main thread applies
+        // them in spool order; the resulting symbol indexes must match the
+        // sequential registration path exactly.
+        let build = |parallel: bool| {
+            let root = tempfile::tempdir().expect("temp dir");
+            let store = Arc::new(
+                BuildRelationStore::new(root.path().join("symbols.sqlite3"))
+                    .expect("store must open"),
+            );
+            let view = Arc::new(BuildSymbolView::new(
+                Arc::clone(&store),
+                &cce_config::SymbolResolutionConfig::default(),
+            ));
+            let project = ProjectSymbolTable::new(PathBuf::from("/project"));
+            project.attach_build_view(Arc::clone(&view));
+            let files: Vec<ParsedFile> = (0..6)
+                .map(|index| {
+                    let mut file = ParsedFile::new(
+                        Language::Rust,
+                        format!("src/f{index}.rs"),
+                        format!("pub fn f{index}() {{}}"),
+                    );
+                    let mut entity = Entity {
+                        id: EntityId(1),
+                        kind: EntityKind::Function,
+                        name: format!("f{index}"),
+                        modifiers: vec!["pub".to_string()],
+                        ..Entity::default()
+                    };
+                    entity.span = Span::default();
+                    file.add_entity(entity);
+                    file
+                })
+                .collect();
+
+            let mut builder = SymbolTableBuilder::new(PathBuf::from("/project"));
+            builder.with_build_view(Some(Arc::clone(&view)));
+            let mut session = builder.begin_streaming_build();
+            if parallel {
+                let preparer = builder.preparer();
+                let prepared: Vec<_> = std::thread::scope(|scope| {
+                    let handles: Vec<_> = files
+                        .iter()
+                        .map(|file| {
+                            let preparer = &preparer;
+                            let project = &project;
+                            scope.spawn(move || preparer.prepare(file, project).expect("prepare"))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| handle.join().expect("prepare worker"))
+                        .collect()
+                });
+                for (prepared, file) in prepared.into_iter().zip(files.iter()) {
+                    session
+                        .apply_file(prepared, file, &project)
+                        .expect("apply prepared file");
+                }
+            } else {
+                for file in &files {
+                    session.add_file(file, &project).expect("file registration");
+                }
+            }
+            session.finish(&project);
+            (root, store, project, files)
+        };
+
+        let (_root_seq, store_seq, project_seq, files) = build(false);
+        let (_root_par, store_par, project_par, _files) = build(true);
+
+        assert_eq!(store_seq.module_count(), store_par.module_count());
+        assert_eq!(
+            format!("{:?}", project_seq.capacity_counts()),
+            format!("{:?}", project_par.capacity_counts())
+        );
+        for file in &files {
+            for project in [&project_seq, &project_par] {
+                let package = project
+                    .get_package_for_file(&file.path)
+                    .expect("package routed by file");
+                let module = package.get_module(&file.path).expect("module registered");
+                let name = file.entities[0].name.as_str();
+                assert!(module.has_export(name));
+            }
+        }
     }
 }

@@ -27,6 +27,18 @@ pub trait BuildEntityView: Send + Sync {
 pub trait BuildIndexSink: BuildEntityView {
     fn add_file(&self, file: FileInfo);
     fn allocate_entity_id(&self) -> EntityId;
+    /// Reserve `count` consecutive entity IDs and return the first.
+    ///
+    /// Registration reserves one range per file so a prepared canonical
+    /// entity set receives the same IDs the sequential path assigns.
+    /// `count` is always positive.
+    fn allocate_entity_id_range(&self, count: usize) -> EntityId {
+        let first = self.allocate_entity_id();
+        for _ in 1..count {
+            self.allocate_entity_id();
+        }
+        first
+    }
     fn add_entities_with_paths(&self, entities: Vec<(EntityId, Entity, String)>);
     fn function_contains(&self, id: EntityId) -> bool;
     fn register_symbol_key(
@@ -81,6 +93,10 @@ impl BuildIndexSink for super::core::RelationIndex {
 
     fn allocate_entity_id(&self) -> EntityId {
         super::core::RelationIndex::allocate_entity_id(self)
+    }
+
+    fn allocate_entity_id_range(&self, count: usize) -> EntityId {
+        super::core::RelationIndex::allocate_entity_id_range(self, count)
     }
 
     fn add_entities_with_paths(&self, entities: Vec<(EntityId, Entity, String)>) {

@@ -203,11 +203,13 @@ pub struct RelationConfig {
     /// large directories (`target/`, `node_modules/`, `.git/`, etc.).
     pub manifest_scan_depth: usize,
 
-    /// Worker count for the parallel symbol-register pass (0 = automatic) (affects index construction).
+    /// Worker count for the parallel registration passes (0 = automatic) (affects index construction).
     ///
-    /// Zero picks the shared spool parallelism derived from the entry count;
-    /// one forces the sequential path so equivalence tests can compare the
-    /// two registration orders bit for bit.
+    /// The symbol and entity registration passes prepare files on worker
+    /// threads and apply them in spool order. Zero picks the shared spool
+    /// parallelism derived from the entry count; one forces the sequential
+    /// path so equivalence tests can compare both registration orders bit
+    /// for bit.
     #[serde(default)]
     pub symbol_register_parallel: usize,
 
@@ -241,6 +243,7 @@ impl Default for RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            symbol_register_parallel: 0,
             semantic: SemanticIndexConfig::default(),
             index: IndexConfig::default(),
             artifact_chunk_bytes: default_artifact_chunk_bytes(),
@@ -309,6 +312,7 @@ impl RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            symbol_register_parallel: 0,
             semantic: SemanticIndexConfig::default(),
             index: IndexConfig::small_codebase(),
             artifact_chunk_bytes: default_artifact_chunk_bytes(),
@@ -327,6 +331,7 @@ impl RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            symbol_register_parallel: 0,
             semantic: SemanticIndexConfig::default(),
             index: IndexConfig::large_codebase(),
             artifact_chunk_bytes: 16 * 1024 * 1024,
@@ -345,6 +350,7 @@ impl RelationConfig {
             plugin_symbols_enabled: false,
             plugin_symbol_extract_enabled: false,
             manifest_scan_depth: 0,
+            symbol_register_parallel: 0,
             semantic: SemanticIndexConfig::disabled(),
             index: IndexConfig::disabled(),
             artifact_chunk_bytes: default_artifact_chunk_bytes(),
