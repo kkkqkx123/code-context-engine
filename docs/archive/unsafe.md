@@ -44,30 +44,6 @@ Auto-generated Rust bindings for the vendored tree-sitter grammar. Follows the s
 
 **Status:** External — vendored third-party code, not maintained in this repo.
 
-## 4. SIMD Distance Kernels (simvec)
-
-**Files:**
-- `crates/simvec/src/distance/avx2.rs`
-- `crates/simvec/src/distance/avx512.rs`
-- `crates/simvec/src/distance/neon.rs`
-- `crates/simvec/src/distance/kernel.rs`
-
-Hand-written x86-64 (AVX2+FMA, AVX-512F+DQ+VL) and aarch64 (NEON) distance
-kernels. Each kernel entry point carries `#[target_feature]` and is only
-invoked after its runtime probe (`is_x86_feature_detected!` /
-`is_aarch64_feature_detected!`) succeeds; `kernel::selected()` resolves the
-preferred available kernel once per process and every call site dispatches
-through it, so an unsupported instruction stream is unreachable. Slice
-arguments must have equal length; the kernels use unaligned loads
-(`_mm512_loadu_ps`, `vld1q_f32`), pointer-offset prefetch hints, and (on
-aarch64) one inline-asm prefetch (`prfm pldl1keep`, a pure cache hint safe
-on all ARMv8 CPUs). On non-aarch64 hosts the `neon` module compiles to a
-thin safe wrapper over the scalar baseline. Differential tests pin each
-kernel against the naive baseline within `1e-4`.
-
-**Status:** Necessary — direct SIMD intrinsics and inline asm for vector
-distance evaluation (low-level operation).
-
 ## 7. Batch-Gap Arena Trim (`malloc_trim`)
 
 **Files:**
@@ -99,38 +75,6 @@ compaction free-space probe (§5 region).
 
 **Status:** Necessary — `statvfs` is the only portable free-space query;
 no allocator or memory-model interaction.
-
-## 5. Memory-Mapped Files and Byte Reinterpretation (simvec)
-
-**Files:**
-- `crates/simvec/src/storage/directory.rs` (`keys.bin` / `payloads.bin` views)
-- `crates/simvec/src/storage/vectors.rs` (dense `vectors.bin` segments)
-- `crates/simvec/src/storage/quant.rs` (quantized `quant.bin` segments)
-- `crates/simvec/src/storage/payload_store/pages.rs` (payload data pages)
-- `crates/simvec/src/storage/compaction.rs` (volume space probe)
-- `crates/simvec/src/index/hnsw.rs`, `crates/simvec/src/index.rs` (test-only mmap helpers)
-
-`memmap2::Mmap::map` / `MmapOptions` are unsafe by contract: the caller
-guarantees the file is not truncated by another process while mapped. Every
-collection file is sized up front (`set_len` on create/grow, `replace_from`
-swaps in a complete temp file via rename) and never shortened in place, so the
-mapped range stays backed for the lifetime of the mapping. Readers hold the
-mapping behind an `ArcSwap` published only after the file is complete.
-
-`vectors.rs` reinterprets an `&[f32]` slice as `&[u8]` (and back) for the
-positional `pwrite` of one dense column. `f32` has a fully defined bit pattern
-(all bit values are valid), alignment is unchanged, and the length is derived
-from the same slice, so the cast cannot produce out-of-bounds access or
-misaligned reads.
-
-`compaction.rs` calls `libc::statvfs` on the collection directory to learn how
-many bytes the volume still has free before compaction writes its temp files;
-`statvfs` is zero-initialised before the call and its result is only read when
-the call returns 0. A failure is treated as "unknown", which lets compaction
-proceed and surface the real I/O error instead of refusing on a probe failure.
-
-**Status:** Necessary — mmap and raw byte views are the storage engine's
-I/O substrate, and `statvfs` is the only portable free-space query.
 
 ## 6. Windows Tray Window Visibility
 

@@ -26,7 +26,7 @@ The CCE native plugin ABI is defined in `crates/app/cce-plugin-sdk/include/cce_p
 
 ## Project Overview
 
-The project is a server + CLI application developed in `Rust` for codebase indexing. It splits code files into entities (using tree-sitter as AST parser), groups related entities, converts them into natural language, then hands the result to the embedder (LLM service) to produce vectors. Vectors are stored in a configurable vector backend: the default is an embedded local engine (`crates/simvec`, mmap + WAL + HNSW, zero external dependency); external Qdrant stays available for large-scale deployments (`database.vector_backend = "qdrant"`). Switching backends requires a full reindex; no cross-backend migration.
+The project is a server + CLI application developed in `Rust` for codebase indexing. It splits code files into entities (using tree-sitter as AST parser), groups related entities, converts them into natural language, then hands the result to the embedder (LLM service) to produce vectors. Vectors are stored in a configurable vector backend: the default is an embedded local engine (`simvec` crate v0.2.2, mmap + WAL + HNSW, zero external dependency); external Qdrant stays available for large-scale deployments (`database.vector_backend = "qdrant"`). Switching backends requires a full reindex; no cross-backend migration.
 
 Beside vector-based query, the project also provides BM25 full-text search based on tantivy, and relationship queries (symbol table, call chains, dependencies) based on an inverted index stored in SQLite.
 
@@ -55,7 +55,6 @@ Crates: cce-admission, cce-api, cce-client, cce-cli, cce-gateway, cce-mcp, cce-o
 ### Git Submodules
 - `crates/tantivy` — Vendored tantivy fork (https://github.com/kkkqkx123/tantivy.git)
 - `crates/app/cce-e2e-tests` — E2E test suite, source code merged into this repository; only `fixtures/` is a submodule (https://github.com/kkkqkx123/cce-e2e-fixtures.git)
-- `crates/simvec` — Embedded local vector engine (https://github.com/kkkqkx123/simvec.git), a workspace member: run its tests/benches with `cargo test -p simvec` / `cargo bench -p simvec`
 
 ## Command Execution
 

@@ -1,6 +1,6 @@
 //! Embedded local vector storage.
 //!
-//! Wraps the vendored `simvec` engine (`crates/simvec`) behind the shared
+//! Wraps the published `simvec` crate (v0.2.2) behind the shared
 //! `VectorStorage` contract. One logical collection (same name as the Qdrant
 //! branch) holds all projects isolated by `group_id` payload, so generation,
 //! grouping and truncation semantics stay identical across backends.

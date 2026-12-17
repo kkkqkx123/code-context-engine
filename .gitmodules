@@ -1,10 +1,6 @@
 [submodule "crates/tantivy"]
 	path = crates/tantivy
 	url = https://github.com/kkkqkx123/tantivy.git
-[submodule "crates/simvec"]
-	path = crates/simvec
-	url = https://github.com/kkkqkx123/simvec.git
-	branch = main
 [submodule "crates/infra/llm-suite"]
 	path = crates/infra/llm-suite
 	url = https://github.com/kkkqkx123/llm-suite.git

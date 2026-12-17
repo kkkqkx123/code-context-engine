@@ -3,7 +3,6 @@ exclude = [
     "crates/infra/llm-suite",
     "crates/gpui-kit",
     "crates/app/cce-desktop",
-    "crates/simvec",
 ]
 members = [
     # core
@@ -33,8 +32,6 @@ members = [
     "crates/infra/cce-storage-metadb-pg",
     "crates/infra/cce-scanner",
     "crates/infra/cce-ingest-transfer",
-    # local vector engine (git submodule: https://github.com/kkkqkx123/simvec)
-    # It owns a nested workspace; keep it out of this member list.
     # encoding detection (git remote: https://github.com/kkkqkx123/encoding-guess)
     "crates/encoding-guess",
     # app
@@ -222,7 +219,7 @@ cce-storage-bm25 = { path = "crates/infra/cce-storage-bm25" }
 cce-storage-vector-qdrant = { path = "crates/infra/cce-storage-vector-qdrant" }
 cce-storage-vector-local = { path = "crates/infra/cce-storage-vector-local" }
 cce-storage-metadb-sqlite = { path = "crates/infra/cce-storage-metadb-sqlite" }
-simvec = { path = "crates/simvec" }
+simvec = "0.2.2"
 
 # MCP SDK (official modelcontextprotocol/rust-sdk).
 rmcp = "3.4"

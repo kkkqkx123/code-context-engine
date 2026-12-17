@@ -109,7 +109,7 @@ scp devs:/data/kkkqkx/cce/check-<sha>.log .bench_logs/
 
 - 覆盖解压不删除远端多余文件：改名或删除源文件后，需手动删除远端对应文件，
   否则旧文件仍会被编译。基准性结论以前建议用空目录全新解压一次复核。
-- submodule（tantivy、simvec、llm-suite、gpui-kit、encoding-guess、
+- submodule（tantivy、llm-suite、gpui-kit、encoding-guess、
   各 tree-sitter 语法包、cce-e2e-tests）以包内 checkout 为准：
   升级 submodule 后必须走压缩包全量同步。
 - submodule 目录同步前先删远端旧目录再解压：上游发生文件改名/删除时
