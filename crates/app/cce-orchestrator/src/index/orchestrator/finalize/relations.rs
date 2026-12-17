@@ -623,6 +623,22 @@ impl IndexOrchestrator {
                                 ctx.stages.relation_publish_load_ms = publication.load_ms;
                                 trace_rss("publish_done");
                                 ctx.published_relation_epoch = Some(publication.relation_epoch);
+                                // Convert the operation-local spool into a
+                                // per-epoch parse input cache so hot updates
+                                // can load unchanged dependents without
+                                // reparsing them. Retention failures are
+                                // non-fatal: the next hot update falls back
+                                // to full reparsing.
+                                if let Some(spool) = ctx.relation_spool.as_mut()
+                                    && let Err(error) = spool
+                                        .retain_as_parse_cache(publication.relation_epoch)
+                                {
+                                    tracing::warn!(
+                                        epoch = publication.relation_epoch,
+                                        error = %error,
+                                        "Failed to retain relation spool as parse input cache"
+                                    );
+                                }
                                 // Retain the publisher's product for read-only
                                 // queries; the round-local builder is retired
                                 // here (dropped) and never touched again, so

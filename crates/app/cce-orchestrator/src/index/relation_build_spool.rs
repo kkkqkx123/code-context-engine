@@ -119,10 +119,20 @@ impl RelBuildEntrySnapshot {
 /// Operation-local, disk-backed parsed-file storage for relation construction.
 ///
 /// Entries are retained in insertion order so all later passes are
-/// deterministic. The directory is removed when the spool is dropped.
+/// deterministic. The directory is removed when the spool is dropped, unless
+/// [`Self::retain_as_parse_cache`] converted it into a per-epoch parse input
+/// cache for hot-update reuse first.
 pub(crate) struct RelationBuildSpool {
     directory: PathBuf,
     entries: Vec<PathBuf>,
+    /// Project-relative path of each entry, aligned with `entries` order so
+    /// the retained parse-input cache manifest can address them without
+    /// decoding every snapshot.
+    paths: Vec<String>,
+    project_id: i64,
+    /// Set once the directory was renamed into the parse-input cache; the
+    /// Drop cleanup must then leave it on disk.
+    retained: bool,
     project_symbols: ProjectSymbolTable,
 }
 
@@ -156,6 +166,9 @@ impl RelationBuildSpool {
         Ok(Self {
             directory,
             entries: Vec::new(),
+            paths: Vec::new(),
+            project_id,
+            retained: false,
             project_symbols,
         })
     }
@@ -173,6 +186,7 @@ impl RelationBuildSpool {
         writer.write_all(&encoded)?;
         writer.flush()?;
         self.entries.push(entry_path);
+        self.paths.push(parsed.path.clone());
         Ok(())
     }
 
@@ -433,11 +447,91 @@ impl RelationBuildSpool {
         &self.project_symbols
     }
 
+    /// Convert the spool into a per-epoch parse input cache for hot updates.
+    ///
+    /// The operation-local directory is renamed to
+    /// `.cce/parse-input-cache-{project_id}-{epoch}` and a manifest mapping
+    /// project-relative paths to entry indexes is written alongside, so a
+    /// later hot update can load unchanged dependents without reparsing
+    /// them. Older generations are pruned (the newest two are kept). The
+    /// Drop cleanup skips the renamed directory.
+    pub(crate) fn retain_as_parse_cache(
+        &mut self,
+        epoch: i64,
+    ) -> Result<(), RelationBuildSpoolError> {
+        let Some(parent) = self.directory.parent() else {
+            return Err(RelationBuildSpoolError::Serialization(
+                "spool directory has no parent".to_string(),
+            ));
+        };
+        let cache_dir = parent.join(format!("parse-input-cache-{}-{}", self.project_id, epoch));
+        if cache_dir.exists() {
+            // A cache for this epoch already exists (a re-published full
+            // build): drop the previous one before the rename.
+            fs::remove_dir_all(&cache_dir)?;
+        }
+        fs::rename(&self.directory, &cache_dir)?;
+        let manifest = ParseInputCacheManifest {
+            epoch,
+            entries: self
+                .paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| (path.clone(), index))
+                .collect(),
+        };
+        let manifest_path = cache_dir.join("manifest.json");
+        let file = File::create(&manifest_path)?;
+        serde_json::to_writer(std::io::BufWriter::new(file), &manifest)
+            .map_err(|e| RelationBuildSpoolError::Serialization(e.to_string()))?;
+        self.retained = true;
+        let cache_root = self.directory.clone();
+        Self::prune_parse_input_caches(&cache_root, self.project_id);
+        self.directory = cache_dir;
+        Ok(())
+    }
+
+    /// Delete all but the newest two parse-input cache generations.
+    fn prune_parse_input_caches(parent: &Path, project_id: i64) {
+        let prefix = format!("parse-input-cache-{project_id}-");
+        let Ok(entries) = fs::read_dir(parent) else {
+            return;
+        };
+        let mut generations: Vec<(i64, PathBuf)> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter_map(|path| {
+                let name = path.file_name()?.to_str()?;
+                let epoch = name.strip_prefix(&prefix)?.parse::<i64>().ok()?;
+                Some((epoch, path))
+            })
+            .collect();
+        if generations.len() <= 2 {
+            return;
+        }
+        generations.sort_by_key(|(epoch, _)| *epoch);
+        let outdated = generations.len().saturating_sub(2);
+        for (_, path) in generations.into_iter().take(outdated) {
+            if let Err(error) = fs::remove_dir_all(&path) {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "Failed to prune outdated parse input cache generation"
+                );
+            }
+        }
+    }
+
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
     }
 
     fn cleanup(&mut self) {
+        if self.retained {
+            // The directory was converted into a parse input cache and must
+            // survive this spool.
+            return;
+        }
         if self.directory.exists()
             && let Err(error) = fs::remove_dir_all(&self.directory)
         {
@@ -454,6 +548,71 @@ impl RelationBuildSpool {
 impl Drop for RelationBuildSpool {
     fn drop(&mut self) {
         self.cleanup();
+    }
+}
+
+/// Manifest of a retained parse input cache generation.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ParseInputCacheManifest {
+    epoch: i64,
+    entries: std::collections::HashMap<String, usize>,
+}
+
+/// Read-only accessor for a retained parse input cache.
+///
+/// A full build leaves its spooled parsed inputs behind (per project and
+/// relation epoch); a hot update loads unchanged dependents from here instead
+/// of reparsing them. The caller stays responsible for content-hash drift
+/// validation against the active baseline before using a cached file.
+pub(crate) struct ParseInputCache {
+    epoch: i64,
+    entries: std::collections::HashMap<String, usize>,
+    directory: PathBuf,
+}
+
+impl ParseInputCache {
+    /// Open the newest cache generation for the project, if any.
+    ///
+    /// Read-only: pruning is owned by [`RelationBuildSpool::retain_as_parse_cache`]
+    /// (a mutually exclusive full-build operation), so a concurrent hot update
+    /// never deletes a generation another operation may still be reading.
+    pub(crate) fn open_newest(project_root: &Path, project_id: i64) -> Option<Self> {
+        let base = project_root.join(".cce");
+        let prefix = format!("parse-input-cache-{project_id}-");
+        let mut generations: Vec<(i64, PathBuf)> = fs::read_dir(&base)
+            .ok()?
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter_map(|path| {
+                let name = path.file_name()?.to_str()?;
+                let epoch = name.strip_prefix(&prefix)?.parse::<i64>().ok()?;
+                Some((epoch, path))
+            })
+            .collect();
+        generations.sort_by_key(|(epoch, _)| *epoch);
+        let newest = generations.pop()?.1;
+        let manifest_path = newest.join("manifest.json");
+        let manifest: ParseInputCacheManifest =
+            serde_json::from_reader(File::open(&manifest_path).ok()?).ok()?;
+        Some(Self {
+            epoch: manifest.epoch,
+            entries: manifest.entries,
+            directory: newest,
+        })
+    }
+
+    /// Relation epoch the cache generation was retained for.
+    #[allow(dead_code)]
+    pub(crate) fn epoch(&self) -> i64 {
+        self.epoch
+    }
+
+    /// Decode the cached parsed file for a project-relative path, if cached.
+    pub(crate) fn lookup(&self, path: &str) -> Option<ParsedFile> {
+        let index = self.entries.get(path)?;
+        let encoded = fs::read(self.directory.join(format!("{:020}.bin", index))).ok()?;
+        let snapshot: RelBuildEntrySnapshot = deserialize_from_cache(&encoded).ok()?;
+        Some(snapshot.to_parsed())
     }
 }
 
@@ -705,5 +864,73 @@ mod tests {
             .expect("spool dir should be readable")
             .count();
         assert_eq!(remaining, 0, "orphaned entries must be cleaned up");
+    }
+
+    #[test]
+    fn retained_parse_cache_survives_drop_and_serves_lookups() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let project_root = root.path().join("project");
+        let mut spool = {
+            let project_symbols = ProjectSymbolTable::new(PathBuf::from("."));
+            RelationBuildSpool::new(1, &project_root, project_symbols)
+                .expect("spool should be created")
+        };
+        let parsed = sample_snapshot().to_parsed();
+        spool.append(&parsed).expect("append should succeed");
+        spool
+            .retain_as_parse_cache(7)
+            .expect("retain should succeed");
+
+        // Drop must not remove the retained cache directory.
+        drop(spool);
+        let cache =
+            ParseInputCache::open_newest(&project_root, 1).expect("cache should be openable");
+        let loaded = cache
+            .lookup("src/lib.rs")
+            .expect("cached entry should be found");
+        assert_eq!(loaded.path, "src/lib.rs");
+        assert_eq!(
+            loaded.source.as_ref(),
+            "fn alpha() {} pub fn beta() {}",
+            "the cached parse must round-trip the spooled source"
+        );
+        assert!(cache.lookup("src/missing.rs").is_none());
+    }
+
+    #[test]
+    fn open_newest_selects_latest_generation_without_deleting_others() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let project_root = root.path().join("project");
+        let base = project_root.join(".cce");
+        fs::create_dir_all(base.join("parse-input-cache-1-3")).expect("gen 3");
+        fs::create_dir_all(base.join("parse-input-cache-1-5")).expect("gen 5");
+        fs::create_dir_all(base.join("parse-input-cache-1-9")).expect("gen 9");
+        fs::create_dir_all(base.join("parse-input-cache-2-9")).expect("other project");
+        // Only the newest generation carries a manifest.
+        let manifest = ParseInputCacheManifest {
+            epoch: 9,
+            entries: std::collections::HashMap::new(),
+        };
+        serde_json::to_writer(
+            std::io::BufWriter::new(
+                File::create(base.join("parse-input-cache-1-9").join("manifest.json"))
+                    .expect("manifest file"),
+            ),
+            &manifest,
+        )
+        .expect("manifest write");
+
+        let cache = ParseInputCache::open_newest(&project_root, 1)
+            .expect("newest generation should open");
+        assert_eq!(cache.epoch(), 9);
+        // Selection is read-only: older generations stay on disk for pruning
+        // at the next full-build retention point.
+        assert!(base.join("parse-input-cache-1-3").exists());
+        assert!(base.join("parse-input-cache-1-5").exists());
+        assert!(base.join("parse-input-cache-1-9").exists());
+        assert!(
+            base.join("parse-input-cache-2-9").exists(),
+            "other projects' caches must be left alone"
+        );
     }
 }

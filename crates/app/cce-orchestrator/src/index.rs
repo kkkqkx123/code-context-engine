@@ -24,6 +24,7 @@ mod options;
 mod orchestrator;
 mod relation_base_cache;
 mod relation_build_spool;
+pub(crate) use relation_build_spool::ParseInputCache;
 pub mod relation_publisher;
 pub mod resolution_pipeline;
 mod result;

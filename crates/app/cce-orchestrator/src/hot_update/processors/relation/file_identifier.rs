@@ -252,7 +252,7 @@ impl RelationUpdateProcessor {
         index: &V,
         changed_files: &HashSet<String>,
         max_depth: usize,
-    ) -> HashSet<String> {
+    ) -> (HashSet<String>, bool) {
         support_collect_candidate_dependents(index, changed_files, max_depth)
     }
 }

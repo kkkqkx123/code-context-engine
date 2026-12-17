@@ -2,7 +2,7 @@
 
 use super::state::RelationUpdateProcessor;
 use futures::stream::{self, StreamExt};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::hot_update::error::{HotUpdateError, Result};
@@ -61,6 +61,13 @@ impl RelationUpdateProcessor {
         // Cache the config fingerprint across CAS retries so the per-builder
         // sort+hash is paid only once per hot-update operation.
         let mut cached_config_fingerprint: Option<String> = None;
+        // Dependents parsed during any attempt, keyed by project-relative
+        // path: the map outlives the retry loop so a CAS conflict reuses the
+        // already-parsed files (re-validated by hash) instead of reparsing.
+        let mut reparsed_dependents: HashMap<
+            String,
+            (cce_types::ParsedFile, Option<String>),
+        > = HashMap::new();
 
         for attempt in 0..MAX_RETRIES {
             if attempt > 0 {
@@ -149,11 +156,23 @@ impl RelationUpdateProcessor {
                 }
             }
             let dependents = if self.dependency_propagation_enabled {
-                Self::collect_candidate_dependents(
+                let (collected, frontier_truncated) = Self::collect_candidate_dependents(
                     &*base_view,
                     &changed_files,
                     self.max_propagation_depth,
-                )
+                );
+                // Iterative-deepening guard: the frontier reached beyond the
+                // configured depth, so deep-layer dependents whose edges may
+                // point at changed signatures would be silently stale. Reject
+                // the candidate (full rebuild heals it) instead of truncating.
+                if frontier_truncated {
+                    return Err(HotUpdateError::relation(format!(
+                        "dependency propagation frontier exceeded max_propagation_depth ({}); \
+                         rejecting the candidate so a full rebuild covers the deep dependents",
+                        self.max_propagation_depth
+                    )));
+                }
+                collected
             } else {
                 HashSet::new()
             };
@@ -184,7 +203,102 @@ impl RelationUpdateProcessor {
                 // and would fail the whole rebuild).
                 .filter(|dependent| !LanguageInfo::detect_from_path(dependent).is_document_like())
                 .collect();
-            let parse_futures = pending_dependents.into_iter().map(|dependent| {
+            // Cross-attempt reuse: a dependent parsed under a previous
+            // baseline is reused after a cheap re-hash against the current
+            // one, so a CAS conflict never reparses dependents it already
+            // loaded. Only dependents new to this operation pay a parse.
+            // Unchanged dependents left by the last full build load from the
+            // retained parse input cache (hash-validated) instead of being
+            // reparsed either.
+            let parse_cache =
+                crate::index::ParseInputCache::open_newest(&project_root, project_id);
+            let mut reusable: Vec<(String, cce_types::ParsedFile)> = Vec::new();
+            let mut cache_hits: Vec<(String, cce_types::ParsedFile, String)> = Vec::new();
+            let mut to_parse: Vec<String> = Vec::new();
+            for dependent in pending_dependents {
+                let source_path = project_root.join(&dependent);
+                if let Some((parsed, cached_hash)) = reparsed_dependents.get(&dependent) {
+                    if !source_path.exists() {
+                        return Err(HotUpdateError::relation(format!(
+                            "dependent file required for relation rebuild is missing: {}",
+                            source_path.display()
+                        )));
+                    }
+                    // Re-validate against the CURRENT baseline: the content
+                    // hash is compared with the committed file hash, and the
+                    // cached parse must describe the same on-disk content.
+                    let content = cce_scanner::read_verified_utf8(&source_path, None)
+                        .await
+                        .map_err(|e| {
+                            HotUpdateError::relation(format!(
+                                "Failed to read dependent {}: {e}",
+                                source_path.display()
+                            ))
+                        })?;
+                    let disk_hash = cce_utils::hash::calculate_hash(content.as_bytes());
+                    if let Some(message) = Self::dependent_content_drift_error(
+                        &source_path,
+                        &dependent,
+                        Some(&disk_hash),
+                        &base_view,
+                    ) {
+                        return Err(HotUpdateError::relation(message));
+                    }
+                    if cached_hash.as_deref() == Some(&disk_hash) {
+                        reusable.push((dependent, parsed.clone()));
+                        continue;
+                    }
+                    // The cached parse no longer matches the disk content;
+                    // fall through to a fresh parse.
+                    to_parse.push(dependent);
+                } else if let Some(parsed) = parse_cache
+                    .as_ref()
+                    .and_then(|cache| cache.lookup(&dependent))
+                {
+                    // Cache hit: reading and hashing the file is far cheaper
+                    // than a tree-sitter reparse. The same drift guard as the
+                    // reparse path applies — the on-disk content must match
+                    // the base snapshot — and the cached parse must describe
+                    // exactly that content.
+                    let source_path = project_root.join(&dependent);
+                    if !source_path.exists() {
+                        return Err(HotUpdateError::relation(format!(
+                            "dependent file required for relation rebuild is missing: {}",
+                            source_path.display()
+                        )));
+                    }
+                    let content = cce_scanner::read_verified_utf8(&source_path, None)
+                        .await
+                        .map_err(|e| {
+                            HotUpdateError::relation(format!(
+                                "Failed to read dependent {}: {e}",
+                                source_path.display()
+                            ))
+                        })?;
+                    let disk_hash = cce_utils::hash::calculate_hash(content.as_bytes());
+                    if let Some(message) = Self::dependent_content_drift_error(
+                        &source_path,
+                        &dependent,
+                        Some(&disk_hash),
+                        &base_view,
+                    ) {
+                        return Err(HotUpdateError::relation(message));
+                    }
+                    if parsed.file_hash.as_deref() == Some(&disk_hash) {
+                        cache_hits.push((dependent, parsed, disk_hash));
+                    } else {
+                        // Stale cache generation: parse fresh instead.
+                        to_parse.push(dependent);
+                    }
+                } else {
+                    to_parse.push(dependent);
+                }
+            }
+            for (dependent, parsed, disk_hash) in cache_hits {
+                reparsed_dependents.insert(dependent.clone(), (parsed.clone(), Some(disk_hash)));
+                reusable.push((dependent, parsed));
+            }
+            let parse_futures = to_parse.into_iter().map(|dependent| {
                 let source_path = project_root.join(&dependent);
                 let fp = Arc::clone(&file_processor);
                 let base_view = Arc::clone(&base_view);
@@ -223,7 +337,7 @@ impl RelationUpdateProcessor {
                     // `reparse_file` already keyed the parse on the
                     // project-relative identity (`dependent`), so the result
                     // can flow into the relation build unchanged.
-                    Ok(result.parsed_file)
+                    Ok((dependent, result.parsed_file, result.content_hash))
                 }
             });
             let results = stream::iter(parse_futures)
@@ -232,9 +346,16 @@ impl RelationUpdateProcessor {
                 .await;
             for result in results {
                 match result {
-                    Ok(parsed) => parsed_files.push(parsed),
+                    Ok((dependent, parsed, content_hash)) => {
+                        reparsed_dependents
+                            .insert(dependent, (parsed.clone(), content_hash));
+                        parsed_files.push(parsed);
+                    }
                     Err(e) => return Err(e),
                 }
+            }
+            for (_, parsed) in reusable {
+                parsed_files.push(parsed);
             }
 
             let mut replaced_files = changed_files;
