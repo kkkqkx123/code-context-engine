@@ -77,15 +77,14 @@ impl ProjectSymbolTable {
             qualified_name.to_string(),
             allow_last_segment_fallback,
         );
-        // LRU cache requires &mut for get (to update access order), so use try_lock
-        if let Some(mut cache) = self.resolution_cache.try_lock()
-            && let Some(result) = cache.get(&cache_key)
-        {
+        // LRU cache requires &mut for get (to update access order), so the
+        // shard lookup uses a non-blocking lock.
+        if let Some(result) = self.resolution_cache.get(&cache_key) {
             // Cache hit: record metric if available
             if let Some(metrics) = self.metrics_sink.read().ok().and_then(|g| g.clone()) {
                 metrics.resolution_cache_hit_total.increment();
             }
-            return result.clone();
+            return result;
         }
 
         // Multi-segment qualified misses are cached separately so repeat
@@ -163,15 +162,12 @@ impl ProjectSymbolTable {
         }
     }
 
-    /// Insert a positive result into the LRU resolution cache.
+    /// Insert a positive result into the sharded LRU resolution cache.
     ///
-    /// The LRU cache automatically evicts the least-recently-used entry
-    /// when capacity is reached, replacing the previous manual batch-eviction
-    /// logic.
+    /// The shard's LRU cache automatically evicts the least-recently-used
+    /// entry when its capacity is reached.
     fn cache_resolution(&self, key: (String, String, bool), value: Option<SymbolRef>) {
-        if let Some(mut cache) = self.resolution_cache.try_lock() {
-            cache.put(key, value);
-        }
+        self.resolution_cache.put(key, value);
     }
 
     fn resolve_qualified_internal(

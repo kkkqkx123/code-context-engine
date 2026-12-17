@@ -464,23 +464,25 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
             }
             let call_key = (raw_data.src, raw_data.span.start_byte);
             let local_hint = local_hints.get(&call_key).copied();
-            for local_call in local_calls_by_caller
-                .get(&raw_data.src)
-                .map(|calls| calls.iter())
-                .unwrap_or_else(|| [].iter())
-            {
-                if Self::spans_overlap(&local_call.span, &raw_data.span)
-                    && !Self::spans_close(&local_call.span, &raw_data.span)
+            if tracing::enabled!(tracing::Level::WARN) {
+                for local_call in local_calls_by_caller
+                    .get(&raw_data.src)
+                    .map(|calls| calls.iter())
+                    .unwrap_or_else(|| [].iter())
                 {
-                    tracing::warn!(
-                        file = %normalized_path,
-                        caller = ?raw_data.src,
-                        raw_dst = %raw_data.dst_name,
-                        local_callee = %local_call.callee_name,
-                        local_span = ?local_call.span,
-                        raw_span = ?raw_data.span,
-                        "Span mismatch: local_call and raw_relation overlap with different spans"
-                    );
+                    if Self::spans_overlap(&local_call.span, &raw_data.span)
+                        && !Self::spans_close(&local_call.span, &raw_data.span)
+                    {
+                        tracing::warn!(
+                            file = %normalized_path,
+                            caller = ?raw_data.src,
+                            raw_dst = %raw_data.dst_name,
+                            local_callee = %local_call.callee_name,
+                            local_span = ?local_call.span,
+                            raw_span = ?raw_data.span,
+                            "Span mismatch: local_call and raw_relation overlap with different spans"
+                        );
+                    }
                 }
             }
             let resolved_opt = resolver.resolve_with_scope_map(

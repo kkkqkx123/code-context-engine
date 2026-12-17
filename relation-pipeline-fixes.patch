@@ -1,0 +1,856 @@
+diff --git a/crates/app/cce-api/src/models/index.rs b/crates/app/cce-api/src/models/index.rs
+index 5e8e024..3ecff4c 100644
+--- a/crates/app/cce-api/src/models/index.rs
++++ b/crates/app/cce-api/src/models/index.rs
+@@ -42,6 +42,7 @@ pub struct IndexStageTimingsDto {
+     pub symbol_overload_ms: u64,
+     pub symbol_flat_ms: u64,
+     pub symbol_cross_file_ms: u64,
++    pub propagation_not_converged: u64,
+     pub export_spool_ms: u64,
+     pub manifest_ms: u64,
+     pub batch_overhead_ms: u64,
+diff --git a/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs b/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs
+index be12318..d37cbb5 100644
+--- a/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs
++++ b/crates/app/cce-orchestrator/src/index/orchestrator/finalize/relations.rs
+@@ -224,43 +224,93 @@ impl IndexOrchestrator {
+         // is irrelevant and the pass is safely reentrant.
+         if !propagation_candidates.is_empty() {
+             let max_rounds = self.relation_config.max_propagation_depth;
++            // The candidate set is static across rounds, so keep decoded
++            // entries under a bounded residency budget instead of decoding
++            // the same files once per round.
++            const PROPAGATION_DECODE_CACHE_MAX_FILES: usize = 1024;
++            const PROPAGATION_DECODE_CACHE_MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
++            let mut decoded_cache: Vec<Option<cce_types::ParsedFile>> =
++                (0..propagation_candidates.len()).map(|_| None).collect();
++            let mut cached_files = 0usize;
++            let mut cached_source_bytes = 0usize;
+             let mut rounds = 0usize;
++            let mut converged = max_rounds == 0;
++            let mut last_changed_files = 0usize;
+             for _ in 0..max_rounds {
+                 rounds += 1;
+                 let mut changed = false;
+-                for &index in &propagation_candidates {
+-                    match spool.decode_entry(index) {
+-                        Ok(parsed) => {
+-                            let persisted = symbol_view.module_type_index(&parsed.path);
+-                            install_type_context(
+-                                &parsed,
+-                                project_symbols,
+-                                persisted,
+-                                symbol_view.store().inference_context(&parsed.path),
+-                            );
+-                            changed |= project_symbols.insert_cross_file_for_file(&parsed);
+-                            // Refresh the stored snapshot so the resolution
+-                            // pass sees the propagated version.
+-                            if let Some(ctx) =
+-                                project_symbols.get_type_inference_context(&parsed.path)
+-                            {
+-                                symbol_view
+-                                    .store()
+-                                    .write_inference_context(&parsed.path, &ctx);
++                let mut changed_files = 0usize;
++                for (position, &index) in propagation_candidates.iter().enumerate() {
++                    let decoded_unretained: Option<cce_types::ParsedFile> =
++                        if decoded_cache[position].is_none() {
++                            match spool.decode_entry(index) {
++                                Ok(parsed) => {
++                                    let source_bytes = parsed.source.len();
++                                    if cached_files < PROPAGATION_DECODE_CACHE_MAX_FILES
++                                        && cached_source_bytes.saturating_add(source_bytes)
++                                            <= PROPAGATION_DECODE_CACHE_MAX_SOURCE_BYTES
++                                    {
++                                        decoded_cache[position] = Some(parsed);
++                                        cached_files += 1;
++                                        cached_source_bytes += source_bytes;
++                                        None
++                                    } else {
++                                        Some(parsed)
++                                    }
++                                }
++                                Err(error) => {
++                                    tracing::warn!(
++                                        index,
++                                        error = %error,
++                                        "Propagation write-back round failed to decode candidate"
++                                    );
++                                    continue;
++                                }
+                             }
+-                        }
+-                        Err(error) => {
+-                            tracing::warn!(
+-                                index,
+-                                error = %error,
+-                                "Propagation write-back round failed to decode candidate"
+-                            );
+-                        }
++                        } else {
++                            None
++                        };
++                    let parsed = match decoded_unretained.as_ref() {
++                        Some(parsed) => parsed,
++                        None => decoded_cache[position]
++                            .as_ref()
++                            .expect("decoded candidate must be cached"),
++                    };
++                    let persisted = symbol_view.module_type_index(&parsed.path);
++                    install_type_context(
++                        parsed,
++                        project_symbols,
++                        persisted,
++                        symbol_view.store().inference_context(&parsed.path),
++                    );
++                    let file_changed = project_symbols.insert_cross_file_for_file(parsed);
++                    changed |= file_changed;
++                    if file_changed {
++                        changed_files += 1;
++                    }
++                    // Refresh the stored snapshot so the resolution
++                    // pass sees the propagated version.
++                    if let Some(ctx) = project_symbols.get_type_inference_context(&parsed.path) {
++                        symbol_view
++                            .store()
++                            .write_inference_context(&parsed.path, &ctx);
+                     }
+                 }
+                 if !changed {
++                    converged = true;
+                     break;
+                 }
++                last_changed_files = changed_files;
++            }
++            if !converged {
++                tracing::warn!(
++                    rounds,
++                    candidates = propagation_candidates.len(),
++                    changed_files = last_changed_files,
++                    max_rounds,
++                    "Cross-file propagation did not converge within max_propagation_depth"
++                );
++                ctx.stages.propagation_not_converged += 1;
+             }
+             tracing::debug!(
+                 rounds,
+@@ -331,6 +381,7 @@ impl IndexOrchestrator {
+         // replay. Order is irrelevant to that marking.
+         let relation_paths = std::sync::Mutex::new(Vec::with_capacity(spool.entry_count()));
+         let resolution_counter = std::sync::atomic::AtomicUsize::new(0);
++        let resolve_failures = std::sync::atomic::AtomicUsize::new(0);
+         // Sub-phase split of the resolve pass: per-file type-context
+         // install, local table build, relation matching, and teardown
+         // are timed separately so the next optimization cut can aim at
+@@ -342,9 +393,10 @@ impl IndexOrchestrator {
+         let resolve_cleanup_ms = std::sync::atomic::AtomicU64::new(0);
+         let visit_one = |parsed: &cce_types::ParsedFile| {
+             let seen = resolution_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+-            if let Ok(mut paths) = relation_paths.lock() {
+-                paths.push(std::path::PathBuf::from(parsed.path.clone()));
+-            }
++            relation_paths
++                .lock()
++                .unwrap_or_else(|err| err.into_inner())
++                .push(std::path::PathBuf::from(parsed.path.as_str()));
+             if rss_trace && seen.is_multiple_of(10000) {
+                 eprintln!("[relation-rss] pass=relation_resolution files={seen}");
+             }
+@@ -360,9 +412,18 @@ impl IndexOrchestrator {
+             // file cache instead of the symbol table's install/clear
+             // single-slot global.
+             let match_started = Instant::now();
+-            builder.resolve_file_relations(parsed, project_symbols);
+-            if plugin_enabled {
+-                builder.inject_plugin_relations(parsed, project_symbols);
++            let resolve_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                builder.resolve_file_relations(parsed, project_symbols);
++                if plugin_enabled {
++                    builder.inject_plugin_relations(parsed, project_symbols);
++                }
++            }));
++            if resolve_outcome.is_err() {
++                resolve_failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                tracing::error!(
++                    path = %parsed.path,
++                    "Relation resolution failed for file; continuing with remaining files"
++                );
+             }
+             resolve_match_ms.fetch_add(
+                 match_started.elapsed().as_millis() as u64,
+@@ -513,13 +574,16 @@ impl IndexOrchestrator {
+             .truncated_candidate_count();
+ 
+         let stored_modules = store.module_count() as usize;
++        let resolve_failures = resolve_failures.load(std::sync::atomic::Ordering::Relaxed);
+         if registered_files != resolved_files
+             || symbol_files != registered_files
+             || stored_modules != registered_files
++            || resolve_failures > 0
+         {
+             let error = format!(
+                 "relation replay mismatch: symbols {symbol_files}, registered {registered_files}, \
+-                 resolved {resolved_files}, stored modules {stored_modules}"
++                 resolved {resolved_files}, resolve failures {resolve_failures}, \
++                 stored modules {stored_modules}"
+             );
+             tracing::error!(operation_id = %ctx.operation_id, "{error}");
+             ctx.errors.push(error);
+diff --git a/crates/app/cce-orchestrator/src/index/result.rs b/crates/app/cce-orchestrator/src/index/result.rs
+index 67da691..c64b3bb 100644
+--- a/crates/app/cce-orchestrator/src/index/result.rs
++++ b/crates/app/cce-orchestrator/src/index/result.rs
+@@ -99,6 +99,11 @@ pub struct IndexStageTimings {
+     pub symbol_overload_ms: u64,
+     pub symbol_flat_ms: u64,
+     pub symbol_cross_file_ms: u64,
++    /// Cross-file propagation rounds that exhausted `max_propagation_depth`
++    /// while still producing changes (0 when propagation converged or was
++    /// disabled). Non-zero means the configured depth truncated chained
++    /// return-type inference.
++    pub propagation_not_converged: u64,
+     pub export_spool_ms: u64,
+     pub manifest_ms: u64,
+     pub batch_overhead_ms: u64,
+diff --git a/crates/app/cce-server/src/api/handlers/index/execute.rs b/crates/app/cce-server/src/api/handlers/index/execute.rs
+index cc976b2..56b15e6 100644
+--- a/crates/app/cce-server/src/api/handlers/index/execute.rs
++++ b/crates/app/cce-server/src/api/handlers/index/execute.rs
+@@ -31,6 +31,7 @@ fn index_stages_dto(result: &IndexResult) -> IndexStageTimingsDto {
+         symbol_overload_ms: stages.symbol_overload_ms,
+         symbol_flat_ms: stages.symbol_flat_ms,
+         symbol_cross_file_ms: stages.symbol_cross_file_ms,
++        propagation_not_converged: stages.propagation_not_converged,
+         export_spool_ms: stages.export_spool_ms,
+         manifest_ms: stages.manifest_ms,
+         batch_overhead_ms: stages.batch_overhead_ms,
+diff --git a/crates/parser/cce-codegraph/src/index/builder/file_processor.rs b/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
+index 3acda41..9b152c9 100644
+--- a/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
++++ b/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
+@@ -464,23 +464,25 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+             }
+             let call_key = (raw_data.src, raw_data.span.start_byte);
+             let local_hint = local_hints.get(&call_key).copied();
+-            for local_call in local_calls_by_caller
+-                .get(&raw_data.src)
+-                .map(|calls| calls.iter())
+-                .unwrap_or_else(|| [].iter())
+-            {
+-                if Self::spans_overlap(&local_call.span, &raw_data.span)
+-                    && !Self::spans_close(&local_call.span, &raw_data.span)
++            if tracing::enabled!(tracing::Level::WARN) {
++                for local_call in local_calls_by_caller
++                    .get(&raw_data.src)
++                    .map(|calls| calls.iter())
++                    .unwrap_or_else(|| [].iter())
+                 {
+-                    tracing::warn!(
+-                        file = %normalized_path,
+-                        caller = ?raw_data.src,
+-                        raw_dst = %raw_data.dst_name,
+-                        local_callee = %local_call.callee_name,
+-                        local_span = ?local_call.span,
+-                        raw_span = ?raw_data.span,
+-                        "Span mismatch: local_call and raw_relation overlap with different spans"
+-                    );
++                    if Self::spans_overlap(&local_call.span, &raw_data.span)
++                        && !Self::spans_close(&local_call.span, &raw_data.span)
++                    {
++                        tracing::warn!(
++                            file = %normalized_path,
++                            caller = ?raw_data.src,
++                            raw_dst = %raw_data.dst_name,
++                            local_callee = %local_call.callee_name,
++                            local_span = ?local_call.span,
++                            raw_span = ?raw_data.span,
++                            "Span mismatch: local_call and raw_relation overlap with different spans"
++                        );
++                    }
+                 }
+             }
+             let resolved_opt = resolver.resolve_with_scope_map(
+diff --git a/crates/parser/cce-codegraph/src/symbol_table/project.rs b/crates/parser/cce-codegraph/src/symbol_table/project.rs
+index acbf54c..2e46b34 100644
+--- a/crates/parser/cce-codegraph/src/symbol_table/project.rs
++++ b/crates/parser/cce-codegraph/src/symbol_table/project.rs
+@@ -28,11 +28,10 @@ use cce_types::entity::EntityId;
+ use cce_types::language::Language;
+ use cce_types::normalize_project_path;
+ use dashmap::DashMap;
+-use lru::LruCache;
+ use parking_lot::Mutex;
++use resolution_cache::ResolutionCacheShards;
+ use serde::{Deserialize, Serialize};
+ use std::collections::{HashMap, HashSet};
+-use std::num::NonZeroUsize;
+ use std::path::Path;
+ use std::path::PathBuf;
+ use std::sync::Arc;
+@@ -192,16 +191,14 @@ pub struct ProjectSymbolTable {
+ 
+     /// Positive resolution cache keyed by (file_path, name).
+     ///
+-    /// Uses an LRU cache with a fixed capacity to automatically evict
+-    /// least-recently-used entries when the cache is full. This replaces
+-    /// the previous manual batch-eviction logic with deterministic LRU
+-    /// eviction.
+-    ///
+-    /// Contextualized per file so a result resolved for file A cannot short-
+-    /// circuit file B's resolution. Only positive results are cached:
+-    /// caching misses would shadow symbols added later by incremental builds.
+-    /// Bounded by `SymbolResolutionConfig::resolution_cache_size`.
+-    resolution_cache: Mutex<LruCache<(String, String, bool), Option<SymbolRef>>>,
++    /// Sharded by caller file so parallel resolution does not serialize on
++    /// one lock; each shard is a bounded LRU cache and the total capacity is
++    /// split across shards. Contextualized per file so a result resolved for
++    /// file A cannot short-circuit file B's resolution. Only positive results
++    /// are cached: caching misses would shadow symbols added later by
++    /// incremental builds. Bounded by
++    /// `SymbolResolutionConfig::resolution_cache_size`.
++    resolution_cache: ResolutionCacheShards,
+ 
+     /// Negative resolution cache keyed by (file_path, qualified_name).
+     ///
+@@ -368,8 +365,6 @@ impl ProjectSymbolTable {
+ 
+     /// Create a new project symbol table with explicit resolution config.
+     pub fn new_with_config(root_path: PathBuf, config: cce_config::SymbolResolutionConfig) -> Self {
+-        let cache_capacity = NonZeroUsize::new(config.resolution_cache_size)
+-            .unwrap_or(NonZeroUsize::new(4096).expect("4096 is non-zero"));
+         Self {
+             module_resolver: Arc::new(ModulePathResolver::new(root_path.clone())),
+             root_path,
+@@ -378,7 +373,7 @@ impl ProjectSymbolTable {
+             external_deps: DashMap::new(),
+             global_index: DashMap::new(),
+             simple_name_index: DashMap::new(),
+-            resolution_cache: Mutex::new(LruCache::new(cache_capacity)),
++            resolution_cache: ResolutionCacheShards::new(config.resolution_cache_size),
+             negative_cache: DashMap::new(),
+             entity_id_cache: DashMap::new(),
+             next_synthetic_id: AtomicU64::new(0),
+@@ -1416,17 +1411,33 @@ impl ProjectSymbolTable {
+         name: &str,
+         arg_count: Option<usize>,
+     ) -> Vec<SimpleNameEntry> {
+-        if let Some(view) = self.build_view() {
+-            return view
+-                .candidates(name, arg_count)
++        let mut candidates: Vec<SimpleNameEntry> = if let Some(view) = self.build_view() {
++            view.candidates(name, arg_count)
+                 .into_iter()
+                 .filter_map(SimpleNameEntry::from_candidate)
++                .collect()
++        } else {
++            self.simple_name_index
++                .get(name)
++                .map(|entries| entries.value().clone())
++                .unwrap_or_default()
++        };
++        if candidates.len() > 1 {
++            // Tie-break equal sort keys (same frequency, file and module) by
++            // entity id so candidate order stays deterministic regardless of
++            // insertion order from incremental deltas.
++            let mut keyed: Vec<(String, u64, SimpleNameEntry)> = candidates
++                .into_iter()
++                .map(|entry| {
++                    let call_frequency = self.get_call_frequency(entry.entity_id());
++                    let sort_key = entry.sort_key(Some(call_frequency));
++                    (sort_key, entry.entity_id().0, entry)
++                })
+                 .collect();
++            keyed.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
++            candidates = keyed.into_iter().map(|(_, _, entry)| entry).collect();
+         }
+-        self.simple_name_index
+-            .get(name)
+-            .map(|entries| entries.value().clone())
+-            .unwrap_or_default()
++        candidates
+     }
+ 
+     /// Rebuild the global index from simple_name_index and packages.
+@@ -1630,6 +1641,7 @@ pub struct SymbolCapacity {
+ mod enhanced_resolution;
+ pub mod qualified_resolution;
+ mod registry;
++mod resolution_cache;
+ mod stats_and_indices;
+ pub use qualified_resolution::OverloadContext;
+ #[cfg(test)]
+diff --git a/crates/parser/cce-codegraph/src/symbol_table/project/qualified_resolution.rs b/crates/parser/cce-codegraph/src/symbol_table/project/qualified_resolution.rs
+index 77683f6..53eb335 100644
+--- a/crates/parser/cce-codegraph/src/symbol_table/project/qualified_resolution.rs
++++ b/crates/parser/cce-codegraph/src/symbol_table/project/qualified_resolution.rs
+@@ -77,15 +77,14 @@ impl ProjectSymbolTable {
+             qualified_name.to_string(),
+             allow_last_segment_fallback,
+         );
+-        // LRU cache requires &mut for get (to update access order), so use try_lock
+-        if let Some(mut cache) = self.resolution_cache.try_lock()
+-            && let Some(result) = cache.get(&cache_key)
+-        {
++        // LRU cache requires &mut for get (to update access order), so the
++        // shard lookup uses a non-blocking lock.
++        if let Some(result) = self.resolution_cache.get(&cache_key) {
+             // Cache hit: record metric if available
+             if let Some(metrics) = self.metrics_sink.read().ok().and_then(|g| g.clone()) {
+                 metrics.resolution_cache_hit_total.increment();
+             }
+-            return result.clone();
++            return result;
+         }
+ 
+         // Multi-segment qualified misses are cached separately so repeat
+@@ -163,15 +162,12 @@ impl ProjectSymbolTable {
+         }
+     }
+ 
+-    /// Insert a positive result into the LRU resolution cache.
++    /// Insert a positive result into the sharded LRU resolution cache.
+     ///
+-    /// The LRU cache automatically evicts the least-recently-used entry
+-    /// when capacity is reached, replacing the previous manual batch-eviction
+-    /// logic.
++    /// The shard's LRU cache automatically evicts the least-recently-used
++    /// entry when its capacity is reached.
+     fn cache_resolution(&self, key: (String, String, bool), value: Option<SymbolRef>) {
+-        if let Some(mut cache) = self.resolution_cache.try_lock() {
+-            cache.put(key, value);
+-        }
++        self.resolution_cache.put(key, value);
+     }
+ 
+     fn resolve_qualified_internal(
+diff --git a/crates/parser/cce-codegraph/src/symbol_table/project/resolution_cache.rs b/crates/parser/cce-codegraph/src/symbol_table/project/resolution_cache.rs
+new file mode 100644
+index 0000000..b00bc05
+--- /dev/null
++++ b/crates/parser/cce-codegraph/src/symbol_table/project/resolution_cache.rs
+@@ -0,0 +1,91 @@
++//! Sharded positive resolution cache.
++//!
++//! Parallel relation resolution reads and writes this cache from worker
++//! threads. Sharding by caller file keeps the per-lookup lock scope small
++//! while preserving the bounded LRU behavior of the single-cache design.
++
++use lru::LruCache;
++use parking_lot::Mutex;
++use std::collections::hash_map::DefaultHasher;
++use std::hash::{Hash, Hasher};
++use std::num::NonZeroUsize;
++
++use crate::symbol::SymbolRef;
++
++type CacheKey = (String, String, bool);
++
++/// Positive resolution cache split into independently locked LRU shards.
++#[derive(Debug)]
++pub(crate) struct ResolutionCacheShards {
++    shards: Vec<Mutex<LruCache<CacheKey, Option<SymbolRef>>>>,
++}
++
++impl ResolutionCacheShards {
++    pub(crate) fn new(total_capacity: usize) -> Self {
++        let total = if total_capacity == 0 {
++            4096
++        } else {
++            total_capacity
++        };
++        const MAX_SHARDS: usize = 16;
++        let shard_count = total.clamp(1, MAX_SHARDS);
++        let base = total / shard_count;
++        let remainder = total % shard_count;
++        let shards = (0..shard_count)
++            .map(|index| {
++                let capacity = base + usize::from(index < remainder);
++                let capacity = NonZeroUsize::new(capacity.max(1)).expect("capacity is non-zero");
++                Mutex::new(LruCache::new(capacity))
++            })
++            .collect();
++        Self { shards }
++    }
++
++    fn shard_index(&self, caller_file: &str) -> usize {
++        let mut hasher = DefaultHasher::new();
++        caller_file.hash(&mut hasher);
++        (hasher.finish() as usize) % self.shards.len()
++    }
++
++    pub(crate) fn get(&self, key: &CacheKey) -> Option<Option<SymbolRef>> {
++        let shard = &self.shards[self.shard_index(&key.0)];
++        shard.try_lock()?.get(key).cloned()
++    }
++
++    pub(crate) fn put(&self, key: CacheKey, value: Option<SymbolRef>) {
++        let shard = &self.shards[self.shard_index(&key.0)];
++        if let Some(mut cache) = shard.try_lock() {
++            cache.put(key, value);
++        }
++    }
++
++    pub(crate) fn clear(&self) {
++        for shard in &self.shards {
++            shard.lock().clear();
++        }
++    }
++
++    pub(crate) fn len(&self) -> usize {
++        self.shards.iter().map(|shard| shard.lock().len()).sum()
++    }
++
++    #[cfg(test)]
++    pub(crate) fn is_empty(&self) -> bool {
++        self.len() == 0
++    }
++
++    /// Remove every entry for which `matches` returns true.
++    pub(crate) fn remove_matching(&self, mut matches: impl FnMut(&CacheKey) -> bool) {
++        for shard in &self.shards {
++            let mut cache = shard.lock();
++            let keys_to_remove: Vec<CacheKey> = cache
++                .iter()
++                .filter(|(key, _)| matches(key))
++                .map(|(key, _)| key.clone())
++                .collect();
++            for key in keys_to_remove {
++                cache.pop(&key);
++            }
++        }
++    }
++}
+diff --git a/crates/parser/cce-codegraph/src/symbol_table/project/stats_and_indices.rs b/crates/parser/cce-codegraph/src/symbol_table/project/stats_and_indices.rs
+index ccac4d7..600b2a6 100644
+--- a/crates/parser/cce-codegraph/src/symbol_table/project/stats_and_indices.rs
++++ b/crates/parser/cce-codegraph/src/symbol_table/project/stats_and_indices.rs
+@@ -63,9 +63,7 @@ impl ProjectSymbolTable {
+     /// Resident working sets of a disk-backed build are caches too, so they are
+     /// dropped with the rest; the persisted rows they front stay intact.
+     pub fn clear_cache(&self) {
+-        if let Some(mut cache) = self.resolution_cache.try_lock() {
+-            cache.clear();
+-        }
++        self.resolution_cache.clear();
+         self.negative_cache.clear();
+         self.wildcard_expansion_cache.clear();
+         self.invalidate_sorted_packages();
+@@ -88,30 +86,52 @@ impl ProjectSymbolTable {
+     /// Invalidate resolution cache entries that involve the given file.
+     ///
+     /// This is a fine-grained alternative to `clear_cache()` for incremental
+-    /// updates: only cache entries keyed by `file_path` are removed, leaving
+-    /// entries for other files intact. This significantly reduces cache
+-    /// invalidation overhead during hot updates.
++    /// updates: entries keyed by `file_path` are removed, and entries for
++    /// other caller files whose cached name matches a symbol contributed by
++    /// this file are removed as well, leaving unrelated entries intact. A
++    /// miss cached by another caller for a name this file now declares must
++    /// not survive the update, otherwise the new symbol stays invisible.
+     pub fn invalidate_cache_for_file(&self, file_path: &str) {
+         let normalized = normalize_project_path(file_path);
+-        // Remove positive cache entries for this file
+-        if let Some(mut cache) = self.resolution_cache.try_lock() {
+-            let keys_to_remove: Vec<(String, String, bool)> = cache
+-                .iter()
+-                .filter(|(key, _)| key.0 == normalized)
+-                .map(|(key, _)| key.clone())
+-                .collect();
+-            for key in keys_to_remove {
+-                cache.pop(&key);
+-            }
+-        }
+-        // Remove negative cache entries for this file
+-        self.negative_cache
+-            .retain(|(key_file, _, _), _| key_file != &normalized);
++        let names = self.file_symbol_names_for(&normalized);
++        let qualified: std::collections::HashSet<String> = names
++            .iter()
++            .map(|name| format!("{}::{}", normalized, name))
++            .collect();
++        let suffixes: Vec<String> = names.iter().map(|name| format!("::{}", name)).collect();
++        let name_affected = |cached_name: &str| -> bool {
++            names.contains(cached_name)
++                || qualified.contains(cached_name)
++                || suffixes.iter().any(|suffix| cached_name.ends_with(suffix))
++        };
++        self.resolution_cache
++            .remove_matching(|(key_file, cached_name, _)| {
++                key_file == &normalized || name_affected(cached_name)
++            });
++        self.negative_cache.retain(|(key_file, cached_name, _), _| {
++            key_file != &normalized && !name_affected(cached_name)
++        });
+         // Remove wildcard expansion cache entries for this file
+         self.wildcard_expansion_cache
+             .retain(|(key_file, _), _| key_file != &normalized);
+     }
+ 
++    /// Simple names contributed by a file, from the disk view when attached
++    /// and from the resident contribution map otherwise.
++    fn file_symbol_names_for(&self, normalized: &str) -> std::collections::HashSet<String> {
++        if let Some(view) = self.build_view() {
++            view.store()
++                .file_symbol_names(normalized)
++                .into_iter()
++                .collect()
++        } else {
++            self.file_symbol_contrib
++                .get(normalized)
++                .map(|entry| entry.value().clone())
++                .unwrap_or_default()
++        }
++    }
++
+     /// Fine-grained cache invalidation for a single symbol insertion.
+     ///
+     /// Unlike `clear_cache()` which evicts the entire cache, this method
+@@ -127,23 +147,13 @@ impl ProjectSymbolTable {
+         let normalized = normalize_project_path(file_path);
+         let qualified = format!("{}::{}", normalized, simple_name);
+         let suffix = format!("::{}", simple_name);
+-        if let Some(mut cache) = self.resolution_cache.try_lock() {
+-            let keys_to_remove: Vec<(String, String, bool)> = cache
+-                .iter()
+-                .filter(|((_, cached_name, _), _)| {
+-                    cached_name == simple_name
+-                        || cached_name == &qualified
+-                        || cached_name.ends_with(&suffix)
+-                })
+-                .map(|(key, _)| key.clone())
+-                .collect();
+-            for key in keys_to_remove {
+-                cache.pop(&key);
+-            }
+-        }
+-        self.negative_cache.retain(|(_, cached_name, _), _| {
+-            !(cached_name == &qualified || cached_name.ends_with(&suffix))
+-        });
++        let matches_name = |cached_name: &str| -> bool {
++            cached_name == simple_name || cached_name == qualified || cached_name.ends_with(&suffix)
++        };
++        self.resolution_cache
++            .remove_matching(|(_, cached_name, _)| matches_name(cached_name));
++        self.negative_cache
++            .retain(|(_, cached_name, _), _| !matches_name(cached_name));
+         self.wildcard_expansion_cache
+             .retain(|(key_file, _), _| key_file != &normalized);
+     }
+@@ -166,41 +176,19 @@ impl ProjectSymbolTable {
+         for name in simple_names {
+             qualified_set.insert(format!("{}::{}", normalized, name));
+         }
+-        if let Some(mut cache) = self.resolution_cache.try_lock() {
+-            let keys_to_remove: Vec<(String, String, bool)> = cache
+-                .iter()
+-                .filter(|((_, cached_name, _), _)| {
+-                    if simple_names.contains(cached_name) {
+-                        return true;
+-                    }
+-                    if qualified_set.contains(cached_name) {
+-                        return true;
+-                    }
+-                    // Check suffix match: any simple_name suffix
+-                    for n in simple_names {
+-                        if cached_name.ends_with(&format!("::{}", n)) {
+-                            return true;
+-                        }
+-                    }
+-                    false
+-                })
+-                .map(|(key, _)| key.clone())
+-                .collect();
+-            for key in keys_to_remove {
+-                cache.pop(&key);
+-            }
+-        }
+-        self.negative_cache.retain(|(_, cached_name, _), _| {
+-            if qualified_set.contains(cached_name) {
+-                return false;
+-            }
+-            for n in simple_names {
+-                if cached_name.ends_with(&format!("::{}", n)) {
+-                    return false;
+-                }
+-            }
+-            true
+-        });
++        let suffixes: Vec<String> = simple_names
++            .iter()
++            .map(|name| format!("::{}", name))
++            .collect();
++        let matches_name = |cached_name: &str| -> bool {
++            simple_names.contains(cached_name)
++                || qualified_set.contains(cached_name)
++                || suffixes.iter().any(|suffix| cached_name.ends_with(suffix))
++        };
++        self.resolution_cache
++            .remove_matching(|(_, cached_name, _)| matches_name(cached_name));
++        self.negative_cache
++            .retain(|(_, cached_name, _), _| !matches_name(cached_name));
+         self.wildcard_expansion_cache
+             .retain(|(key_file, _), _| key_file != &normalized);
+     }
+@@ -213,37 +201,15 @@ impl ProjectSymbolTable {
+         if names.is_empty() {
+             return;
+         }
+-        if let Some(mut cache) = self.resolution_cache.try_lock() {
+-            let keys_to_remove: Vec<(String, String, bool)> = cache
+-                .iter()
+-                .filter(|((_, cached_name, _), _)| {
+-                    if names.contains(cached_name) {
+-                        return true;
+-                    }
+-                    for n in names {
+-                        if cached_name.ends_with(&format!("::{}", n)) {
+-                            return true;
+-                        }
+-                    }
+-                    false
+-                })
+-                .map(|(key, _)| key.clone())
+-                .collect();
+-            for key in keys_to_remove {
+-                cache.pop(&key);
+-            }
+-        }
+-        self.negative_cache.retain(|(_, cached_name, _), _| {
+-            if names.contains(cached_name) {
+-                return false;
+-            }
+-            for n in names {
+-                if cached_name.ends_with(&format!("::{}", n)) {
+-                    return false;
+-                }
+-            }
+-            true
+-        });
++        let suffixes: Vec<String> = names.iter().map(|name| format!("::{}", name)).collect();
++        let matches_name = |cached_name: &str| -> bool {
++            names.contains(cached_name)
++                || suffixes.iter().any(|suffix| cached_name.ends_with(suffix))
++        };
++        self.resolution_cache
++            .remove_matching(|(_, cached_name, _)| matches_name(cached_name));
++        self.negative_cache
++            .retain(|(_, cached_name, _), _| !matches_name(cached_name));
+     }
+ 
+     pub fn rebuild_resolution_cache(&self) {
+@@ -532,7 +498,7 @@ impl ProjectSymbolTable {
+             inference_cache_entries: self.type_inference_contexts.len() as u64,
+             type_context_files: self.type_inference_contexts.len() as u64,
+             negative_cache_entries: self.negative_cache.len() as u64,
+-            resolution_cache_entries: self.resolution_cache.lock().len() as u64,
++            resolution_cache_entries: self.resolution_cache.len() as u64,
+             file_to_package_entries: self
+                 .build_view()
+                 .map(|view| view.store().file_package_count())
+diff --git a/crates/parser/cce-codegraph/src/symbol_table/project/tests.rs b/crates/parser/cce-codegraph/src/symbol_table/project/tests.rs
+index 8f835a7..349ea08 100644
+--- a/crates/parser/cce-codegraph/src/symbol_table/project/tests.rs
++++ b/crates/parser/cce-codegraph/src/symbol_table/project/tests.rs
+@@ -453,7 +453,7 @@ fn insert_symbol_invalidates_positive_resolution_cache() {
+         .resolve_enhanced("Item", &context_for("src/lib.rs"))
+         .expect("package export resolves");
+     assert!(
+-        !project.resolution_cache.try_lock().unwrap().is_empty(),
++        !project.resolution_cache.is_empty(),
+         "positive result must be cached before the mutation"
+     );
+ 
+@@ -476,6 +476,92 @@ fn insert_symbol_invalidates_positive_resolution_cache() {
+     );
+ }
+ 
++#[test]
++fn invalidate_cache_for_file_evicts_other_callers_entries_for_file_symbols() {
++    let project = ProjectSymbolTable::new(PathBuf::from("/project"));
++    let caller = "src/a.rs";
++    let target = "src/b.rs";
++
++    // Another caller caches a negative miss for a qualified name the target
++    // file will provide on the next incremental update.
++    assert!(
++        project
++            .resolve_qualified_cached("src/b.rs::Foo", Some(caller), true, None)
++            .is_none()
++    );
++    assert!(project.negative_cache.contains_key(&(
++        caller.to_string(),
++        "src/b.rs::Foo".to_string(),
++        true
++    )));
++    let names: HashSet<String> = ["Foo".to_string()].into_iter().collect();
++    project.prune_file_symbols(target, &names);
++    assert!(
++        !project.negative_cache.contains_key(&(
++            caller.to_string(),
++            "src/b.rs::Foo".to_string(),
++            true
++        )),
++        "negative miss cached by another caller must be evicted when the target file declares the name"
++    );
++
++    // Another caller caches a positive result that depends on the target
++    // file's symbol; invalidating the target file must evict it too.
++    let package = create_test_package("pkg-b", "crate-b");
++    module_with_export(&package, "b", target, "Foo");
++    project.add_package(package);
++    project.insert_symbol(
++        "src/b.rs::Foo".to_string(),
++        EntityId(7),
++        target.to_string(),
++        "b".to_string(),
++    );
++    assert!(
++        project
++            .resolve_qualified_cached("src/b.rs::Foo", Some(caller), true, None)
++            .is_some()
++    );
++    assert!(!project.resolution_cache.is_empty());
++    project.invalidate_cache_for_file(target);
++    assert!(
++        project.resolution_cache.is_empty(),
++        "positive cache entries for other callers must be evicted when the target file changes"
++    );
++}
++
++#[test]
++fn simple_name_candidates_order_is_deterministic_for_same_name() {
++    use crate::type_inference::overload::ParamArity;
++
++    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
++    table.simple_name_index.insert(
++        "run".to_string(),
++        vec![
++            SimpleNameEntry::FileSymbol {
++                file_path: "src/b.rs".to_string(),
++                module_path: "b".to_string(),
++                arity: ParamArity::unknown(),
++                entity_id: EntityId(20),
++            },
++            SimpleNameEntry::FileSymbol {
++                file_path: "src/a.rs".to_string(),
++                module_path: "a".to_string(),
++                arity: ParamArity::unknown(),
++                entity_id: EntityId(10),
++            },
++            SimpleNameEntry::FileSymbol {
++                file_path: "src/a.rs".to_string(),
++                module_path: "a".to_string(),
++                arity: ParamArity::unknown(),
++                entity_id: EntityId(9),
++            },
++        ],
++    );
++    let candidates = table.simple_name_candidates("run", None);
++    let entity_ids: Vec<u64> = candidates.iter().map(|entry| entry.entity_id().0).collect();
++    assert_eq!(entity_ids, vec![9, 10, 20]);
++}
++
+ #[test]
+ fn disk_backed_qualified_indexes_match_memory_path() {
+     let root = tempfile::tempdir().expect("temp dir");
