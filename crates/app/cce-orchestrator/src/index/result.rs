@@ -99,6 +99,11 @@ pub struct IndexStageTimings {
     pub symbol_overload_ms: u64,
     pub symbol_flat_ms: u64,
     pub symbol_cross_file_ms: u64,
+    /// Cross-file propagation rounds that exhausted `max_propagation_depth`
+    /// while still producing changes (0 when propagation converged or was
+    /// disabled). Non-zero means the configured depth truncated chained
+    /// return-type inference.
+    pub propagation_not_converged: u64,
     pub export_spool_ms: u64,
     pub manifest_ms: u64,
     pub batch_overhead_ms: u64,

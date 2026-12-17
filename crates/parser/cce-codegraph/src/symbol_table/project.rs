@@ -28,11 +28,10 @@ use cce_types::entity::EntityId;
 use cce_types::language::Language;
 use cce_types::normalize_project_path;
 use dashmap::DashMap;
-use lru::LruCache;
 use parking_lot::Mutex;
+use resolution_cache::ResolutionCacheShards;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -192,16 +191,14 @@ pub struct ProjectSymbolTable {
 
     /// Positive resolution cache keyed by (file_path, name).
     ///
-    /// Uses an LRU cache with a fixed capacity to automatically evict
-    /// least-recently-used entries when the cache is full. This replaces
-    /// the previous manual batch-eviction logic with deterministic LRU
-    /// eviction.
-    ///
-    /// Contextualized per file so a result resolved for file A cannot short-
-    /// circuit file B's resolution. Only positive results are cached:
-    /// caching misses would shadow symbols added later by incremental builds.
-    /// Bounded by `SymbolResolutionConfig::resolution_cache_size`.
-    resolution_cache: Mutex<LruCache<(String, String, bool), Option<SymbolRef>>>,
+    /// Sharded by caller file so parallel resolution does not serialize on
+    /// one lock; each shard is a bounded LRU cache and the total capacity is
+    /// split across shards. Contextualized per file so a result resolved for
+    /// file A cannot short-circuit file B's resolution. Only positive results
+    /// are cached: caching misses would shadow symbols added later by
+    /// incremental builds. Bounded by
+    /// `SymbolResolutionConfig::resolution_cache_size`.
+    resolution_cache: ResolutionCacheShards,
 
     /// Negative resolution cache keyed by (file_path, qualified_name).
     ///
@@ -368,8 +365,6 @@ impl ProjectSymbolTable {
 
     /// Create a new project symbol table with explicit resolution config.
     pub fn new_with_config(root_path: PathBuf, config: cce_config::SymbolResolutionConfig) -> Self {
-        let cache_capacity = NonZeroUsize::new(config.resolution_cache_size)
-            .unwrap_or(NonZeroUsize::new(4096).expect("4096 is non-zero"));
         Self {
             module_resolver: Arc::new(ModulePathResolver::new(root_path.clone())),
             root_path,
@@ -378,7 +373,7 @@ impl ProjectSymbolTable {
             external_deps: DashMap::new(),
             global_index: DashMap::new(),
             simple_name_index: DashMap::new(),
-            resolution_cache: Mutex::new(LruCache::new(cache_capacity)),
+            resolution_cache: ResolutionCacheShards::new(config.resolution_cache_size),
             negative_cache: DashMap::new(),
             entity_id_cache: DashMap::new(),
             next_synthetic_id: AtomicU64::new(0),
@@ -1416,17 +1411,33 @@ impl ProjectSymbolTable {
         name: &str,
         arg_count: Option<usize>,
     ) -> Vec<SimpleNameEntry> {
-        if let Some(view) = self.build_view() {
-            return view
-                .candidates(name, arg_count)
+        let mut candidates: Vec<SimpleNameEntry> = if let Some(view) = self.build_view() {
+            view.candidates(name, arg_count)
                 .into_iter()
                 .filter_map(SimpleNameEntry::from_candidate)
+                .collect()
+        } else {
+            self.simple_name_index
+                .get(name)
+                .map(|entries| entries.value().clone())
+                .unwrap_or_default()
+        };
+        if candidates.len() > 1 {
+            // Tie-break equal sort keys (same frequency, file and module) by
+            // entity id so candidate order stays deterministic regardless of
+            // insertion order from incremental deltas.
+            let mut keyed: Vec<(String, u64, SimpleNameEntry)> = candidates
+                .into_iter()
+                .map(|entry| {
+                    let call_frequency = self.get_call_frequency(entry.entity_id());
+                    let sort_key = entry.sort_key(Some(call_frequency));
+                    (sort_key, entry.entity_id().0, entry)
+                })
                 .collect();
+            keyed.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+            candidates = keyed.into_iter().map(|(_, _, entry)| entry).collect();
         }
-        self.simple_name_index
-            .get(name)
-            .map(|entries| entries.value().clone())
-            .unwrap_or_default()
+        candidates
     }
 
     /// Rebuild the global index from simple_name_index and packages.
@@ -1630,6 +1641,7 @@ pub struct SymbolCapacity {
 mod enhanced_resolution;
 pub mod qualified_resolution;
 mod registry;
+mod resolution_cache;
 mod stats_and_indices;
 pub use qualified_resolution::OverloadContext;
 #[cfg(test)]

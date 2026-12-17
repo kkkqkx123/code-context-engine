@@ -42,6 +42,7 @@ pub struct IndexStageTimingsDto {
     pub symbol_overload_ms: u64,
     pub symbol_flat_ms: u64,
     pub symbol_cross_file_ms: u64,
+    pub propagation_not_converged: u64,
     pub export_spool_ms: u64,
     pub manifest_ms: u64,
     pub batch_overhead_ms: u64,

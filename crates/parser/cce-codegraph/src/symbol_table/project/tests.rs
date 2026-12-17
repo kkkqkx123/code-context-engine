@@ -453,7 +453,7 @@ fn insert_symbol_invalidates_positive_resolution_cache() {
         .resolve_enhanced("Item", &context_for("src/lib.rs"))
         .expect("package export resolves");
     assert!(
-        !project.resolution_cache.try_lock().unwrap().is_empty(),
+        !project.resolution_cache.is_empty(),
         "positive result must be cached before the mutation"
     );
 
@@ -474,6 +474,92 @@ fn insert_symbol_invalidates_positive_resolution_cache() {
         &*second.metadata.location.file_path, "src/lib.rs",
         "stale positive cache must not shadow the newly registered symbol"
     );
+}
+
+#[test]
+fn invalidate_cache_for_file_evicts_other_callers_entries_for_file_symbols() {
+    let project = ProjectSymbolTable::new(PathBuf::from("/project"));
+    let caller = "src/a.rs";
+    let target = "src/b.rs";
+
+    // Another caller caches a negative miss for a qualified name the target
+    // file will provide on the next incremental update.
+    assert!(
+        project
+            .resolve_qualified_cached("src/b.rs::Foo", Some(caller), true, None)
+            .is_none()
+    );
+    assert!(project.negative_cache.contains_key(&(
+        caller.to_string(),
+        "src/b.rs::Foo".to_string(),
+        true
+    )));
+    let names: HashSet<String> = ["Foo".to_string()].into_iter().collect();
+    project.prune_file_symbols(target, &names);
+    assert!(
+        !project.negative_cache.contains_key(&(
+            caller.to_string(),
+            "src/b.rs::Foo".to_string(),
+            true
+        )),
+        "negative miss cached by another caller must be evicted when the target file declares the name"
+    );
+
+    // Another caller caches a positive result that depends on the target
+    // file's symbol; invalidating the target file must evict it too.
+    let package = create_test_package("pkg-b", "crate-b");
+    module_with_export(&package, "b", target, "Foo");
+    project.add_package(package);
+    project.insert_symbol(
+        "src/b.rs::Foo".to_string(),
+        EntityId(7),
+        target.to_string(),
+        "b".to_string(),
+    );
+    assert!(
+        project
+            .resolve_qualified_cached("src/b.rs::Foo", Some(caller), true, None)
+            .is_some()
+    );
+    assert!(!project.resolution_cache.is_empty());
+    project.invalidate_cache_for_file(target);
+    assert!(
+        project.resolution_cache.is_empty(),
+        "positive cache entries for other callers must be evicted when the target file changes"
+    );
+}
+
+#[test]
+fn simple_name_candidates_order_is_deterministic_for_same_name() {
+    use crate::type_inference::overload::ParamArity;
+
+    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
+    table.simple_name_index.insert(
+        "run".to_string(),
+        vec![
+            SimpleNameEntry::FileSymbol {
+                file_path: "src/b.rs".to_string(),
+                module_path: "b".to_string(),
+                arity: ParamArity::unknown(),
+                entity_id: EntityId(20),
+            },
+            SimpleNameEntry::FileSymbol {
+                file_path: "src/a.rs".to_string(),
+                module_path: "a".to_string(),
+                arity: ParamArity::unknown(),
+                entity_id: EntityId(10),
+            },
+            SimpleNameEntry::FileSymbol {
+                file_path: "src/a.rs".to_string(),
+                module_path: "a".to_string(),
+                arity: ParamArity::unknown(),
+                entity_id: EntityId(9),
+            },
+        ],
+    );
+    let candidates = table.simple_name_candidates("run", None);
+    let entity_ids: Vec<u64> = candidates.iter().map(|entry| entry.entity_id().0).collect();
+    assert_eq!(entity_ids, vec![9, 10, 20]);
 }
 
 #[test]

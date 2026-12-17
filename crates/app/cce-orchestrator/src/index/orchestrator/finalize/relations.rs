@@ -224,43 +224,93 @@ impl IndexOrchestrator {
         // is irrelevant and the pass is safely reentrant.
         if !propagation_candidates.is_empty() {
             let max_rounds = self.relation_config.max_propagation_depth;
+            // The candidate set is static across rounds, so keep decoded
+            // entries under a bounded residency budget instead of decoding
+            // the same files once per round.
+            const PROPAGATION_DECODE_CACHE_MAX_FILES: usize = 1024;
+            const PROPAGATION_DECODE_CACHE_MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+            let mut decoded_cache: Vec<Option<cce_types::ParsedFile>> =
+                (0..propagation_candidates.len()).map(|_| None).collect();
+            let mut cached_files = 0usize;
+            let mut cached_source_bytes = 0usize;
             let mut rounds = 0usize;
+            let mut converged = max_rounds == 0;
+            let mut last_changed_files = 0usize;
             for _ in 0..max_rounds {
                 rounds += 1;
                 let mut changed = false;
-                for &index in &propagation_candidates {
-                    match spool.decode_entry(index) {
-                        Ok(parsed) => {
-                            let persisted = symbol_view.module_type_index(&parsed.path);
-                            install_type_context(
-                                &parsed,
-                                project_symbols,
-                                persisted,
-                                symbol_view.store().inference_context(&parsed.path),
-                            );
-                            changed |= project_symbols.insert_cross_file_for_file(&parsed);
-                            // Refresh the stored snapshot so the resolution
-                            // pass sees the propagated version.
-                            if let Some(ctx) =
-                                project_symbols.get_type_inference_context(&parsed.path)
-                            {
-                                symbol_view
-                                    .store()
-                                    .write_inference_context(&parsed.path, &ctx);
+                let mut changed_files = 0usize;
+                for (position, &index) in propagation_candidates.iter().enumerate() {
+                    let decoded_unretained: Option<cce_types::ParsedFile> =
+                        if decoded_cache[position].is_none() {
+                            match spool.decode_entry(index) {
+                                Ok(parsed) => {
+                                    let source_bytes = parsed.source.len();
+                                    if cached_files < PROPAGATION_DECODE_CACHE_MAX_FILES
+                                        && cached_source_bytes.saturating_add(source_bytes)
+                                            <= PROPAGATION_DECODE_CACHE_MAX_SOURCE_BYTES
+                                    {
+                                        decoded_cache[position] = Some(parsed);
+                                        cached_files += 1;
+                                        cached_source_bytes += source_bytes;
+                                        None
+                                    } else {
+                                        Some(parsed)
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        index,
+                                        error = %error,
+                                        "Propagation write-back round failed to decode candidate"
+                                    );
+                                    continue;
+                                }
                             }
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                index,
-                                error = %error,
-                                "Propagation write-back round failed to decode candidate"
-                            );
-                        }
+                        } else {
+                            None
+                        };
+                    let parsed = match decoded_unretained.as_ref() {
+                        Some(parsed) => parsed,
+                        None => decoded_cache[position]
+                            .as_ref()
+                            .expect("decoded candidate must be cached"),
+                    };
+                    let persisted = symbol_view.module_type_index(&parsed.path);
+                    install_type_context(
+                        parsed,
+                        project_symbols,
+                        persisted,
+                        symbol_view.store().inference_context(&parsed.path),
+                    );
+                    let file_changed = project_symbols.insert_cross_file_for_file(parsed);
+                    changed |= file_changed;
+                    if file_changed {
+                        changed_files += 1;
+                    }
+                    // Refresh the stored snapshot so the resolution
+                    // pass sees the propagated version.
+                    if let Some(ctx) = project_symbols.get_type_inference_context(&parsed.path) {
+                        symbol_view
+                            .store()
+                            .write_inference_context(&parsed.path, &ctx);
                     }
                 }
                 if !changed {
+                    converged = true;
                     break;
                 }
+                last_changed_files = changed_files;
+            }
+            if !converged {
+                tracing::warn!(
+                    rounds,
+                    candidates = propagation_candidates.len(),
+                    changed_files = last_changed_files,
+                    max_rounds,
+                    "Cross-file propagation did not converge within max_propagation_depth"
+                );
+                ctx.stages.propagation_not_converged += 1;
             }
             tracing::debug!(
                 rounds,
@@ -331,6 +381,7 @@ impl IndexOrchestrator {
         // replay. Order is irrelevant to that marking.
         let relation_paths = std::sync::Mutex::new(Vec::with_capacity(spool.entry_count()));
         let resolution_counter = std::sync::atomic::AtomicUsize::new(0);
+        let resolve_failures = std::sync::atomic::AtomicUsize::new(0);
         // Sub-phase split of the resolve pass: per-file type-context
         // install, local table build, relation matching, and teardown
         // are timed separately so the next optimization cut can aim at
@@ -342,9 +393,10 @@ impl IndexOrchestrator {
         let resolve_cleanup_ms = std::sync::atomic::AtomicU64::new(0);
         let visit_one = |parsed: &cce_types::ParsedFile| {
             let seen = resolution_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            if let Ok(mut paths) = relation_paths.lock() {
-                paths.push(std::path::PathBuf::from(parsed.path.clone()));
-            }
+            relation_paths
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push(std::path::PathBuf::from(parsed.path.as_str()));
             if rss_trace && seen.is_multiple_of(10000) {
                 eprintln!("[relation-rss] pass=relation_resolution files={seen}");
             }
@@ -360,9 +412,18 @@ impl IndexOrchestrator {
             // file cache instead of the symbol table's install/clear
             // single-slot global.
             let match_started = Instant::now();
-            builder.resolve_file_relations(parsed, project_symbols);
-            if plugin_enabled {
-                builder.inject_plugin_relations(parsed, project_symbols);
+            let resolve_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                builder.resolve_file_relations(parsed, project_symbols);
+                if plugin_enabled {
+                    builder.inject_plugin_relations(parsed, project_symbols);
+                }
+            }));
+            if resolve_outcome.is_err() {
+                resolve_failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tracing::error!(
+                    path = %parsed.path,
+                    "Relation resolution failed for file; continuing with remaining files"
+                );
             }
             resolve_match_ms.fetch_add(
                 match_started.elapsed().as_millis() as u64,
@@ -513,13 +574,16 @@ impl IndexOrchestrator {
             .truncated_candidate_count();
 
         let stored_modules = store.module_count() as usize;
+        let resolve_failures = resolve_failures.load(std::sync::atomic::Ordering::Relaxed);
         if registered_files != resolved_files
             || symbol_files != registered_files
             || stored_modules != registered_files
+            || resolve_failures > 0
         {
             let error = format!(
                 "relation replay mismatch: symbols {symbol_files}, registered {registered_files}, \
-                 resolved {resolved_files}, stored modules {stored_modules}"
+                 resolved {resolved_files}, resolve failures {resolve_failures}, \
+                 stored modules {stored_modules}"
             );
             tracing::error!(operation_id = %ctx.operation_id, "{error}");
             ctx.errors.push(error);

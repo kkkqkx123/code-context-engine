@@ -63,9 +63,7 @@ impl ProjectSymbolTable {
     /// Resident working sets of a disk-backed build are caches too, so they are
     /// dropped with the rest; the persisted rows they front stay intact.
     pub fn clear_cache(&self) {
-        if let Some(mut cache) = self.resolution_cache.try_lock() {
-            cache.clear();
-        }
+        self.resolution_cache.clear();
         self.negative_cache.clear();
         self.wildcard_expansion_cache.clear();
         self.invalidate_sorted_packages();
@@ -88,28 +86,50 @@ impl ProjectSymbolTable {
     /// Invalidate resolution cache entries that involve the given file.
     ///
     /// This is a fine-grained alternative to `clear_cache()` for incremental
-    /// updates: only cache entries keyed by `file_path` are removed, leaving
-    /// entries for other files intact. This significantly reduces cache
-    /// invalidation overhead during hot updates.
+    /// updates: entries keyed by `file_path` are removed, and entries for
+    /// other caller files whose cached name matches a symbol contributed by
+    /// this file are removed as well, leaving unrelated entries intact. A
+    /// miss cached by another caller for a name this file now declares must
+    /// not survive the update, otherwise the new symbol stays invisible.
     pub fn invalidate_cache_for_file(&self, file_path: &str) {
         let normalized = normalize_project_path(file_path);
-        // Remove positive cache entries for this file
-        if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String, bool)> = cache
-                .iter()
-                .filter(|(key, _)| key.0 == normalized)
-                .map(|(key, _)| key.clone())
-                .collect();
-            for key in keys_to_remove {
-                cache.pop(&key);
-            }
-        }
-        // Remove negative cache entries for this file
-        self.negative_cache
-            .retain(|(key_file, _, _), _| key_file != &normalized);
+        let names = self.file_symbol_names_for(&normalized);
+        let qualified: std::collections::HashSet<String> = names
+            .iter()
+            .map(|name| format!("{}::{}", normalized, name))
+            .collect();
+        let suffixes: Vec<String> = names.iter().map(|name| format!("::{}", name)).collect();
+        let name_affected = |cached_name: &str| -> bool {
+            names.contains(cached_name)
+                || qualified.contains(cached_name)
+                || suffixes.iter().any(|suffix| cached_name.ends_with(suffix))
+        };
+        self.resolution_cache
+            .remove_matching(|(key_file, cached_name, _)| {
+                key_file == &normalized || name_affected(cached_name)
+            });
+        self.negative_cache.retain(|(key_file, cached_name, _), _| {
+            key_file != &normalized && !name_affected(cached_name)
+        });
         // Remove wildcard expansion cache entries for this file
         self.wildcard_expansion_cache
             .retain(|(key_file, _), _| key_file != &normalized);
+    }
+
+    /// Simple names contributed by a file, from the disk view when attached
+    /// and from the resident contribution map otherwise.
+    fn file_symbol_names_for(&self, normalized: &str) -> std::collections::HashSet<String> {
+        if let Some(view) = self.build_view() {
+            view.store()
+                .file_symbol_names(normalized)
+                .into_iter()
+                .collect()
+        } else {
+            self.file_symbol_contrib
+                .get(normalized)
+                .map(|entry| entry.value().clone())
+                .unwrap_or_default()
+        }
     }
 
     /// Fine-grained cache invalidation for a single symbol insertion.
@@ -127,23 +147,13 @@ impl ProjectSymbolTable {
         let normalized = normalize_project_path(file_path);
         let qualified = format!("{}::{}", normalized, simple_name);
         let suffix = format!("::{}", simple_name);
-        if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String, bool)> = cache
-                .iter()
-                .filter(|((_, cached_name, _), _)| {
-                    cached_name == simple_name
-                        || cached_name == &qualified
-                        || cached_name.ends_with(&suffix)
-                })
-                .map(|(key, _)| key.clone())
-                .collect();
-            for key in keys_to_remove {
-                cache.pop(&key);
-            }
-        }
-        self.negative_cache.retain(|(_, cached_name, _), _| {
-            !(cached_name == &qualified || cached_name.ends_with(&suffix))
-        });
+        let matches_name = |cached_name: &str| -> bool {
+            cached_name == simple_name || cached_name == qualified || cached_name.ends_with(&suffix)
+        };
+        self.resolution_cache
+            .remove_matching(|(_, cached_name, _)| matches_name(cached_name));
+        self.negative_cache
+            .retain(|(_, cached_name, _), _| !matches_name(cached_name));
         self.wildcard_expansion_cache
             .retain(|(key_file, _), _| key_file != &normalized);
     }
@@ -166,41 +176,19 @@ impl ProjectSymbolTable {
         for name in simple_names {
             qualified_set.insert(format!("{}::{}", normalized, name));
         }
-        if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String, bool)> = cache
-                .iter()
-                .filter(|((_, cached_name, _), _)| {
-                    if simple_names.contains(cached_name) {
-                        return true;
-                    }
-                    if qualified_set.contains(cached_name) {
-                        return true;
-                    }
-                    // Check suffix match: any simple_name suffix
-                    for n in simple_names {
-                        if cached_name.ends_with(&format!("::{}", n)) {
-                            return true;
-                        }
-                    }
-                    false
-                })
-                .map(|(key, _)| key.clone())
-                .collect();
-            for key in keys_to_remove {
-                cache.pop(&key);
-            }
-        }
-        self.negative_cache.retain(|(_, cached_name, _), _| {
-            if qualified_set.contains(cached_name) {
-                return false;
-            }
-            for n in simple_names {
-                if cached_name.ends_with(&format!("::{}", n)) {
-                    return false;
-                }
-            }
-            true
-        });
+        let suffixes: Vec<String> = simple_names
+            .iter()
+            .map(|name| format!("::{}", name))
+            .collect();
+        let matches_name = |cached_name: &str| -> bool {
+            simple_names.contains(cached_name)
+                || qualified_set.contains(cached_name)
+                || suffixes.iter().any(|suffix| cached_name.ends_with(suffix))
+        };
+        self.resolution_cache
+            .remove_matching(|(_, cached_name, _)| matches_name(cached_name));
+        self.negative_cache
+            .retain(|(_, cached_name, _), _| !matches_name(cached_name));
         self.wildcard_expansion_cache
             .retain(|(key_file, _), _| key_file != &normalized);
     }
@@ -213,37 +201,15 @@ impl ProjectSymbolTable {
         if names.is_empty() {
             return;
         }
-        if let Some(mut cache) = self.resolution_cache.try_lock() {
-            let keys_to_remove: Vec<(String, String, bool)> = cache
-                .iter()
-                .filter(|((_, cached_name, _), _)| {
-                    if names.contains(cached_name) {
-                        return true;
-                    }
-                    for n in names {
-                        if cached_name.ends_with(&format!("::{}", n)) {
-                            return true;
-                        }
-                    }
-                    false
-                })
-                .map(|(key, _)| key.clone())
-                .collect();
-            for key in keys_to_remove {
-                cache.pop(&key);
-            }
-        }
-        self.negative_cache.retain(|(_, cached_name, _), _| {
-            if names.contains(cached_name) {
-                return false;
-            }
-            for n in names {
-                if cached_name.ends_with(&format!("::{}", n)) {
-                    return false;
-                }
-            }
-            true
-        });
+        let suffixes: Vec<String> = names.iter().map(|name| format!("::{}", name)).collect();
+        let matches_name = |cached_name: &str| -> bool {
+            names.contains(cached_name)
+                || suffixes.iter().any(|suffix| cached_name.ends_with(suffix))
+        };
+        self.resolution_cache
+            .remove_matching(|(_, cached_name, _)| matches_name(cached_name));
+        self.negative_cache
+            .retain(|(_, cached_name, _), _| !matches_name(cached_name));
     }
 
     pub fn rebuild_resolution_cache(&self) {
@@ -532,7 +498,7 @@ impl ProjectSymbolTable {
             inference_cache_entries: self.type_inference_contexts.len() as u64,
             type_context_files: self.type_inference_contexts.len() as u64,
             negative_cache_entries: self.negative_cache.len() as u64,
-            resolution_cache_entries: self.resolution_cache.lock().len() as u64,
+            resolution_cache_entries: self.resolution_cache.len() as u64,
             file_to_package_entries: self
                 .build_view()
                 .map(|view| view.store().file_package_count())

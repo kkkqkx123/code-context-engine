@@ -31,6 +31,7 @@ fn index_stages_dto(result: &IndexResult) -> IndexStageTimingsDto {
         symbol_overload_ms: stages.symbol_overload_ms,
         symbol_flat_ms: stages.symbol_flat_ms,
         symbol_cross_file_ms: stages.symbol_cross_file_ms,
+        propagation_not_converged: stages.propagation_not_converged,
         export_spool_ms: stages.export_spool_ms,
         manifest_ms: stages.manifest_ms,
         batch_overhead_ms: stages.batch_overhead_ms,
