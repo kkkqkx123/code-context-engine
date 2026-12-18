@@ -8,6 +8,7 @@
 	 * section and reports actions back through callbacks.
 	 */
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
@@ -464,8 +465,7 @@
 	<title>{t('config.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('config.title')} subtitle={t('config.subtitle')} />
 
 		{#if error}
@@ -572,8 +572,7 @@
 				onSave={saveProjectRuntime}
 			/>
 		{/if}
-	</div>
-</div>
+	</PageShell>
 
 <style>
 </style>

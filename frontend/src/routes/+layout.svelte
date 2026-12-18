@@ -668,7 +668,7 @@
 		position: sticky;
 		top: 0;
 		z-index: 5;
-		height: 58px;
+		height: var(--topbar-height);
 		display: flex;
 		align-items: center;
 		gap: var(--space-md);

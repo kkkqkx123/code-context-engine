@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import { onMount } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
@@ -134,8 +135,7 @@
 	<title>{t('search.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('search.title')} subtitle={t('search.subtitle')} />
 
 		<Tabs
@@ -297,8 +297,7 @@
 				loadingMessage={t('search.loadingKeyword')}
 			/>
 		{/if}
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.shortcut-hint {

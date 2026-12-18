@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -75,8 +76,7 @@
 	<title>{t('ops.retryHead')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader
 			title={t('ops.retryTitle')}
 			subtitle={t('ops.retrySubtitle')}
@@ -176,8 +176,7 @@
 				</div>
 			</ListShell>
 		</Card>
-	</div>
-</div>
+</PageShell>
 
 {#if clearConfirmOpen}
 	<Modal

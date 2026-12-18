@@ -3,6 +3,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { Tone } from '$lib/utils/tone';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -135,8 +136,7 @@
 	<title>{t('metrics.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader
 			title={t('metrics.title')}
 			subtitle={t('metrics.subtitle')}
@@ -302,8 +302,7 @@
 				<InlineError message={cleanupError} />
 			{/if}
 		</Card>
-	</div>
-</div>
+</PageShell>
 
 {#if cleanupConfirmOpen}
 	<Modal

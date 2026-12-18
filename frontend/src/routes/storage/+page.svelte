@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import { onMount } from 'svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -47,7 +48,7 @@
 			const resp = await fn();
 			qdrantStatus = resp.status;
 		} catch (e) {
-			qdrantError = errorMessage(e) || `Failed to ${action} Qdrant process`;
+			qdrantError = errorMessage(e) || t('storage.qdrantActionFailed', { action });
 		} finally {
 			qdrantLoading = false;
 		}
@@ -90,8 +91,7 @@
 	<title>{t('storage.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('storage.title')} subtitle={t('storage.subtitle')} />
 
 		{#if storageStore.error}
@@ -264,14 +264,12 @@
 				</Button>
 			</div>
 		</Card>
-	</div>
-</div>
+</PageShell>
 
 {#if showConfirmDialog}
 	<Modal title={t('storage.confirmTitle')} onClose={cancelClear}>
 		<p>
-			This action will permanently delete all index data for the current
-			project. This cannot be undone.
+			{t('storage.clearWarning')}
 		</p>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={cancelClear}

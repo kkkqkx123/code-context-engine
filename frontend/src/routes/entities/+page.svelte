@@ -8,6 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
 
 	onMount(() => {
@@ -21,8 +22,6 @@
 	<title>{t('entities.headSearchTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<LoadingState message={t('entities.openingSearch')} />
-	</div>
-</div>
+</PageShell>

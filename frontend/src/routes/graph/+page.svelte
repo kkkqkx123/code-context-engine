@@ -19,6 +19,7 @@
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { watchStore } from '$lib/stores/watch.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -477,8 +478,7 @@
 	<title>{t('graph.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('graph.title')} subtitle={t('graph.subtitle')} />
 
 		{#if GraphSeedBar}
@@ -721,8 +721,7 @@
 				/>
 			{/if}
 		</details>
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.filter-column {

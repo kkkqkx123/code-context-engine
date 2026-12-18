@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import LazyPanel from '$lib/components/ui/LazyPanel.svelte';
@@ -27,8 +28,7 @@
 	<title>{t('tools.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('tools.title')} subtitle={t('tools.subtitle')} />
 
 		<Tabs
@@ -122,8 +122,7 @@
 				/>
 			</div>
 		{/if}
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.tool-panel {

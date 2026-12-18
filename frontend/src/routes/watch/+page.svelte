@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import { onMount } from 'svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -36,8 +37,7 @@
 	<title>{t('watch.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('watch.title')} subtitle={t('watch.subtitle')} />
 
 		{#if watchStore.error}
@@ -201,8 +201,7 @@
 				{t('watch.pollHint')}
 			</p>
 		</Card>
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.gateway-hint {

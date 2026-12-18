@@ -811,6 +811,7 @@
 	"storage.clearAll": "清空所有索引数据",
 	"storage.confirmTitle": "确认清空操作",
 	"storage.confirmClear": "确认清空",
+	"storage.qdrantActionFailed": "对 Qdrant 进程执行 {action} 操作失败",
 	"summary.headTitle": "摘要生成器 - Code Context Engine",
 	"summary.title": "摘要生成器",
 	"summary.subtitle": "生成代码文件的自然语言摘要",

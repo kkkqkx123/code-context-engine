@@ -811,6 +811,7 @@
 	"storage.clearAll": "Clear All Index Data",
 	"storage.confirmTitle": "Confirm Clear Operation",
 	"storage.confirmClear": "Confirm Clear",
+	"storage.qdrantActionFailed": "Failed to {action} Qdrant process",
 	"summary.headTitle": "Summary Generator - Code Context Engine",
 	"summary.title": "Summary Generator",
 	"summary.subtitle": "Generate natural language summaries of code files",

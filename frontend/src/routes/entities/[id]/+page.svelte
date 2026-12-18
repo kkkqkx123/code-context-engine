@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { entityStore } from '$lib/stores/entities.svelte';
@@ -145,8 +146,7 @@
 	<title>{t('entities.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		{#if entityStore.isLoading}
 			<LoadingState message={t('entities.loading')} />
 		{:else if entityStore.error}
@@ -397,8 +397,7 @@
 				hint={t('entities.notFoundHint', { id: entityId })}
 			/>
 		{/if}
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.apply-hint {

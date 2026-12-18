@@ -3,6 +3,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -157,8 +158,7 @@
 	<title>{t('ops.deadHead')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('ops.deadTitle')} subtitle={t('ops.deadSubtitle')}>
 			<Button
 				variant="secondary"
@@ -315,9 +315,8 @@
 					</div>
 				</ListShell>
 			</Card>
-		{/if}
-	</div>
-</div>
+	{/if}
+</PageShell>
 
 {#if ackTarget}
 	<Modal title={t('ops.ackTitle')} onClose={() => (ackTarget = null)}>

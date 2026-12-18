@@ -2,6 +2,7 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -92,8 +93,7 @@
 	<title>{t('summary.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader
 			title={t('summary.title')}
 			subtitle={t('summary.subtitle')}
@@ -311,8 +311,7 @@
 				{/if}
 			</Card>
 		{/if}
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.input-group {

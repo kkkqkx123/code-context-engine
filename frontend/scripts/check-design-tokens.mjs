@@ -7,9 +7,23 @@
  * `src/app.css`, so this check fails when either side drifts: a variable
  * missing on either side and a value mismatch are all reported.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/**
+ * --accent fails WCAG AA (4.11:1) as text color, so it may only appear as
+ * `color:` inside hover/focus states (transient feedback, not body text) or
+ * in the allowlist below for established link/brand surfaces. New entries
+ * must come with an accessibility rationale documented here.
+ */
+const ACCENT_TEXT_ALLOWLIST = new Set([
+	// Brand wordmark: large, bold, decorative — not body copy.
+	'+layout.svelte:.brand span',
+	// Mono-sized action links; paired with underline affordance.
+	'ProjectSelector.svelte:.empty-link',
+	'DefinitionTool.svelte:.def-link',
+]);
 
 const frontend = fileURLToPath(new URL('..', import.meta.url));
 const css = readFileSync(join(frontend, 'src/app.css'), 'utf8');
@@ -71,6 +85,42 @@ if (
 	tokens.desktop.accentActive.length === 0
 )
 	failures.push('design/tokens.json is missing desktop.accentActive');
+
+function collectSvelteFiles(directory, files = []) {
+	for (const entry of readdirSync(directory)) {
+		const fullPath = join(directory, entry);
+		const stats = statSync(fullPath);
+		if (stats.isDirectory()) {
+			if (!['node_modules', '.svelte-kit', 'build'].includes(entry))
+				collectSvelteFiles(fullPath, files);
+		} else if (extname(entry) === '.svelte') {
+			files.push(fullPath);
+		}
+	}
+	return files;
+}
+
+// Scan component <style> blocks for `color: var(--accent)`. The declaration is
+// allowed inside :hover/:focus selectors (transient feedback) and in the
+// explicit allowlist; everywhere else accent-as-text fails WCAG AA.
+for (const file of collectSvelteFiles(join(frontend, 'src'))) {
+	const baseName = file.split(/[\\/]/).pop();
+	const text = readFileSync(file, 'utf8');
+	for (const styleBlock of text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+		for (const rule of styleBlock[1].matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+			const selector = rule[1].trim().split(/[,>]/).pop().trim();
+			// Word-boundary `color:` — `border-left-color:` is not text color.
+			const isTextColor = /(^|;|\s)color:\s*var\(--accent\)/.test(rule[2]);
+			if (!isTextColor) continue;
+			if (/:hover|:focus/.test(selector)) continue;
+			if (ACCENT_TEXT_ALLOWLIST.has(`${baseName}:${selector}`)) continue;
+			failures.push(
+				`${file}: "color: var(--accent)" on selector "${selector}" fails WCAG AA ` +
+					'— use a semantic text token, or add :hover/:focus state or a documented allowlist entry',
+			);
+		}
+	}
+}
 
 if (failures.length > 0) {
 	console.error(`design token check failed (${failures.length} problem(s)):`);

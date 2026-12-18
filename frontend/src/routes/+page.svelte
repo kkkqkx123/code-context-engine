@@ -6,6 +6,7 @@
 	import { localeStore, t } from '$lib/i18n/locale.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import KpiCard from '$lib/components/ui/KpiCard.svelte';
@@ -71,8 +72,7 @@
 	<title>{t('home.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('home.title')} subtitle={t('home.subtitle')} />
 
 		<div class="home-search">
@@ -207,8 +207,7 @@
 				<p>{t('home.manageStorageDesc')}</p>
 			</a>
 		</div>
-	</div>
-</div>
+	</PageShell>
 
 <style>
 	.home-search {

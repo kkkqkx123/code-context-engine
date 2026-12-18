@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import UnifiedStatusCard from '$lib/components/health/UnifiedStatusCard.svelte';
@@ -23,8 +24,7 @@
 	<title>{t('health.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('health.title')} subtitle={t('health.subtitle')}>
 			<Button
 				variant="secondary"
@@ -42,5 +42,4 @@
 		<UnifiedStatusCard />
 		<ServiceDiagnostics />
 		<RetryQueueCard />
-	</div>
-</div>
+</PageShell>

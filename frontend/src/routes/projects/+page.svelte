@@ -7,6 +7,7 @@
 	 */
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
+	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -206,8 +207,7 @@
 	<title>{t('project.headTitle')}</title>
 </svelte:head>
 
-<div class="page">
-	<div class="container">
+<PageShell>
 		<PageHeader title={t('project.title')} subtitle={t('project.subtitle')} />
 
 		{#if pageError}
@@ -377,8 +377,7 @@
 				{/if}
 			</div>
 		</div>
-	</div>
-</div>
+</PageShell>
 
 {#if deleteTarget}
 	<Modal title={t('project.deleteTitle')} onClose={() => (deleteTarget = null)}>

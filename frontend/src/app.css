@@ -93,6 +93,9 @@
 	--control-md: 40px;
 	--control-lg: 48px;
 
+	/* Structural heights — fixed chrome surfaces outside the control ladder. */
+	--topbar-height: 58px;
+
 	/* Motion — two speeds and one easing. Feedback stays predictable across
 	   hover, focus and disclosure; reduced-motion collapses them globally. */
 	--duration-fast: 0.2s;
@@ -126,6 +129,13 @@
 		'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC',
 		sans-serif;
 	--font-mono: 'Space Mono', monospace;
+	/* Typography scale — density semantics, not optical size names. Use
+	   --text-md/--text-lg for dense console UI (labels, nav, tables),
+	   --text-code/--text-xl for secondary data, --text-body for reading
+	   content, --text-title for page/brand headings only. Never go below
+	   --text-md for interactive text; --text-micro/xs/sm are reserved for
+	   decorative mono labels (badges, section eyebrows, status readouts).
+	   Sizes under 0.8rem must not carry long-form copy. */
 	--text-micro: 0.6rem;
 	--text-xs: 0.65rem;
 	--text-sm: 0.7rem;
