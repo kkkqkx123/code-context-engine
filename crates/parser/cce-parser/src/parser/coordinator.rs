@@ -370,34 +370,32 @@ impl ParseCoordinator {
             Vec::new()
         };
 
-        // Extract imports from AST if available (before source is moved into ParsedFile)
-        let import_table = tree.as_ref().and_then(|tree| {
-            let registry = self.plugin_registry.as_deref();
-            match crate::relation_helpers::extract_imports_with_registry(
-                tree, &source, &language, registry, &file_path,
-            ) {
-                Ok(table) => Some(table),
-                Err(e) => {
-                    tracing::warn!(
-                        path = %file_path,
-                        error = %e,
-                        "Import extraction failed; cross-file relations for this file will be incomplete"
-                    );
-                    None
-                }
-            }
-        });
-
-        // Extract named re-exports (Rust `pub use`, JS/TS `export { x } from`)
-        // from the same AST. Resolution happens in the symbol table, so the
-        // raw records are enough here.
-        let reexports = tree
+        // Extract the import table and named re-exports (Rust `pub use`,
+        // JS/TS `export { x } from`) from the AST in one extractor pass
+        // (before source is moved into ParsedFile). Resolution happens in
+        // the symbol table, so the raw re-export records are enough here.
+        // Failure semantics stay split: an import failure only warns and
+        // yields no table, while the re-export stream stays empty.
+        let (import_table, reexports) = tree
             .as_ref()
             .map(|tree| {
                 let registry = self.plugin_registry.as_deref();
-                crate::relation_helpers::extract_reexports_with_registry(
-                    tree, &source, &language, registry, &file_path,
-                )
+                let (result, reexports) =
+                    crate::relation_helpers::extract_imports_and_reexports_with_registry(
+                        tree, &source, &language, registry, &file_path,
+                    );
+                let import_table = match result {
+                    Ok(table) => Some(table),
+                    Err(e) => {
+                        tracing::warn!(
+                            path = %file_path,
+                            error = %e,
+                            "Import extraction failed; cross-file relations for this file will be incomplete"
+                        );
+                        None
+                    }
+                };
+                (import_table, reexports)
             })
             .unwrap_or_default();
 
@@ -412,8 +410,8 @@ impl ParseCoordinator {
             entities: all_entities,
             local_symbols: context.local_symbols,
             raw_relations: all_raw_relations,
-            behavior: context.behavior,
-            control_flow: context.control_flow,
+            behavior: Arc::new(context.behavior),
+            control_flow: Arc::new(context.control_flow),
             embedded_blocks: context.embedded_blocks,
             block_relations,
             file_doc_comment: context.file_doc_comment,

@@ -44,8 +44,14 @@ pub(crate) fn render_propositions(
     entity_id: EntityId,
     processing_result: &ProcessingResult,
     source: &str,
+    lookup: Option<&super::super::EntityLookupIndex<'_>>,
 ) -> PropositionSet {
-    let entity_span = find_entity_span(processing_result, entity_id);
+    // The span comes from the per-file index when one is supplied; without
+    // it the linear group scan below keeps the previous behavior.
+    let entity_span = match lookup {
+        Some(index) => index.span_for(entity_id),
+        None => find_entity_span(processing_result, entity_id),
+    };
     let body_start =
         entity_span.map(|(span_start, span_end)| code_body_start(source, span_start, span_end));
 
@@ -295,8 +301,10 @@ pub(crate) fn proposition_stats(
     for (id, _) in processing_result.behavior.iter() {
         entity_ids.insert(id);
     }
+    // One index for the whole sweep so no entity pays a linear scan.
+    let lookup = super::super::EntityLookupIndex::from_processing_result(processing_result);
     for entity_id in entity_ids {
-        let set = render_propositions(entity_id, processing_result, source);
+        let set = render_propositions(entity_id, processing_result, source, Some(&lookup));
         if set.candidates > 0 {
             stats.fact_entities += 1;
         }
@@ -337,8 +345,8 @@ mod tests {
         }
         ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: cf_store,
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(cf_store),
             stats: Default::default(),
         }
     }
@@ -347,7 +355,7 @@ mod tests {
         cf: Vec<(ControlFlowFactKind, &str)>,
         bf: Vec<(BehaviorFactKind, &str)>,
     ) -> PropositionSet {
-        render_propositions(EntityId(1), &stores(cf, bf), "")
+        render_propositions(EntityId(1), &stores(cf, bf), "", None)
     }
 
     #[test]
@@ -385,11 +393,11 @@ mod tests {
         }
         let processing_result = ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
-        let set = render_propositions(EntityId(1), &processing_result, "");
+        let set = render_propositions(EntityId(1), &processing_result, "", None);
         assert_eq!(set.head.len(), MAX_PROPOSITION_SENTENCES);
         assert!(set.overflow);
         assert_eq!(set.tail.len(), 12 - MAX_PROPOSITION_SENTENCES);
@@ -423,11 +431,11 @@ mod tests {
         ));
         let processing_result = ProcessingResult {
             groups: vec![group],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
-        let set = render_propositions(EntityId(1), &processing_result, source);
+        let set = render_propositions(EntityId(1), &processing_result, source, None);
         assert_eq!(set.head.len(), 1, "got: {:?}", set.head);
         assert!(set.head[0].contains("body derived from call compute()"));
     }
@@ -471,7 +479,7 @@ mod tests {
             (BehaviorFactKind::MacroBody, "MAX = 1024"),
         ];
         let result = stores(cf.clone(), bf.clone());
-        let set = render_propositions(EntityId(1), &result, "");
+        let set = render_propositions(EntityId(1), &result, "", None);
         assert!(!set.head.is_empty());
 
         let mut inputs = String::new();
@@ -527,8 +535,8 @@ mod tests {
         ));
         let processing_result = ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let stats = data_reference_stats(&processing_result);
@@ -541,8 +549,8 @@ mod tests {
     fn test_reference_stats_empty_is_zero() {
         let processing_result = ProcessingResult {
             groups: vec![],
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let stats = data_reference_stats(&processing_result);
@@ -582,11 +590,11 @@ mod tests {
         ));
         let processing_result = ProcessingResult {
             groups: vec![group],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
-        let set = render_propositions(EntityId(1), &processing_result, source);
+        let set = render_propositions(EntityId(1), &processing_result, source, None);
         assert_eq!(set.candidates, 2, "both facts reach the renderer");
         assert_eq!(set.head.len(), 1, "got: {:?}", set.head);
         assert!(
@@ -621,8 +629,8 @@ mod tests {
         ));
         let processing_result = ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let stats = proposition_stats(&processing_result, "");

@@ -1026,10 +1026,10 @@ impl ProcessingStats {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessingResult {
     pub groups: Vec<EntityGroup>,
-    #[serde(default)]
-    pub behavior: BehaviorStore,
-    #[serde(default)]
-    pub control_flow: ControlFlowStore,
+    #[serde(default, with = "crate::types::entity::arc_store_serde")]
+    pub behavior: Arc<BehaviorStore>,
+    #[serde(default, with = "crate::types::entity::arc_store_serde")]
+    pub control_flow: Arc<ControlFlowStore>,
     pub stats: ProcessingStats,
 }
 

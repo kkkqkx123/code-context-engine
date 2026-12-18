@@ -4,12 +4,12 @@ use cce_types::entity::Entity;
 #[cfg(test)]
 use std::sync::Arc;
 
-pub fn extract_dart_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_dart_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let main_capture = match capture::parser::find_main_capture(mat) {
         Some(c) => c,
         None => return,
     };
-    let text = &main_capture.text;
+    let text = main_capture.text_from_source(source);
     let _ = text;
     entity.modifiers = Vec::new();
 }
@@ -63,7 +63,7 @@ mod tests {
             pattern_index: 0,
             index: 0,
         };
-        extract_dart_modifiers(&m, &mut e);
+        extract_dart_modifiers(&m, &mut e, "");
         assert!(e.modifiers.is_empty());
     }
 }

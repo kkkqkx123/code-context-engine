@@ -49,19 +49,59 @@ use topic_anchor::{insert_after_first_line, topic_anchor};
 pub(super) struct IndexTextEnricher<'a> {
     bm25_cleaner: &'a Bm25TextCleaner,
     calls_prune_enabled: bool,
-    lookup: Option<&'a EntityLookupIndex>,
+    lookup: Option<&'a EntityLookupIndex<'a>>,
 }
 
 /// Per-file entity span and file-documentation index.
 ///
 /// Built once per file conversion (like `ResolvedCallsIndex`) so the
 /// per-entity body-slice builders below are constant-time lookups
-/// instead of linear scans over every group for every entity.
+/// instead of linear scans over every group for every entity. Signature
+/// and doc-comment entries are string references into the processing
+/// result, never copies, so the index stays a pure borrow of its input.
 #[derive(Debug, Default)]
-pub(super) struct EntityLookupIndex {
+pub(super) struct EntityLookupIndex<'a> {
     spans: std::collections::HashMap<EntityId, (usize, usize)>,
     bodies: std::collections::HashMap<EntityId, (usize, usize)>,
+    signatures: std::collections::HashMap<EntityId, &'a str>,
+    doc_comments: std::collections::HashMap<EntityId, &'a str>,
     file_doc_ids: std::collections::HashSet<EntityId>,
+}
+
+/// Record one entity's signature and doc comment by reference.
+///
+/// First writer wins, mirroring the group-tree scan order of the
+/// linear fallback lookup.
+fn record_entity_texts<'a>(
+    entity: &'a cce_types::entity::GroupedEntity,
+    signatures: &mut std::collections::HashMap<EntityId, &'a str>,
+    doc_comments: &mut std::collections::HashMap<EntityId, &'a str>,
+) {
+    // The first group-tree occurrence owns both fields, exactly like the
+    // linear fallback which returns that entity whole.
+    if signatures.contains_key(&entity.id) {
+        return;
+    }
+    signatures.insert(entity.id, entity.signature.as_str());
+    if let Some(doc) = entity.doc_comment.as_deref() {
+        doc_comments.insert(entity.id, doc);
+    }
+}
+
+fn collect_entity_texts<'a>(
+    group: &'a cce_types::grouper::EntityGroup,
+    signatures: &mut std::collections::HashMap<EntityId, &'a str>,
+    doc_comments: &mut std::collections::HashMap<EntityId, &'a str>,
+) {
+    if let Some(header) = &group.header {
+        record_entity_texts(header, signatures, doc_comments);
+    }
+    for member in &group.members {
+        record_entity_texts(member, signatures, doc_comments);
+    }
+    for nested in &group.nested_groups {
+        collect_entity_texts(nested, signatures, doc_comments);
+    }
 }
 
 fn collect_body_spans(
@@ -94,10 +134,12 @@ fn collect_body_spans(
     }
 }
 
-impl EntityLookupIndex {
-    pub(super) fn from_processing_result(processing_result: &ProcessingResult) -> Self {
+impl<'a> EntityLookupIndex<'a> {
+    pub(super) fn from_processing_result(processing_result: &'a ProcessingResult) -> Self {
         let mut spans = std::collections::HashMap::new();
         let mut bodies = std::collections::HashMap::new();
+        let mut signatures = std::collections::HashMap::new();
+        let mut doc_comments = std::collections::HashMap::new();
         let mut file_doc_ids = std::collections::HashSet::new();
         for group in &processing_result.groups {
             for (entity_id, span) in &group.entity_spans {
@@ -108,6 +150,7 @@ impl EntityLookupIndex {
                 }
             }
             collect_body_spans(group, &mut bodies);
+            collect_entity_texts(group, &mut signatures, &mut doc_comments);
             if group.group_type == cce_types::GroupType::FileDocumentation {
                 if let Some(header) = &group.header {
                     file_doc_ids.insert(header.id);
@@ -120,12 +163,22 @@ impl EntityLookupIndex {
         Self {
             spans,
             bodies,
+            signatures,
+            doc_comments,
             file_doc_ids,
         }
     }
 
-    fn span_for(&self, entity_id: EntityId) -> Option<(usize, usize)> {
+    pub(super) fn span_for(&self, entity_id: EntityId) -> Option<(usize, usize)> {
         self.spans.get(&entity_id).copied()
+    }
+
+    fn signature_for(&self, entity_id: EntityId) -> Option<&'a str> {
+        self.signatures.get(&entity_id).copied()
+    }
+
+    fn doc_comment_for(&self, entity_id: EntityId) -> Option<&'a str> {
+        self.doc_comments.get(&entity_id).copied()
     }
 
     fn is_file_doc(&self, entity_id: EntityId) -> bool {
@@ -204,7 +257,7 @@ impl<'a> IndexTextEnricher<'a> {
     pub fn with_lookup_index(
         bm25_cleaner: &'a Bm25TextCleaner,
         calls_prune_enabled: bool,
-        lookup: &'a EntityLookupIndex,
+        lookup: &'a EntityLookupIndex<'a>,
     ) -> Self {
         Self {
             bm25_cleaner,
@@ -268,8 +321,12 @@ impl<'a> IndexTextEnricher<'a> {
         // as one intent sentence. They land behind the identity line, so the
         // anchor inserted below ends up above them and the head reads
         // identity, anchor, propositions.
-        let propositions =
-            proposition::render_propositions(conversion.entity_id, processing_result, source);
+        let propositions = proposition::render_propositions(
+            conversion.entity_id,
+            processing_result,
+            source,
+            self.lookup,
+        );
         if !propositions.head.is_empty()
             && let Some(text) = conversion.embedding_text.as_mut()
         {
@@ -397,12 +454,24 @@ impl<'a> IndexTextEnricher<'a> {
         body_text: &str,
         vocabulary: &FileVocabulary,
     ) {
-        let signature = find_entity_signature(processing_result, conversion.entity_id)
-            .map(str::to_string)
-            .unwrap_or_default();
-        let doc_comment = find_entity_doc_comment(processing_result, conversion.entity_id)
-            .map(str::to_string)
-            .unwrap_or_default();
+        let signature = match self.lookup {
+            Some(index) => index
+                .signature_for(conversion.entity_id)
+                .map(str::to_string)
+                .unwrap_or_default(),
+            None => find_entity_signature(processing_result, conversion.entity_id)
+                .map(str::to_string)
+                .unwrap_or_default(),
+        };
+        let doc_comment = match self.lookup {
+            Some(index) => index
+                .doc_comment_for(conversion.entity_id)
+                .map(str::to_string)
+                .unwrap_or_default(),
+            None => find_entity_doc_comment(processing_result, conversion.entity_id)
+                .map(str::to_string)
+                .unwrap_or_default(),
+        };
         let matched = vocabulary.matched_entries(&[
             conversion.name.as_str(),
             signature.as_str(),
@@ -678,8 +747,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: bf_store,
-            control_flow: cf_store,
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(cf_store),
             stats: Default::default(),
         };
 
@@ -709,8 +778,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -746,8 +815,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -801,8 +870,8 @@ mod tests {
         ));
         let processing_result = ProcessingResult {
             groups: vec![group],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let bm25_cleaner = Bm25TextCleaner::new();
@@ -841,8 +910,8 @@ mod tests {
         }
         let processing_result = ProcessingResult {
             groups: vec![group],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let bm25_cleaner = Bm25TextCleaner::new();
@@ -879,8 +948,8 @@ mod tests {
             .insert(EntityId(1), Span::new(0, source.len(), 0, 0, 0, 0));
         let processing_result = ProcessingResult {
             groups: vec![group],
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let bm25_cleaner = Bm25TextCleaner::new();
@@ -918,8 +987,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: BehaviorStore::default(),
-            control_flow: cf_store,
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(cf_store),
             stats: Default::default(),
         };
 
@@ -968,8 +1037,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: bf_store,
-            control_flow: cf_store,
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(cf_store),
             stats: Default::default(),
         };
 
@@ -989,8 +1058,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -1016,8 +1085,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![doc_group],
 
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -1064,8 +1133,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: BehaviorStore::default(),
-            control_flow: cf_store,
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(cf_store),
             stats: Default::default(),
         };
 
@@ -1100,8 +1169,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![],
 
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -1135,8 +1204,8 @@ mod tests {
             );
             let processing_result = ProcessingResult {
                 groups: vec![],
-                behavior: BehaviorStore::default(),
-                control_flow: ControlFlowStore::default(),
+                behavior: std::sync::Arc::new(BehaviorStore::default()),
+                control_flow: std::sync::Arc::new(ControlFlowStore::default()),
                 stats: Default::default(),
             };
             let bm25_cleaner = Bm25TextCleaner::new();
@@ -1190,8 +1259,8 @@ mod tests {
         ));
         let processing_result = ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let mut conversion = ConversionResult::new(
@@ -1261,8 +1330,8 @@ mod tests {
         }
         let processing_result = ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
         let mut conversion = ConversionResult::new(
@@ -1304,6 +1373,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_lookup_index_signature_and_doc_match_linear_scan() {
+        use crate::grouper::types::{EntityGroup, GroupType};
+        use cce_types::{EntityKind, GroupedEntity};
+
+        let mut nested = EntityGroup::new("inner", GroupType::Standalone);
+        nested.members = [GroupedEntity {
+            id: EntityId(7),
+            name: "deep_method".to_string(),
+            kind: EntityKind::Method,
+            signature: "fn deep_method(tokenizer_config: &Config)".to_string(),
+            doc_comment: Some("Uses the tokenizer_config terms.".to_string()),
+            ..Default::default()
+        }]
+        .into_iter()
+        .collect();
+        let mut outer = EntityGroup::new("outer", GroupType::Standalone);
+        outer.header = Some(GroupedEntity {
+            id: EntityId(3),
+            name: "outer_type".to_string(),
+            kind: EntityKind::Struct,
+            signature: "struct OuterType".to_string(),
+            ..Default::default()
+        });
+        outer.nested_groups = vec![nested].into();
+        let processing_result = ProcessingResult {
+            groups: vec![outer],
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
+            stats: Default::default(),
+        };
+
+        let index = EntityLookupIndex::from_processing_result(&processing_result);
+        for entity_id in [EntityId(3), EntityId(7), EntityId(99)] {
+            assert_eq!(
+                index.signature_for(entity_id),
+                find_entity_signature(&processing_result, entity_id),
+                "signature lookup mismatch for {entity_id:?}"
+            );
+            assert_eq!(
+                index.doc_comment_for(entity_id),
+                find_entity_doc_comment(&processing_result, entity_id),
+                "doc lookup mismatch for {entity_id:?}"
+            );
+        }
+    }
+
     fn processing_with_span(entity: EntityId, source: &str) -> ProcessingResult {
         use crate::grouper::types::{EntityGroup, GroupType};
         use cce_types::Span;
@@ -1314,8 +1430,8 @@ mod tests {
             .insert(entity, Span::new(0, source.len(), 0, 0, 0, 0));
         ProcessingResult {
             groups: vec![group],
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         }
     }

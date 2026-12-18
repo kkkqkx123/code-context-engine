@@ -32,8 +32,14 @@ pub struct ParseDiagnostics {
 
 /// Collect all ERROR and missing-token regions from `tree`.
 pub fn collect_syntax_diagnostics(tree: &Tree) -> Vec<SyntaxDiagnostic> {
+    let root = tree.root_node();
+    // A healthy tree carries neither ERROR nor missing nodes anywhere;
+    // `has_error` covers both, so the walk below is skipped entirely.
+    if !root.has_error() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    collect_recursive(tree.root_node(), &mut out);
+    collect_recursive(root, &mut out);
     out
 }
 

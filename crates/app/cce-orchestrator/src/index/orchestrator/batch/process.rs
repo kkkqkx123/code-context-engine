@@ -167,6 +167,7 @@ impl IndexOrchestrator {
                         chunks: file_chunks,
                         processing_result: pr_owned,
                         vocabulary,
+                        template_truncations,
                         dropped_blank_segments,
                         document_degraded,
                         has_syntax_errors,
@@ -178,6 +179,13 @@ impl IndexOrchestrator {
                     let truncated_chunks = file_chunks.iter().filter(|c| c.truncated).count();
                     if let Some(metrics) = &self.quality_metrics {
                         metrics.record_vocabulary(vocabulary.injected, vocabulary.truncated);
+                        metrics.record_template_truncations(
+                            template_truncations.member_names,
+                            template_truncations.member_types,
+                            template_truncations.method_signatures,
+                            template_truncations.file_doc_tokens,
+                            template_truncations.keywords,
+                        );
                         if let Some(pr) = &pr_owned {
                             metrics.record_grouper_drops(
                                 pr.stats.dropped_low_value_entities,

@@ -52,7 +52,7 @@ pub use ast_to_nl::{
     ChunkContentType, ChunkMetadata, ChunkPath, ChunkedResult, CodeSpecificMetadata,
     ConversionResult, DocumentSpecificMetadata, FileCategory, GroupConversions, GroupRelation,
     GroupRelationType, OutputMode, OverlapRegion, OverlapType, QueryType, RerankCandidate,
-    RerankResult, RerankedCandidate, SourceSpanKind, SplitReason,
+    RerankResult, RerankedCandidate, SourceSpanKind, SplitReason, TemplateTruncationStats,
 };
 
 pub use grouper::{EntityGroup, GroupType, ProcessingResult, ProcessingStats};

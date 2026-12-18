@@ -148,6 +148,7 @@ fn create_merge_test_conversion(text: &str) -> ConversionResult {
         entity_end_lines: vec![],
         embedding_brief_header: None,
         glossary: Vec::new(),
+        template_truncations: Default::default(),
     }
 }
 
@@ -203,6 +204,7 @@ fn create_test_conversion(text: &str) -> ConversionResult {
         entity_end_lines: vec![],
         embedding_brief_header: None,
         glossary: Vec::new(),
+        template_truncations: Default::default(),
     }
 }
 

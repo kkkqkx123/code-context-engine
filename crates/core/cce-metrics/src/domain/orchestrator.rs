@@ -144,6 +144,14 @@ pub struct IndexQualityMetrics {
     pub vocabulary_files_with_table_total: LabeledCounter,
     /// Files with at least one chunk truncated by the hard limit.
     pub truncated_files_total: LabeledCounter,
+    /// Template-cap drops by signal (bounded member tables, signature
+    /// summary, file-doc compression, keyword cap), counted so recall
+    /// losses at the template layer stay attributable.
+    pub template_truncated_member_names_total: LabeledCounter,
+    pub template_truncated_member_types_total: LabeledCounter,
+    pub template_truncated_method_signatures_total: LabeledCounter,
+    pub template_truncated_file_doc_tokens_total: LabeledCounter,
+    pub template_truncated_keywords_total: LabeledCounter,
     /// Grouper drops by reason (intentional content removal, counted so
     /// recall regressions can be attributed).
     pub grouper_dropped_low_value_total: LabeledCounter,
@@ -183,6 +191,26 @@ impl IndexQualityMetrics {
             ),
             truncated_files_total: registry
                 .counter("truncated_files_total", &[("project_id", &proj_val)]),
+            template_truncated_member_names_total: registry.counter(
+                "template_truncated_member_names_total",
+                &[("project_id", &proj_val)],
+            ),
+            template_truncated_member_types_total: registry.counter(
+                "template_truncated_member_types_total",
+                &[("project_id", &proj_val)],
+            ),
+            template_truncated_method_signatures_total: registry.counter(
+                "template_truncated_method_signatures_total",
+                &[("project_id", &proj_val)],
+            ),
+            template_truncated_file_doc_tokens_total: registry.counter(
+                "template_truncated_file_doc_tokens_total",
+                &[("project_id", &proj_val)],
+            ),
+            template_truncated_keywords_total: registry.counter(
+                "template_truncated_keywords_total",
+                &[("project_id", &proj_val)],
+            ),
             grouper_dropped_low_value_total: registry.counter(
                 "grouper_dropped_low_value_total",
                 &[("project_id", &proj_val)],
@@ -249,6 +277,26 @@ impl IndexQualityMetrics {
     }
 
     /// Record intentional grouper drops for one file by reason.
+    /// Record the template-cap overflow counts of one file.
+    pub fn record_template_truncations(
+        &self,
+        member_names: usize,
+        member_types: usize,
+        method_signatures: usize,
+        file_doc_tokens: usize,
+        keywords: usize,
+    ) {
+        self.template_truncated_member_names_total
+            .add(member_names as u64);
+        self.template_truncated_member_types_total
+            .add(member_types as u64);
+        self.template_truncated_method_signatures_total
+            .add(method_signatures as u64);
+        self.template_truncated_file_doc_tokens_total
+            .add(file_doc_tokens as u64);
+        self.template_truncated_keywords_total.add(keywords as u64);
+    }
+
     pub fn record_grouper_drops(
         &self,
         low_value: usize,

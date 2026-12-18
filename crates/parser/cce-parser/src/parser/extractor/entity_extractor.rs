@@ -658,12 +658,12 @@ impl EntityExtractor {
         // identifiers against parameters and known bindings; bare type
         // names bind directly.
         if !entity.metadata.contains_key("source_type")
-            && let Some(source) = mat
+            && let Some(provenance) = mat
                 .captures
                 .iter()
                 .find(|c| c.name.ends_with(".source") || c.name.ends_with(".multiple.value"))
         {
-            let text = source.text.trim();
+            let text = provenance.text_from_source(source).trim();
             if !text.is_empty() {
                 entity.set_metadata("source_type", text.to_string());
             }
@@ -671,14 +671,14 @@ impl EntityExtractor {
 
         // Capture-level extraction
         entity.signature = capture_module::parser::extract_signature(mat, source);
-        entity.parameters = capture_module::parser::extract_parameters(mat, language);
-        let param_defaults = capture_module::parser::extract_parameter_defaults(mat, language);
+        entity.parameters = capture_module::parser::extract_parameters(mat, language, source);
+        let param_defaults = capture_module::parser::extract_parameter_defaults(mat, language, source);
         if !param_defaults.is_empty()
             && let Ok(encoded) = serde_json::to_string(&param_defaults)
         {
             entity.set_metadata(cce_types::entity::meta_keys::PARAM_DEFAULTS, encoded);
         }
-        entity.return_type = capture_module::parser::extract_return_type(mat);
+        entity.return_type = capture_module::parser::extract_return_type(mat, source);
 
         // Plain JavaScript captures the return *expression*, not a type
         // annotation. Keep it only for literals (`return 1` → `number`);
@@ -691,7 +691,7 @@ impl EntityExtractor {
                 .as_deref()
                 .and_then(metadata::normalize_js_return_expression);
         }
-        entity.doc_comment = capture_module::parser::extract_doc_comment(mat);
+        entity.doc_comment = capture_module::parser::extract_doc_comment(mat, source);
         entity.attributes = capture_module::parser::extract_attributes(mat);
 
         // Extract language-specific metadata from captures
@@ -715,7 +715,7 @@ impl EntityExtractor {
         }
 
         // Post-processing stages
-        post_processing::extract_modifiers(mat, &mut entity, language);
+        post_processing::extract_modifiers(mat, &mut entity, language, source);
         if language == &Language::Rust {
             post_processing::extract_rust_attributes(mat, source, &mut entity);
         }

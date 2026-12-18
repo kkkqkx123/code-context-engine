@@ -43,6 +43,10 @@ const LONG_DOC_THRESHOLD: usize = 500;
 /// callees, few enough that internal plumbing cannot dominate the line.
 const MAX_CALL_TARGETS: usize = 8;
 
+/// Maximum method signatures listed in the group description's
+/// `Methods:` summary.
+const MAX_METHOD_SIGNATURES: usize = 12;
+
 /// Regular entity group template
 ///
 /// Generates descriptions for regular entities without detected patterns.
@@ -65,20 +69,36 @@ impl GroupTemplateBase for RegularGroupTemplate {}
 
 impl GroupTemplate for RegularGroupTemplate {
     fn generate(&self, group: &EntityGroup) -> Vec<String> {
+        self.generate_with_stats(group).0
+    }
+}
+
+impl RegularGroupTemplate {
+    /// Generate descriptions with the template overflow counts attached.
+    ///
+    /// The descriptions are exactly what [`GroupTemplate::generate`]
+    /// produces; the stats count the method signatures the summary
+    /// cap dropped.
+    pub fn generate_with_stats(
+        &self,
+        group: &EntityGroup,
+    ) -> (Vec<String>, cce_types::TemplateTruncationStats) {
+        let mut stats = cce_types::TemplateTruncationStats::default();
         // File documentation groups output their doc comment directly
         if group.group_type == GroupType::FileDocumentation {
             if let Some(ref header) = group.header
                 && let Some(ref doc) = header.doc_comment
             {
-                return vec![doc.clone()];
+                return (vec![doc.clone()], stats);
             }
-            return Vec::new();
+            return (Vec::new(), stats);
         }
 
         let profile = NoiseProfile::for_language(group.language);
         let mut results = Vec::new();
 
-        let group_desc = self.generate_group_description(group, profile);
+        let (group_desc, desc_overflow) = self.generate_group_description(group, profile);
+        stats.method_signatures += desc_overflow;
         let group_desc_clone = group_desc.clone();
         if !group_desc.is_empty() {
             results.push(group_desc);
@@ -90,7 +110,7 @@ impl GroupTemplate for RegularGroupTemplate {
         // by the converter, so emitting them here as well would duplicate
         // the same text twice (once folded into the header, once as members).
         if group.group_type == GroupType::MergedFragments {
-            return results;
+            return (results, stats);
         }
 
         let mut suppressed_modules = Vec::new();
@@ -117,19 +137,23 @@ impl GroupTemplate for RegularGroupTemplate {
             ));
         }
 
-        results
+        (results, stats)
     }
 }
 
 impl RegularGroupTemplate {
-    fn generate_group_description(&self, group: &EntityGroup, profile: NoiseProfile) -> String {
+    fn generate_group_description(
+        &self,
+        group: &EntityGroup,
+        profile: NoiseProfile,
+    ) -> (String, usize) {
         // Suppress pure module declarations (no doc comment, no annotations)
         if group.kind == EntityKind::Module
             && group.header.as_ref().is_some_and(|h| {
                 h.doc_comment.is_none() && !h.metadata.contains_key(meta_keys::ANNOTATIONS)
             })
         {
-            return String::new();
+            return (String::new(), 0);
         }
 
         let mut desc = Self::semantic_entity_description(
@@ -185,18 +209,22 @@ impl RegularGroupTemplate {
 
         // Surface method signatures early so class-level header chunks carry
         // more than a bare docstring and survive header truncation.
-        if let Some(signatures) = Self::method_signature_summary(group)
+        let (signatures, signature_overflow) = Self::method_signature_summary(group);
+        if let Some(signatures) = signatures
             && !desc.contains(&signatures)
         {
             desc.push('\n');
             desc.push_str(&signatures);
         }
 
-        desc
+        (desc, signature_overflow)
     }
 
     /// Compact `name(params)` list for callable members of a type-like group.
-    fn method_signature_summary(group: &EntityGroup) -> Option<String> {
+    ///
+    /// Returns the summary text (when any signature fits) and the count
+    /// of eligible signatures the cap dropped.
+    fn method_signature_summary(group: &EntityGroup) -> (Option<String>, usize) {
         if !matches!(
             group.kind,
             EntityKind::Class
@@ -208,10 +236,11 @@ impl RegularGroupTemplate {
                 | EntityKind::InherentImpl
                 | EntityKind::TraitImpl
         ) {
-            return None;
+            return (None, 0);
         }
         let role_map = group.build_role_map();
         let mut sigs: Vec<String> = Vec::new();
+        let mut overflow = 0usize;
         for member in &group.members {
             if !matches!(
                 member.kind,
@@ -234,15 +263,16 @@ impl RegularGroupTemplate {
                 &defaults,
                 member.return_type.as_deref(),
             );
-            sigs.push(format!("{}{}", member.name, params));
-            if sigs.len() >= 12 {
-                break;
+            if sigs.len() < MAX_METHOD_SIGNATURES {
+                sigs.push(format!("{}{}", member.name, params));
+            } else {
+                overflow += 1;
             }
         }
         if sigs.is_empty() {
-            None
+            (None, overflow)
         } else {
-            Some(format!("Methods: {}.", sigs.join("; ")))
+            (Some(format!("Methods: {}.", sigs.join("; "))), overflow)
         }
     }
 

@@ -50,13 +50,13 @@ pub fn parse_rust_visibility(text: &str) -> Option<String> {
     None
 }
 
-pub fn extract_rust_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_rust_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let main_capture = match capture::parser::find_main_capture(mat) {
         Some(c) => c,
         None => return,
     };
 
-    let text = &main_capture.text;
+    let text = main_capture.text_from_source(source);
     let category = main_capture.name.split('.').nth(1).unwrap_or("");
 
     let item_keywords: &[&str] = &[
@@ -243,7 +243,7 @@ mod tests {
     fn rust_extract_function_pub() {
         let mut entity = make_entity("foo");
         let mat = make_match("pub unsafe fn foo()", "entity.function");
-        extract_rust_modifiers(&mat, &mut entity);
+        extract_rust_modifiers(&mat, &mut entity, "");
         assert!(entity.modifiers.contains(&"pub".to_string()));
         assert!(entity.modifiers.contains(&"unsafe".to_string()));
     }

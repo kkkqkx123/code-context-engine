@@ -43,5 +43,5 @@ pub use metadata::EntityMetadata;
 pub use options::OutputMode;
 pub use query_type::QueryType;
 pub use rerank::{RerankCandidate, RerankResult, RerankedCandidate};
-pub use result::ConversionResult;
+pub use result::{ConversionResult, TemplateTruncationStats};
 pub use split_reason::SplitReason;

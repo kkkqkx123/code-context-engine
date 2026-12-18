@@ -52,6 +52,19 @@ pub struct ChunkOutput {
     pub chunks: Vec<ChunkedResult>,
     pub dropped_blank_segments: usize,
     pub vocabulary: VocabularyStats,
+    /// Template-cap overflow aggregated from the input conversions.
+    pub template_truncations: cce_types::TemplateTruncationStats,
+}
+
+/// Sum the template overflow counts carried by a set of conversions.
+fn truncation_totals<'c>(
+    conversions: impl Iterator<Item = &'c ConversionResult>,
+) -> cce_types::TemplateTruncationStats {
+    let mut totals = cce_types::TemplateTruncationStats::default();
+    for conversion in conversions {
+        totals.absorb(conversion.template_truncations);
+    }
+    totals
 }
 
 impl ChunkOutput {
@@ -60,6 +73,7 @@ impl ChunkOutput {
             chunks,
             dropped_blank_segments: 0,
             vocabulary: VocabularyStats::default(),
+            template_truncations: cce_types::TemplateTruncationStats::default(),
         }
     }
 
@@ -67,6 +81,7 @@ impl ChunkOutput {
         self.chunks.extend(other.chunks);
         self.dropped_blank_segments += other.dropped_blank_segments;
         self.vocabulary.absorb(other.vocabulary);
+        self.template_truncations.absorb(other.template_truncations);
     }
 }
 
@@ -501,6 +516,9 @@ impl GroupChunker {
 
         super::single_path::add_relations(&tracker, &mut all_chunks.chunks);
 
+        all_chunks
+            .template_truncations
+            .absorb(conversion.template_truncations);
         Ok(all_chunks)
     }
 
@@ -555,6 +573,12 @@ impl GroupChunker {
             group_conversions,
             file_path,
         )?;
+        output.template_truncations.absorb(truncation_totals(
+            group_conversions
+                .header_conversion
+                .iter()
+                .chain(group_conversions.member_conversions.iter()),
+        ));
         // The header path owns no injection of its own: the single-group
         // entry point must place expansions exactly like `chunk_group` and
         // `chunk_groups_builtin` do — after splitting, before overlap — or a
@@ -615,6 +639,13 @@ impl GroupChunker {
         let mut output = if let Some((above, below)) = override_plugins {
             if let Some(chunks) = self.try_plugin_chunk(group_conversions, file_path, &above) {
                 let mut output = ChunkOutput::with_chunks(chunks);
+                output.template_truncations.absorb(truncation_totals(
+                    group_conversions.iter().flat_map(|gc| {
+                        gc.header_conversion
+                            .iter()
+                            .chain(gc.member_conversions.iter())
+                    }),
+                ));
                 self.inject_into_output(&mut output, file_path, language.as_deref());
                 output
             } else {
@@ -623,6 +654,13 @@ impl GroupChunker {
                     match self.try_plugin_chunk(group_conversions, file_path, &below) {
                         Some(chunks) => {
                             let mut output = ChunkOutput::with_chunks(chunks);
+                            output.template_truncations.absorb(truncation_totals(
+                                group_conversions.iter().flat_map(|gc| {
+                                    gc.header_conversion
+                                        .iter()
+                                        .chain(gc.member_conversions.iter())
+                                }),
+                            ));
                             self.inject_into_output(&mut output, file_path, language.as_deref());
                             output
                         }
@@ -721,6 +759,11 @@ impl GroupChunker {
                 file_path,
             )?;
             all_chunks.absorb(chunks);
+            all_chunks.template_truncations.absorb(truncation_totals(
+                gc.header_conversion
+                    .iter()
+                    .chain(gc.member_conversions.iter()),
+            ));
         }
 
         let group_spans: std::collections::HashMap<String, Span> = groups
@@ -743,6 +786,7 @@ impl GroupChunker {
             .map(Bm25Chunk::new)
             .collect();
         let dropped_blank_segments = all_chunks.dropped_blank_segments;
+        let template_truncations = all_chunks.template_truncations;
 
         // Cross-group merging rescues undersized neighbours on both paths.
         // BM25 tiny residues (single-line splinters, bare fields) are as poor
@@ -804,6 +848,7 @@ impl GroupChunker {
             chunks: result,
             dropped_blank_segments,
             vocabulary,
+            template_truncations,
         })
     }
 

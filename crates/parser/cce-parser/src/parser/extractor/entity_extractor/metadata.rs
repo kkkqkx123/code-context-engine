@@ -223,7 +223,7 @@ pub(crate) fn extract_metadata(
     if *language == Language::Ruby
         && matches!(entity.kind, EntityKind::Function | EntityKind::Method)
         && entity.return_type.is_none()
-        && let Some(implicit) = implicit_ruby_return_type(mat)
+        && let Some(implicit) = implicit_ruby_return_type(mat, source)
     {
         entity.return_type = Some(implicit);
     }
@@ -238,7 +238,7 @@ pub(crate) fn extract_metadata(
         && matches!(entity.kind, EntityKind::Function | EntityKind::Method)
         && entity.return_type.is_none()
         && let Some(body) = find_capture_by_name(&mat.captures, |name| name.ends_with(".body"))
-        && let Some(return_expr) = extract_last_return_expression(&body.text, *language)
+        && let Some(return_expr) = extract_last_return_expression(body.text_from_source(source), *language)
     {
         entity.set_metadata("return_body", return_expr);
     }
@@ -399,10 +399,10 @@ fn is_valid_ident(s: &str) -> bool {
 /// that class. Only this strict constructor shape is accepted; anything
 /// else yields `None` so unrelated methods keep no return type instead of
 /// a wrong one.
-fn implicit_ruby_return_type(mat: &QueryMatch) -> Option<String> {
+fn implicit_ruby_return_type(mat: &QueryMatch, source: &str) -> Option<String> {
     let body = utils::find_capture_by_name(&mat.captures, |name| name.ends_with(".body"))?;
     let last = body
-        .text
+        .text_from_source(source)
         .lines()
         .map(str::trim)
         .rfind(|line| !line.is_empty() && !line.starts_with('#'))?;
@@ -1233,7 +1233,7 @@ fn extract_csharp_variable_metadata(
     if let Some(main) = utils::find_capture_by_name(&mat.captures, |name| {
         name.contains("local_declaration_statement")
     }) {
-        let source_text = main.text.trim();
+        let source_text = main.text_from_source(source).trim();
         // Check if declaration starts with `var`
         if source_text.starts_with("var ") || source_text.starts_with("var\t") {
             // Type inference for `var` declarations requires AST-based analysis rather than

@@ -19,6 +19,48 @@ use crate::types::ast_to_nl::EntityMetadata;
 use crate::types::position::Span;
 use serde::{Deserialize, Serialize};
 
+/// Overflow counts of the bounded template signals.
+///
+/// Each counter records how many items a template cap dropped while
+/// synthesizing this entity's text: the member-name table, the
+/// member-type signals, the method-signature summary, the compressed
+/// file documentation, and the keyword list. Zero means nothing was
+/// truncated. The chunker aggregates these per file so recall losses
+/// at the template layer stay attributable instead of silent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateTruncationStats {
+    /// Member names beyond the member-table cap.
+    pub member_names: usize,
+    /// Distinct member types beyond the type-signal cap.
+    pub member_types: usize,
+    /// Method signatures beyond the signature-summary cap.
+    pub method_signatures: usize,
+    /// Estimated tokens dropped by the file-doc summary cap.
+    pub file_doc_tokens: usize,
+    /// Keywords beyond the keyword cap.
+    pub keywords: usize,
+}
+
+impl TemplateTruncationStats {
+    /// Whether every counter is zero.
+    pub fn is_zero(&self) -> bool {
+        self.member_names == 0
+            && self.member_types == 0
+            && self.method_signatures == 0
+            && self.file_doc_tokens == 0
+            && self.keywords == 0
+    }
+
+    /// Merge another run's counters into this one.
+    pub fn absorb(&mut self, other: TemplateTruncationStats) {
+        self.member_names += other.member_names;
+        self.member_types += other.member_types;
+        self.method_signatures += other.method_signatures;
+        self.file_doc_tokens += other.file_doc_tokens;
+        self.keywords += other.keywords;
+    }
+}
+
 /// Conversion result from AST to Natural Language
 ///
 /// This struct holds the output of the AST-to-NL conversion process, supporting
@@ -148,6 +190,12 @@ pub struct ConversionResult {
     /// into the entity description it writes for a reader.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub glossary: Vec<crate::types::plugin::VocabularyMatch>,
+
+    /// Overflow counts of the bounded template signals that produced
+    /// this text. Carried apart from the texts so the chunker can
+    /// aggregate them per file without altering indexed content.
+    #[serde(default, skip_serializing_if = "TemplateTruncationStats::is_zero")]
+    pub template_truncations: TemplateTruncationStats,
 }
 
 impl Default for ConversionResult {
@@ -169,6 +217,7 @@ impl Default for ConversionResult {
             entity_end_lines: Vec::new(),
             embedding_brief_header: None,
             glossary: Vec::new(),
+            template_truncations: TemplateTruncationStats::default(),
         }
     }
 }
@@ -205,6 +254,7 @@ impl ConversionResult {
             entity_end_lines: Vec::new(),
             embedding_brief_header: None,
             glossary: Vec::new(),
+            template_truncations: TemplateTruncationStats::default(),
         }
     }
 
@@ -235,6 +285,7 @@ impl ConversionResult {
             entity_end_lines: Vec::new(),
             embedding_brief_header: None,
             glossary: Vec::new(),
+            template_truncations: TemplateTruncationStats::default(),
         }
     }
 
@@ -266,6 +317,7 @@ impl ConversionResult {
             entity_end_lines: Vec::new(),
             embedding_brief_header: None,
             glossary: Vec::new(),
+            template_truncations: TemplateTruncationStats::default(),
         }
     }
 

@@ -251,36 +251,13 @@ pub fn extract_reexports(tree: &Tree, source: &str, language: &Language) -> Vec<
     extract_reexports_with_registry(tree, source, language, None, "")
 }
 
-/// Extract re-exports routing through `SymbolExtract` plugins when a registry
-/// is attached. Plugin exports carrying source module linkage become
-/// re-export records alongside built-in ones.
-pub fn extract_reexports_with_registry(
-    tree: &Tree,
-    source: &str,
-    language: &Language,
-    registry: Option<&cce_plugin::PluginRegistry>,
-    file_path: &str,
+/// Reduce standardized exports to re-export records.
+///
+/// Only exports flagged as re-exports with a source module survive;
+/// wildcard and module-less entries drop out here.
+fn reexports_from_exports(
+    exports: Vec<cce_types::import::StandardizedExport>,
 ) -> Vec<ReexportRecord> {
-    let language_str = language.to_string();
-    let Some(extractor) =
-        create_extractor_with_registry(*language, registry, file_path, &language_str)
-    else {
-        if matches!(language, Language::Custom(_)) {
-            tracing::warn!(
-                language = %language,
-                "Re-export extraction skipped; no extractor available, cross-file re-exports will be incomplete"
-            );
-        }
-        return Vec::new();
-    };
-    let mut exports = extractor.extract_exports(tree, source);
-    if exports.is_empty()
-        && registry.is_some()
-        && !matches!(language, Language::Custom(_))
-        && let Some(builtin) = create_extractor(*language)
-    {
-        exports = builtin.extract_exports(tree, source);
-    }
     exports
         .into_iter()
         .filter(|export| export.is_reexport && export.target.name != "*")
@@ -312,4 +289,182 @@ pub fn extract_reexports_with_registry(
             ))
         })
         .collect()
+}
+
+/// Extract the import table and re-export records of one file in a
+/// single extractor pass.
+///
+/// The extractor (plugin chain or built-in) is created once and both
+/// streams come from [`SymbolExtractor::extract_imports_and_exports`],
+/// so per-file parsing pays one registry lookup and, for extractors
+/// that override the combined method, one tree walk. Failure semantics
+/// match the separate entries exactly: a missing extractor for a
+/// custom language fails the import stream while re-exports stay
+/// empty; an empty stream from a plugin still falls back to the
+/// built-in extractor for that stream alone.
+pub fn extract_imports_and_reexports_with_registry(
+    tree: &Tree,
+    source: &str,
+    language: &Language,
+    registry: Option<&cce_plugin::PluginRegistry>,
+    file_path: &str,
+) -> (Result<ImportTable, ParseError>, Vec<ReexportRecord>) {
+    let language_str = language.to_string();
+    let Some(extractor) =
+        create_extractor_with_registry(*language, registry, file_path, &language_str)
+    else {
+        if matches!(language, Language::Custom(_)) {
+            tracing::warn!(
+                language = %language,
+                "Re-export extraction skipped; no extractor available, cross-file re-exports will be incomplete"
+            );
+            return (
+                Err(ParseError::ast_parsing(format!(
+                    "No extractor available for language: {}",
+                    language
+                ))),
+                Vec::new(),
+            );
+        }
+        return (
+            Ok(ImportTable::from_standardized(
+                &StandardizedImportTable::new(""),
+            )),
+            Vec::new(),
+        );
+    };
+
+    let (mut standardized_imports, mut standardized_exports) =
+        extractor.extract_imports_and_exports(tree, source);
+    if registry.is_some() && !matches!(language, Language::Custom(_)) {
+        if standardized_imports.is_empty()
+            && let Some(builtin) = create_extractor(*language)
+        {
+            standardized_imports = builtin.extract_imports(tree, source);
+        }
+        if standardized_exports.is_empty()
+            && let Some(builtin) = create_extractor(*language)
+        {
+            standardized_exports = builtin.extract_exports(tree, source);
+        }
+    }
+    let mut std_table = StandardizedImportTable::new("");
+    for import in standardized_imports {
+        std_table.add_import(import);
+    }
+    (
+        Ok(ImportTable::from_standardized(&std_table)),
+        reexports_from_exports(standardized_exports),
+    )
+}
+
+/// Extract re-exports routing through `SymbolExtract` plugins when a registry
+/// is attached. Plugin exports carrying source module linkage become
+/// re-export records alongside built-in ones.
+pub fn extract_reexports_with_registry(
+    tree: &Tree,
+    source: &str,
+    language: &Language,
+    registry: Option<&cce_plugin::PluginRegistry>,
+    file_path: &str,
+) -> Vec<ReexportRecord> {
+    let language_str = language.to_string();
+    let Some(extractor) =
+        create_extractor_with_registry(*language, registry, file_path, &language_str)
+    else {
+        if matches!(language, Language::Custom(_)) {
+            tracing::warn!(
+                language = %language,
+                "Re-export extraction skipped; no extractor available, cross-file re-exports will be incomplete"
+            );
+        }
+        return Vec::new();
+    };
+    let mut exports = extractor.extract_exports(tree, source);
+    if exports.is_empty()
+        && registry.is_some()
+        && !matches!(language, Language::Custom(_))
+        && let Some(builtin) = create_extractor(*language)
+    {
+        exports = builtin.extract_exports(tree, source);
+    }
+    reexports_from_exports(exports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::AstParser;
+    use std::collections::BTreeSet;
+
+    fn import_set(table: &ImportTable) -> BTreeSet<(String, String)> {
+        table
+            .all_standardized_imports()
+            .iter()
+            .map(|import| (import.source.clone(), import.target.local_name.clone()))
+            .collect()
+    }
+
+    fn reexport_set(records: &[ReexportRecord]) -> BTreeSet<(String, String, String)> {
+        records
+            .iter()
+            .map(|record| {
+                (
+                    record.local_name.clone(),
+                    record.original_module.clone(),
+                    record.original_name.clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn assert_combined_matches_separate(source: &str, language: Language) {
+        let mut parser = AstParser::new();
+        let (tree, _) = parser
+            .parse_with_tree(source, &language)
+            .expect("fixture parses");
+
+        let separate_table = extract_imports_with_registry(&tree, source, &language, None, "")
+            .expect("separate import extraction succeeds");
+        let separate_reexports = extract_reexports_with_registry(&tree, source, &language, None, "");
+
+        let (combined_result, combined_reexports) =
+            extract_imports_and_reexports_with_registry(&tree, source, &language, None, "");
+        let combined_table = combined_result.expect("combined import extraction succeeds");
+
+        assert_eq!(
+            import_set(&combined_table),
+            import_set(&separate_table),
+            "combined import set drifted for {language}"
+        );
+        assert_eq!(
+            reexport_set(&combined_reexports),
+            reexport_set(&separate_reexports),
+            "combined re-export set drifted for {language}"
+        );
+    }
+
+    #[test]
+    fn combined_matches_separate_rust() {
+        assert_combined_matches_separate(
+            "use std::collections::HashMap;\npub use crate::types::Widget;\npub use crate::types::{Gadget, Sprocket as Cog};\npub fn visible() {}\nfn hidden() {}\n",
+            Language::Rust,
+        );
+    }
+
+    #[test]
+    fn combined_matches_separate_javascript() {
+        assert_combined_matches_separate(
+            "import { readFile } from 'node:fs';\nexport { helper } from './helper.js';\nexport const local = 1;\n",
+            Language::JavaScript,
+        );
+    }
+
+    #[test]
+    fn combined_matches_separate_python() {
+        assert_combined_matches_separate(
+            "import os\nfrom pkg.mod import thing\n",
+            Language::Python,
+        );
+    }
 }

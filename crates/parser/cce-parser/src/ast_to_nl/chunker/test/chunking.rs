@@ -309,6 +309,7 @@ fn test_chunk_group_with_conversions_no_members() {
         entity_end_lines: vec![],
         embedding_brief_header: None,
         glossary: Vec::new(),
+        template_truncations: Default::default(),
     };
 
     let group_conversions = GroupConversions {
@@ -391,6 +392,7 @@ fn test_single_function_chunk_claims_the_range_of_the_code_it_carries() {
         entity_end_lines: vec![],
         embedding_brief_header: None,
         glossary: Vec::new(),
+        template_truncations: Default::default(),
     };
 
     let group_conversions = GroupConversions {

@@ -41,12 +41,12 @@ fn clean_token(token: &str) -> String {
         .to_lowercase()
 }
 
-pub fn extract_c_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_c_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let main_capture = match capture::parser::find_main_capture(mat) {
         Some(c) => c,
         None => return,
     };
-    let text = main_capture.text.trim();
+    let text = main_capture.text_from_source(source).trim();
     if text.is_empty() {
         return;
     }
@@ -122,7 +122,7 @@ mod tests {
             "f".to_string(),
             cce_types::Span::default(),
         );
-        extract_c_modifiers(&mat, &mut entity);
+        extract_c_modifiers(&mat, &mut entity, "");
         entity.modifiers
     }
 

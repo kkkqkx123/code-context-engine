@@ -46,3 +46,26 @@ pub use grouped::GroupedEntity;
 pub use id::{EntityId, FILE_DOC_SENTINEL_ID, FILE_FALLBACK_SENTINEL_ID};
 pub use kind::EntityKind;
 pub use names::{VARIABLE_TYPE_METADATA_KEYS, is_export_assignment_name};
+
+/// Serde bridge for `Arc<Store>` fields: the wire form is the inner store,
+/// so serialized output is identical to the pre-`Arc` layout.
+pub(crate) mod arc_store_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+
+    pub fn serialize<S, T>(value: &Arc<T>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+        T: Serialize,
+    {
+        value.as_ref().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D, T>(deserializer: D) -> Result<Arc<T>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        T::deserialize(deserializer).map(Arc::new)
+    }
+}

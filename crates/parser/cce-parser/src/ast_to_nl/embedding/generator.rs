@@ -51,6 +51,19 @@ impl EmbeddingGenerator {
     /// Each description is normalized by `EmbeddingTextCleaner` without
     /// rewriting Rust symbols or qualified paths.
     pub fn generate_for_group(&self, group: &EntityGroup) -> Vec<String> {
+        self.generate_for_group_with_stats(group).0
+    }
+
+    /// Generate descriptions together with the template overflow counts.
+    ///
+    /// The descriptions are exactly what [`Self::generate_for_group`]
+    /// produces; the stats count the signatures the template summary
+    /// cap dropped and the tokens the file-doc summary cap dropped.
+    pub fn generate_for_group_with_stats(
+        &self,
+        group: &EntityGroup,
+    ) -> (Vec<String>, cce_types::TemplateTruncationStats) {
+        let mut stats = cce_types::TemplateTruncationStats::default();
         // File documentation groups (README-style docs) are compressed to a
         // single summary chunk. Emitting the full doc causes the chunker to
         // split it into many near-identical chunks that dilute retrieval.
@@ -60,19 +73,22 @@ impl EmbeddingGenerator {
             {
                 let cleaned = self.text_cleaner.clean(doc);
                 let summary = self.file_doc_summary(&cleaned);
+                stats.file_doc_tokens = estimate_tokens(&cleaned)
+                    .saturating_sub(estimate_tokens(&summary));
                 if !summary.is_empty() {
                     let profile = NoiseProfile::for_language(group.language);
                     let summary = crate::ast_to_nl::common::filter_nl_noise(&summary, profile);
-                    return vec![self.truncate_to_word_limit(&summary)];
+                    return (vec![self.truncate_to_word_limit(&summary)], stats);
                 }
             }
-            return Vec::new();
+            return (Vec::new(), stats);
         }
 
         let mut descriptions = Vec::new();
 
         // Generate regular group and member descriptions
-        let mut group_descs = self.template_dispatcher.dispatch(group);
+        let (mut group_descs, dispatch_stats) = self.template_dispatcher.dispatch_with_stats(group);
+        stats.absorb(dispatch_stats);
         descriptions.append(&mut group_descs);
 
         // If the group has a very long doc_comment (> 500 tokens), emit it as
@@ -97,18 +113,20 @@ impl EmbeddingGenerator {
 
         // Recursively process nested groups (e.g., inner classes, nested structs)
         for nested in group.nested_groups.iter() {
-            let nested_descs = self.generate_for_group(nested);
+            let (nested_descs, nested_stats) = self.generate_for_group_with_stats(nested);
+            stats.absorb(nested_stats);
             descriptions.extend(nested_descs);
         }
 
         // Clean and truncate each description
-        descriptions
+        let descriptions = descriptions
             .into_iter()
             .map(|desc| {
                 let cleaned = self.text_cleaner.clean(&desc);
                 self.truncate_to_word_limit(&cleaned)
             })
-            .collect()
+            .collect();
+        (descriptions, stats)
     }
 
     /// Generate a brief header for continuation chunks when a group is split.
@@ -276,6 +294,33 @@ mod tests {
             metadata: Default::default(),
             test_info: cce_types::TestInfo::unknown(),
         }
+    }
+
+    fn file_doc_group(doc: String) -> EntityGroup {
+        let mut group = EntityGroup::new("docs", GroupType::FileDocumentation);
+        group.header = Some(GroupedEntity {
+            id: EntityId(1),
+            name: "README.md".to_string(),
+            kind: EntityKind::Module,
+            doc_comment: Some(doc),
+            ..Default::default()
+        });
+        group
+    }
+
+    #[test]
+    fn test_file_doc_truncation_stats_counts_dropped_tokens() {
+        let generator = EmbeddingGenerator::new();
+        let long_doc = "The cache evicts least recently used entries under memory pressure. ".repeat(400);
+        let group = file_doc_group(long_doc);
+        let (descs, stats) = generator.generate_for_group_with_stats(&group);
+        assert!(!descs.is_empty());
+        assert_eq!(descs, generator.generate_for_group(&group), "stats path keeps text identical");
+        assert!(stats.file_doc_tokens > 0, "over-cap doc must report dropped tokens");
+
+        let short_group = file_doc_group("Short file documentation.".to_string());
+        let (_, short_stats) = generator.generate_for_group_with_stats(&short_group);
+        assert_eq!(short_stats.file_doc_tokens, 0, "under-cap doc drops nothing");
     }
 
     #[test]

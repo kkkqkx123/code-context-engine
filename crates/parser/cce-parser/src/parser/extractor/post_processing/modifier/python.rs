@@ -10,7 +10,7 @@ use cce_types::entity::Entity;
 #[cfg(test)]
 use std::sync::Arc;
 
-pub fn extract_python_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_python_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let main_capture = match capture::parser::find_main_capture(mat) {
         Some(c) => c,
         None => return,
@@ -19,7 +19,7 @@ pub fn extract_python_modifiers(mat: &QueryMatch, entity: &mut Entity) {
     let mut found: Vec<String> = Vec::new();
     if main_capture.name.contains(".async")
         || main_capture
-            .text
+            .text_from_source(source)
             .split_whitespace()
             .next()
             .is_some_and(|first| first == "async")
@@ -58,7 +58,7 @@ mod tests {
             "f".to_string(),
             cce_types::Span::default(),
         );
-        extract_python_modifiers(&mat, &mut entity);
+        extract_python_modifiers(&mat, &mut entity, "");
         entity.modifiers
     }
 

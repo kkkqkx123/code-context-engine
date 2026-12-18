@@ -167,8 +167,8 @@ mod tests {
         }
         ProcessingResult {
             groups: vec![],
-            behavior: bf_store,
-            control_flow: cf_store,
+            behavior: std::sync::Arc::new(bf_store),
+            control_flow: std::sync::Arc::new(cf_store),
             stats: Default::default(),
         }
     }
@@ -177,7 +177,7 @@ mod tests {
         cf: Vec<(ControlFlowFactKind, &str)>,
         bf: Vec<(BehaviorFactKind, &str)>,
     ) -> super::super::assembly::PropositionSet {
-        render_propositions(EntityId(1), &stores(cf, bf), "")
+        render_propositions(EntityId(1), &stores(cf, bf), "", None)
     }
 
     #[test]

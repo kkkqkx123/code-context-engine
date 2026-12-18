@@ -278,6 +278,168 @@ impl RustExtractor {
         }
     }
 
+
+    /// Export record for one `pub` item declaration, when the node is one.
+    fn pub_item_export(
+        &self,
+        node: &tree_sitter::Node,
+        source: &str,
+    ) -> Option<StandardizedExport> {
+        let target_kind = match node.kind() {
+            "function_item" => TargetKind::Function,
+            "struct_item" => TargetKind::Class,
+            "trait_item" => TargetKind::Interface,
+            "enum_item" | "type_item" => TargetKind::Other,
+            _ => return None,
+        };
+        let is_pub = node
+            .children(&mut node.walk())
+            .any(|child| child.kind() == "visibility_modifier");
+        if !is_pub {
+            return None;
+        }
+        let name = node.child_by_field_name("name")?;
+        let item_name = node_text(&name, source);
+        if item_name.is_empty() {
+            return None;
+        }
+        Some(StandardizedExport {
+            kind: ExportKind::Named,
+            target: ExportTarget {
+                name: item_name,
+                original_name: None,
+                kind: target_kind,
+                source_module: None,
+            },
+            is_reexport: false,
+            span: Some(node_to_span(node)),
+        })
+    }
+
+    /// Re-export records for one `pub use` declaration (empty otherwise).
+    fn pub_use_exports(
+        &self,
+        node: &tree_sitter::Node,
+        source: &str,
+    ) -> Vec<StandardizedExport> {
+        let mut exports = Vec::new();
+        let is_pub = node
+            .children(&mut node.walk())
+            .any(|child| child.kind() == "visibility_modifier");
+        if !is_pub {
+            return exports;
+        }
+        let Some(argument) = node.child_by_field_name("argument") else {
+            return exports;
+        };
+        let path = node_text(&argument, source);
+        if path.is_empty() {
+            return exports;
+        }
+        let span = node_to_span(node);
+        if path.contains(" as ") {
+            let parts: Vec<&str> = path.split(" as ").collect();
+            let original_path = parts.first().map(|s| s.trim()).unwrap_or("");
+            let alias = parts.get(1).map(|s| s.trim()).unwrap_or("");
+            exports.push(StandardizedExport {
+                kind: ExportKind::Named,
+                target: ExportTarget {
+                    name: alias.to_string(),
+                    original_name: Some(original_path.to_string()),
+                    kind: TargetKind::Other,
+                    source_module: Some(original_path.to_string()),
+                },
+                is_reexport: true,
+                span: Some(span),
+            });
+        } else if path.contains("::{") {
+            if let Some(start) = path.find("::{") {
+                let module_path = &path[..start];
+                if let Some(end) = path.find('}') {
+                    let items_str = &path[start + 3..end];
+                    for item in items_str.split(',') {
+                        let item = item.trim();
+                        if !item.is_empty() && item != "self" {
+                            exports.push(StandardizedExport {
+                                kind: ExportKind::Named,
+                                target: ExportTarget {
+                                    name: item.to_string(),
+                                    original_name: None,
+                                    kind: TargetKind::Other,
+                                    source_module: Some(format!("{}::{}", module_path, item)),
+                                },
+                                is_reexport: true,
+                                span: Some(span),
+                            });
+                        }
+                    }
+                }
+            }
+        } else if path.contains("::*") {
+            let source_path = path.trim_end_matches("::*");
+            exports.push(StandardizedExport {
+                kind: ExportKind::Wildcard,
+                target: ExportTarget {
+                    name: "*".to_string(),
+                    original_name: None,
+                    kind: TargetKind::Other,
+                    source_module: Some(source_path.to_string()),
+                },
+                is_reexport: true,
+                span: Some(span),
+            });
+        } else {
+            let item_name = path.split("::").last().unwrap_or(&path);
+            exports.push(StandardizedExport {
+                kind: ExportKind::Named,
+                target: ExportTarget {
+                    name: item_name.to_string(),
+                    original_name: None,
+                    kind: TargetKind::Other,
+                    source_module: Some(path.to_string()),
+                },
+                is_reexport: true,
+                span: Some(span),
+            });
+        }
+        exports
+    }
+
+    /// Single tree walk producing both imports and exports.
+    ///
+    /// Top-level `use_declaration` children feed the import table (the
+    /// same scope the import-only pass scans); `pub use` at any depth
+    /// and `pub` items feed exports, dispatched per node kind.
+    fn walk_imports_exports(
+        &self,
+        node: tree_sitter::Node,
+        root: tree_sitter::Node,
+        source: &str,
+        imports: &mut Vec<StandardizedImport>,
+        exports: &mut Vec<StandardizedExport>,
+    ) {
+        match node.kind() {
+            "use_declaration" => {
+                if node.parent().is_some_and(|parent| parent.id() == root.id())
+                    && let Some(argument) = node.child_by_field_name("argument")
+                {
+                    let span = node_to_span(&node);
+                    self.process_use_tree(&argument, source, "", span, imports);
+                }
+                exports.extend(self.pub_use_exports(&node, source));
+            }
+            "function_item" | "struct_item" | "enum_item" | "trait_item" | "type_item" => {
+                if let Some(export) = self.pub_item_export(&node, source) {
+                    exports.push(export);
+                }
+            }
+            _ => {}
+        }
+        for child in node.children(&mut node.walk()) {
+            self.walk_imports_exports(child, root, source, imports, exports);
+        }
+    }
+
     /// Check if path is a standard library path
     fn is_stdlib_path(&self, path: &str) -> bool {
         StdlibDetector::is_stdlib_import_path(path, &Language::Rust)
@@ -305,232 +467,31 @@ impl SymbolExtractor for RustExtractor {
         let mut exports = Vec::new();
         let root_node = tree.root_node();
 
-        // Find all public declarations
-        for node in find_descendants_by_kind(&root_node, "function_item") {
-            // Check if the node has a visibility_modifier child
-            let is_pub = node
-                .children(&mut root_node.walk())
-                .any(|child| child.kind() == "visibility_modifier");
-
-            if is_pub && let Some(name) = node.child_by_field_name("name") {
-                let fn_name = node_text(&name, source);
-                if !fn_name.is_empty() {
-                    let span = node_to_span(&node);
-                    let export = StandardizedExport {
-                        kind: ExportKind::Named,
-                        target: ExportTarget {
-                            name: fn_name,
-                            original_name: None,
-                            kind: TargetKind::Function,
-                            source_module: None,
-                        },
-                        is_reexport: false,
-                        span: Some(span),
-                    };
+        for kind in ["function_item", "struct_item", "enum_item", "trait_item", "type_item"] {
+            for node in find_descendants_by_kind(&root_node, kind) {
+                if let Some(export) = self.pub_item_export(&node, source) {
                     exports.push(export);
                 }
             }
         }
 
-        // Find all public struct declarations
-        for node in find_descendants_by_kind(&root_node, "struct_item") {
-            let is_pub = node
-                .children(&mut root_node.walk())
-                .any(|child| child.kind() == "visibility_modifier");
-
-            if is_pub && let Some(name) = node.child_by_field_name("name") {
-                let struct_name = node_text(&name, source);
-                if !struct_name.is_empty() {
-                    let span = node_to_span(&node);
-                    let export = StandardizedExport {
-                        kind: ExportKind::Named,
-                        target: ExportTarget {
-                            name: struct_name,
-                            original_name: None,
-                            kind: TargetKind::Class,
-                            source_module: None,
-                        },
-                        is_reexport: false,
-                        span: Some(span),
-                    };
-                    exports.push(export);
-                }
-            }
-        }
-
-        // Find all public enum declarations
-        for node in find_descendants_by_kind(&root_node, "enum_item") {
-            let is_pub = node
-                .children(&mut root_node.walk())
-                .any(|child| child.kind() == "visibility_modifier");
-
-            if is_pub && let Some(name) = node.child_by_field_name("name") {
-                let enum_name = node_text(&name, source);
-                if !enum_name.is_empty() {
-                    let span = node_to_span(&node);
-                    let export = StandardizedExport {
-                        kind: ExportKind::Named,
-                        target: ExportTarget {
-                            name: enum_name,
-                            original_name: None,
-                            kind: TargetKind::Other,
-                            source_module: None,
-                        },
-                        is_reexport: false,
-                        span: Some(span),
-                    };
-                    exports.push(export);
-                }
-            }
-        }
-
-        // Find all public trait declarations
-        for node in find_descendants_by_kind(&root_node, "trait_item") {
-            let is_pub = node
-                .children(&mut root_node.walk())
-                .any(|child| child.kind() == "visibility_modifier");
-
-            if is_pub && let Some(name) = node.child_by_field_name("name") {
-                let trait_name = node_text(&name, source);
-                if !trait_name.is_empty() {
-                    let span = node_to_span(&node);
-                    let export = StandardizedExport {
-                        kind: ExportKind::Named,
-                        target: ExportTarget {
-                            name: trait_name,
-                            original_name: None,
-                            kind: TargetKind::Interface,
-                            source_module: None,
-                        },
-                        is_reexport: false,
-                        span: Some(span),
-                    };
-                    exports.push(export);
-                }
-            }
-        }
-
-        // Find all public type alias declarations
-        for node in find_descendants_by_kind(&root_node, "type_item") {
-            let is_pub = node
-                .children(&mut root_node.walk())
-                .any(|child| child.kind() == "visibility_modifier");
-
-            if is_pub && let Some(name) = node.child_by_field_name("name") {
-                let type_name = node_text(&name, source);
-                if !type_name.is_empty() {
-                    let span = node_to_span(&node);
-                    let export = StandardizedExport {
-                        kind: ExportKind::Named,
-                        target: ExportTarget {
-                            name: type_name,
-                            original_name: None,
-                            kind: TargetKind::Other,
-                            source_module: None,
-                        },
-                        is_reexport: false,
-                        span: Some(span),
-                    };
-                    exports.push(export);
-                }
-            }
-        }
-
-        // Find all pub use re-exports
         for node in find_descendants_by_kind(&root_node, "use_declaration") {
-            let is_pub = node
-                .children(&mut root_node.walk())
-                .any(|child| child.kind() == "visibility_modifier");
-
-            if is_pub && let Some(argument) = node.child_by_field_name("argument") {
-                let path = node_text(&argument, source);
-                if !path.is_empty() {
-                    let span = node_to_span(&node);
-
-                    // Handle different use patterns
-                    if path.contains(" as ") {
-                        // pub use module::Item as Alias;
-                        let parts: Vec<&str> = path.split(" as ").collect();
-                        let original_path = parts.first().map(|s| s.trim()).unwrap_or("");
-                        let alias = parts.get(1).map(|s| s.trim()).unwrap_or("");
-
-                        let export = StandardizedExport {
-                            kind: ExportKind::Named,
-                            target: ExportTarget {
-                                name: alias.to_string(),
-                                original_name: Some(original_path.to_string()),
-                                kind: TargetKind::Other,
-                                source_module: Some(original_path.to_string()),
-                            },
-                            is_reexport: true,
-                            span: Some(span),
-                        };
-                        exports.push(export);
-                    } else if path.contains("::{") {
-                        // pub use module::{Item1, Item2};
-                        // Extract items from the braces
-                        if let Some(start) = path.find("::{") {
-                            let module_path = &path[..start];
-                            if let Some(end) = path.find('}') {
-                                let items_str = &path[start + 3..end];
-                                for item in items_str.split(',') {
-                                    let item = item.trim();
-                                    if !item.is_empty() && item != "self" {
-                                        let export = StandardizedExport {
-                                            kind: ExportKind::Named,
-                                            target: ExportTarget {
-                                                name: item.to_string(),
-                                                original_name: None,
-                                                kind: TargetKind::Other,
-                                                source_module: Some(format!(
-                                                    "{}::{}",
-                                                    module_path, item
-                                                )),
-                                            },
-                                            is_reexport: true,
-                                            span: Some(span),
-                                        };
-                                        exports.push(export);
-                                    }
-                                }
-                            }
-                        }
-                    } else if path.contains("::*") {
-                        // pub use module::*; - wildcard re-export
-                        let source_path = path.trim_end_matches("::*");
-                        let export = StandardizedExport {
-                            kind: ExportKind::Wildcard,
-                            target: ExportTarget {
-                                name: "*".to_string(),
-                                original_name: None,
-                                kind: TargetKind::Other,
-                                source_module: Some(source_path.to_string()),
-                            },
-                            is_reexport: true,
-                            span: Some(span),
-                        };
-                        exports.push(export);
-                    } else {
-                        // pub use module::Item;
-                        let item_name = path.split("::").last().unwrap_or(&path);
-                        let export = StandardizedExport {
-                            kind: ExportKind::Named,
-                            target: ExportTarget {
-                                name: item_name.to_string(),
-                                original_name: None,
-                                kind: TargetKind::Other,
-                                source_module: Some(path.to_string()),
-                            },
-                            is_reexport: true,
-                            span: Some(span),
-                        };
-                        exports.push(export);
-                    }
-                }
-            }
+            exports.extend(self.pub_use_exports(&node, source));
         }
 
         exports
+    }
+
+    fn extract_imports_and_exports(
+        &self,
+        tree: &Tree,
+        source: &str,
+    ) -> (Vec<StandardizedImport>, Vec<StandardizedExport>) {
+        let root_node = tree.root_node();
+        let mut imports = Vec::new();
+        let mut exports = Vec::new();
+        self.walk_imports_exports(root_node, root_node, source, &mut imports, &mut exports);
+        (imports, exports)
     }
 
     fn language(&self) -> Language {

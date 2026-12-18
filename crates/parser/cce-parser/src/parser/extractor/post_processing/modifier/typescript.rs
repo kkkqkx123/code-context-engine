@@ -4,12 +4,12 @@ use cce_types::entity::Entity;
 #[cfg(test)]
 use std::sync::Arc;
 
-pub fn extract_typescript_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_typescript_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let main_capture = match capture::parser::find_main_capture(mat) {
         Some(c) => c,
         None => return,
     };
-    let text = &main_capture.text;
+    let text = main_capture.text_from_source(source);
 
     let mut found: Vec<String> = Vec::new();
 
@@ -107,7 +107,7 @@ mod tests {
     fn ts_extract_private() {
         let mut e = make_entity("foo");
         let m = make_match("private foo() {}");
-        extract_typescript_modifiers(&m, &mut e);
+        extract_typescript_modifiers(&m, &mut e, "");
         assert!(e.modifiers.contains(&"private".to_string()));
     }
 
@@ -115,7 +115,7 @@ mod tests {
     fn ts_extract_hash_private() {
         let mut e = make_entity("#field");
         let m = make_match("#field = 1");
-        extract_typescript_modifiers(&m, &mut e);
+        extract_typescript_modifiers(&m, &mut e, "");
         assert!(e.modifiers.contains(&"private".to_string()));
     }
 
@@ -123,7 +123,7 @@ mod tests {
     fn ts_extract_public() {
         let mut e = make_entity("bar");
         let m = make_match("public bar() {}");
-        extract_typescript_modifiers(&m, &mut e);
+        extract_typescript_modifiers(&m, &mut e, "");
         assert!(e.modifiers.contains(&"public".to_string()));
     }
 }

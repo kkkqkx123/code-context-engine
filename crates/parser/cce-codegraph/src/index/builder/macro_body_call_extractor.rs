@@ -297,7 +297,7 @@ mod tests {
                 body_start + 6,
             ),
         );
-        file.behavior = behavior;
+        file.behavior = std::sync::Arc::new(behavior);
 
         let calls = extract_macro_body_calls(&file);
         assert_eq!(calls.len(), 1);
@@ -350,7 +350,7 @@ mod tests {
                 body_start + 6,
             ),
         );
-        file.behavior = behavior;
+        file.behavior = std::sync::Arc::new(behavior);
 
         let builder = IndexBuilder::new();
         builder.add_parsed_files(&[&file]);

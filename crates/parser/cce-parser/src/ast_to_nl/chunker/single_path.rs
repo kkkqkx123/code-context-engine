@@ -226,6 +226,7 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
                 chunks: Vec::new(),
                 dropped_blank_segments: blank_count,
                 vocabulary: cce_plugin::vocabulary::VocabularyStats::default(),
+                template_truncations: Default::default(),
             });
         }
         let active: &GroupTracker = header_mode.as_ref().map_or(tracker, |h| h.tracker);
@@ -294,6 +295,7 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
                 )?,
                 dropped_blank_segments: blank_count,
                 vocabulary: cce_plugin::vocabulary::VocabularyStats::default(),
+                template_truncations: Default::default(),
             });
         }
         let overflow = max_cost.saturating_sub(pre_limit).max(1);
@@ -319,6 +321,7 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
                 )?,
                 dropped_blank_segments: blank_count,
                 vocabulary: cce_plugin::vocabulary::VocabularyStats::default(),
+                template_truncations: Default::default(),
             });
         }
         current_body = tightened;
@@ -330,12 +333,14 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
             chunks,
             dropped_blank_segments: blank_count,
             vocabulary: cce_plugin::vocabulary::VocabularyStats::default(),
+            template_truncations: Default::default(),
         });
     }
     Ok(last_output.unwrap_or(ChunkOutput {
         chunks: Vec::new(),
         dropped_blank_segments: 0,
         vocabulary: cce_plugin::vocabulary::VocabularyStats::default(),
+        template_truncations: Default::default(),
     }))
 }
 

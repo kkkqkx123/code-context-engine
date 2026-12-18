@@ -75,8 +75,8 @@ impl RelBuildEntrySnapshot {
             import_table: parsed.import_table.clone(),
             reexports: parsed.reexports.clone(),
             file_hash: parsed.file_hash.clone(),
-            behavior: parsed.behavior.clone(),
-            control_flow: parsed.control_flow.clone(),
+            behavior: (*parsed.behavior).clone(),
+            control_flow: (*parsed.control_flow).clone(),
             embedded_blocks: parsed
                 .embedded_blocks
                 .iter()
@@ -99,8 +99,8 @@ impl RelBuildEntrySnapshot {
             import_table: self.import_table.clone(),
             reexports: self.reexports.clone(),
             file_hash: self.file_hash.clone(),
-            behavior: self.behavior.clone(),
-            control_flow: self.control_flow.clone(),
+            behavior: std::sync::Arc::new(self.behavior.clone()),
+            control_flow: std::sync::Arc::new(self.control_flow.clone()),
             embedded_blocks: self
                 .embedded_blocks
                 .iter()

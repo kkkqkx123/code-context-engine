@@ -28,6 +28,21 @@ impl GroupTemplateBase for RegularGroupTemplate {}
 
 impl GroupTemplate for RegularGroupTemplate {
     fn generate(&self, group: &EntityGroup) -> String {
+        self.generate_with_stats(group).0
+    }
+}
+
+impl RegularGroupTemplate {
+    /// Generate the template text together with its overflow counts.
+    ///
+    /// The text is exactly what [`GroupTemplate::generate`] produces;
+    /// the stats count the member names and member types the bounded
+    /// tables dropped so the loss stays attributable downstream.
+    pub fn generate_with_stats(
+        &self,
+        group: &EntityGroup,
+    ) -> (String, cce_types::TemplateTruncationStats) {
+        let mut stats = cce_types::TemplateTruncationStats::default();
         let mut all_parts: Vec<String> = Vec::new();
 
         let has_header = group.header.is_some();
@@ -49,7 +64,7 @@ impl GroupTemplate for RegularGroupTemplate {
         // groups have no owner text of their own and keep the bounded table
         // as their only member-name signal.
         if !has_header {
-            Self::push_member_signals(&mut all_parts, group);
+            stats.absorb(Self::push_member_signals(&mut all_parts, group));
         }
 
         // Parts stay on separate lines: the BM25 cleaner preserves line
@@ -57,7 +72,7 @@ impl GroupTemplate for RegularGroupTemplate {
         // boundaries instead of forcing mid-code hard cuts. Member-name and
         // member-type tables remain single-line signals inside their part.
         let refs: Vec<&str> = all_parts.iter().map(|s| s.as_str()).collect();
-        refs.join("\n")
+        (refs.join("\n"), stats)
     }
 }
 
@@ -138,7 +153,11 @@ impl RegularGroupTemplate {
         Some(format!("Calls: {}.", calls))
     }
 
-    fn push_member_signals(all_parts: &mut Vec<String>, group: &EntityGroup) {
+    fn push_member_signals(
+        all_parts: &mut Vec<String>,
+        group: &EntityGroup,
+    ) -> cce_types::TemplateTruncationStats {
+        let mut stats = cce_types::TemplateTruncationStats::default();
         let mut seen = std::collections::HashSet::new();
         let mut names: Vec<String> = Vec::new();
         for member in group.members.iter() {
@@ -150,9 +169,10 @@ impl RegularGroupTemplate {
                 continue;
             }
             if seen.insert(name.to_lowercase()) {
-                names.push(name.to_string());
-                if names.len() >= Self::MAX_MEMBER_NAMES {
-                    break;
+                if names.len() < Self::MAX_MEMBER_NAMES {
+                    names.push(name.to_string());
+                } else {
+                    stats.member_names += 1;
                 }
             }
         }
@@ -170,22 +190,21 @@ impl RegularGroupTemplate {
                 if let Some(ty) = ty {
                     let ty = ty.trim();
                     if !ty.is_empty() && seen_types.insert(ty.to_string()) {
-                        types.push(ty.to_string());
-                        if types.len() >= Self::MAX_MEMBER_TYPES {
-                            break;
+                        if types.len() < Self::MAX_MEMBER_TYPES {
+                            types.push(ty.to_string());
+                        } else {
+                            stats.member_types += 1;
                         }
                     }
                 }
             }
-            if types.len() >= Self::MAX_MEMBER_TYPES {
-                break;
-            }
             if let Some(ret) = member.return_type.as_deref() {
                 let ret = ret.trim();
                 if !ret.is_empty() && seen_types.insert(ret.to_string()) {
-                    types.push(ret.to_string());
-                    if types.len() >= Self::MAX_MEMBER_TYPES {
-                        break;
+                    if types.len() < Self::MAX_MEMBER_TYPES {
+                        types.push(ret.to_string());
+                    } else {
+                        stats.member_types += 1;
                     }
                 }
             }
@@ -193,6 +212,7 @@ impl RegularGroupTemplate {
         if !types.is_empty() {
             all_parts.push(format!("Types: {}.", types.join(" ")));
         }
+        stats
     }
 
     fn is_import_like(kind: EntityKind) -> bool {
@@ -426,6 +446,34 @@ mod tests {
             !text.contains("method_39"),
             "member table is bounded: {text}"
         );
+    }
+
+    #[test]
+    fn test_generate_with_stats_counts_member_and_type_overflow() {
+        // 40 distinct member names (cap 32) and 40 distinct parameter
+        // types (cap 16): overflow must equal the dropped counts while
+        // the text stays identical to the plain generate path.
+        let members: Vec<cce_types::entity::GroupedEntity> = (0..40)
+            .map(|i| cce_types::entity::GroupedEntity {
+                id: cce_types::entity::EntityId(i),
+                name: format!("method_{i}"),
+                kind: EntityKind::Method,
+                parameters: smallvec::smallvec![("arg".into(), Some(format!("Type{i}").into()))],
+                ..Default::default()
+            })
+            .collect();
+        let group = EntityGroup {
+            name: "Big".into(),
+            kind: EntityKind::Class,
+            members: members.into_iter().collect(),
+            ..Default::default()
+        };
+
+        let template = RegularGroupTemplate::new();
+        let (text, stats) = template.generate_with_stats(&group);
+        assert_eq!(text, template.generate(&group), "stats path keeps text identical");
+        assert_eq!(stats.member_names, 40 - 32);
+        assert_eq!(stats.member_types, 40 - 16, "types overflow: {stats:?}");
     }
 
     #[test]

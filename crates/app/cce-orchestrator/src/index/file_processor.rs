@@ -109,6 +109,9 @@ pub struct CompleteFileProcessResult {
     /// many did not fit into the room their chunk reserved for them, and
     /// how many chunks broke their budget.
     pub vocabulary: cce_plugin::vocabulary::VocabularyStats,
+    /// Bounded-template overflow counts aggregated over the file's
+    /// conversions. Zero on document routes, which have no templates.
+    pub template_truncations: cce_types::TemplateTruncationStats,
     /// Structured document pipeline degraded to plain text.
     pub document_degraded: bool,
     /// Tree-sitter reported syntax errors while parsing.

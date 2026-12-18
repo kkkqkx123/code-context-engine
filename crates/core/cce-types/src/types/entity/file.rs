@@ -145,11 +145,11 @@ pub struct ParsedFile {
     /// Raw relations (callee uses string, deferred to IndexBuilder for resolution)
     pub raw_relations: Vec<RawRelationData>,
     /// Behavior sidecar indexed by entity ID.
-    #[serde(default)]
-    pub behavior: BehaviorStore,
+    #[serde(default, with = "super::arc_store_serde")]
+    pub behavior: Arc<BehaviorStore>,
     /// Control-flow sidecar indexed by entity ID.
-    #[serde(default)]
-    pub control_flow: ControlFlowStore,
+    #[serde(default, with = "super::arc_store_serde")]
+    pub control_flow: Arc<ControlFlowStore>,
     // === SFC Data (from Parser) ===
     /// Embedded code blocks (for Vue/Svelte SFC files)
     pub embedded_blocks: Vec<EmbeddedBlock>,
@@ -206,8 +206,8 @@ impl Default for ParsedFile {
             entities: Vec::new(),
             local_symbols: HashMap::new(),
             raw_relations: Vec::new(),
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: Arc::new(BehaviorStore::default()),
+            control_flow: Arc::new(ControlFlowStore::default()),
             embedded_blocks: Vec::new(),
             block_relations: Vec::new(),
             import_table: None,

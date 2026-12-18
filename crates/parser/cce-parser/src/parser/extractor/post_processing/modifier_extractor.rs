@@ -6,14 +6,14 @@ use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::entity::Entity;
 use cce_types::language::Language;
 
-pub fn extract_modifiers(mat: &QueryMatch, entity: &mut Entity, language: &Language) {
+pub fn extract_modifiers(mat: &QueryMatch, entity: &mut Entity, language: &Language, source: &str) {
     // Reset first: no arm may leak stale modifiers when its match carries
     // nothing (several submodules return early on missing captures).
     entity.modifiers = Vec::new();
     match *language {
         Language::Rust => {
             crate::parser::extractor::post_processing::modifier::rust::extract_rust_modifiers(
-                mat, entity,
+                mat, entity, source,
             )
         }
         // Groovy shares Java-style declaration modifiers
@@ -25,25 +25,25 @@ pub fn extract_modifiers(mat: &QueryMatch, entity: &mut Entity, language: &Langu
         | Language::Groovy
         | Language::CSharp => {
             crate::parser::extractor::post_processing::modifier::jvm::extract_jvm_modifiers(
-                mat, entity,
+                mat, entity, source,
             )
         }
         Language::TypeScript | Language::Tsx | Language::JavaScript | Language::Jsx => {
             crate::parser::extractor::post_processing::modifier::typescript::extract_typescript_modifiers(
-                mat, entity,
+                mat, entity, source,
             )
         }
         Language::Dart => {
             crate::parser::extractor::post_processing::modifier::dart::extract_dart_modifiers(
-                mat, entity,
+                mat, entity, source,
             )
         }
         Language::C | Language::Cpp => {
-            crate::parser::extractor::post_processing::modifier::c::extract_c_modifiers(mat, entity)
+            crate::parser::extractor::post_processing::modifier::c::extract_c_modifiers(mat, entity, source)
         }
         Language::Python => {
             crate::parser::extractor::post_processing::modifier::python::extract_python_modifiers(
-                mat, entity,
+                mat, entity, source,
             )
         }
         Language::Php => {
@@ -140,7 +140,7 @@ mod tests {
             );
             // Every arm must reset stale modifiers, never leak them.
             let mut entity = empty_entity();
-            extract_modifiers(&empty_match, &mut entity, language);
+            extract_modifiers(&empty_match, &mut entity, language, "");
             assert!(
                 entity.modifiers.is_empty(),
                 "{language:?} leaked modifiers from an empty match"

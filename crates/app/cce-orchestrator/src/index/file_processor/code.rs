@@ -258,6 +258,7 @@ impl FileProcessor {
         // Step 5: Enhance chunks with entity association info
         let dropped_blank_segments = chunk_output.dropped_blank_segments;
         let vocabulary = chunk_output.vocabulary;
+        let template_truncations = chunk_output.template_truncations;
         let enhanced_chunks: Vec<ChunkedResult> = chunk_output
             .chunks
             .into_iter()
@@ -282,6 +283,7 @@ impl FileProcessor {
             doc_summary: None,
             dropped_blank_segments,
             vocabulary,
+            template_truncations,
             document_degraded: false,
             has_syntax_errors,
             syntax_diagnostics,

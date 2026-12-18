@@ -171,7 +171,7 @@ impl EmbeddedParser {
     fn process_block_match(
         &self,
         mat: &QueryMatch,
-        _source: &str,
+        source: &str,
     ) -> Result<Option<EmbeddedBlock>, ParseError> {
         // Find the main block capture
         let block_capture = mat
@@ -198,7 +198,7 @@ impl EmbeddedParser {
                     c.end_point.0,
                     c.end_point.1,
                 );
-                (c.text.clone(), span)
+                (c.text_from_source(source).to_string(), span)
             }
             None => (String::new(), Span::default()),
         };

@@ -906,8 +906,11 @@ impl super::AstToNlConverter {
         };
 
         if let Some(header) = &group.header {
+            let mut template_truncations = cce_types::TemplateTruncationStats::default();
             let bm25_text = if matches!(mode, OutputMode::Bm25 | OutputMode::Both) {
-                self.bm25_generator.generate_for_group(group)
+                let (text, stats) = self.bm25_generator.generate_for_group_with_stats(group);
+                template_truncations.absorb(stats);
+                text
             } else {
                 String::new()
             };
@@ -945,9 +948,10 @@ impl super::AstToNlConverter {
 
             let (mut embedding_text, embedding_line_offsets) =
                 if matches!(mode, OutputMode::Embedding | OutputMode::Both) {
-                    let descriptions = self
+                    let (descriptions, emb_stats) = self
                         .embedding_generator
-                        .generate_for_group(embedding_source_group);
+                        .generate_for_group_with_stats(embedding_source_group);
+                    template_truncations.absorb(emb_stats);
                     if descriptions.is_empty() {
                         let text = self.embedding_generator.generate(header, group.language);
                         let text = qualify(group, &text);
@@ -997,7 +1001,9 @@ impl super::AstToNlConverter {
             }
 
             let keywords = if matches!(mode, OutputMode::Bm25 | OutputMode::Both) {
-                self.collect_group_keywords(group)
+                let (keywords, overflow) = self.collect_group_keywords(group);
+                template_truncations.keywords += overflow;
+                keywords
             } else {
                 Vec::new()
             };
@@ -1061,6 +1067,7 @@ impl super::AstToNlConverter {
             }
 
             header_result.embedding_brief_header = embedding_brief;
+            header_result.template_truncations = template_truncations;
 
             results.push(header_result);
         }
@@ -1237,7 +1244,7 @@ impl super::AstToNlConverter {
             return false;
         };
         let propositions =
-            super::index_enrichment::proposition::render_propositions(entity.id, pr, src);
+            super::index_enrichment::proposition::render_propositions(entity.id, pr, src, None);
         if !propositions.head.is_empty() || !propositions.tail.is_empty() {
             return false;
         }
@@ -1431,19 +1438,22 @@ impl super::AstToNlConverter {
             .unwrap_or(false)
     }
 
-    fn collect_group_keywords(&self, group: &EntityGroup) -> Vec<String> {
+    fn collect_group_keywords(&self, group: &EntityGroup) -> (Vec<String>, usize) {
         let mut seen = std::collections::HashSet::new();
         let mut keywords = Vec::new();
+        let mut overflow = 0usize;
 
         if let Some(header) = &group.header {
-            for keyword in self.bm25_generator.extract_keywords(header) {
+            let (extracted, dropped) = self.bm25_generator.extract_keywords_with_overflow(header);
+            overflow += dropped;
+            for keyword in extracted {
                 if seen.insert(keyword.clone()) {
                     keywords.push(keyword);
                 }
             }
         }
 
-        keywords
+        (keywords, overflow)
     }
 
     /// Try to generate text using NL template plugins

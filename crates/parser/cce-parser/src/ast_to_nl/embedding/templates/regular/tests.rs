@@ -2,6 +2,32 @@ use super::*;
 use cce_types::entity::EntityKind;
 
 #[test]
+fn test_generate_with_stats_counts_method_signature_overflow() {
+    // 15 eligible methods against the cap of 12: overflow must be 3
+    // while the descriptions stay identical to the plain path.
+    let members: Vec<cce_types::entity::GroupedEntity> = (0..15)
+        .map(|i| cce_types::entity::GroupedEntity {
+            id: cce_types::entity::EntityId(i + 1),
+            name: format!("method_{i}"),
+            kind: EntityKind::Method,
+            ..Default::default()
+        })
+        .collect();
+    let group = EntityGroup {
+        name: "Big".into(),
+        kind: EntityKind::Class,
+        members: members.into_iter().collect(),
+        ..Default::default()
+    };
+
+    let template = RegularGroupTemplate::new();
+    let (results, stats) = template.generate_with_stats(&group);
+    assert_eq!(results, template.generate(&group));
+    assert_eq!(stats.method_signatures, 15 - 12);
+    assert!(results[0].contains("Methods:"), "summary present: {}", results[0]);
+}
+
+#[test]
 fn test_regular_template_class() {
     let group = EntityGroup {
         name: "UserService".into(),

@@ -617,8 +617,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![group.clone()],
 
-            behavior,
-            control_flow,
+            behavior: std::sync::Arc::new(behavior),
+            control_flow: std::sync::Arc::new(control_flow),
             stats: Default::default(),
         };
 
@@ -713,8 +713,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![group.clone()],
 
-            behavior: BehaviorStore::default(),
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -788,8 +788,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![group.clone()],
 
-            behavior,
-            control_flow: ControlFlowStore::default(),
+            behavior: std::sync::Arc::new(behavior),
+            control_flow: std::sync::Arc::new(ControlFlowStore::default()),
             stats: Default::default(),
         };
 
@@ -863,8 +863,8 @@ mod tests {
         let processing_result = ProcessingResult {
             groups: vec![group.clone()],
 
-            behavior: BehaviorStore::default(),
-            control_flow,
+            behavior: std::sync::Arc::new(BehaviorStore::default()),
+            control_flow: std::sync::Arc::new(control_flow),
             stats: Default::default(),
         };
 

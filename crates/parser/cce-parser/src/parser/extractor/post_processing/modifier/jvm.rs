@@ -5,7 +5,7 @@ use cce_types::entity::Entity;
 use std::sync::Arc;
 
 #[allow(clippy::collapsible_match)]
-pub fn extract_jvm_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_jvm_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let main_capture = match capture::parser::find_main_capture(mat) {
         Some(c) => c,
         None => return,
@@ -13,9 +13,10 @@ pub fn extract_jvm_modifiers(mat: &QueryMatch, entity: &mut Entity) {
     // Modifiers are declaration keywords; a type capture spans its whole body,
     // so scanning past the opening brace would leak member visibility (e.g. a
     // `private` field making the class itself read as `private class`).
-    let text = match main_capture.text.split_once('{') {
+    let full_text = main_capture.text_from_source(source);
+    let text = match full_text.split_once('{') {
         Some((header, _)) => header,
-        None => &main_capture.text,
+        None => full_text,
     };
     let tokens: Vec<String> = text
         .split_whitespace()
@@ -119,7 +120,7 @@ mod tests {
     fn jvm_extract_public() {
         let mut e = make_entity("foo");
         let m = make_match("public static void foo() {");
-        extract_jvm_modifiers(&m, &mut e);
+        extract_jvm_modifiers(&m, &mut e, "");
         assert!(e.modifiers.contains(&"public".to_string()));
     }
 
@@ -127,7 +128,7 @@ mod tests {
     fn jvm_extract_protected_internal() {
         let mut e = make_entity("foo");
         let m = make_match("protected internal void foo() {");
-        extract_jvm_modifiers(&m, &mut e);
+        extract_jvm_modifiers(&m, &mut e, "");
         assert!(e.modifiers.contains(&"protected internal".to_string()));
     }
 
@@ -135,7 +136,7 @@ mod tests {
     fn jvm_extract_private_protected() {
         let mut e = make_entity("foo");
         let m = make_match("private protected void foo() {");
-        extract_jvm_modifiers(&m, &mut e);
+        extract_jvm_modifiers(&m, &mut e, "");
         assert!(e.modifiers.contains(&"private protected".to_string()));
     }
 
@@ -145,7 +146,7 @@ mod tests {
         let m = make_match(
             "public class UserApiController { private static final Logger log; protected void p() {} }",
         );
-        extract_jvm_modifiers(&m, &mut e);
+        extract_jvm_modifiers(&m, &mut e, "");
         assert_eq!(e.modifiers, vec!["public".to_string()]);
     }
 }

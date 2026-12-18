@@ -58,12 +58,28 @@ impl GroupTemplateDispatcher {
     /// - First element: Group overall description
     /// - Subsequent elements: Independent member descriptions
     pub fn dispatch(&self, group: &EntityGroup) -> Vec<String> {
+        self.dispatch_with_stats(group).0
+    }
+
+    /// Dispatch with the template overflow counts attached.
+    ///
+    /// Only the regular template carries a bounded signature summary,
+    /// so the other arms report zero overflow.
+    pub fn dispatch_with_stats(
+        &self,
+        group: &EntityGroup,
+    ) -> (Vec<String>, cce_types::TemplateTruncationStats) {
         match GroupTemplateKind::select(group) {
-            GroupTemplateKind::GetterSetter(summary) => self
-                .getter_setter_template
-                .generate_with_pattern(group, summary),
-            GroupTemplateKind::Stdlib => self.stdlib_template.generate(group),
-            GroupTemplateKind::Regular => self.regular_template.generate(group),
+            GroupTemplateKind::GetterSetter(summary) => (
+                self.getter_setter_template
+                    .generate_with_pattern(group, summary),
+                cce_types::TemplateTruncationStats::default(),
+            ),
+            GroupTemplateKind::Stdlib => (
+                self.stdlib_template.generate(group),
+                cce_types::TemplateTruncationStats::default(),
+            ),
+            GroupTemplateKind::Regular => self.regular_template.generate_with_stats(group),
         }
     }
 

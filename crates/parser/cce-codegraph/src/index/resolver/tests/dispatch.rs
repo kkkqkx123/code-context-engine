@@ -22,7 +22,7 @@ fn test_else_branch_arg_shape_prefers_complement_in_else_range() {
     .with_else_range(60, 100);
     let mut store = ControlFlowStore::default();
     store.push_fact(EntityId(1), fact);
-    parsed.control_flow = store;
+    parsed.control_flow = std::sync::Arc::new(store);
 
     let mut ctx = ScopedTypeContext::new(Language::Java);
     ctx.add_narrowed_type(

@@ -356,4 +356,48 @@ fn demo(input: Option<i32>) -> Result<i32, ()> {
             "behavior facts should not keep inline comments"
         );
     }
+
+    #[test]
+    fn test_behavior_extractor_large_body_still_extracts() {
+        // The main capture of a body this size is returned without
+        // materialized text; the extractor must still produce facts by
+        // re-extracting from the source span.
+        let mut parser = AstParser::new();
+        let extractor = BehaviorExtractor::new();
+        let mut code = String::from("fn demo() -> i32 {\n    let mut value = 0;\n");
+        for i in 0..300 {
+            code.push_str(&format!("    value += {}_MARKER;\n", i));
+        }
+        code.push_str("    value\n}\n");
+        assert!(code.len() > 4096, "fixture must exceed the capture threshold");
+
+        let tree = parser
+            .parse_with_tree(&code, &Language::Rust)
+            .expect("Failed to parse Rust code")
+            .0;
+        let entities = crate::parser::extractor::EntityExtractor::new()
+            .extract(&tree, &code, &Language::Rust)
+            .expect("Failed to extract entities");
+        let mut behavior = BehaviorStore::default();
+        extractor
+            .extract(&tree, &code, &Language::Rust, &entities, &mut behavior)
+            .expect("Failed to extract behavior");
+
+        let demo = entities
+            .iter()
+            .find(|entity| entity.name == "demo")
+            .expect("demo entity should exist");
+        let demo_behavior = behavior
+            .get(demo.id)
+            .expect("demo behavior entry should exist despite the large body");
+        assert!(!demo_behavior.facts.is_empty());
+        assert!(
+            demo_behavior
+                .facts
+                .iter()
+                .any(|fact| fact.text.contains("299_MARKER")),
+            "tail facts of a large body must survive: {:?}",
+            demo_behavior.facts.first().map(|fact| &fact.text)
+        );
+    }
 }

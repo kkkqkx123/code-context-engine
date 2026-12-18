@@ -383,6 +383,142 @@ mod tests {
         assert_eq!(truncate_to_cost(text, ChunkUnit::Tokens, 0), text);
     }
 
+    /// Deterministic pseudo-random text over ASCII, CJK, code symbols
+    /// and whitespace, generated from a fixed-seed LCG so the property
+    /// sweep is reproducible run to run.
+    fn property_texts() -> Vec<String> {
+        const PALETTE: &[&str] = &[
+            "a", "parse", "_track", "buf", "x1", "_", "(", ")", "{", "}", "+", "*", ";",
+            " ", "  ", "\n", "\t", "\u{5a92}", "\u{670d}", "\u{8f68}", "\u{9053}", "\u{7247}", "\u{6bb5}",
+            "fn ", "->", "::", "get_or_init", "HTTP2",
+        ];
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize
+        };
+        let mut texts = vec![
+            String::new(),
+            " ".to_string(),
+            "\u{5a92}".to_string(),
+            "a".to_string(),
+        ];
+        for _ in 0..110 {
+            let pieces = next() % 60;
+            let mut text = String::new();
+            for _ in 0..pieces {
+                text.push_str(PALETTE[next() % PALETTE.len()]);
+            }
+            texts.push(text);
+        }
+        texts
+    }
+
+    fn next_char_end(text: &str, byte: usize) -> usize {
+        byte + text[byte..]
+            .chars()
+            .next()
+            .map_or(0, |ch| ch.len_utf8())
+    }
+
+    fn prev_char_start(text: &str, byte: usize) -> usize {
+        byte - text[..byte]
+            .chars()
+            .next_back()
+            .map_or(0, |ch| ch.len_utf8())
+    }
+
+    #[test]
+    fn truncate_property_sweep() {
+        for text in property_texts() {
+            for unit in [ChunkUnit::Tokens, ChunkUnit::Terms] {
+                for limit in [1usize, 2, 3, 7, 16, 40] {
+                    let prefix = truncate_to_cost(&text, unit, limit);
+                    assert!(
+                        text.is_char_boundary(prefix.len()),
+                        "prefix must end on a char boundary: {text:?} limit {limit}"
+                    );
+                    assert!(
+                        unit.cost(prefix) <= limit,
+                        "prefix cost {} exceeds limit {limit} for {text:?} ({unit:?})",
+                        unit.cost(prefix)
+                    );
+                    if prefix.len() < text.len() {
+                        let next = next_char_end(&text, prefix.len());
+                        assert!(
+                            unit.cost(&text[..next]) > limit,
+                            "prefix not maximal for limit {limit}: {text:?} ({unit:?})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suffix_property_sweep() {
+        for text in property_texts() {
+            for unit in [ChunkUnit::Tokens, ChunkUnit::Terms] {
+                for limit in [1usize, 2, 3, 7, 16, 40] {
+                    let start = suffix_start_for_cost(&text, unit, limit);
+                    assert!(
+                        text.is_char_boundary(start),
+                        "suffix must start on a char boundary: {text:?} limit {limit}"
+                    );
+                    assert!(
+                        unit.cost(&text[start..]) <= limit,
+                        "suffix cost {} exceeds limit {limit} for {text:?} ({unit:?})",
+                        unit.cost(&text[start..])
+                    );
+                    if start > 0 {
+                        let prev = prev_char_start(&text, start);
+                        assert!(
+                            unit.cost(&text[prev..]) > limit,
+                            "suffix not maximal for limit {limit}: {text:?} ({unit:?})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn split_property_sweep() {
+        for text in property_texts() {
+            for unit in [ChunkUnit::Tokens, ChunkUnit::Terms] {
+                for limit in [1usize, 2, 3, 7, 16, 40] {
+                    let ranges = split_to_fit(&text, unit, limit);
+                    if text.is_empty() {
+                        assert!(ranges.is_empty(), "empty text splits to nothing");
+                        continue;
+                    }
+                    assert_eq!(ranges.first().map(|r| r.0), Some(0), "coverage starts at 0");
+                    assert_eq!(
+                        ranges.last().map(|r| r.1),
+                        Some(text.len()),
+                        "coverage ends at text len for {text:?}"
+                    );
+                    for window in ranges.windows(2) {
+                        assert_eq!(window[0].1, window[1].0, "ranges are contiguous");
+                    }
+                    for (start, end) in &ranges {
+                        assert!(start < end, "ranges are non-empty");
+                        assert!(text.is_char_boundary(*start) && text.is_char_boundary(*end));
+                        let segment = &text[*start..*end];
+                        let single_char = segment.chars().count() == 1;
+                        assert!(
+                            single_char || unit.cost(segment) <= limit,
+                            "segment cost {} exceeds limit {limit} for {text:?} ({unit:?})",
+                            unit.cost(segment)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn truncated_prefix_fits_and_cannot_grow_by_one_char() {
         let text = "媒体服务器 parse_stts track fragment box 轨道片段 run";

@@ -20,6 +20,14 @@ pub struct QueryMatch {
     pub captures: Vec<Capture>,
 }
 
+/// Captures larger than this are returned with an empty `text`;
+/// consumers that need the content slice it from the source via
+/// [`Capture::text_from_source`]. Spans always stay complete, so
+/// span-driven consumers (behavior/control-flow re-extraction,
+/// signatures) are unaffected while a large file's query execution
+/// stops materializing every matched body verbatim.
+const MAX_MATERIALIZED_CAPTURE_BYTES: usize = 4096;
+
 /// Capture result
 #[derive(Debug, Clone)]
 pub struct Capture {
@@ -36,6 +44,22 @@ pub struct Capture {
     pub start_point: (usize, usize),
     /// End point (row, column)
     pub end_point: (usize, usize),
+}
+
+impl Capture {
+    /// The capture text, slicing the source span when the executor did
+    /// not materialize it (see [`MAX_MATERIALIZED_CAPTURE_BYTES`]).
+    ///
+    /// Materialized captures return their stored text unchanged, so
+    /// callers holding synthetic matches keep working. An out-of-range
+    /// span against `source` yields an empty slice rather than a panic.
+    pub fn text_from_source<'a>(&'a self, source: &'a str) -> &'a str {
+        if self.text.is_empty() {
+            source.get(self.start_byte..self.end_byte).unwrap_or("")
+        } else {
+            &self.text
+        }
+    }
 }
 
 /// Query executor
@@ -297,17 +321,24 @@ impl QueryExecutor {
                 // Get capture name (interned)
                 let capture_name = interned_names[capture.index as usize].clone();
 
-                // Get node text
-                let text = node
-                    .utf8_text(source.as_bytes())
-                    .map_err(|e| {
-                        TreeSitterQueryError::InvalidQuery(format!("Failed to extract text: {}", e))
-                    })?
-                    .to_string();
-
                 // Get capture details
                 let start_byte = node.start_byte();
                 let end_byte = node.end_byte();
+
+                // Materialize text only below the size threshold; large
+                // captures keep their span and consumers slice on demand.
+                let text = if end_byte - start_byte > MAX_MATERIALIZED_CAPTURE_BYTES {
+                    String::new()
+                } else {
+                    node.utf8_text(source.as_bytes())
+                        .map_err(|e| {
+                            TreeSitterQueryError::InvalidQuery(format!(
+                                "Failed to extract text: {}",
+                                e
+                            ))
+                        })?
+                        .to_string()
+                };
                 let start_point = (node.start_position().row, node.start_position().column);
                 let end_point = (node.end_position().row, node.end_position().column);
 
@@ -601,6 +632,51 @@ int main() {
         let matches = result.expect("Failed to execute dependency query");
         // Should capture the include directives
         assert!(!matches.is_empty());
+    }
+
+    #[test]
+    fn test_large_capture_text_is_not_materialized() {
+        let executor = QueryExecutor::new();
+        let mut ast_parser = AstParser::new();
+        let mut code = String::from("fn big() -> i32 {\n    let mut value = 0;\n");
+        for i in 0..300 {
+            code.push_str(&format!("    value += {};\n", i));
+        }
+        code.push_str("    value\n}\nfn small() {}");
+        assert!(code.len() > MAX_MATERIALIZED_CAPTURE_BYTES);
+
+        let tree = ast_parser
+            .parse_with_tree(&code, &Language::Rust)
+            .expect("Failed to parse Rust code")
+            .0;
+        let matches = executor
+            .execute_entity_query(&tree, &code, &Language::Rust)
+            .expect("Failed to execute entity query");
+
+        let mut saw_large_unmaterialized = false;
+        let mut saw_small_materialized = false;
+        for mat in &matches {
+            for capture in &mat.captures {
+                let span_len = capture.end_byte - capture.start_byte;
+                if span_len > MAX_MATERIALIZED_CAPTURE_BYTES {
+                    assert!(
+                        capture.text.is_empty(),
+                        "large capture {:?} must not materialize text",
+                        capture.name
+                    );
+                    assert_eq!(
+                        capture.text_from_source(&code),
+                        &code[capture.start_byte..capture.end_byte],
+                        "span slice must reproduce the skipped text"
+                    );
+                    saw_large_unmaterialized = true;
+                } else if capture.text == "small" {
+                    saw_small_materialized = true;
+                }
+            }
+        }
+        assert!(saw_large_unmaterialized, "fixture must yield a large capture");
+        assert!(saw_small_materialized, "small captures stay materialized");
     }
 
     #[test]

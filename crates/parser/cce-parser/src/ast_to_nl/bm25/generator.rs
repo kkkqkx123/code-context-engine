@@ -45,9 +45,19 @@ impl Bm25Generator {
     /// Nested groups are handled as independent groups by the grouping pipeline
     /// and are not merged into the parent text here.
     pub fn generate_for_group(&self, group: &EntityGroup) -> String {
-        let text = self.template_dispatcher.dispatch(group);
+        self.generate_for_group_with_stats(group).0
+    }
 
-        self.bm25_text_cleaner.clean(&text)
+    /// Generate BM25 text together with the template overflow counts.
+    ///
+    /// Cleaning never drops the bounded signals' accounting: the stats
+    /// describe what the template truncated before cleaning ran.
+    pub fn generate_for_group_with_stats(
+        &self,
+        group: &EntityGroup,
+    ) -> (String, cce_types::TemplateTruncationStats) {
+        let (text, stats) = self.template_dispatcher.dispatch_with_stats(group);
+        (self.bm25_text_cleaner.clean(&text), stats)
     }
 
     /// Generate BM25 text for a single entity
@@ -68,14 +78,26 @@ impl Bm25Generator {
     /// fields, variables, CSS rules, template internals, test hooks, etc.) return
     /// an empty vector.
     pub fn extract_keywords(&self, entity: &GroupedEntity) -> Vec<String> {
+        self.extract_keywords_with_overflow(entity).0
+    }
+
+    /// Extract keywords together with the count dropped by the cap.
+    pub fn extract_keywords_with_overflow(
+        &self,
+        entity: &GroupedEntity,
+    ) -> (Vec<String>, usize) {
         if !entity.kind.is_named_semantic_entity() {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         let keywords = self.keyword_extractor.extract(entity);
-        keywords
-            .into_iter()
-            .take(self.config.max_keywords)
-            .collect()
+        let overflow = keywords.len().saturating_sub(self.config.max_keywords);
+        (
+            keywords
+                .into_iter()
+                .take(self.config.max_keywords)
+                .collect(),
+            overflow,
+        )
     }
 }
 
@@ -132,6 +154,26 @@ mod tests {
 
         // Should contain the function name
         assert!(keywords.contains(&"calculate_total_price".to_string()));
+    }
+
+    #[test]
+    fn test_extract_keywords_with_overflow_counts_dropped() {
+        // `findAt` yields two keyword forms; a cap of 1 drops one.
+        let config = Bm25GeneratorConfig {
+            max_keywords: 1,
+            ..Default::default()
+        };
+        let generator = Bm25Generator::with_config(&config);
+        let entity = GroupedEntity {
+            id: EntityId(1),
+            kind: EntityKind::Function,
+            name: "findAt".to_string(),
+            ..Default::default()
+        };
+        let (keywords, overflow) = generator.extract_keywords_with_overflow(&entity);
+        assert_eq!(keywords.len(), 1);
+        assert_eq!(overflow, 1);
+        assert_eq!(keywords, generator.extract_keywords(&entity));
     }
 
     #[test]

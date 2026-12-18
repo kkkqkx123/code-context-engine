@@ -91,6 +91,24 @@ pub trait SymbolExtractor: Send + Sync {
     /// A vector of standardized export descriptors
     fn extract_exports(&self, tree: &Tree, source: &str) -> Vec<StandardizedExport>;
 
+    /// Extract imports and exports in one pass.
+    ///
+    /// The default implementation runs the two single-purpose passes;
+    /// extractors whose import and re-export shapes share syntax nodes
+    /// override it with a single tree walk so per-file parsing visits
+    /// the tree once. Both outputs are the same sets the individual
+    /// methods produce; ordering within each output may differ.
+    fn extract_imports_and_exports(
+        &self,
+        tree: &Tree,
+        source: &str,
+    ) -> (Vec<StandardizedImport>, Vec<StandardizedExport>) {
+        (
+            self.extract_imports(tree, source),
+            self.extract_exports(tree, source),
+        )
+    }
+
     /// Get the language this extractor supports
     fn language(&self) -> Language;
 

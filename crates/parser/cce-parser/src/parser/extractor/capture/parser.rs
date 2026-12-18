@@ -407,6 +407,7 @@ pub fn extract_signature(mat: &QueryMatch, source: &str) -> String {
 pub fn extract_parameters(
     mat: &QueryMatch,
     language: &cce_types::language::Language,
+    source: &str,
 ) -> Vec<(String, Option<String>)> {
     let mut param_captures: BTreeMap<usize, (Option<String>, Option<String>)> = BTreeMap::new();
 
@@ -424,7 +425,7 @@ pub fn extract_parameters(
         if let Some(suffix) = capture.name.split('.').next_back() {
             match suffix {
                 "params" => {
-                    for (idx, (name, typ, _)) in parse_parameters_text(&capture.text, language)
+                    for (idx, (name, typ, _)) in parse_parameters_text(capture.text_from_source(source), language)
                         .into_iter()
                         .enumerate()
                     {
@@ -461,6 +462,7 @@ pub fn extract_parameters(
 pub fn extract_parameter_defaults(
     mat: &QueryMatch,
     language: &cce_types::language::Language,
+    source: &str,
 ) -> Vec<(String, String)> {
     for capture in mat.captures.iter() {
         if !utils::capture_name_contains(&capture.name, capture::SUBSTRING_PARAMETER)
@@ -474,7 +476,7 @@ pub fn extract_parameter_defaults(
         if let Some(suffix) = capture.name.split('.').next_back()
             && suffix == "params"
         {
-            return parse_parameters_text(&capture.text, language)
+            return parse_parameters_text(capture.text_from_source(source), language)
                 .into_iter()
                 .filter_map(|(name, _, default)| {
                     default.map(|d| (name, d)).filter(|(_, d)| !d.is_empty())
@@ -793,21 +795,21 @@ fn parse_single_param(
 }
 
 /// Extract return type from match
-pub fn extract_return_type(mat: &QueryMatch) -> Option<String> {
+pub fn extract_return_type(mat: &QueryMatch, source: &str) -> Option<String> {
     utils::find_capture_by_name(&mat.captures, |name| {
         utils::capture_name_contains(name, capture::SUBSTRING_RETURN)
             || utils::capture_name_contains(name, capture::SUBSTRING_RESULT)
     })
-    .map(|c| c.text.clone())
+    .map(|c| c.text_from_source(source).to_string())
 }
 
 /// Extract doc comment from match
-pub fn extract_doc_comment(mat: &QueryMatch) -> Option<String> {
+pub fn extract_doc_comment(mat: &QueryMatch, source: &str) -> Option<String> {
     utils::find_capture_by_name(&mat.captures, |name| {
         utils::capture_name_contains(name, capture::SUBSTRING_DOC)
             || utils::capture_name_contains(name, capture::SUBSTRING_COMMENT)
     })
-    .map(|c| c.text.clone())
+    .map(|c| c.text_from_source(source).to_string())
 }
 
 /// Extract element attributes (class, id, etc.) from HTML/Vue/JSX elements
@@ -1445,13 +1447,13 @@ mod tests {
             make_capture("entity.function", "fn foo() {}", 0, 11),
             make_capture("entity.function.doc", "foo docs", 0, 8),
         ]);
-        assert_eq!(extract_doc_comment(&mat), Some("foo docs".to_string()));
+        assert_eq!(extract_doc_comment(&mat, ""), Some("foo docs".to_string()));
     }
 
     #[test]
     fn test_extract_doc_comment_none() {
         let mat = make_match(vec![make_capture("entity.function", "fn foo() {}", 0, 11)]);
-        assert!(extract_doc_comment(&mat).is_none());
+        assert!(extract_doc_comment(&mat, "").is_none());
     }
 
     #[test]

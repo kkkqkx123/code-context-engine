@@ -117,7 +117,7 @@ impl CommentProcessor {
         for mat in matches {
             for capture in &mat.captures {
                 comments.push(Comment {
-                    text: capture.text.clone(),
+                    text: capture.text_from_source(source).to_string(),
                     span: Span::new(
                         capture.start_byte,
                         capture.end_byte,
