@@ -88,6 +88,7 @@ impl<'a> AstAccessor<'a> for Node<'a> {
 /// - `field_access` / `member_expression` -> `a.b.c`
 /// - `scoped_identifier` (Rust `Type::method`) -> `Type::method`
 /// - `call_expression` -> recurse into callee
+///
 /// Build the dotted callee name by walking down the call/member chain.
 ///
 /// The walk is an explicit loop over a heap-allocated segment stack:

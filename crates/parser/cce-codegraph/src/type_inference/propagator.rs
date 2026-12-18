@@ -454,7 +454,7 @@ impl CrossFilePropagator {
             return candidates;
         };
         for arity in arities.iter() {
-            let Some(ids) = self.name_to_ids.get(&(name.to_string(), arity.clone())) else {
+            let Some(ids) = self.name_to_ids.get(&(name.to_string(), *arity)) else {
                 continue;
             };
             for entity_id in ids.iter() {
@@ -470,7 +470,7 @@ impl CrossFilePropagator {
                     entity_id: *entity_id,
                     return_binding: return_binding.clone(),
                     param_bindings,
-                    arity: arity.clone(),
+                    arity: *arity,
                 });
             }
         }

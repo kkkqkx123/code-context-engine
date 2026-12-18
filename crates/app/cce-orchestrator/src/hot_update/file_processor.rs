@@ -280,7 +280,7 @@ impl FileProcessor {
     ) -> Result<ParsedFile> {
         let license = self.license_header.clone();
         let counter = self.parse_counter.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut coordinator =
                 ParseCoordinator::with_entity_id_seed(seed).with_license_config(license);
             let parsed = coordinator
@@ -292,8 +292,7 @@ impl FileProcessor {
             Ok::<_, HotUpdateError>(parsed)
         })
         .await
-        .map_err(|e| HotUpdateError::hot_update(format!("parse worker failed: {e}")))?;
-        outcome
+        .map_err(|e| HotUpdateError::hot_update(format!("parse worker failed: {e}")))?
     }
 
     /// Parse a file read from `read_path` while recording `parse_path` (the

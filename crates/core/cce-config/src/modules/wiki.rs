@@ -128,13 +128,13 @@ impl Validate for WikiExportConfig {
                 "must be a finite positive number",
             ));
         }
-        if let Some(percentile) = self.community.hub_percentile {
-            if !percentile.is_finite() || percentile < 0.0 || percentile >= 100.0 {
-                return Err(ConfigValidationError::invalid_field(
-                    "wiki.community.hub_percentile",
-                    "must be within 0.0..100.0",
-                ));
-            }
+        if let Some(percentile) = self.community.hub_percentile
+            && (!percentile.is_finite() || !(0.0..100.0).contains(&percentile))
+        {
+            return Err(ConfigValidationError::invalid_field(
+                "wiki.community.hub_percentile",
+                "must be within 0.0..100.0",
+            ));
         }
         if !self.community.inferred_scale.is_finite()
             || self.community.inferred_scale < 0.0

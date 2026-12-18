@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 /// extension-less module-path shape the JS family resolvers produce.
 const CODE_EXTENSIONS: [&str; 7] = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"];
 
+/// Raw `(baseUrl, paths, extends)` triple read from one tsconfig file.
+type ParsedTsconfig = (
+    Option<String>,
+    Option<Vec<(String, Vec<String>)>>,
+    Option<String>,
+);
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CompilerOptions {
@@ -48,10 +55,10 @@ impl TsconfigAliases {
         let mut dir = Some(from_dir);
         while let Some(current) = dir {
             let candidate = current.join("tsconfig.json");
-            if candidate.is_file() {
-                if let Some(aliases) = Self::load(&candidate) {
-                    return Some(aliases);
-                }
+            if candidate.is_file()
+                && let Some(aliases) = Self::load(&candidate)
+            {
+                return Some(aliases);
             }
             dir = current.parent();
         }
@@ -96,7 +103,7 @@ impl TsconfigAliases {
     }
 
     /// Parse a tsconfig document tolerating comments and trailing commas.
-    fn parse(text: &str) -> Option<(Option<String>, Option<Vec<(String, Vec<String>)>>, Option<String>)> {
+    fn parse(text: &str) -> Option<ParsedTsconfig> {
         let cleaned = strip_json_comments(text);
         let cleaned = strip_trailing_commas(&cleaned);
         let doc: TsconfigJson = serde_json::from_str(&cleaned).ok()?;
@@ -190,7 +197,7 @@ impl TsconfigAliases {
             .strip_prefix(root)
             .and_then(|s| s.strip_prefix('/'))
             .filter(|s| !s.is_empty() && !s.starts_with(".."))?;
-        Some(strip_code_extension(&relative).to_string())
+        Some(strip_code_extension(relative).to_string())
     }
 }
 

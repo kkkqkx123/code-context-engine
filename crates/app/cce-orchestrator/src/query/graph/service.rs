@@ -8,6 +8,7 @@
 mod builder;
 mod neighbors;
 mod paginate;
+#[allow(clippy::module_inception)]
 mod service;
 mod types;
 mod weights;

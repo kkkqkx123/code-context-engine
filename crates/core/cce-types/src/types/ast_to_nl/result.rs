@@ -246,6 +246,7 @@ impl ConversionResult {
     }
 
     /// [`Self::new`] counting embedding tokens with `estimator`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_estimator(
         entity_id: crate::types::entity::EntityId,
         kind: crate::types::entity::EntityKind,

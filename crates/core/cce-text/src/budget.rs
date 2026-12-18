@@ -67,10 +67,10 @@ impl ChunkUnit {
 /// weights price each char, so table boundaries and whole-text estimates
 /// share one rule.
 fn token_cost_table(text: &str, estimator: &TokenEstimator) -> (Vec<usize>, Vec<f32>) {
-    if let Some(ends) = estimator.token_ends(text) {
-        if !ends.is_empty() {
-            return tokenizer_cost_table(text, &ends);
-        }
+    if let Some(ends) = estimator.token_ends(text)
+        && !ends.is_empty()
+    {
+        return tokenizer_cost_table(text, &ends);
     }
     let cum = estimator.cumulative_heuristic_weights(text);
     let mut bounds = Vec::with_capacity(cum.len());
@@ -241,7 +241,7 @@ pub fn truncate_to_cost_with<'a>(
         // Retreat by interval ends while the real prefix is over the
         // limit; each step is one verification segmentation.
         while best > 0 && position_count(&text[..best]) > limit {
-            best = match prev_position_end(&positions, best) {
+            best = match prev_position_end(positions, best) {
                 Some(prev) if prev < best => {
                     let candidate = include_trailing_whitespace(text, prev);
                     if candidate < best {
@@ -256,7 +256,7 @@ pub fn truncate_to_cost_with<'a>(
         // Advance by interval ends while the next whole token still
         // fits; the first overshoot stops the walk.
         while best < text.len() {
-            let Some(next) = next_position_end(&positions, best) else {
+            let Some(next) = next_position_end(positions, best) else {
                 break;
             };
             let candidate = include_trailing_whitespace(text, next);

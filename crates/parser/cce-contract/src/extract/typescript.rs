@@ -145,17 +145,17 @@ fn extract_type_aliases(source: &str, file: &str, index: &LineIndex, batch: &mut
         let name = name_match.as_str();
         let rest = &source[whole.end()..];
         let end = rest
-            .find(|ch: char| ch == ';' || ch == '\n')
+            .find([';', '\n'])
             .map(|pos| whole.end() + pos)
             .unwrap_or(source.len());
         let declaration = &source[whole.end()..end];
         let mut super_types = Vec::new();
         if let Some((base, args)) = declaration.split_once('<') {
             let base = base.trim();
-            if matches!(base, "Omit" | "Pick" | "Partial" | "Required" | "Readonly") {
-                if let Some(first) = args.split(',').next() {
-                    super_types.push(first.trim().to_string());
-                }
+            if matches!(base, "Omit" | "Pick" | "Partial" | "Required" | "Readonly")
+                && let Some(first) = args.split(',').next()
+            {
+                super_types.push(first.trim().to_string());
             }
         }
         if let Some(amp) = declaration.find('&') {

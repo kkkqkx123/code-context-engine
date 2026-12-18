@@ -489,14 +489,12 @@ impl ProjectIndexManifestRepository {
         drop(rows);
         drop(statement);
 
-        for key in ["epoch"] {
-            let value = ProjectRepository::meta_get_int_optional(conn, project_id, key)?;
-            if let Some(value) = value
-                && value > 0
-                && !plan.protected_data_epochs.contains(&value)
-            {
-                plan.protected_data_epochs.push(value);
-            }
+        let value = ProjectRepository::meta_get_int_optional(conn, project_id, "epoch")?;
+        if let Some(value) = value
+            && value > 0
+            && !plan.protected_data_epochs.contains(&value)
+        {
+            plan.protected_data_epochs.push(value);
         }
 
         // Wiki baseline pin: the stored baseline epoch must survive

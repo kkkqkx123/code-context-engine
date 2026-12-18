@@ -724,16 +724,16 @@ impl ModulePathResolver {
                 // directory and compute the module path from there, so the
                 // `src` prefix does not leak into the module path. Files
                 // without a marker chain fall back to the path logic.
-                if let Some(top_package_dir) = Self::python_top_package_dir(&abs) {
-                    if let Ok(relative) = abs.strip_prefix(&top_package_dir) {
-                        let text = relative.to_string_lossy().replace('\\', "/");
-                        let module = text
-                            .trim_end_matches(".py")
-                            .trim_end_matches("/__init__")
-                            .replace('/', ".");
-                        if !module.is_empty() {
-                            return Some(module);
-                        }
+                if let Some(top_package_dir) = Self::python_top_package_dir(&abs)
+                    && let Ok(relative) = abs.strip_prefix(&top_package_dir)
+                {
+                    let text = relative.to_string_lossy().replace('\\', "/");
+                    let module = text
+                        .trim_end_matches(".py")
+                        .trim_end_matches("/__init__")
+                        .replace('/', ".");
+                    if !module.is_empty() {
+                        return Some(module);
                     }
                 }
             }
@@ -753,10 +753,10 @@ impl ModulePathResolver {
                 // nearest Maven POM or Gradle settings file; a manifest
                 // without one falls back to the path logic.
                 for dir in self.ancestors(&abs) {
-                    if dir.join("pom.xml").is_file() {
-                        if let Some(name) = read_pom_artifact_id(&dir.join("pom.xml")) {
-                            return Some(name);
-                        }
+                    if dir.join("pom.xml").is_file()
+                        && let Some(name) = read_pom_artifact_id(&dir.join("pom.xml"))
+                    {
+                        return Some(name);
                     }
                     for settings in ["settings.gradle", "settings.gradle.kts"] {
                         if dir.join(settings).is_file()

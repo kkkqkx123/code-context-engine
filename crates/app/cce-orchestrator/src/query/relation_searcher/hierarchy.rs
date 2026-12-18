@@ -94,7 +94,6 @@ impl RelationSearcher {
 }
 
 /// Module-level relations aggregated for a file.
-
 pub struct ModuleRelations {
     pub imports: Vec<ResolvedRelation>,
     pub exports: Vec<EntityId>,

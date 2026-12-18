@@ -29,14 +29,13 @@ fn chain_step_return_binding(
     method_name: &str,
     args: &[String],
 ) -> Option<TypeBinding> {
-    if !args.is_empty() {
-        if let Some(winner) =
+    if !args.is_empty()
+        && let Some(winner) =
             propagator.resolve_overload_by_name(method_name, args, language, &mut |arg| {
                 infer_arg_shape(ctx, language, arg)
             })
-        {
-            return Some(winner);
-        }
+    {
+        return Some(winner);
     }
     propagator.get_return_type_by_name(method_name)
 }

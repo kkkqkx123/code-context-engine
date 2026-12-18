@@ -17,6 +17,7 @@ use crate::index::orchestrator::batch::result::BatchResult;
 use crate::index_state::ModuleType;
 
 impl IndexOrchestrator {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn process_batch_with_mode(
         &mut self,
         batch: &[FileEntry],

@@ -521,8 +521,8 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                     // the unified post-processing filters; shadowing checks
                     // inside the resolver keep the power to overturn the
                     // candidate whenever they reach a verdict.
-                    if let Some(local_call) = local_hint {
-                        if let Some(edge) = Self::assemble_local_edge(
+                    if let Some(local_call) = local_hint
+                        && let Some(edge) = Self::assemble_local_edge(
                             local_call,
                             file,
                             project_symbols,
@@ -530,9 +530,9 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
                             post_processor,
                             self.metrics.as_deref(),
                             &remap_id,
-                        ) {
-                            resolved_raw.push(edge);
-                        }
+                        )
+                    {
+                        resolved_raw.push(edge);
                     }
                 }
             }

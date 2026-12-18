@@ -1,0 +1,1008 @@
+diff --git a/crates/app/cce-orchestrator/benches/batch_stage_overlap.rs b/crates/app/cce-orchestrator/benches/batch_stage_overlap.rs
+index c55826b..f402a8b 100644
+--- a/crates/app/cce-orchestrator/benches/batch_stage_overlap.rs
++++ b/crates/app/cce-orchestrator/benches/batch_stage_overlap.rs
+@@ -222,9 +222,11 @@ fn run_once(
+     );
+     let (_bm25_dir, bm25) = make_bm25();
+     let (_vector_dir, vector) = make_vector();
+-    let mut batch = cce_config::BatchConfig::default();
+-    batch.batch_stage_overlap = overlap;
+-    batch.embedding_microbatch_concurrency = 1;
++    let batch = cce_config::BatchConfig {
++        batch_stage_overlap: overlap,
++        embedding_microbatch_concurrency: 1,
++        ..Default::default()
++    };
+     let mut orchestrator = IndexOrchestrator::with_batch_config(1, batch)
+         .expect("orchestrator")
+         .with_metadata_store(make_metadata(rt))
+diff --git a/crates/app/cce-orchestrator/src/hot_update/file_processor.rs b/crates/app/cce-orchestrator/src/hot_update/file_processor.rs
+index 6c48480..db75fbb 100644
+--- a/crates/app/cce-orchestrator/src/hot_update/file_processor.rs
++++ b/crates/app/cce-orchestrator/src/hot_update/file_processor.rs
+@@ -280,7 +280,7 @@ impl FileProcessor {
+     ) -> Result<ParsedFile> {
+         let license = self.license_header.clone();
+         let counter = self.parse_counter.clone();
+-        let outcome = tokio::task::spawn_blocking(move || {
++        tokio::task::spawn_blocking(move || {
+             let mut coordinator =
+                 ParseCoordinator::with_entity_id_seed(seed).with_license_config(license);
+             let parsed = coordinator
+@@ -292,8 +292,7 @@ impl FileProcessor {
+             Ok::<_, HotUpdateError>(parsed)
+         })
+         .await
+-        .map_err(|e| HotUpdateError::hot_update(format!("parse worker failed: {e}")))?;
+-        outcome
++        .map_err(|e| HotUpdateError::hot_update(format!("parse worker failed: {e}")))?
+     }
+ 
+     /// Parse a file read from `read_path` while recording `parse_path` (the
+diff --git a/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs b/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs
+index 355acd3..fbc52e2 100644
+--- a/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs
++++ b/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs
+@@ -20,6 +20,7 @@ use crate::index::orchestrator::batch::result::{BatchAction, BatchResult, classi
+ use crate::index_state::{IndexPhase, ModuleType, ModuleUpdateState, TrackerFailure};
+ 
+ impl IndexOrchestrator {
++    #[allow(clippy::too_many_arguments)]
+     async fn commit_deferred_writes(
+         &self,
+         ctx: &mut FullIndexContext,
+diff --git a/crates/app/cce-orchestrator/src/index/orchestrator/batch/process.rs b/crates/app/cce-orchestrator/src/index/orchestrator/batch/process.rs
+index a877b50..d983d6c 100644
+--- a/crates/app/cce-orchestrator/src/index/orchestrator/batch/process.rs
++++ b/crates/app/cce-orchestrator/src/index/orchestrator/batch/process.rs
+@@ -17,6 +17,7 @@ use crate::index::orchestrator::batch::result::BatchResult;
+ use crate::index_state::ModuleType;
+ 
+ impl IndexOrchestrator {
++    #[allow(clippy::too_many_arguments)]
+     pub(crate) async fn process_batch_with_mode(
+         &mut self,
+         batch: &[FileEntry],
+diff --git a/crates/app/cce-orchestrator/src/query/annotation/annotator.rs b/crates/app/cce-orchestrator/src/query/annotation/annotator.rs
+index d3ba9ca..0f7567d 100644
+--- a/crates/app/cce-orchestrator/src/query/annotation/annotator.rs
++++ b/crates/app/cce-orchestrator/src/query/annotation/annotator.rs
+@@ -272,8 +272,8 @@ impl RelationAnnotator {
+         {
+             return false;
+         }
+-        !(config.dedup_strategy == DedupStrategy::ByContentHash
+-            && !seen_hashes.insert(unit.content_hash()))
++        config.dedup_strategy != DedupStrategy::ByContentHash
++            || seen_hashes.insert(unit.content_hash())
+     }
+ 
+     /// Stable identity hash of a primary unit (FNV-1a over file path, line
+diff --git a/crates/app/cce-orchestrator/src/query/graph/service.rs b/crates/app/cce-orchestrator/src/query/graph/service.rs
+index be79a5a..917fca7 100644
+--- a/crates/app/cce-orchestrator/src/query/graph/service.rs
++++ b/crates/app/cce-orchestrator/src/query/graph/service.rs
+@@ -8,6 +8,7 @@
+ mod builder;
+ mod neighbors;
+ mod paginate;
++#[allow(clippy::module_inception)]
+ mod service;
+ mod types;
+ mod weights;
+diff --git a/crates/app/cce-orchestrator/src/query/relation_searcher/hierarchy.rs b/crates/app/cce-orchestrator/src/query/relation_searcher/hierarchy.rs
+index 0b0ccbd..908314e 100644
+--- a/crates/app/cce-orchestrator/src/query/relation_searcher/hierarchy.rs
++++ b/crates/app/cce-orchestrator/src/query/relation_searcher/hierarchy.rs
+@@ -94,7 +94,6 @@ impl RelationSearcher {
+ }
+ 
+ /// Module-level relations aggregated for a file.
+-
+ pub struct ModuleRelations {
+     pub imports: Vec<ResolvedRelation>,
+     pub exports: Vec<EntityId>,
+diff --git a/crates/app/cce-server-shared/src/services/graph.rs b/crates/app/cce-server-shared/src/services/graph.rs
+index 0c59c6d..226de70 100644
+--- a/crates/app/cce-server-shared/src/services/graph.rs
++++ b/crates/app/cce-server-shared/src/services/graph.rs
+@@ -197,7 +197,7 @@ impl CommunityOptionsSpec {
+                 1.0
+             },
+             hub_percentile: match self.hub_percentile {
+-                Some(value) if value.is_finite() && value >= 0.0 && value < 100.0 => Some(value),
++                Some(value) if value.is_finite() && (0.0..100.0).contains(&value) => Some(value),
+                 _ => None,
+             },
+             ..GraphCommunityOptions::default()
+diff --git a/crates/app/cce-server-shared/src/services/wiki/selection.rs b/crates/app/cce-server-shared/src/services/wiki/selection.rs
+index 3afab36..0be9832 100644
+--- a/crates/app/cce-server-shared/src/services/wiki/selection.rs
++++ b/crates/app/cce-server-shared/src/services/wiki/selection.rs
+@@ -29,6 +29,7 @@ pub fn split_selector_list(raw: &str, lowercase: bool) -> BTreeSet<String> {
+ ///
+ /// Selector limits are clamped downstream by the package-wide truncation
+ /// caps, so an oversized request degrades to a truncated flag.
++#[allow(clippy::too_many_arguments)]
+ pub fn build_selection(
+     sections: Option<String>,
+     module_prefix: Option<String>,
+diff --git a/crates/app/cce-server-shared/src/services/wiki/tests.rs b/crates/app/cce-server-shared/src/services/wiki/tests.rs
+index c7c48f6..b0df5df 100644
+--- a/crates/app/cce-server-shared/src/services/wiki/tests.rs
++++ b/crates/app/cce-server-shared/src/services/wiki/tests.rs
+@@ -398,7 +398,7 @@ fn wiki_path_within_respects_component_boundaries() {
+ 
+ #[test]
+ fn manifest_language_stats_follow_selection_not_payload_switch() {
+-    let languages = vec!["rust", "rust", "typescript"];
++    let languages = ["rust", "rust", "typescript"];
+     let stats = count_selected_languages(languages.iter().copied());
+     assert_eq!(stats.get("rust"), Some(&2));
+     assert_eq!(stats.get("typescript"), Some(&1));
+diff --git a/crates/core/cce-config/src/modules/wiki.rs b/crates/core/cce-config/src/modules/wiki.rs
+index 72e9f8b..4ff3c58 100644
+--- a/crates/core/cce-config/src/modules/wiki.rs
++++ b/crates/core/cce-config/src/modules/wiki.rs
+@@ -128,13 +128,13 @@ impl Validate for WikiExportConfig {
+                 "must be a finite positive number",
+             ));
+         }
+-        if let Some(percentile) = self.community.hub_percentile {
+-            if !percentile.is_finite() || percentile < 0.0 || percentile >= 100.0 {
+-                return Err(ConfigValidationError::invalid_field(
+-                    "wiki.community.hub_percentile",
+-                    "must be within 0.0..100.0",
+-                ));
+-            }
++        if let Some(percentile) = self.community.hub_percentile
++            && (!percentile.is_finite() || !(0.0..100.0).contains(&percentile))
++        {
++            return Err(ConfigValidationError::invalid_field(
++                "wiki.community.hub_percentile",
++                "must be within 0.0..100.0",
++            ));
+         }
+         if !self.community.inferred_scale.is_finite()
+             || self.community.inferred_scale < 0.0
+diff --git a/crates/core/cce-config/src/project.rs b/crates/core/cce-config/src/project.rs
+index 55538d2..0bc2370 100644
+--- a/crates/core/cce-config/src/project.rs
++++ b/crates/core/cce-config/src/project.rs
+@@ -987,13 +987,14 @@ impl Validate for ProjectRelationPatch {
+                 "must be greater than 0",
+             ));
+         }
+-        if let Some(semantic) = &self.semantic {
+-            if semantic.enabled != Some(false) && semantic.max_facts_per_file == Some(0) {
+-                errors.push(ConfigValidationError::invalid_field(
+-                    "semantic.max_facts_per_file",
+-                    "must be greater than 0 when semantic extraction is enabled",
+-                ));
+-            }
++        if let Some(semantic) = &self.semantic
++            && semantic.enabled != Some(false)
++            && semantic.max_facts_per_file == Some(0)
++        {
++            errors.push(ConfigValidationError::invalid_field(
++                "semantic.max_facts_per_file",
++                "must be greater than 0 when semantic extraction is enabled",
++            ));
+         }
+         if let Some(0) = self.max_call_depth
+             && self.index.as_ref().and_then(|index| index.enabled) != Some(false)
+diff --git a/crates/core/cce-text/src/budget.rs b/crates/core/cce-text/src/budget.rs
+index 2036f96..a97dcfc 100644
+--- a/crates/core/cce-text/src/budget.rs
++++ b/crates/core/cce-text/src/budget.rs
+@@ -67,10 +67,10 @@ impl ChunkUnit {
+ /// weights price each char, so table boundaries and whole-text estimates
+ /// share one rule.
+ fn token_cost_table(text: &str, estimator: &TokenEstimator) -> (Vec<usize>, Vec<f32>) {
+-    if let Some(ends) = estimator.token_ends(text) {
+-        if !ends.is_empty() {
+-            return tokenizer_cost_table(text, &ends);
+-        }
++    if let Some(ends) = estimator.token_ends(text)
++        && !ends.is_empty()
++    {
++        return tokenizer_cost_table(text, &ends);
+     }
+     let cum = estimator.cumulative_heuristic_weights(text);
+     let mut bounds = Vec::with_capacity(cum.len());
+@@ -241,7 +241,7 @@ pub fn truncate_to_cost_with<'a>(
+         // Retreat by interval ends while the real prefix is over the
+         // limit; each step is one verification segmentation.
+         while best > 0 && position_count(&text[..best]) > limit {
+-            best = match prev_position_end(&positions, best) {
++            best = match prev_position_end(positions, best) {
+                 Some(prev) if prev < best => {
+                     let candidate = include_trailing_whitespace(text, prev);
+                     if candidate < best {
+@@ -256,7 +256,7 @@ pub fn truncate_to_cost_with<'a>(
+         // Advance by interval ends while the next whole token still
+         // fits; the first overshoot stops the walk.
+         while best < text.len() {
+-            let Some(next) = next_position_end(&positions, best) else {
++            let Some(next) = next_position_end(positions, best) else {
+                 break;
+             };
+             let candidate = include_trailing_whitespace(text, next);
+diff --git a/crates/core/cce-types/src/types/ast_to_nl/result.rs b/crates/core/cce-types/src/types/ast_to_nl/result.rs
+index 1154b4b..85e764e 100644
+--- a/crates/core/cce-types/src/types/ast_to_nl/result.rs
++++ b/crates/core/cce-types/src/types/ast_to_nl/result.rs
+@@ -246,6 +246,7 @@ impl ConversionResult {
+     }
+ 
+     /// [`Self::new`] counting embedding tokens with `estimator`.
++    #[allow(clippy::too_many_arguments)]
+     pub fn new_with_estimator(
+         entity_id: crate::types::entity::EntityId,
+         kind: crate::types::entity::EntityKind,
+diff --git a/crates/core/cce-utils/src/process.rs b/crates/core/cce-utils/src/process.rs
+index f5194e2..844e370 100644
+--- a/crates/core/cce-utils/src/process.rs
++++ b/crates/core/cce-utils/src/process.rs
+@@ -75,7 +75,7 @@ pub fn trim_allocator_pages() -> bool {
+         // and is async-signal-safe to call from worker threads between
+         // batches. Documented in `docs/archive/unsafe.md`.
+         let trimmed = unsafe { libc::malloc_trim(0) };
+-        return trimmed != 0;
++        trimmed != 0
+     }
+     #[cfg(not(target_os = "linux"))]
+     {
+@@ -100,7 +100,7 @@ pub fn filesystem_available_bytes(path: &std::path::Path) -> std::io::Result<u64
+     if result != 0 {
+         return Err(std::io::Error::last_os_error());
+     }
+-    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
++    Ok(stat.f_bavail * stat.f_frsize)
+ }
+ 
+ /// Total physical memory in bytes from `/proc/meminfo`.
+diff --git a/crates/infra/cce-scanner/src/content.rs b/crates/infra/cce-scanner/src/content.rs
+index ab6fdf3..c4b9f06 100644
+--- a/crates/infra/cce-scanner/src/content.rs
++++ b/crates/infra/cce-scanner/src/content.rs
+@@ -80,10 +80,12 @@ pub async fn read_verified_utf8(
+ /// the caller's wave byte budget; once exhausted, files simply fall
+ /// back to the on-demand read. Hits are counted so the saving is
+ /// observable in stage metrics.
++type RetainedEntries = HashMap<PathBuf, (String, Arc<Vec<u8>>)>;
++
+ #[derive(Debug)]
+ pub struct RetainedBytes {
+     budget: u64,
+-    entries: Mutex<HashMap<PathBuf, (String, Arc<Vec<u8>>)>>,
++    entries: Mutex<RetainedEntries>,
+     total_bytes: AtomicU64,
+     hits: AtomicU64,
+ }
+diff --git a/crates/infra/cce-storage-metadb-sqlite/src/repo/project_index_manifest_repo.rs b/crates/infra/cce-storage-metadb-sqlite/src/repo/project_index_manifest_repo.rs
+index eb41b49..b1c9d1e 100644
+--- a/crates/infra/cce-storage-metadb-sqlite/src/repo/project_index_manifest_repo.rs
++++ b/crates/infra/cce-storage-metadb-sqlite/src/repo/project_index_manifest_repo.rs
+@@ -489,14 +489,12 @@ impl ProjectIndexManifestRepository {
+         drop(rows);
+         drop(statement);
+ 
+-        for key in ["epoch"] {
+-            let value = ProjectRepository::meta_get_int_optional(conn, project_id, key)?;
+-            if let Some(value) = value
+-                && value > 0
+-                && !plan.protected_data_epochs.contains(&value)
+-            {
+-                plan.protected_data_epochs.push(value);
+-            }
++        let value = ProjectRepository::meta_get_int_optional(conn, project_id, "epoch")?;
++        if let Some(value) = value
++            && value > 0
++            && !plan.protected_data_epochs.contains(&value)
++        {
++            plan.protected_data_epochs.push(value);
+         }
+ 
+         // Wiki baseline pin: the stored baseline epoch must survive
+diff --git a/crates/parser/cce-codegraph/src/communities.rs b/crates/parser/cce-codegraph/src/communities.rs
+index f9f761c..9eab77d 100644
+--- a/crates/parser/cce-codegraph/src/communities.rs
++++ b/crates/parser/cce-codegraph/src/communities.rs
+@@ -105,7 +105,7 @@ impl CommunityOptions {
+ 
+     fn sanitized_hub_percentile(self) -> Option<f64> {
+         match self.hub_percentile {
+-            Some(value) if value.is_finite() && value >= 0.0 && value < 100.0 => Some(value),
++            Some(value) if value.is_finite() && (0.0..100.0).contains(&value) => Some(value),
+             _ => None,
+         }
+     }
+@@ -728,10 +728,12 @@ fn multilevel_groups(
+     groups
+ }
+ 
++type IndexedGraph = (Vec<Vec<(usize, f64)>>, Vec<f64>, f64);
++
+ fn build_indexed_graph(
+     nodes: &[EntityId],
+     edges: &[(EntityId, EntityId, f32)],
+-) -> (Vec<Vec<(usize, f64)>>, Vec<f64>, f64) {
++) -> IndexedGraph {
+     let mut position: HashMap<EntityId, usize> = HashMap::with_capacity(nodes.len());
+     for (index, node) in nodes.iter().enumerate() {
+         position.insert(*node, index);
+@@ -962,10 +964,7 @@ fn compact_labels(assignment: &[usize]) -> Vec<usize> {
+     compacted
+ }
+ 
+-fn aggregate_to_super(
+-    compact: &[usize],
+-    adjacency: &[Vec<(usize, f64)>],
+-) -> (Vec<Vec<(usize, f64)>>, Vec<f64>, f64) {
++fn aggregate_to_super(compact: &[usize], adjacency: &[Vec<(usize, f64)>]) -> IndexedGraph {
+     let mut max_community = 0usize;
+     for community in compact {
+         if *community > max_community {
+diff --git a/crates/parser/cce-codegraph/src/index/builder/file_processor.rs b/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
+index 9b152c9..9f121a5 100644
+--- a/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
++++ b/crates/parser/cce-codegraph/src/index/builder/file_processor.rs
+@@ -521,8 +521,8 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+                     // the unified post-processing filters; shadowing checks
+                     // inside the resolver keep the power to overturn the
+                     // candidate whenever they reach a verdict.
+-                    if let Some(local_call) = local_hint {
+-                        if let Some(edge) = Self::assemble_local_edge(
++                    if let Some(local_call) = local_hint
++                        && let Some(edge) = Self::assemble_local_edge(
+                             local_call,
+                             file,
+                             project_symbols,
+@@ -530,9 +530,9 @@ impl<'a, I: BuildIndexSink> FileProcessor<'a, I> {
+                             post_processor,
+                             self.metrics.as_deref(),
+                             &remap_id,
+-                        ) {
+-                            resolved_raw.push(edge);
+-                        }
++                        )
++                    {
++                        resolved_raw.push(edge);
+                     }
+                 }
+             }
+diff --git a/crates/parser/cce-codegraph/src/type_inference/cross_file/propagation.rs b/crates/parser/cce-codegraph/src/type_inference/cross_file/propagation.rs
+index d407297..c8c4ac7 100644
+--- a/crates/parser/cce-codegraph/src/type_inference/cross_file/propagation.rs
++++ b/crates/parser/cce-codegraph/src/type_inference/cross_file/propagation.rs
+@@ -29,14 +29,13 @@ fn chain_step_return_binding(
+     method_name: &str,
+     args: &[String],
+ ) -> Option<TypeBinding> {
+-    if !args.is_empty() {
+-        if let Some(winner) =
++    if !args.is_empty()
++        && let Some(winner) =
+             propagator.resolve_overload_by_name(method_name, args, language, &mut |arg| {
+                 infer_arg_shape(ctx, language, arg)
+             })
+-        {
+-            return Some(winner);
+-        }
++    {
++        return Some(winner);
+     }
+     propagator.get_return_type_by_name(method_name)
+ }
+diff --git a/crates/parser/cce-codegraph/src/type_inference/propagator.rs b/crates/parser/cce-codegraph/src/type_inference/propagator.rs
+index 9dc2850..4e8d093 100644
+--- a/crates/parser/cce-codegraph/src/type_inference/propagator.rs
++++ b/crates/parser/cce-codegraph/src/type_inference/propagator.rs
+@@ -454,7 +454,7 @@ impl CrossFilePropagator {
+             return candidates;
+         };
+         for arity in arities.iter() {
+-            let Some(ids) = self.name_to_ids.get(&(name.to_string(), arity.clone())) else {
++            let Some(ids) = self.name_to_ids.get(&(name.to_string(), *arity)) else {
+                 continue;
+             };
+             for entity_id in ids.iter() {
+@@ -470,7 +470,7 @@ impl CrossFilePropagator {
+                     entity_id: *entity_id,
+                     return_binding: return_binding.clone(),
+                     param_bindings,
+-                    arity: arity.clone(),
++                    arity: *arity,
+                 });
+             }
+         }
+diff --git a/crates/parser/cce-contract/src/extract/java.rs b/crates/parser/cce-contract/src/extract/java.rs
+index 9b0543b..9fcd068 100644
+--- a/crates/parser/cce-contract/src/extract/java.rs
++++ b/crates/parser/cce-contract/src/extract/java.rs
+@@ -148,17 +148,17 @@ pub fn extract(source: &str, file: &str, config: &SemanticConfig, batch: &mut Fa
+             FactPayload::Type(fact),
+         ));
+ 
+-        if class_has_mapping(&class_annotations) {
+-            if let Some(route) = route_fact(name, "", true, &class_annotations, config) {
+-                batch.push(SemanticFact::new(
+-                    format!("route:{file}:{name}::class"),
+-                    FactKind::Route,
+-                    file,
+-                    index.span(whole.start(), open_brace),
+-                    Confidence::Extracted,
+-                    FactPayload::Route(route),
+-                ));
+-            }
++        if class_has_mapping(&class_annotations)
++            && let Some(route) = route_fact(name, "", true, &class_annotations, config)
++        {
++            batch.push(SemanticFact::new(
++                format!("route:{file}:{name}::class"),
++                FactKind::Route,
++                file,
++                index.span(whole.start(), open_brace),
++                Confidence::Extracted,
++                FactPayload::Route(route),
++            ));
+         }
+ 
+         let class_depth = enclosing_brace_depth(&clean, open_brace);
+@@ -209,6 +209,7 @@ fn parse_super_types(header: &str) -> Vec<String> {
+     out
+ }
+ 
++#[allow(clippy::too_many_arguments)]
+ fn extract_methods(
+     clean: &str,
+     file: &str,
+@@ -255,24 +256,23 @@ fn extract_methods(
+             .unwrap_or(whole.end());
+         let span: Span = index.span(whole.start(), end);
+         let mut emitted = false;
+-        if class_has_mapping(&method_annotations) {
+-            if let Some(mut route) =
++        if class_has_mapping(&method_annotations)
++            && let Some(mut route) =
+                 route_fact(owner, method_name, false, &method_annotations, config)
+-            {
+-                route.request_type = request_body_type(&clean[name_match.end()..open_brace]);
+-                route.response_type = found
+-                    .get(1)
+-                    .and_then(|return_type| contract_type_name(return_type.as_str()));
+-                batch.push(SemanticFact::new(
+-                    format!("route:{file}:{owner}::{method_name}"),
+-                    FactKind::Route,
+-                    file,
+-                    span,
+-                    Confidence::Extracted,
+-                    FactPayload::Route(route),
+-                ));
+-                emitted = true;
+-            }
++        {
++            route.request_type = request_body_type(&clean[name_match.end()..open_brace]);
++            route.response_type = found
++                .get(1)
++                .and_then(|return_type| contract_type_name(return_type.as_str()));
++            batch.push(SemanticFact::new(
++                format!("route:{file}:{owner}::{method_name}"),
++                FactKind::Route,
++                file,
++                span,
++                Confidence::Extracted,
++                FactPayload::Route(route),
++            ));
++            emitted = true;
+         }
+         let body = &clean[open_brace..end.max(open_brace)];
+         let channels = channel_facts(owner, method_name, &method_annotations, body);
+@@ -284,7 +284,7 @@ fn extract_methods(
+                 ),
+                 FactKind::Channel,
+                 file,
+-                span.clone(),
++                span,
+                 Confidence::Extracted,
+                 FactPayload::Channel(channel),
+             ));
+@@ -339,18 +339,18 @@ fn channel_facts(
+         }
+     }
+     for pattern in [&*MQ_EXCHANGE_SEND, &*MQ_TOPIC_SEND] {
+-        if let Some(captures) = pattern.captures(body) {
+-            if let Some(key) = captures.get(1) {
+-                let key = key.as_str().trim();
+-                if !key.is_empty() {
+-                    out.push(ChannelFact {
+-                        channel_kind: "mq".to_string(),
+-                        key: key.to_string(),
+-                        owner: owner.to_string(),
+-                        method: method.to_string(),
+-                        detail: Some("publish".to_string()),
+-                    });
+-                }
++        if let Some(captures) = pattern.captures(body)
++            && let Some(key) = captures.get(1)
++        {
++            let key = key.as_str().trim();
++            if !key.is_empty() {
++                out.push(ChannelFact {
++                    channel_kind: "mq".to_string(),
++                    key: key.to_string(),
++                    owner: owner.to_string(),
++                    method: method.to_string(),
++                    detail: Some("publish".to_string()),
++                });
+             }
+         }
+     }
+@@ -431,6 +431,7 @@ fn contract_type_name(raw: &str) -> Option<String> {
+     Some(simple.to_string())
+ }
+ 
++#[allow(clippy::too_many_arguments)]
+ fn extract_fields(
+     clean: &str,
+     file: &str,
+diff --git a/crates/parser/cce-contract/src/extract/mybatis.rs b/crates/parser/cce-contract/src/extract/mybatis.rs
+index 049b43f..ff661b1 100644
+--- a/crates/parser/cce-contract/src/extract/mybatis.rs
++++ b/crates/parser/cce-contract/src/extract/mybatis.rs
+@@ -61,12 +61,12 @@ pub fn extract(source: &str, file: &str, batch: &mut FactBatch) {
+     for captures in RESULT_MAP.captures_iter(source) {
+         if let Some(attrs) = captures.get(1) {
+             for attribute in ATTRIBUTE.captures_iter(attrs.as_str()) {
+-                if attribute.get(1).map(|m| m.as_str()) == Some("type") {
+-                    if let Some(raw) = attribute.get(2) {
+-                        let (base, _) = split_generics(raw.as_str());
+-                        if !base.is_empty() {
+-                            result_map_types.push(base);
+-                        }
++                if attribute.get(1).map(|m| m.as_str()) == Some("type")
++                    && let Some(raw) = attribute.get(2)
++                {
++                    let (base, _) = split_generics(raw.as_str());
++                    if !base.is_empty() {
++                        result_map_types.push(base);
+                     }
+                 }
+             }
+diff --git a/crates/parser/cce-contract/src/extract/typescript.rs b/crates/parser/cce-contract/src/extract/typescript.rs
+index 171a477..6a5c1cb 100644
+--- a/crates/parser/cce-contract/src/extract/typescript.rs
++++ b/crates/parser/cce-contract/src/extract/typescript.rs
+@@ -145,17 +145,17 @@ fn extract_type_aliases(source: &str, file: &str, index: &LineIndex, batch: &mut
+         let name = name_match.as_str();
+         let rest = &source[whole.end()..];
+         let end = rest
+-            .find(|ch: char| ch == ';' || ch == '\n')
++            .find([';', '\n'])
+             .map(|pos| whole.end() + pos)
+             .unwrap_or(source.len());
+         let declaration = &source[whole.end()..end];
+         let mut super_types = Vec::new();
+         if let Some((base, args)) = declaration.split_once('<') {
+             let base = base.trim();
+-            if matches!(base, "Omit" | "Pick" | "Partial" | "Required" | "Readonly") {
+-                if let Some(first) = args.split(',').next() {
+-                    super_types.push(first.trim().to_string());
+-                }
++            if matches!(base, "Omit" | "Pick" | "Partial" | "Required" | "Readonly")
++                && let Some(first) = args.split(',').next()
++            {
++                super_types.push(first.trim().to_string());
+             }
+         }
+         if let Some(amp) = declaration.find('&') {
+diff --git a/crates/parser/cce-contract/src/resolve.rs b/crates/parser/cce-contract/src/resolve.rs
+index cb3fbe8..93f461e 100644
+--- a/crates/parser/cce-contract/src/resolve.rs
++++ b/crates/parser/cce-contract/src/resolve.rs
+@@ -1170,7 +1170,7 @@ fn normalize_call_path(raw: &str) -> String {
+     while let Some(ch) = chars.next() {
+         if ch == '$' && chars.peek() == Some(&'{') {
+             chars.next();
+-            while let Some(inner) = chars.next() {
++            for inner in chars.by_ref() {
+                 if inner == '}' {
+                     break;
+                 }
+diff --git a/crates/parser/cce-contract/src/util.rs b/crates/parser/cce-contract/src/util.rs
+index 1f5031c..a6918ce 100644
+--- a/crates/parser/cce-contract/src/util.rs
++++ b/crates/parser/cce-contract/src/util.rs
+@@ -192,17 +192,18 @@ pub fn scan_annotations(clean: &str) -> Vec<AnnotationSpan> {
+         while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+             cursor += 1;
+         }
+-        if cursor < bytes.len() && bytes[cursor] == b'(' {
+-            if let Some(close) = find_matching(clean, cursor, b'(', b')') {
+-                out.push(AnnotationSpan {
+-                    name,
+-                    start,
+-                    end: close + 1,
+-                    args: Some(clean[cursor..=close].to_string()),
+-                });
+-                index = close + 1;
+-                continue;
+-            }
++        if cursor < bytes.len()
++            && bytes[cursor] == b'('
++            && let Some(close) = find_matching(clean, cursor, b'(', b')')
++        {
++            out.push(AnnotationSpan {
++                name,
++                start,
++                end: close + 1,
++                args: Some(clean[cursor..=close].to_string()),
++            });
++            index = close + 1;
++            continue;
+         }
+         out.push(AnnotationSpan {
+             name,
+diff --git a/crates/parser/cce-document/src/json.rs b/crates/parser/cce-document/src/json.rs
+index 2f4c13a..1afab6a 100644
+--- a/crates/parser/cce-document/src/json.rs
++++ b/crates/parser/cce-document/src/json.rs
+@@ -53,8 +53,7 @@ impl JsonPipeline {
+         mut self,
+         estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+     ) -> Self {
+-        self.grouper = std::mem::replace(&mut self.grouper, JsonGrouper::new())
+-            .with_token_estimator(estimator);
++        self.grouper = std::mem::take(&mut self.grouper).with_token_estimator(estimator);
+         self
+     }
+ }
+diff --git a/crates/parser/cce-document/src/markdown.rs b/crates/parser/cce-document/src/markdown.rs
+index f04ac63..97eb3cc 100644
+--- a/crates/parser/cce-document/src/markdown.rs
++++ b/crates/parser/cce-document/src/markdown.rs
+@@ -49,8 +49,7 @@ impl MarkdownPipeline {
+         mut self,
+         estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+     ) -> Self {
+-        self.grouper =
+-            std::mem::replace(&mut self.grouper, DocGrouper::new()).with_token_estimator(estimator);
++        self.grouper = std::mem::take(&mut self.grouper).with_token_estimator(estimator);
+         self
+     }
+ }
+diff --git a/crates/parser/cce-document/src/xml.rs b/crates/parser/cce-document/src/xml.rs
+index 4670e7d..13392b5 100644
+--- a/crates/parser/cce-document/src/xml.rs
++++ b/crates/parser/cce-document/src/xml.rs
+@@ -53,8 +53,7 @@ impl XmlPipeline {
+         mut self,
+         estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+     ) -> Self {
+-        self.grouper =
+-            std::mem::replace(&mut self.grouper, XmlGrouper::new()).with_token_estimator(estimator);
++        self.grouper = std::mem::take(&mut self.grouper).with_token_estimator(estimator);
+         self
+     }
+ }
+diff --git a/crates/parser/cce-parser-core/src/ast_accessor.rs b/crates/parser/cce-parser-core/src/ast_accessor.rs
+index bce5494..2a6d2bf 100644
+--- a/crates/parser/cce-parser-core/src/ast_accessor.rs
++++ b/crates/parser/cce-parser-core/src/ast_accessor.rs
+@@ -88,6 +88,7 @@ impl<'a> AstAccessor<'a> for Node<'a> {
+ /// - `field_access` / `member_expression` -> `a.b.c`
+ /// - `scoped_identifier` (Rust `Type::method`) -> `Type::method`
+ /// - `call_expression` -> recurse into callee
++///
+ /// Build the dotted callee name by walking down the call/member chain.
+ ///
+ /// The walk is an explicit loop over a heap-allocated segment stack:
+diff --git a/crates/parser/cce-parser-core/src/extraction.rs b/crates/parser/cce-parser-core/src/extraction.rs
+index e206aee..2ed092b 100644
+--- a/crates/parser/cce-parser-core/src/extraction.rs
++++ b/crates/parser/cce-parser-core/src/extraction.rs
+@@ -724,16 +724,16 @@ impl ModulePathResolver {
+                 // directory and compute the module path from there, so the
+                 // `src` prefix does not leak into the module path. Files
+                 // without a marker chain fall back to the path logic.
+-                if let Some(top_package_dir) = Self::python_top_package_dir(&abs) {
+-                    if let Ok(relative) = abs.strip_prefix(&top_package_dir) {
+-                        let text = relative.to_string_lossy().replace('\\', "/");
+-                        let module = text
+-                            .trim_end_matches(".py")
+-                            .trim_end_matches("/__init__")
+-                            .replace('/', ".");
+-                        if !module.is_empty() {
+-                            return Some(module);
+-                        }
++                if let Some(top_package_dir) = Self::python_top_package_dir(&abs)
++                    && let Ok(relative) = abs.strip_prefix(&top_package_dir)
++                {
++                    let text = relative.to_string_lossy().replace('\\', "/");
++                    let module = text
++                        .trim_end_matches(".py")
++                        .trim_end_matches("/__init__")
++                        .replace('/', ".");
++                    if !module.is_empty() {
++                        return Some(module);
+                     }
+                 }
+             }
+@@ -753,10 +753,10 @@ impl ModulePathResolver {
+                 // nearest Maven POM or Gradle settings file; a manifest
+                 // without one falls back to the path logic.
+                 for dir in self.ancestors(&abs) {
+-                    if dir.join("pom.xml").is_file() {
+-                        if let Some(name) = read_pom_artifact_id(&dir.join("pom.xml")) {
+-                            return Some(name);
+-                        }
++                    if dir.join("pom.xml").is_file()
++                        && let Some(name) = read_pom_artifact_id(&dir.join("pom.xml"))
++                    {
++                        return Some(name);
+                     }
+                     for settings in ["settings.gradle", "settings.gradle.kts"] {
+                         if dir.join(settings).is_file()
+diff --git a/crates/parser/cce-parser-core/src/extraction/tsconfig_aliases.rs b/crates/parser/cce-parser-core/src/extraction/tsconfig_aliases.rs
+index 6ce44d9..0e8f495 100644
+--- a/crates/parser/cce-parser-core/src/extraction/tsconfig_aliases.rs
++++ b/crates/parser/cce-parser-core/src/extraction/tsconfig_aliases.rs
+@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
+ /// extension-less module-path shape the JS family resolvers produce.
+ const CODE_EXTENSIONS: [&str; 7] = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"];
+ 
++/// Raw `(baseUrl, paths, extends)` triple read from one tsconfig file.
++type ParsedTsconfig = (
++    Option<String>,
++    Option<Vec<(String, Vec<String>)>>,
++    Option<String>,
++);
++
+ #[derive(Debug, Clone, Default, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ struct CompilerOptions {
+@@ -48,10 +55,10 @@ impl TsconfigAliases {
+         let mut dir = Some(from_dir);
+         while let Some(current) = dir {
+             let candidate = current.join("tsconfig.json");
+-            if candidate.is_file() {
+-                if let Some(aliases) = Self::load(&candidate) {
+-                    return Some(aliases);
+-                }
++            if candidate.is_file()
++                && let Some(aliases) = Self::load(&candidate)
++            {
++                return Some(aliases);
+             }
+             dir = current.parent();
+         }
+@@ -96,7 +103,7 @@ impl TsconfigAliases {
+     }
+ 
+     /// Parse a tsconfig document tolerating comments and trailing commas.
+-    fn parse(text: &str) -> Option<(Option<String>, Option<Vec<(String, Vec<String>)>>, Option<String>)> {
++    fn parse(text: &str) -> Option<ParsedTsconfig> {
+         let cleaned = strip_json_comments(text);
+         let cleaned = strip_trailing_commas(&cleaned);
+         let doc: TsconfigJson = serde_json::from_str(&cleaned).ok()?;
+@@ -190,7 +197,7 @@ impl TsconfigAliases {
+             .strip_prefix(root)
+             .and_then(|s| s.strip_prefix('/'))
+             .filter(|s| !s.is_empty() && !s.starts_with(".."))?;
+-        Some(strip_code_extension(&relative).to_string())
++        Some(strip_code_extension(relative).to_string())
+     }
+ }
+ 
+diff --git a/crates/parser/cce-parser/src/ast_to_nl/bm25/generator.rs b/crates/parser/cce-parser/src/ast_to_nl/bm25/generator.rs
+index 8bb8949..6b4b464 100644
+--- a/crates/parser/cce-parser/src/ast_to_nl/bm25/generator.rs
++++ b/crates/parser/cce-parser/src/ast_to_nl/bm25/generator.rs
+@@ -156,10 +156,7 @@ mod tests {
+     #[test]
+     fn test_extract_keywords_with_overflow_counts_dropped() {
+         // `findAt` yields two keyword forms; a cap of 1 drops one.
+-        let config = Bm25GeneratorConfig {
+-            max_keywords: 1,
+-            ..Default::default()
+-        };
++        let config = Bm25GeneratorConfig { max_keywords: 1 };
+         let generator = Bm25Generator::with_config(&config);
+         let entity = GroupedEntity {
+             id: EntityId(1),
+diff --git a/crates/parser/cce-parser/src/ast_to_nl/embedding/templates/dispatcher.rs b/crates/parser/cce-parser/src/ast_to_nl/embedding/templates/dispatcher.rs
+index 760553e..cbd7bc5 100644
+--- a/crates/parser/cce-parser/src/ast_to_nl/embedding/templates/dispatcher.rs
++++ b/crates/parser/cce-parser/src/ast_to_nl/embedding/templates/dispatcher.rs
+@@ -58,8 +58,7 @@ impl GroupTemplateDispatcher {
+         estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+     ) -> Self {
+         self.regular_template =
+-            std::mem::replace(&mut self.regular_template, RegularGroupTemplate::new())
+-                .with_token_estimator(estimator);
++            std::mem::take(&mut self.regular_template).with_token_estimator(estimator);
+         self
+     }
+ 
+diff --git a/crates/infra/llm-suite/crates/llm-suite-token/src/estimation.rs b/crates/infra/llm-suite/crates/llm-suite-token/src/estimation.rs
+index 4232c41..597b97a 100644
+--- a/crates/infra/llm-suite/crates/llm-suite-token/src/estimation.rs
++++ b/crates/infra/llm-suite/crates/llm-suite-token/src/estimation.rs
+@@ -186,47 +186,69 @@ impl TokenEstimator {
+ 
+     /// Coefficient-based estimate, ignoring any resolved tokenizer.
+     pub fn estimate_heuristic(&self, text: &str) -> usize {
+-        let bytes = text.as_bytes();
+-
+-        // Fast path: ASCII-only text
+         if text.is_ascii() {
+-            let ascii_ws =
+-                count_byte(bytes, b' ') + count_byte(bytes, b'\t') + count_byte(bytes, b'\n');
+-            let non_ws = text.len() - ascii_ws;
+-            let symbols = bytes.iter().filter(|&&b| b.is_ascii_punctuation()).count();
+-            let letters = non_ws - symbols;
+-            let tokens = letters as f32 * self.latin_factor
+-                + symbols as f32 * self.symbol_factor
+-                + ascii_ws as f32 * self.whitespace_factor;
+-            return tokens.round() as usize;
++            // Fast path: ASCII-only text.
++            let mut count = 0.0f32;
++            for &byte in text.as_bytes() {
++                count += self.heuristic_byte_weight(byte);
++            }
++            return count.round() as usize;
+         }
+ 
+         let mut count = 0.0f32;
++        for ch in text.chars() {
++            count += self.heuristic_char_weight(ch);
++        }
++        count.round() as usize
++    }
+ 
+-        // Count ASCII whitespace quickly
+-        let ascii_ws =
+-            count_byte(bytes, b' ') + count_byte(bytes, b'\t') + count_byte(bytes, b'\n');
+-        count += ascii_ws as f32 * self.whitespace_factor;
+-
+-        // Process each character
++    /// Cumulative heuristic weight at every character boundary.
++    ///
++    /// `cum[k]` is the unrounded coefficient sum of the first `k` characters;
++    /// rounding the last value matches [`Self::estimate_heuristic`] on the
++    /// same text. Hosts build prefix cost tables from this instead of
++    /// replicating the weighting rules.
++    pub fn cumulative_heuristic_weights(&self, text: &str) -> Vec<f32> {
++        let mut cum = Vec::with_capacity(text.len() + 1);
++        cum.push(0.0);
++        let mut count = 0.0f32;
+         for ch in text.chars() {
+-            if ch.is_ascii_whitespace() || ch.is_ascii_control() {
+-                continue;
+-            }
++            count += self.heuristic_char_weight(ch);
++            cum.push(count);
++        }
++        cum
++    }
+ 
+-            if Self::is_cjk(ch) {
+-                count += self.cjk_factor;
+-            } else if ch.is_ascii_punctuation() {
+-                // Symbols are tokenized separately from identifiers
+-                count += self.symbol_factor;
+-            } else if ch.is_ascii() {
+-                count += self.latin_factor;
+-            } else {
+-                count += self.other_unicode_factor;
+-            }
++    /// Weight of one character under the canonical heuristic rule.
++    #[inline]
++    fn heuristic_char_weight(&self, ch: char) -> f32 {
++        if ch.is_ascii_whitespace() {
++            self.whitespace_factor
++        } else if ch.is_ascii_control() {
++            0.0
++        } else if ch.is_ascii_punctuation() {
++            self.symbol_factor
++        } else if Self::is_cjk(ch) {
++            self.cjk_factor
++        } else if ch.is_ascii() {
++            self.latin_factor
++        } else {
++            self.other_unicode_factor
+         }
++    }
+ 
+-        count.round() as usize
++    /// ASCII byte counterpart of [`Self::heuristic_char_weight`].
++    #[inline]
++    fn heuristic_byte_weight(&self, byte: u8) -> f32 {
++        if byte.is_ascii_whitespace() {
++            self.whitespace_factor
++        } else if byte.is_ascii_control() {
++            0.0
++        } else if byte.is_ascii_punctuation() {
++            self.symbol_factor
++        } else {
++            self.latin_factor
++        }
+     }
+ 
+     /// Estimate tokens for text (instance method)
+@@ -326,12 +348,6 @@ fn floor_char_boundary(text: &str, position: usize) -> usize {
+     position
+ }
+ 
+-/// Count occurrences of a byte in a slice
+-#[inline]
+-fn count_byte(bytes: &[u8], target: u8) -> usize {
+-    bytes.iter().filter(|&&b| b == target).count()
+-}
+-
+ /// Global default estimator
+ static DEFAULT_ESTIMATOR: TokenEstimator = TokenEstimator::new(1.0, 0.25);
+ 
+@@ -339,6 +355,10 @@ static DEFAULT_ESTIMATOR: TokenEstimator = TokenEstimator::new(1.0, 0.25);
+ /// time (for example from the embedding model's configured tokenizer).
+ /// When present, [`estimate_tokens`] counts with it instead of the
+ /// built-in heuristic defaults; absent, behavior is unchanged.
++///
++/// This slot is legacy: request counting helpers and instance estimators
++/// never consult it. New hosts should carry an explicit [`TokenEstimator`]
++/// instance instead of installing global state.
+ static GLOBAL_TOKEN_ESTIMATOR: OnceLock<RwLock<Option<TokenEstimator>>> = OnceLock::new();
+ 
+ fn global_slot() -> &'static RwLock<Option<TokenEstimator>> {
+@@ -402,16 +422,14 @@ mod tests {
+     #[test]
+     fn test_tokenizer_estimator_counts_and_splits_exactly() {
+         use llm_suite_types::llm::{TiktokenEncoding, TokenizerKind, TokenizerSpec};
+-        let estimator = TokenEstimator::from_config(
+-            &llm_suite_types::llm::TokenEstimationConfig {
+-                tokenizer: Some(TokenizerSpec {
+-                    kind: TokenizerKind::Tiktoken,
+-                    encoding: Some(TiktokenEncoding::O200kBase),
+-                    ..Default::default()
+-                }),
++        let estimator = TokenEstimator::from_config(&llm_suite_types::llm::TokenEstimationConfig {
++            tokenizer: Some(TokenizerSpec {
++                kind: TokenizerKind::Tiktoken,
++                encoding: Some(TiktokenEncoding::O200kBase),
+                 ..Default::default()
+-            },
+-        );
++            }),
++            ..Default::default()
++        });
+         assert_eq!(estimator.tokenizer_id(), Some("tiktoken:o200k_base"));
+         let text = "fn handle_request(input: &str) -> Result<String, Error> { parse(input) }";
+         let total = estimator.estimate_text(text);
+@@ -427,6 +445,25 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn test_ascii_and_mixed_paths_agree_on_control_chars() {
++        let estimator = TokenEstimator::new(0.0, 0.25);
++        let ascii = "a\r\nb\tc";
++        let mixed = format!("{ascii}中");
++        assert_eq!(estimator.estimate_heuristic(ascii), 1);
++        assert_eq!(
++            estimator.estimate_heuristic(ascii),
++            estimator.estimate_heuristic(&mixed)
++        );
++        let ascii_cum = estimator.cumulative_heuristic_weights(ascii);
++        let mixed_cum = estimator.cumulative_heuristic_weights(&mixed);
++        assert_eq!(ascii_cum, mixed_cum[..ascii_cum.len()]);
++        assert_eq!(
++            ascii_cum.last().copied().unwrap_or(0.0).round() as usize,
++            estimator.estimate_heuristic(ascii)
++        );
++    }
++
+     #[test]
+     fn test_empty_text() {
+         assert_eq!(estimate_tokens(""), 0);

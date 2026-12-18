@@ -1170,7 +1170,7 @@ fn normalize_call_path(raw: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == '$' && chars.peek() == Some(&'{') {
             chars.next();
-            while let Some(inner) = chars.next() {
+            for inner in chars.by_ref() {
                 if inner == '}' {
                     break;
                 }
