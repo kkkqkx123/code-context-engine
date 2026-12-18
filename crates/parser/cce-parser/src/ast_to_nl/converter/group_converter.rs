@@ -69,6 +69,9 @@ pub use cce_types::ast_to_nl::GroupConversions;
 pub struct GroupConvertOutput {
     /// Converted groups in input order.
     pub groups: Vec<GroupConversions>,
+    /// Entity conversions dropped because the same entity was already
+    /// converted by an earlier group (duplicate coverage guard).
+    pub dedup_skipped_entities: usize,
     /// Aggregated prune counters for this file (empty when enrichment ran
     /// without processing data or with pruning disabled).
     pub prune_stats: CallsPruneStats,
@@ -134,13 +137,16 @@ impl super::AstToNlConverter {
                 let mut prune_stats = CallsPruneStats::default();
                 if let (Some(pr), Some(src)) = (processing_result, source) {
                     let resolved_index = ResolvedCallsIndex::from_processing_result(pr);
+                    let lookup_index =
+                        super::index_enrichment::EntityLookupIndex::from_processing_result(pr);
                     for gc in &mut group_conversions {
                         let language = gc.group.language;
                         let vocabulary = self.vocabulary_for(file_path, language);
                         let bare = self.bare_methods_for(file_path, language);
-                        let enricher = IndexTextEnricher::new(
+                        let enricher = IndexTextEnricher::with_lookup_index(
                             &self.bm25_cleaner,
                             self.config.enable_calls_prune,
+                            &lookup_index,
                         );
                         let plugin = super::index_enrichment::PluginSupport {
                             bare: bare.as_deref(),
@@ -181,6 +187,7 @@ impl super::AstToNlConverter {
                 return GroupConvertOutput {
                     groups: group_conversions,
                     prune_stats,
+                    dedup_skipped_entities: 0,
                 };
             }
         }
@@ -197,6 +204,7 @@ impl super::AstToNlConverter {
 
         let mut group_conversions: Vec<GroupConversions> = Vec::new();
         let mut converted_entity_ids: HashSet<EntityId> = HashSet::new();
+        let mut dedup_skipped_entities = 0usize;
 
         for group in groups {
             // Skip standalone groups for low-level local variables.
@@ -210,15 +218,6 @@ impl super::AstToNlConverter {
                 continue;
             }
 
-            // Skip groups whose header has already been converted by a previous group.
-            // This prevents file documentation from appearing in both a merged group
-            // and a standalone file_doc group.
-            if let Some(ref header) = group.header
-                && converted_entity_ids.contains(&header.id)
-            {
-                continue;
-            }
-
             let conversions = self.convert_entity_group(
                 group,
                 file_path,
@@ -227,11 +226,38 @@ impl super::AstToNlConverter {
                 processing_result,
                 source,
             );
-            let assembled = Self::assemble_group_conversions(group, conversions);
+            let mut assembled = Self::assemble_group_conversions(group, conversions);
+
+            // Duplicate coverage is dropped per entity, not per group: a
+            // group whose header was already converted still contributes
+            // its not-yet-converted members (this keeps file documentation
+            // from appearing twice without swallowing a whole group).
+            let mut header_deduped = false;
+            if assembled
+                .header_conversion
+                .as_ref()
+                .is_some_and(|h| converted_entity_ids.contains(&h.entity_id))
+            {
+                assembled.header_conversion = None;
+                dedup_skipped_entities += 1;
+                header_deduped = true;
+            }
+            let before_members = assembled.member_conversions.len();
+            assembled
+                .member_conversions
+                .retain(|m| !converted_entity_ids.contains(&m.entity_id));
+            dedup_skipped_entities += before_members - assembled.member_conversions.len();
+
+            // A fully deduplicated group (header dropped, no surviving
+            // members) emits nothing; header-less groups keep their
+            // historical empty entry.
+            if header_deduped && assembled.member_conversions.is_empty() {
+                continue;
+            }
 
             // Track all entity IDs covered by this group
-            if let Some(ref header) = group.header {
-                converted_entity_ids.insert(header.id);
+            if let Some(header) = &assembled.header_conversion {
+                converted_entity_ids.insert(header.entity_id);
             }
             for conv in &assembled.member_conversions {
                 converted_entity_ids.insert(conv.entity_id);
@@ -248,12 +274,17 @@ impl super::AstToNlConverter {
         let mut prune_stats = CallsPruneStats::default();
         if let (Some(pr), Some(src)) = (processing_result, source) {
             let resolved_index = ResolvedCallsIndex::from_processing_result(pr);
+            let lookup_index =
+                super::index_enrichment::EntityLookupIndex::from_processing_result(pr);
             for gc in &mut group_conversions {
                 let language = gc.group.language;
                 let vocabulary = self.vocabulary_for(file_path, language);
                 let bare = self.bare_methods_for(file_path, language);
-                let enricher =
-                    IndexTextEnricher::new(&self.bm25_cleaner, self.config.enable_calls_prune);
+                let enricher = IndexTextEnricher::with_lookup_index(
+                    &self.bm25_cleaner,
+                    self.config.enable_calls_prune,
+                    &lookup_index,
+                );
                 let plugin = super::index_enrichment::PluginSupport {
                     bare: bare.as_deref(),
                     registry: self.plugin_registry.as_deref(),
@@ -313,6 +344,7 @@ impl super::AstToNlConverter {
         GroupConvertOutput {
             groups: group_conversions,
             prune_stats,
+            dedup_skipped_entities,
         }
     }
 

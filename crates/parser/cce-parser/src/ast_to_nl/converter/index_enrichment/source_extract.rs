@@ -91,6 +91,25 @@ pub(super) fn find_entity_span(
     None
 }
 
+/// The AST body range recorded on the entity, when present.
+pub(super) fn find_entity_body_span(
+    processing_result: &ProcessingResult,
+    entity_id: EntityId,
+) -> Option<(usize, usize)> {
+    let entity = find_entity(processing_result, entity_id)?;
+    let start: usize = entity
+        .metadata
+        .get(cce_types::entity::meta_keys::BODY_START_BYTE)?
+        .parse()
+        .ok()?;
+    let end: usize = entity
+        .metadata
+        .get(cce_types::entity::meta_keys::BODY_END_BYTE)?
+        .parse()
+        .ok()?;
+    (start < end).then_some((start, end))
+}
+
 /// The signature of an entity, taken from the group it belongs to.
 pub(super) fn find_entity_signature(
     processing_result: &ProcessingResult,

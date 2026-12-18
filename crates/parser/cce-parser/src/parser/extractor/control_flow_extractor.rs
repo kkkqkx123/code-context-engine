@@ -78,10 +78,26 @@ impl ControlFlowExtractor {
         let matches = self
             .query_executor
             .execute_control_flow_query(tree, source, language)?;
+        self.extract_with_matches(&matches, tree, source, language, entities, control_flow)
+    }
+
+    /// Control-flow extraction over pre-executed query matches.
+    pub fn extract_with_matches(
+        &self,
+        matches: &[QueryMatch],
+        tree: &Tree,
+        source: &str,
+        language: &Language,
+        entities: &[Entity],
+        control_flow: &mut ControlFlowStore,
+    ) -> Result<(), TreeSitterQueryError> {
+        if !Self::supports_language(language) {
+            return Ok(());
+        }
 
         let entity_index = EntityIndex::new(entities);
 
-        for mat in &matches {
+        for mat in matches {
             self.process_match(mat, tree, source, &entity_index, control_flow);
         }
 

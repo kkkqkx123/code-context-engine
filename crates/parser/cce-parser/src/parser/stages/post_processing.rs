@@ -34,26 +34,30 @@ pub(crate) fn run(
         context.block_relations = embedded_result.relations;
     }
 
-    // Build symbol table (after all entities are collected)
-    let mut all_entities = context.entities.clone();
-    all_entities.extend(context.block_entities.clone());
+    // Build symbol table (after all entities are collected). Block
+    // entities are moved into the main entity list here (in the same
+    // order the result builder would merge them), avoiding a deep
+    // clone of both lists.
+    let mut all_entities = std::mem::take(&mut context.entities);
+    all_entities.extend(std::mem::take(&mut context.block_entities));
 
     context.local_symbols = helpers::build_symbol_table(&all_entities);
 
     // Extract macro body facts (Rust only, runs after entity extraction)
-    if MacroBodyExtractor::supports_language(&language) {
-        let source = context.source().to_string();
-        components
-            .macro_body_extractor
-            .extract(
-                tree,
-                &source,
-                &language,
-                &all_entities,
-                &mut context.behavior,
-            )
-            .map_err(|e| ParseError::ast_parsing(format!("Macro body extraction failed: {e}")))?;
-    }
+    let macro_result = if MacroBodyExtractor::supports_language(&language) {
+        components.macro_body_extractor.extract(
+            tree,
+            &context.input.source,
+            &language,
+            &all_entities,
+            &mut context.behavior,
+        )
+    } else {
+        Ok(())
+    };
+    context.entities = all_entities;
+    macro_result
+        .map_err(|e| ParseError::ast_parsing(format!("Macro body extraction failed: {e}")))?;
 
     Ok(())
 }

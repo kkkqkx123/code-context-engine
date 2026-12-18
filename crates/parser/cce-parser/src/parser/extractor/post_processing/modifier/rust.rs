@@ -1,6 +1,8 @@
 use crate::parser::extractor::capture;
 use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::entity::Entity;
+#[cfg(test)]
+use std::sync::Arc;
 
 pub fn parse_rust_visibility(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
@@ -203,7 +205,7 @@ mod tests {
 
     fn make_capture(name: &str, text: &str) -> Capture {
         Capture {
-            name: name.to_string(),
+            name: Arc::from(name),
             text: text.to_string(),
             start_byte: 0,
             end_byte: text.len(),

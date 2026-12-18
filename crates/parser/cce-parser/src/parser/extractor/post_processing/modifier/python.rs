@@ -7,6 +7,8 @@
 use crate::parser::extractor::capture;
 use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::entity::Entity;
+#[cfg(test)]
+use std::sync::Arc;
 
 pub fn extract_python_modifiers(mat: &QueryMatch, entity: &mut Entity) {
     let main_capture = match capture::parser::find_main_capture(mat) {
@@ -36,7 +38,7 @@ mod tests {
     fn test_match(name: &str, text: &str) -> QueryMatch {
         QueryMatch {
             captures: vec![Capture {
-                name: name.to_string(),
+                name: Arc::from(name),
                 text: text.to_string(),
                 start_byte: 0,
                 end_byte: text.len(),

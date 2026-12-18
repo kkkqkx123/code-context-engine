@@ -79,9 +79,58 @@ fn stella_template(task_type: &str) -> &'static str {
     }
 }
 
+fn suite_token_estimation(
+    cfg: &cce_config::modules::TokenEstimationConfig,
+) -> llm_suite_types::llm::TokenEstimationConfig {
+    use llm_suite_types::llm::{TiktokenEncoding as SuiteEncoding, TokenizerKind as SuiteKind};
+    let tokenizer = cfg
+        .tokenizer
+        .as_ref()
+        .map(|spec| llm_suite_types::llm::TokenizerSpec {
+            kind: match spec.kind {
+                cce_config::modules::TokenizerKind::Auto => SuiteKind::Auto,
+                cce_config::modules::TokenizerKind::Heuristic => SuiteKind::Heuristic,
+                cce_config::modules::TokenizerKind::Tiktoken => SuiteKind::Tiktoken,
+                cce_config::modules::TokenizerKind::Hf => SuiteKind::Hf,
+            },
+            encoding: spec.encoding.map(|encoding| match encoding {
+                cce_config::modules::TiktokenEncoding::O200kBase => SuiteEncoding::O200kBase,
+                cce_config::modules::TiktokenEncoding::Cl100kBase => SuiteEncoding::Cl100kBase,
+                cce_config::modules::TiktokenEncoding::P50kBase => SuiteEncoding::P50kBase,
+                cce_config::modules::TiktokenEncoding::P50kEdit => SuiteEncoding::P50kEdit,
+                cce_config::modules::TiktokenEncoding::R50kBase => SuiteEncoding::R50kBase,
+            }),
+            path: spec.path.clone(),
+            add_special_tokens: spec.add_special_tokens,
+        });
+    llm_suite_types::llm::TokenEstimationConfig {
+        cjk_factor: cfg.cjk_factor,
+        latin_factor: cfg.latin_factor,
+        symbol_factor: cfg.symbol_factor,
+        whitespace_factor: cfg.whitespace_factor,
+        other_unicode_factor: cfg.other_unicode_factor,
+        message_overhead: cfg.message_overhead,
+        tool_overhead: cfg.tool_overhead,
+        image_pixels_per_token: cfg.image_pixels_per_token,
+        image_base_tokens: cfg.image_base_tokens,
+        remote_image_tokens: cfg.remote_image_tokens,
+        attachment_overhead: cfg.attachment_overhead,
+        tokenizer,
+    }
+}
+
 impl SuiteEmbeddingTransport<llm_suite_embedding::OpenAICompatibleProvider> {
     /// Builds the transport from a resolved embedding model.
     pub fn from_resolved(resolved: &ResolvedEmbeddingConfig) -> Result<Self, LlmError> {
+        // Install the model's token estimator process-wide so chunk
+        // budgets count with the same rule (real tokenizer when the
+        // configured spec resolves) the embedding provider uses.
+        if let Some(token_estimation) = &resolved.token_estimation {
+            let suite = suite_token_estimation(token_estimation);
+            llm_suite_token::estimation::set_global_token_estimator(
+                llm_suite_token::estimation::TokenEstimator::from_config(&suite),
+            );
+        }
         let mut config = llm_suite_embedding::EmbeddingConfig::new(
             full_endpoint_url(&resolved.base_url, &resolved.endpoint_path),
             resolved.model.clone(),
@@ -403,6 +452,7 @@ mod tests {
             api_key_file: None,
             extra_params: HashMap::new(),
             endpoint_path: "embeddings".to_string(),
+            token_estimation: None,
         }
     }
 

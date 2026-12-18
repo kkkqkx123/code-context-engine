@@ -43,8 +43,16 @@ pub(crate) fn run(
             ))
         })?;
 
-    // Merge structural entities with existing entities, adjusting IDs to avoid conflicts
-    let base_id = context.entities.len() as u64;
+    // Merge structural entities with existing entities, adjusting IDs to avoid conflicts.
+    // Main entity IDs come from a monotonic counter and are sparse after
+    // deduplication, so the base must be one above the maximum live ID,
+    // not the entity count.
+    let base_id = context
+        .entities
+        .iter()
+        .map(|e| e.id.0)
+        .max()
+        .map_or(0, |max| max + 1);
     let adjusted_entities: Vec<_> = structural_entities
         .into_iter()
         .enumerate()

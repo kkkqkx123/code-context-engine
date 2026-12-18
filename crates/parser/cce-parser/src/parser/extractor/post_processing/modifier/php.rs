@@ -7,6 +7,8 @@
 
 use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::entity::Entity;
+#[cfg(test)]
+use std::sync::Arc;
 
 /// Capture-name suffixes that carry PHP modifiers.
 const MODIFIER_SUFFIXES: &[&str] = &[".visibility", ".static", ".abstract", ".final", ".readonly"];
@@ -60,7 +62,7 @@ mod tests {
 
     fn make_capture(name: &str, text: &str) -> Capture {
         Capture {
-            name: name.to_string(),
+            name: Arc::from(name),
             text: text.to_string(),
             start_byte: 0,
             end_byte: text.len(),

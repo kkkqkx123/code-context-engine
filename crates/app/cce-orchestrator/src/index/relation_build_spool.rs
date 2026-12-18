@@ -46,7 +46,6 @@ pub(crate) enum RelationBuildSpoolError {
 pub(crate) struct RelBuildEntrySnapshot {
     pub path: String,
     pub language: Language,
-    pub source: String,
     pub entities: Vec<EntitySnapshot>,
     pub local_symbols: Vec<(String, Vec<EntityId>)>,
     pub raw_relations: Vec<RawRelationData>,
@@ -66,7 +65,6 @@ impl RelBuildEntrySnapshot {
         Self {
             path: parsed.path.clone(),
             language: parsed.language,
-            source: parsed.source.to_string(),
             entities: parsed.entities.iter().map(EntitySnapshot::from).collect(),
             local_symbols: parsed
                 .local_symbols
@@ -90,11 +88,11 @@ impl RelBuildEntrySnapshot {
         }
     }
 
-    fn to_parsed(&self) -> ParsedFile {
+    fn to_parsed(&self, project_root: &Path) -> ParsedFile {
         ParsedFile {
             language: self.language,
             path: self.path.clone(),
-            source: self.source.clone().into(),
+            source: load_spooled_source(project_root, &self.path, self.file_hash.as_deref()).into(),
             entities: self.entities.iter().cloned().map(Into::into).collect(),
             local_symbols: self.local_symbols.iter().cloned().collect(),
             raw_relations: self.raw_relations.clone(),
@@ -116,6 +114,53 @@ impl RelBuildEntrySnapshot {
     }
 }
 
+/// Re-read a spooled file's source from the project tree.
+///
+/// The spool no longer duplicates the source text (the checkpoint payload
+/// already persists the parsed file); relation passes re-read it here and
+/// verify it against the recorded content hash. A missing, undecodable,
+/// or drifted file yields an empty source with a warning instead of
+/// silently pairing stale entities with changed text.
+fn load_spooled_source(
+    project_root: &Path,
+    relative_path: &str,
+    expected_hash: Option<&str>,
+) -> String {
+    let full_path = project_root.join(relative_path);
+    let bytes = match fs::read(&full_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(
+                path = %full_path.display(),
+                %error,
+                "Spooled source re-read failed; relation inputs carry empty source"
+            );
+            return String::new();
+        }
+    };
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => {
+            tracing::warn!(
+                path = %full_path.display(),
+                %error,
+                "Spooled source is not valid UTF-8; relation inputs carry empty source"
+            );
+            return String::new();
+        }
+    };
+    if let Some(expected) = expected_hash
+        && cce_utils::hash::calculate_hash(text.as_bytes()) != expected
+    {
+        tracing::warn!(
+            path = %full_path.display(),
+            "Spooled source content drifted from the recorded hash; relation inputs carry empty source"
+        );
+        return String::new();
+    }
+    text
+}
+
 /// Operation-local, disk-backed parsed-file storage for relation construction.
 ///
 /// Entries are retained in insertion order so all later passes are
@@ -124,6 +169,7 @@ impl RelBuildEntrySnapshot {
 /// cache for hot-update reuse first.
 pub(crate) struct RelationBuildSpool {
     directory: PathBuf,
+    project_root: PathBuf,
     entries: Vec<PathBuf>,
     /// Project-relative path of each entry, aligned with `entries` order so
     /// the retained parse-input cache manifest can address them without
@@ -165,6 +211,7 @@ impl RelationBuildSpool {
 
         Ok(Self {
             directory,
+            project_root: project_root.to_path_buf(),
             entries: Vec::new(),
             paths: Vec::new(),
             project_id,
@@ -199,20 +246,17 @@ impl RelationBuildSpool {
             let encoded = fs::read(entry_path)?;
             let snapshot: RelBuildEntrySnapshot = deserialize_from_cache(&encoded)
                 .map_err(|e| RelationBuildSpoolError::Serialization(e.to_string()))?;
-            let parsed = snapshot.to_parsed();
+            let parsed = snapshot.to_parsed(&self.project_root);
             visit(&parsed);
         }
         Ok(self.entries.len())
     }
 
-    pub(crate) fn decode_entry(
-        &self,
-        index: usize,
-    ) -> Result<ParsedFile, RelationBuildSpoolError> {
+    pub(crate) fn decode_entry(&self, index: usize) -> Result<ParsedFile, RelationBuildSpoolError> {
         let encoded = fs::read(&self.entries[index])?;
         let snapshot: RelBuildEntrySnapshot = deserialize_from_cache(&encoded)
             .map_err(|e| RelationBuildSpoolError::Serialization(e.to_string()))?;
-        Ok(snapshot.to_parsed())
+        Ok(snapshot.to_parsed(&self.project_root))
     }
 
     /// Decode and prepare entries on worker threads, apply them on the
@@ -322,6 +366,7 @@ impl RelationBuildSpool {
         );
         let next = AtomicUsize::new(0);
         let entries = &self.entries;
+        let project_root = &self.project_root;
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 let sender = sender.clone();
@@ -337,7 +382,7 @@ impl RelationBuildSpool {
                             match encoded {
                                 Ok(encoded) => {
                                     deserialize_from_cache::<RelBuildEntrySnapshot>(&encoded)
-                                        .map(|snapshot| snapshot.to_parsed())
+                                        .map(|snapshot| snapshot.to_parsed(project_root))
                                         .map_err(|e| {
                                             RelationBuildSpoolError::Serialization(e.to_string())
                                         })
@@ -568,6 +613,7 @@ pub(crate) struct ParseInputCache {
     epoch: i64,
     entries: std::collections::HashMap<String, usize>,
     directory: PathBuf,
+    project_root: PathBuf,
 }
 
 impl ParseInputCache {
@@ -598,6 +644,7 @@ impl ParseInputCache {
             epoch: manifest.epoch,
             entries: manifest.entries,
             directory: newest,
+            project_root: project_root.to_path_buf(),
         })
     }
 
@@ -612,7 +659,7 @@ impl ParseInputCache {
         let index = self.entries.get(path)?;
         let encoded = fs::read(self.directory.join(format!("{:020}.bin", index))).ok()?;
         let snapshot: RelBuildEntrySnapshot = deserialize_from_cache(&encoded).ok()?;
-        Some(snapshot.to_parsed())
+        Some(snapshot.to_parsed(&self.project_root))
     }
 }
 
@@ -635,7 +682,6 @@ mod tests {
         RelBuildEntrySnapshot {
             path: "src/lib.rs".to_string(),
             language: Language::Rust,
-            source: "fn alpha() {} pub fn beta() {}".to_string(),
             entities: vec![EntitySnapshot::from(&entity)],
             local_symbols: vec![("alpha".to_string(), vec![EntityId(0)])],
             raw_relations: vec![RawRelationData {
@@ -688,7 +734,6 @@ mod tests {
         let decoded: RelBuildEntrySnapshot =
             deserialize_from_cache(&encoded).expect("entry should deserialize");
         assert_eq!(decoded.path, snapshot.path);
-        assert_eq!(decoded.source, snapshot.source);
         assert_eq!(decoded.entities.len(), 1);
         assert_eq!(decoded.raw_relations.len(), 1);
         assert_eq!(decoded.local_symbols[0].1, vec![EntityId(0)]);
@@ -708,7 +753,7 @@ mod tests {
         assert!(!decoded.control_flow.is_empty());
         assert_eq!(decoded.block_relations.len(), 1);
         assert_eq!(decoded.file_doc_comment.as_deref(), Some("module docs"));
-        let parsed = decoded.to_parsed();
+        let parsed = decoded.to_parsed(std::path::Path::new(""));
         assert!(!parsed.behavior.is_empty());
         assert!(!parsed.control_flow.is_empty());
         // Span positions round-trip through the archive's narrower
@@ -729,9 +774,9 @@ mod tests {
             .expect("relation build spool should be created");
         let directory = spool.directory().to_path_buf();
 
-        let mut first = sample_snapshot().to_parsed();
+        let mut first = sample_snapshot().to_parsed(std::path::Path::new(""));
         first.path = "first.rs".to_string();
-        let mut second = sample_snapshot().to_parsed();
+        let mut second = sample_snapshot().to_parsed(std::path::Path::new(""));
         second.path = "second.rs".to_string();
         spool
             .append(&first)
@@ -761,7 +806,7 @@ mod tests {
         for name in [
             "one.rs", "two.rs", "three.rs", "four.rs", "five.rs", "six.rs",
         ] {
-            let mut parsed = sample_snapshot().to_parsed();
+            let mut parsed = sample_snapshot().to_parsed(std::path::Path::new(""));
             parsed.path = name.to_string();
             spool.append(&parsed).expect("parsed file should spool");
         }
@@ -806,7 +851,7 @@ mod tests {
             "one.rs", "two.rs", "three.rs", "four.rs", "five.rs", "six.rs",
         ];
         for name in names {
-            let mut parsed = sample_snapshot().to_parsed();
+            let mut parsed = sample_snapshot().to_parsed(std::path::Path::new(""));
             parsed.path = name.to_string();
             spool.append(&parsed).expect("parsed file should spool");
         }
@@ -875,7 +920,13 @@ mod tests {
             RelationBuildSpool::new(1, &project_root, project_symbols)
                 .expect("spool should be created")
         };
-        let parsed = sample_snapshot().to_parsed();
+        std::fs::create_dir_all(project_root.join("src")).expect("source dir");
+        std::fs::write(
+            project_root.join("src/lib.rs"),
+            "fn alpha() {} pub fn beta() {}",
+        )
+        .expect("source file");
+        let parsed = sample_snapshot().to_parsed(&project_root);
         spool.append(&parsed).expect("append should succeed");
         spool
             .retain_as_parse_cache(7)
@@ -920,8 +971,8 @@ mod tests {
         )
         .expect("manifest write");
 
-        let cache = ParseInputCache::open_newest(&project_root, 1)
-            .expect("newest generation should open");
+        let cache =
+            ParseInputCache::open_newest(&project_root, 1).expect("newest generation should open");
         assert_eq!(cache.epoch(), 9);
         // Selection is read-only: older generations stay on disk for pruning
         // at the next full-build retention point.

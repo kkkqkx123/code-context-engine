@@ -12,6 +12,7 @@ use crate::tree_sitter_query::executor::{Capture, QueryMatch};
 use cce_types::language::Language;
 use cce_types::{Relation, RelationTarget};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Process a dependency capture and extract a relation.
 ///
@@ -79,8 +80,8 @@ pub(crate) fn compose_rust_use_list_target(mat: &QueryMatch) -> Option<Capture> 
     let prefix = mat
         .captures
         .iter()
-        .find(|c| c.name == "dependency.use.list.path")?;
-    let named = |name: &str| mat.captures.iter().find(|c| c.name == name);
+        .find(|c| &*c.name == "dependency.use.list.path")?;
+    let named = |name: &str| mat.captures.iter().find(|c| &*c.name == name);
     let (item_text, item_capture) = named("dependency.use.list.item")
         .map(|c| (c.text.clone(), c))
         .or_else(|| named("dependency.use.list.item.path").map(|c| (c.text.clone(), c)))?;
@@ -95,7 +96,7 @@ pub(crate) fn compose_rust_use_list_target(mat: &QueryMatch) -> Option<Capture> 
         target = format!("{}::{}", outer.text, target);
     }
     Some(Capture {
-        name: "dependency.use.list.item".to_string(),
+        name: Arc::from("dependency.use.list.item"),
         text: target,
         start_byte: item_capture.start_byte,
         end_byte: item_capture.end_byte,

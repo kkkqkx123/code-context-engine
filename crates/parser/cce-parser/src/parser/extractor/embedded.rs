@@ -58,6 +58,34 @@ fn source_may_contain_css_in_js(source: &str) -> bool {
         || source.contains("createGlobalStyle")
 }
 
+/// Shift extracted entity IDs into the host file's ID space by `base`,
+/// rewriting parent/children references through the same mapping so the
+/// local hierarchy established during block extraction stays intact.
+/// References to entities outside the extracted set are left unchanged.
+fn remap_embedded_entity_ids(entities: &mut [Entity], base_entity_id: u64) {
+    let mapping: HashMap<EntityId, EntityId> = entities
+        .iter()
+        .enumerate()
+        .map(|(idx, entity)| (entity.id, EntityId(base_entity_id + idx as u64)))
+        .collect();
+    for entity in entities.iter_mut() {
+        let old_id = entity.id;
+        if let Some(new_id) = mapping.get(&old_id) {
+            entity.id = *new_id;
+        }
+        if let Some(parent) = entity.parent
+            && let Some(new_parent) = mapping.get(&parent)
+        {
+            entity.parent = Some(*new_parent);
+        }
+        for child in &mut entity.children {
+            if let Some(new_child) = mapping.get(child) {
+                *child = *new_child;
+            }
+        }
+    }
+}
+
 /// Parser for embedded code blocks in SFC files
 pub struct EmbeddedParser {
     query_executor: Arc<QueryExecutor>,
@@ -149,11 +177,11 @@ impl EmbeddedParser {
         let block_capture = mat
             .captures
             .iter()
-            .find(|c| c.name == "embedded.script" || c.name == "embedded.style");
+            .find(|c| &*c.name == "embedded.script" || &*c.name == "embedded.style");
 
         let block_type = match block_capture {
-            Some(c) if c.name == "embedded.script" => BlockType::Script,
-            Some(c) if c.name == "embedded.style" => BlockType::Style,
+            Some(c) if &*c.name == "embedded.script" => BlockType::Script,
+            Some(c) if &*c.name == "embedded.style" => BlockType::Style,
             _ => return Ok(None),
         };
 
@@ -223,7 +251,7 @@ impl EmbeddedParser {
                 // Try to find corresponding value
                 let attr_name = &capture.text;
                 let value_capture = mat.captures.iter().find(|c| {
-                    c.name == format!("{}.value", attr_name)
+                    &*c.name == format!("{}.value", attr_name).as_str()
                         || c.name.ends_with(&format!(".{}_value", attr_name))
                 });
 
@@ -260,34 +288,25 @@ impl EmbeddedParser {
         }
 
         // Parse the block content with appropriate language
-        let (tree, _) = self
+        let tree = self
             .ast_parser
-            .parse_with_tree(&block.content, &block.language)
+            .parse_tree_only(&block.content, &block.language)
             .map_err(|e| ParseError::ast_parsing(format!("Failed to parse block: {}", e)))?;
 
         // Extract entities
-        let entities = self
+        let mut entities = self
             .entity_extractor
             .extract(&tree, &block.content, &block.language)
             .map_err(|e| ParseError::ast_parsing(format!("Entity extraction failed: {}", e)))?;
 
-        // Adjust entity IDs and spans
+        // Adjust entity IDs (including parent/children references) and spans
+        remap_embedded_entity_ids(&mut entities, base_entity_id);
         let line_offset = block.content_span.start_position.row;
         let col_offset = block.content_span.start_position.column;
-        let adjusted_entities: Vec<Entity> = entities
-            .into_iter()
-            .enumerate()
-            .map(|(idx, mut entity)| {
-                entity.id = EntityId(base_entity_id + idx as u64);
-                self.adjust_entity_span(
-                    &mut entity,
-                    block.content_offset(),
-                    line_offset,
-                    col_offset,
-                );
-                entity
-            })
-            .collect();
+        for entity in &mut entities {
+            self.adjust_entity_span(entity, block.content_offset(), line_offset, col_offset);
+        }
+        let adjusted_entities = entities;
 
         // Extract relations
         let relations = self
@@ -519,9 +538,9 @@ impl EmbeddedParser {
         }
 
         // Parse combined CSS as a single CSS file
-        let (tree, _) = self
+        let tree = self
             .ast_parser
-            .parse_with_tree(&collection.combined_css, &Language::Css)?;
+            .parse_tree_only(&collection.combined_css, &Language::Css)?;
 
         // Extract entities using CSS query
         let entities = self
@@ -529,19 +548,13 @@ impl EmbeddedParser {
             .extract(&tree, &collection.combined_css, &Language::Css)
             .map_err(|e| ParseError::ast_parsing(format!("CSS entity extraction failed: {}", e)))?;
 
-        // Adjust entity IDs and spans
-        let adjusted_entities: Vec<Entity> = entities
-            .into_iter()
-            .enumerate()
-            .map(|(idx, mut entity)| {
-                entity.id = EntityId(base_entity_id + idx as u64);
-                // Note: Spans would need to be mapped back to original source positions
-                // This is complex for CSS-in-JS and requires additional logic
-                entity
-            })
-            .collect();
+        // Adjust entity IDs (including parent/children references).
+        // Spans would need to be mapped back to original source positions;
+        // this is complex for CSS-in-JS and requires additional logic.
+        let mut entities = entities;
+        remap_embedded_entity_ids(&mut entities, base_entity_id);
 
-        Ok((adjusted_entities, Vec::new()))
+        Ok((entities, Vec::new()))
     }
 }
 

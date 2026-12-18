@@ -357,7 +357,7 @@ pub(crate) fn find_callee_capture(mat: &QueryMatch) -> Option<&Capture> {
         .captures
         .iter()
         .map(|c| CapturedItem {
-            name: c.name.clone(),
+            name: c.name.to_string(),
             text: c.text.clone(),
         })
         .collect();
@@ -407,7 +407,7 @@ pub(crate) fn find_dependency_capture(mat: &QueryMatch) -> Option<&Capture> {
         .captures
         .iter()
         .map(|c| CapturedItem {
-            name: c.name.clone(),
+            name: c.name.to_string(),
             text: c.text.clone(),
         })
         .collect();

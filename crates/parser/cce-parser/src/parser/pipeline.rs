@@ -5,7 +5,6 @@
 use crate::parser::components::Components;
 use crate::parser::context::ParseContext;
 use crate::parser::cpp_interop_guard;
-use crate::parser::extractor::MacroBodyExtractor;
 use crate::parser::stages;
 use cce_types::ParseError;
 use std::borrow::Cow;
@@ -23,7 +22,6 @@ pub(crate) fn execute_full(
     entity_extraction(context, components)?;
     control_flow_extraction(context, components)?;
     behavior_extraction(context, components)?;
-    macro_body_extraction(context, components)?;
     doc_comment_processing(context, components)?;
     relation_extraction(context, components)?;
     structural_extraction(context, components)?;
@@ -41,7 +39,6 @@ pub(crate) fn execute_skip_language_detection(
     entity_extraction(context, components)?;
     control_flow_extraction(context, components)?;
     behavior_extraction(context, components)?;
-    macro_body_extraction(context, components)?;
     doc_comment_processing(context, components)?;
     relation_extraction(context, components)?;
     structural_extraction(context, components)?;
@@ -78,9 +75,9 @@ fn ast_parsing(context: &mut ParseContext, components: &mut Components) -> Resul
         None => Cow::Borrowed(context.source()),
     };
 
-    let (tree, _) = components
+    let tree = components
         .ast_parser
-        .parse_with_tree(&parse_source, &language)?;
+        .parse_tree_only(&parse_source, &language)?;
 
     // Syntax errors produce a partial tree that is still consumed downstream;
     // entities inside ERROR regions are silently lost, so surface the fact
@@ -121,6 +118,51 @@ fn entity_extraction(
         .as_ref()
         .ok_or_else(|| ParseError::ast_parsing("AST tree not available".to_string()))?;
 
+    // Share one tree traversal across the entity, control-flow, and
+    // behavior queries when the language supports all three; the later
+    // stages consume the prefetched matches. Any shortfall falls back
+    // to per-stage execution with unchanged semantics.
+    use crate::tree_sitter_query::loader::QueryType;
+    let combined = components.entity_extractor.execute_query_types(
+        tree,
+        context.source(),
+        &language,
+        &[
+            QueryType::Entity,
+            QueryType::ControlFlow,
+            QueryType::Behavior,
+        ],
+    );
+    if let Ok(groups) = combined {
+        let mut entity_matches = None;
+        let mut control_matches = None;
+        let mut behavior_matches = None;
+        for (qt, ms) in groups {
+            match qt {
+                QueryType::Entity => entity_matches = Some(ms),
+                QueryType::ControlFlow => control_matches = Some(ms),
+                QueryType::Behavior => behavior_matches = Some(ms),
+                _ => {}
+            }
+        }
+        if let (Some(em), Some(cm), Some(bm)) = (entity_matches, control_matches, behavior_matches)
+        {
+            context.entities = components
+                .entity_extractor
+                .extract_with_matches(&em, tree, context.source(), &language)
+                .map_err(|e| {
+                    ParseError::ast_parsing(format!(
+                        "Entity extraction failed for file '{}': {}",
+                        context.file_path(),
+                        e
+                    ))
+                })?;
+            context.prefetched_control_matches = Some(cm);
+            context.prefetched_behavior_matches = Some(bm);
+            return Ok(());
+        }
+    }
+
     context.entities = components
         .entity_extractor
         .extract(tree, context.source(), &language)
@@ -147,25 +189,35 @@ fn control_flow_extraction(
         .as_ref()
         .ok_or_else(|| ParseError::ast_parsing("AST tree not available".to_string()))?;
 
-    let source = context.source().to_string();
-    let entities = context.entities.clone();
-
-    components
-        .control_flow_extractor
-        .extract(
+    let entities = std::mem::take(&mut context.entities);
+    let mut control_flow = std::mem::take(&mut context.control_flow);
+    let result = if let Some(matches) = context.prefetched_control_matches.take() {
+        components.control_flow_extractor.extract_with_matches(
+            &matches,
             tree,
-            &source,
+            &context.input.source,
             &language,
             &entities,
-            &mut context.control_flow,
+            &mut control_flow,
         )
-        .map_err(|e| {
-            ParseError::ast_parsing(format!(
-                "Control-flow extraction failed for file '{}': {}",
-                context.file_path(),
-                e
-            ))
-        })?;
+    } else {
+        components.control_flow_extractor.extract(
+            tree,
+            &context.input.source,
+            &language,
+            &entities,
+            &mut control_flow,
+        )
+    };
+    context.entities = entities;
+    context.control_flow = control_flow;
+    result.map_err(|e| {
+        ParseError::ast_parsing(format!(
+            "Control-flow extraction failed for file '{}': {}",
+            context.file_path(),
+            e
+        ))
+    })?;
 
     Ok(())
 }
@@ -183,47 +235,35 @@ fn behavior_extraction(
         .as_ref()
         .ok_or_else(|| ParseError::ast_parsing("AST tree not available".to_string()))?;
 
-    let source = context.source().to_string();
-    let entities = context.entities.clone();
-
-    components
-        .behavior_extractor
-        .extract(tree, &source, &language, &entities, &mut context.behavior)
-        .map_err(|e| {
-            ParseError::ast_parsing(format!(
-                "Behavior extraction failed for file '{}': {}",
-                context.file_path(),
-                e
-            ))
-        })?;
-
-    Ok(())
-}
-
-fn macro_body_extraction(
-    context: &mut ParseContext,
-    components: &mut Components,
-) -> Result<(), ParseError> {
-    let language = *context
-        .language()
-        .ok_or_else(|| ParseError::ast_parsing("Language not detected".to_string()))?;
-
-    if !MacroBodyExtractor::supports_language(&language) {
-        return Ok(());
-    }
-
-    let tree = context
-        .tree
-        .as_ref()
-        .ok_or_else(|| ParseError::ast_parsing("AST tree not available".to_string()))?;
-
-    let source = context.source().to_string();
-    let entities = context.entities.clone();
-
-    components
-        .macro_body_extractor
-        .extract(tree, &source, &language, &entities, &mut context.behavior)
-        .map_err(|e| ParseError::ast_parsing(format!("Macro body extraction failed: {e}")))?;
+    let entities = std::mem::take(&mut context.entities);
+    let mut behavior = std::mem::take(&mut context.behavior);
+    let result = if let Some(matches) = context.prefetched_behavior_matches.take() {
+        components.behavior_extractor.extract_with_matches(
+            &matches,
+            tree,
+            &context.input.source,
+            &language,
+            &entities,
+            &mut behavior,
+        )
+    } else {
+        components.behavior_extractor.extract(
+            tree,
+            &context.input.source,
+            &language,
+            &entities,
+            &mut behavior,
+        )
+    };
+    context.entities = entities;
+    context.behavior = behavior;
+    result.map_err(|e| {
+        ParseError::ast_parsing(format!(
+            "Behavior extraction failed for file '{}': {}",
+            context.file_path(),
+            e
+        ))
+    })?;
 
     Ok(())
 }
@@ -242,23 +282,25 @@ fn doc_comment_processing(
         .as_ref()
         .ok_or_else(|| ParseError::ast_parsing("AST tree not available".to_string()))?;
 
-    let source = context.source().to_string();
-    let mut entities = context.entities.clone();
-    let mut behavior = context.behavior.clone();
+    let mut entities = std::mem::take(&mut context.entities);
+    let mut behavior = std::mem::take(&mut context.behavior);
 
-    let file_doc = components
-        .comment_processor
-        .process_with_span(tree, &source, &language, &mut entities, &mut behavior)
-        .map_err(|e| {
-            ParseError::ast_parsing(format!(
-                "Comment processing failed for file '{}': {}",
-                context.file_path(),
-                e
-            ))
-        })?;
-
+    let result = components.comment_processor.process_with_span(
+        tree,
+        &context.input.source,
+        &language,
+        &mut entities,
+        &mut behavior,
+    );
     context.entities = entities;
     context.behavior = behavior;
+    let file_doc = result.map_err(|e| {
+        ParseError::ast_parsing(format!(
+            "Comment processing failed for file '{}': {}",
+            context.file_path(),
+            e
+        ))
+    })?;
     context.file_doc_comment = file_doc.as_ref().map(|doc| doc.text.clone());
     context.file_doc_span = file_doc.map(|doc| doc.span);
     Ok(())
@@ -270,6 +312,7 @@ fn relation_extraction(
 ) -> Result<(), ParseError> {
     let language = context
         .language()
+        .cloned()
         .ok_or_else(|| ParseError::ast_parsing("Language not detected".to_string()))?;
 
     let tree = context
@@ -277,19 +320,22 @@ fn relation_extraction(
         .as_ref()
         .ok_or_else(|| ParseError::ast_parsing("AST tree not available".to_string()))?;
 
-    let source = context.source().to_string();
-    let entities = context.entities.clone();
-
-    let relations = components
-        .relation_extractor
-        .extract(tree, &source, language, &entities, None)
-        .map_err(|e| {
-            ParseError::ast_parsing(format!(
-                "Relation extraction failed for file '{}': {}",
-                context.file_path(),
-                e
-            ))
-        })?;
+    let entities = std::mem::take(&mut context.entities);
+    let result = components.relation_extractor.extract(
+        tree,
+        &context.input.source,
+        &language,
+        &entities,
+        None,
+    );
+    context.entities = entities;
+    let relations = result.map_err(|e| {
+        ParseError::ast_parsing(format!(
+            "Relation extraction failed for file '{}': {}",
+            context.file_path(),
+            e
+        ))
+    })?;
 
     context.relations = relations;
     Ok(())

@@ -994,6 +994,20 @@ pub struct ProcessingStats {
     /// companion to `test_info`; never used for filtering).
     #[serde(default)]
     pub mixed_test_groups: usize,
+    /// Entities removed by the low-value filter before grouping.
+    #[serde(default)]
+    pub dropped_low_value_entities: usize,
+    /// Function-local variables removed before grouping (their bytes stay
+    /// covered by the enclosing group's span).
+    #[serde(default)]
+    pub dropped_local_variables: usize,
+    /// Owned constructors/destructors not made standalone groups (their
+    /// bytes stay covered by the owning class group).
+    #[serde(default)]
+    pub dropped_owned_ctor_dtor: usize,
+    /// Import-only groups removed after grouping.
+    #[serde(default)]
+    pub dropped_import_only_groups: usize,
 }
 
 impl ProcessingStats {

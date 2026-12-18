@@ -16,6 +16,8 @@
 use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::Entity;
 use cce_types::entity::meta_keys;
+#[cfg(test)]
+use std::sync::Arc;
 
 use super::super::capture;
 
@@ -177,7 +179,7 @@ mod tests {
             index: 0,
             pattern_index: 0,
             captures: vec![Capture {
-                name: "entity.function".to_string(),
+                name: Arc::from("entity.function"),
                 text: "fn target()".to_string(),
                 start_byte,
                 end_byte: start_byte + "fn target()".len(),

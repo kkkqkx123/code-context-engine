@@ -1,6 +1,8 @@
 use crate::parser::extractor::capture;
 use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::entity::Entity;
+#[cfg(test)]
+use std::sync::Arc;
 
 #[allow(clippy::collapsible_match)]
 pub fn extract_jvm_modifiers(mat: &QueryMatch, entity: &mut Entity) {
@@ -96,7 +98,7 @@ mod tests {
 
     fn make_capture(name: &str, text: &str) -> Capture {
         Capture {
-            name: name.to_string(),
+            name: Arc::from(name),
             text: text.to_string(),
             start_byte: 0,
             end_byte: text.len(),

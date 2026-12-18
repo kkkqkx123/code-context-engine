@@ -56,7 +56,7 @@ pub(crate) mod options;
 /// artifact cache key: bump this whenever the pipeline output changes in a
 /// way not expressed by `AstToNlConfig`, so cached conversion outputs are
 /// invalidated together with the code change.
-pub const PIPELINE_VERSION: &str = "1";
+pub const PIPELINE_VERSION: &str = "3";
 
 // Re-export main types
 pub use code_form_converter::{CodeFormContext, CodeFormConverter, CodeFormEntity, CodeFormGroup};

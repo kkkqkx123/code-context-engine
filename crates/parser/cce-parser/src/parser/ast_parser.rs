@@ -49,6 +49,15 @@ impl AstParser {
         self.inner.parse_with_tree(content, language)
     }
 
+    /// Parse without materializing the owned `AstNode` conversion.
+    pub fn parse_tree_only(
+        &mut self,
+        content: &str,
+        language: &Language,
+    ) -> Result<tree_sitter::Tree, cce_types::ParseError> {
+        self.inner.parse_tree_only(content, language)
+    }
+
     /// Check if a language is supported for AST parsing
     pub fn is_supported(language: &Language) -> bool {
         cce_parser_core::AstParser::is_supported(language)

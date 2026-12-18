@@ -154,6 +154,11 @@ pub struct ParseContext {
 
     /// Coarse triage tag for degraded parses, intended for reporting only.
     pub syntax_diagnostic_tag: Option<&'static str>,
+
+    /// Query matches pre-executed by the entity stage's combined traversal,
+    /// consumed by the control-flow/behavior stages.
+    pub prefetched_control_matches: Option<Vec<crate::tree_sitter_query::executor::QueryMatch>>,
+    pub prefetched_behavior_matches: Option<Vec<crate::tree_sitter_query::executor::QueryMatch>>,
 }
 
 impl ParseContext {
@@ -177,6 +182,8 @@ impl ParseContext {
             has_syntax_errors: false,
             syntax_diagnostics: Vec::new(),
             syntax_diagnostic_tag: None,
+            prefetched_control_matches: None,
+            prefetched_behavior_matches: None,
         }
     }
 

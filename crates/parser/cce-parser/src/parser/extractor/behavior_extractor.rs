@@ -82,10 +82,26 @@ impl BehaviorExtractor {
         let matches = self
             .query_executor
             .execute_behavior_query(tree, source, language)?;
+        self.extract_with_matches(&matches, tree, source, language, entities, behavior)
+    }
+
+    /// Behavior extraction over pre-executed query matches.
+    pub fn extract_with_matches(
+        &self,
+        matches: &[QueryMatch],
+        tree: &Tree,
+        source: &str,
+        language: &Language,
+        entities: &[Entity],
+        behavior: &mut BehaviorStore,
+    ) -> Result<(), TreeSitterQueryError> {
+        if !Self::supports_language(language) {
+            return Ok(());
+        }
 
         let entity_index = EntityIndex::new(entities, language);
 
-        for mat in &matches {
+        for mat in matches {
             self.process_match(mat, tree, source, &entity_index, behavior);
         }
 

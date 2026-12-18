@@ -698,6 +698,112 @@ fn main() {
     }
 
     #[test]
+    fn test_macro_body_facts_not_duplicated() {
+        use cce_types::BehaviorFactKind;
+
+        let code = r#"macro_rules! write2 {
+    ($dst:expr, $($arg:tt)*) => {
+        $dst.write_fmt(format_args!($($arg)*))
+    };
+    ($dst:expr, $($arg:tt)*) => {
+        writeln!($dst, $($arg)*)
+    };
+}"#;
+
+        let mut coordinator = ParseCoordinator::new();
+        let parsed = coordinator
+            .parse("test.rs", code)
+            .expect("rust should parse");
+
+        let macro_entity = parsed
+            .entities
+            .iter()
+            .find(|e| e.name == "write2" && e.kind == cce_types::EntityKind::Macro)
+            .expect("macro entity should exist");
+        let facts = parsed
+            .behavior
+            .get(macro_entity.id)
+            .expect("macro behavior entry should exist")
+            .facts
+            .iter()
+            .filter(|f| f.kind == BehaviorFactKind::MacroBody)
+            .count();
+        assert_eq!(
+            facts, 2,
+            "each macro rule must produce exactly one MacroBody fact"
+        );
+    }
+
+    #[test]
+    fn test_structural_entity_ids_do_not_collide() {
+        let code = r#"
+<script>
+  let el;
+</script>
+
+<div bind:this={el}></div>
+"#;
+
+        let mut coordinator = ParseCoordinator::new();
+        let parsed = coordinator
+            .parse("test.svelte", code)
+            .expect("svelte should parse");
+
+        let ids: std::collections::HashSet<u64> = parsed.entities.iter().map(|e| e.id.0).collect();
+        assert_eq!(
+            ids.len(),
+            parsed.entities.len(),
+            "entity ids must be unique after structural merge"
+        );
+    }
+
+    #[test]
+    fn test_embedded_block_parent_references_resolve() {
+        let code = r#"<script>
+class Foo {
+  bar() { return 1; }
+}
+</script>
+"#;
+
+        let mut coordinator = ParseCoordinator::new();
+        let parsed = coordinator
+            .parse("test.vue", code)
+            .expect("vue should parse");
+
+        let class_entity = parsed
+            .entities
+            .iter()
+            .find(|e| e.name == "Foo")
+            .expect("embedded class entity should exist");
+        let method = parsed
+            .entities
+            .iter()
+            .find(|e| e.name == "bar")
+            .expect("embedded method entity should exist");
+        assert_eq!(
+            method.parent,
+            Some(class_entity.id),
+            "embedded method parent must reference the remapped class id"
+        );
+    }
+
+    #[test]
+    fn test_grouper_drop_stats_count_local_variables() {
+        let code = "def compute():\n    total = 40\n    extra = 2\n    return total + extra\n";
+        let mut coordinator = ParseCoordinator::new();
+        let parsed = coordinator
+            .parse("test.py", code)
+            .expect("python should parse");
+        let result = crate::grouper::PreprocessingPipeline::new().process(&parsed);
+        assert!(
+            result.stats.dropped_local_variables >= 1,
+            "function-local variables must be counted, got {:?}",
+            result.stats
+        );
+    }
+
+    #[test]
     fn test_relation_capture_generation() {
         use cce_types::RelationCapture;
 

@@ -69,22 +69,32 @@ pub(crate) fn deduplicate_contained_entities(entities: &mut Vec<Entity>) {
     let mut to_remove: HashSet<cce_types::EntityId> = HashSet::new();
     let mut doc_propagations: HashMap<cce_types::EntityId, String> = HashMap::new();
 
-    for i in 0..entities.len() {
-        if to_remove.contains(&entities[i].id) {
-            continue;
+    // Single sorted sweep with an ancestor stack replaces the former
+    // all-pairs scan: in (start asc, end desc) order every containing
+    // entity precedes the entities it contains, so the stack holds
+    // exactly the live ancestors of the current entity. Entities
+    // already marked for removal are never pushed, matching the former
+    // semantics where a removed parent no longer acts on its children.
+    let mut order: Vec<usize> = (0..entities.len()).collect();
+    order.sort_by_key(|&i| {
+        (
+            entities[i].span.start_byte,
+            std::cmp::Reverse(entities[i].span.end_byte),
+        )
+    });
+    let mut stack: Vec<usize> = Vec::new();
+    for &idx in &order {
+        while let Some(&top) = stack.last() {
+            if entities[top].span.contains(&entities[idx].span) {
+                break;
+            }
+            stack.pop();
         }
-        for j in 0..entities.len() {
-            if i == j || to_remove.contains(&entities[j].id) {
-                continue;
-            }
 
-            let parent = &entities[i];
-            let child = &entities[j];
-
-            // Parent must fully contain child span
-            if !parent.span.contains(&child.span) {
-                continue;
-            }
+        let child = &entities[idx];
+        let mut removed = false;
+        for &anc in &stack {
+            let parent = &entities[anc];
 
             // Same span → already handled by deduplicate_entities_by_span
             if parent.span.start_byte == child.span.start_byte
@@ -102,51 +112,35 @@ pub(crate) fn deduplicate_contained_entities(entities: &mut Vec<Entity>) {
                 && !variable_carries_type_info(child)
                 && !is_export_assignment_name(&child.name)
             {
-                to_remove.insert(child.id);
+                removed = true;
             }
 
             // Duplicate entity: same name and kind, child span fully inside
             // parent span. This happens when the entity query matches both
             // (decorated_definition) and (function_definition) for the same
             // decorated function. Keep the parent (which includes the decorator).
-            if parent.kind == child.kind && parent.name == child.name {
+            // Decorated method duality (outer Method vs inner Function) and
+            // template duality (outer Template vs inner Function) follow the
+            // same pattern with their kind pairs.
+            let duplicate = (parent.kind == child.kind && parent.name == child.name)
+                || (parent.kind == EntityKind::Method
+                    && child.kind == EntityKind::Function
+                    && parent.name == child.name)
+                || (parent.kind == EntityKind::Template
+                    && child.kind == EntityKind::Function
+                    && parent.name == child.name);
+            if duplicate {
                 doc_propagations
                     .entry(parent.id)
                     .or_insert_with(|| child.doc_comment.clone().unwrap_or_default());
-                to_remove.insert(child.id);
+                removed = true;
             }
+        }
 
-            // Decorated method duality: the generic function patterns match
-            // the inner `function_definition` while the class-method patterns
-            // match the outer `decorated_definition` for the same decorated
-            // method. Both survive span dedup (different spans), so drop the
-            // inner Function in favor of the outer Method.
-            if parent.kind == EntityKind::Method
-                && child.kind == EntityKind::Function
-                && parent.name == child.name
-            {
-                doc_propagations
-                    .entry(parent.id)
-                    .or_insert_with(|| child.doc_comment.clone().unwrap_or_default());
-                to_remove.insert(child.id);
-            }
-
-            // Template function duality: a C++ function template is matched
-            // twice, once as the `template_declaration` and once as the
-            // `function_definition` it declares. The template already names
-            // the function and covers its body, so the inner Function is
-            // dropped in favor of the template. Keeping both would render
-            // the same function twice, once as a template and once as its
-            // own definition.
-            if parent.kind == EntityKind::Template
-                && child.kind == EntityKind::Function
-                && parent.name == child.name
-            {
-                doc_propagations
-                    .entry(parent.id)
-                    .or_insert_with(|| child.doc_comment.clone().unwrap_or_default());
-                to_remove.insert(child.id);
-            }
+        if removed {
+            to_remove.insert(child.id);
+        } else {
+            stack.push(idx);
         }
     }
 

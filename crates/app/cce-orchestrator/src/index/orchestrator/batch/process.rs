@@ -158,20 +158,40 @@ impl IndexOrchestrator {
         for result in completed_handles {
             match result {
                 Ok((process_result, content_lossy)) => {
-                    let pf = &process_result.parsed_file;
+                    // Move (not clone) the per-file artifacts into the batch
+                    // result: ParsedFile and ProcessingResult are the two
+                    // heaviest values in the batch and were previously
+                    // deep-cloned here.
+                    let crate::index::file_processor::CompleteFileProcessResult {
+                        parsed_file: pf_owned,
+                        chunks: file_chunks,
+                        processing_result: pr_owned,
+                        vocabulary,
+                        dropped_blank_segments,
+                        document_degraded,
+                        has_syntax_errors,
+                        syntax_diagnostic_tag,
+                        ..
+                    } = process_result;
+                    let pf = &pf_owned;
                     batch_result.entity_count += pf.entities.len();
-                    batch_result.parsed_files.push(pf.clone());
-                    if let Some(pr) = &process_result.processing_result {
-                        batch_result.processing_results.push(pr.clone());
-                    }
+                    let truncated_chunks = file_chunks.iter().filter(|c| c.truncated).count();
                     if let Some(metrics) = &self.quality_metrics {
-                        metrics.record_vocabulary(
-                            process_result.vocabulary.injected,
-                            process_result.vocabulary.truncated,
-                        );
+                        metrics.record_vocabulary(vocabulary.injected, vocabulary.truncated);
+                        if let Some(pr) = &pr_owned {
+                            metrics.record_grouper_drops(
+                                pr.stats.dropped_low_value_entities,
+                                pr.stats.dropped_local_variables,
+                                pr.stats.dropped_owned_ctor_dtor,
+                                pr.stats.dropped_import_only_groups,
+                            );
+                        }
                     }
-                    let produced_chunks = !process_result.chunks.is_empty();
-                    batch_result.chunks.extend(process_result.chunks);
+                    if let Some(pr) = pr_owned {
+                        batch_result.processing_results.push(pr);
+                    }
+                    let produced_chunks = !file_chunks.is_empty();
+                    batch_result.chunks.extend(file_chunks);
                     batch_result.success_count += 1;
                     // A file counts as degraded when its indexed text was
                     // lossily decoded or it produced neither entities nor
@@ -192,27 +212,38 @@ impl IndexOrchestrator {
                             metrics.record_empty_file();
                         }
                         batch_result.degraded_files += 1;
-                    } else if process_result.dropped_blank_segments > 0 {
+                    } else if dropped_blank_segments > 0 {
                         tracing::warn!(
                             file = %pf.path,
-                            dropped = process_result.dropped_blank_segments,
+                            dropped = dropped_blank_segments,
                             "Chunker dropped blank segments; indexed content is incomplete"
                         );
                         batch_result.degraded_files += 1;
-                    } else if process_result.document_degraded {
+                    } else if document_degraded {
                         tracing::warn!(
                             file = %pf.path,
                             "Structured document degraded to plain text; indexed content is incomplete"
                         );
                         batch_result.degraded_files += 1;
-                    } else if process_result.has_syntax_errors {
+                    } else if has_syntax_errors {
                         tracing::warn!(
                             file = %pf.path,
-                            syntax_tag = ?process_result.syntax_diagnostic_tag,
+                            syntax_tag = ?syntax_diagnostic_tag,
                             "Parsed with syntax errors; entities inside error regions may be missing"
                         );
                         batch_result.degraded_files += 1;
+                    } else if truncated_chunks > 0 {
+                        tracing::warn!(
+                            file = %pf.path,
+                            truncated = truncated_chunks,
+                            "Chunker truncated oversized chunks at the hard limit; indexed content is incomplete"
+                        );
+                        if let Some(metrics) = &self.quality_metrics {
+                            metrics.record_truncated_file();
+                        }
+                        batch_result.degraded_files += 1;
                     }
+                    batch_result.parsed_files.push(pf_owned);
                 }
                 Err((path_str, error)) => {
                     let failure = error.as_module_failure();

@@ -28,6 +28,9 @@ use tree_sitter::Query;
 /// Query type enumeration (cross-layer contract, defined in `cce_core`).
 pub use cce_types::ast_to_nl::QueryType;
 
+/// Combined query plus per-type pattern counts, in request order.
+pub type CombinedQuery = (Arc<Query>, Vec<(QueryType, usize)>);
+
 /// Query cache statistics
 #[derive(Debug, Clone, Default)]
 pub struct QueryCacheStats {
@@ -43,6 +46,11 @@ pub struct QueryCacheStats {
 /// Key: (Language, QueryType)
 /// Value: Compiled Query wrapped in Arc for sharing
 static QUERY_CACHE: OnceLock<DashMap<(Language, QueryType), Arc<Query>>> = OnceLock::new();
+
+/// Combined-query cache keyed by language and the joined type names:
+/// one compiled query carrying several types' patterns, executed in a
+/// single tree traversal.
+static COMBINED_QUERY_CACHE: OnceLock<DashMap<(Language, String), Arc<Query>>> = OnceLock::new();
 
 /// Serializes tests that read stats from or clear the process-global query
 /// cache. Tests run in parallel by default; without this lock, assertions on
@@ -123,6 +131,74 @@ impl QueryLoader {
         cache.insert(key, query_arc.clone());
 
         Ok(query_arc)
+    }
+
+    /// Compile (and cache) one query concatenating the patterns of several
+    /// query types for a language, returning the combined query plus the
+    /// pattern count per requested type in request order. Types the
+    /// language does not support are skipped; an empty supported set is
+    /// an error.
+    pub fn get_combined_query(
+        &self,
+        language: &Language,
+        types: &[QueryType],
+    ) -> Result<CombinedQuery> {
+        let mut supported: Vec<QueryType> = Vec::new();
+        for qt in types {
+            if matches!(language, Language::Custom(_)) {
+                if self.load_query_string(language, *qt).is_ok() && !supported.contains(qt) {
+                    supported.push(*qt);
+                }
+            } else if Self::supports_builtin_query(*language, *qt) && !supported.contains(qt) {
+                supported.push(*qt);
+            }
+        }
+        if supported.is_empty() {
+            return Err(TreeSitterQueryError::InvalidQuery(format!(
+                "No supported query types for combined query on {}",
+                language
+            )));
+        }
+
+        let mut counts: Vec<(QueryType, usize)> = Vec::with_capacity(supported.len());
+        for qt in &supported {
+            counts.push((*qt, self.get_query(language, *qt)?.pattern_count()));
+        }
+
+        let cache = COMBINED_QUERY_CACHE.get_or_init(DashMap::new);
+        let key = (
+            *language,
+            supported
+                .iter()
+                .map(|qt| qt.to_string())
+                .collect::<Vec<_>>()
+                .join("+"),
+        );
+        if let Some(query) = cache.get(&key) {
+            return Ok((query.clone(), counts));
+        }
+
+        let ts_language =
+            tree_sitter_init::get_tree_sitter_language(language).ok_or_else(|| {
+                TreeSitterQueryError::InvalidQuery(format!(
+                    "Tree-sitter language not available for {}",
+                    language
+                ))
+            })?;
+        let mut combined = String::new();
+        for qt in &supported {
+            combined.push_str(&self.load_query_string(language, *qt)?);
+            combined.push('\n');
+        }
+        let query = Query::new(&ts_language, &combined).map_err(|e| {
+            TreeSitterQueryError::InvalidQuery(format!(
+                "Failed to compile combined query for {}: {:?}",
+                language, e
+            ))
+        })?;
+        let query_arc = Arc::new(query);
+        cache.insert(key, query_arc.clone());
+        Ok((query_arc, counts))
     }
 
     /// Check whether the built-in matrix declares a query for a language.

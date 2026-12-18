@@ -98,7 +98,11 @@ fn default_batch_embedding_size() -> usize {
 }
 
 fn default_batch_embedding_delay_ms() -> u64 {
-    100
+    // No fixed pacing by default: rate limiting is owned by the
+    // embedding transport's limiter/retry stack, and a constant sleep
+    // only taxes deployments that are not rate limited. Set explicitly
+    // in profile presets or per-project config when pacing is needed.
+    0
 }
 
 fn default_embedding_stage_timeout_secs() -> u64 {
@@ -299,7 +303,7 @@ impl Default for BatchConfig {
             process_concurrency: Self::default_file_concurrency(),
             store_batch_size: 50,
             embedding_batch_size: 32,
-            embedding_batch_delay_ms: 100,
+            embedding_batch_delay_ms: 0,
             embedding_stage_timeout_secs: 0,
             arena_trim_rss_threshold_kb: 0,
             metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),

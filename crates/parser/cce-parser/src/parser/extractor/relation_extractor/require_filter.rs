@@ -8,6 +8,8 @@
 use crate::tree_sitter_query::executor::{Capture, QueryMatch};
 use cce_types::Entity;
 use cce_types::language::Language;
+#[cfg(test)]
+use std::sync::Arc;
 
 /// Whether a `require()` dependency match is shadowed by a local binding.
 ///
@@ -120,7 +122,7 @@ mod tests {
 
     fn shadowed_fixture() -> (QueryMatch, Capture, Vec<Entity>) {
         let dep = Capture {
-            name: "dependency.require".to_string(),
+            name: Arc::from("dependency.require"),
             text: "require".to_string(),
             start_byte: 50,
             end_byte: 57,
@@ -128,7 +130,7 @@ mod tests {
             end_point: (0, 57),
         };
         let func = Capture {
-            name: "dependency.require.function".to_string(),
+            name: Arc::from("dependency.require.function"),
             text: "require".to_string(),
             start_byte: 50,
             end_byte: 57,

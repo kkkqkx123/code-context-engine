@@ -95,6 +95,19 @@ impl MacroBodyExtractor {
                             continue;
                         }
 
+                        // Idempotent: a second extraction pass over the
+                        // same tree must not duplicate the fact.
+                        let already_present = behavior.get(entity_id).is_some_and(|entry| {
+                            entry.facts.iter().any(|existing| {
+                                existing.kind == BehaviorFactKind::MacroBody
+                                    && existing.start_byte == grandchild.start_byte()
+                                    && existing.end_byte == grandchild.end_byte()
+                            })
+                        });
+                        if already_present {
+                            break;
+                        }
+
                         let fact = BehaviorFact::new(
                             BehaviorFactKind::MacroBody,
                             body_text,

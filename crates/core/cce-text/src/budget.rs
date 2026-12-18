@@ -45,34 +45,128 @@ impl ChunkUnit {
 /// The returned slice is always aligned to a character boundary. An empty
 /// prefix is returned when even the first character exceeds the limit; the
 /// caller decides whether that is a configuration error.
+/// Per-character token-estimate weights mirroring the heuristic in
+/// `estimate_tokens` exactly (ASCII fast path and mixed-text path have
+/// different control-character handling; both are replicated here so
+/// prefix costs computed from the table match whole-text estimates).
+fn char_token_weight(ch: char, ascii_only: bool) -> f32 {
+    if ascii_only {
+        if ch == ' ' || ch == '\t' || ch == '\n' {
+            0.2
+        } else if ch.is_ascii_punctuation() {
+            1.0
+        } else {
+            0.25
+        }
+    } else if ch == ' ' || ch == '\t' || ch == '\n' {
+        0.2
+    } else if ch.is_ascii() {
+        if ch.is_ascii_whitespace() || ch.is_ascii_control() {
+            0.0
+        } else if ch.is_ascii_punctuation() {
+            1.0
+        } else {
+            0.25
+        }
+    } else {
+        // CJK and other non-ASCII characters both weigh 1.0.
+        1.0
+    }
+}
+
+/// Char-boundary byte offsets plus cumulative token weights per char:
+/// `cum[k]` is the unrounded estimated cost of the first `k` chars.
+fn token_cost_table(text: &str) -> (Vec<usize>, Vec<f32>) {
+    let ascii_only = text.is_ascii();
+    let mut bounds = Vec::with_capacity(text.len() + 1);
+    let mut cum = Vec::with_capacity(text.len() + 1);
+    bounds.push(0);
+    cum.push(0.0f32);
+    let mut acc = 0.0f32;
+    for (_, ch) in text.char_indices() {
+        acc += char_token_weight(ch, ascii_only);
+        cum.push(acc);
+        bounds.push(bounds.last().copied().unwrap_or(0) + ch.len_utf8());
+    }
+    (bounds, cum)
+}
+
+/// Byte ranges of tokens that own an indexed position, in order.
+fn position_token_ranges(text: &str) -> Vec<(usize, usize)> {
+    segment_text(text, shared_jieba())
+        .into_iter()
+        .filter(|token| token.position_length == 1)
+        .map(|token| (token.offset_from, token.offset_to))
+        .collect()
+}
+
+fn next_char_boundary(text: &str, byte: usize) -> usize {
+    text[byte..]
+        .chars()
+        .next()
+        .map_or(text.len(), |ch| byte + ch.len_utf8())
+}
+
+fn prev_char_boundary(text: &str, byte: usize) -> usize {
+    text[..byte]
+        .chars()
+        .next_back()
+        .map_or(0, |ch| byte - ch.len_utf8())
+}
+
+/// The longest prefix of `text` whose cost does not exceed `limit`.
+///
+/// The returned slice is always aligned to a character boundary. An empty
+/// prefix is returned when even the first character exceeds the limit; the
+/// caller decides whether that is a configuration error.
+///
+/// One cost table is built per call (token weights per char, or one
+/// segmentation for terms) instead of re-pricing every binary-search
+/// probe from scratch; exact-cost adjustment at the boundary absorbs
+/// any table/whole-text disagreement (segmentation edges, rounding).
 pub fn truncate_to_cost(text: &str, unit: ChunkUnit, limit: usize) -> &str {
     if limit == 0 || unit.cost(text) <= limit {
         return text;
     }
 
-    let total_chars = text.chars().count();
-    // Binary search for a fitting prefix. The cost of a prefix is not
-    // guaranteed to be strictly monotonic for every tokenizer boundary, so
-    // the invariant is only "`lo` fits", never "`mid + 1` does not". The
-    // forward scan below recovers the longest run that actually fits.
-    let mut lo = 0usize;
-    let mut hi = total_chars;
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        let end = byte_at_char(text, mid);
-        if unit.cost(&text[..end]) <= limit {
-            lo = mid;
-        } else {
-            hi = mid - 1;
+    let mut best = match unit {
+        ChunkUnit::Tokens => {
+            let (bounds, cum) = token_cost_table(text);
+            let fit_chars = cum.partition_point(|&c| c.round() as usize <= limit);
+            bounds[fit_chars.min(bounds.len() - 1)]
         }
+        ChunkUnit::Terms => {
+            let positions = position_token_ranges(text);
+            let mut end = if limit == 0 || positions.is_empty() {
+                0
+            } else {
+                positions[(limit - 1).min(positions.len() - 1)].1
+            };
+            // Trailing whitespace costs no position; include it.
+            while end < text.len() {
+                let ch = text[end..].chars().next().unwrap_or_default();
+                if !ch.is_whitespace() {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            end
+        }
+    };
+
+    // Exact adjustment: walk back while over the limit, then forward
+    // while the next char still fits (maximality).
+    while best > 0 && unit.cost(&text[..best]) > limit {
+        best = prev_char_boundary(text, best);
     }
-    let mut best = byte_at_char(text, lo);
     while best < text.len() {
-        let next = text[best..]
-            .chars()
-            .next()
-            .map(|character| best + character.len_utf8())
-            .unwrap_or(text.len());
+        let next = next_char_boundary(text, best);
+        let next_ch = text[best..].chars().next().unwrap_or_default();
+        if unit == ChunkUnit::Terms && next_ch.is_whitespace() {
+            // Whitespace never adds a position.
+            best = next;
+            continue;
+        }
         if unit.cost(&text[..next]) > limit {
             break;
         }
@@ -94,13 +188,6 @@ fn position_count(text: &str) -> usize {
         .count()
 }
 
-fn byte_at_char(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len())
-}
-
 /// The start of the longest suffix of `text` whose cost does not exceed
 /// `limit`.
 ///
@@ -111,14 +198,50 @@ pub fn suffix_start_for_cost(text: &str, unit: ChunkUnit, limit: usize) -> usize
     if limit == 0 {
         return text.len();
     }
-    let mut best = text.len();
-    for (index, _) in text.char_indices().rev() {
-        if unit.cost(&text[index..]) > limit {
+    let mut start = match unit {
+        ChunkUnit::Tokens => {
+            let (bounds, cum) = token_cost_table(text);
+            let total = cum.last().copied().unwrap_or(0.0);
+            // Suffix cost is monotonic in the char index; binary search
+            // the smallest index whose suffix fits.
+            let fit = cum.partition_point(|&c| (total - c).round() as usize > limit);
+            bounds[fit.min(bounds.len() - 1)]
+        }
+        ChunkUnit::Terms => {
+            let positions = position_token_ranges(text);
+            let mut start = if positions.len() <= limit {
+                0
+            } else {
+                positions[positions.len() - limit].0
+            };
+            // Leading whitespace costs no position; include it.
+            while start > 0 {
+                let prev = prev_char_boundary(text, start);
+                if !text[prev..start]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace())
+                {
+                    break;
+                }
+                start = prev;
+            }
+            start
+        }
+    };
+
+    // Exact adjustment at the boundary (see truncate_to_cost).
+    while start < text.len() && unit.cost(&text[start..]) > limit {
+        start = next_char_boundary(text, start);
+    }
+    while start > 0 {
+        let prev = prev_char_boundary(text, start);
+        if unit.cost(&text[prev..]) > limit {
             break;
         }
-        best = index;
+        start = prev;
     }
-    best
+    start
 }
 
 /// Split `text` into char-aligned ranges that each fit `limit`.
@@ -136,24 +259,87 @@ pub fn split_to_fit(text: &str, unit: ChunkUnit, limit: usize) -> Vec<(usize, us
     if limit == 0 {
         return vec![(0, text.len())];
     }
+
+    // One table for the whole text drives every segment boundary;
+    // per-segment exact adjustment guards segmentation/rounding edges.
     let mut ranges = Vec::new();
-    let mut start = 0usize;
-    while start < text.len() {
-        let remaining = &text[start..];
-        let prefix = truncate_to_cost(remaining, unit, limit);
-        let mut end = start + prefix.len();
-        if end <= start {
-            end = remaining
-                .chars()
-                .next()
-                .map(|character| start + character.len_utf8())
-                .unwrap_or(text.len());
+    match unit {
+        ChunkUnit::Tokens => {
+            let (bounds, cum) = token_cost_table(text);
+            let n_chars = bounds.len() - 1;
+            let mut start_char = 0usize;
+            while start_char < n_chars {
+                let base = cum[start_char];
+                let mut end_char = start_char
+                    + cum[start_char..].partition_point(|&c| (c - base).round() as usize <= limit);
+                if end_char <= start_char {
+                    end_char = start_char + 1;
+                }
+                end_char = end_char.min(n_chars);
+                let mut end = bounds[end_char];
+                let start = bounds[start_char];
+                while end > start + text[start..].chars().next().map_or(0, |c| c.len_utf8())
+                    && unit.cost(&text[start..end]) > limit
+                {
+                    end = prev_char_boundary(text, end);
+                }
+                while end < text.len() {
+                    let next = next_char_boundary(text, end);
+                    if unit.cost(&text[start..next]) > limit {
+                        break;
+                    }
+                    end = next;
+                }
+                ranges.push((start, end));
+                start_char = text[..end].chars().count();
+            }
         }
-        ranges.push((start, end));
-        if end >= text.len() {
-            break;
+        ChunkUnit::Terms => {
+            let positions = position_token_ranges(text);
+            let mut start = 0usize;
+            let mut pos_idx = 0usize;
+            while start < text.len() {
+                let mut end = if pos_idx >= positions.len() {
+                    text.len()
+                } else {
+                    let take = limit.max(1);
+                    let last = (pos_idx + take - 1).min(positions.len() - 1);
+                    let mut e = positions[last].1;
+                    while e < text.len() {
+                        let ch = text[e..].chars().next().unwrap_or_default();
+                        if !ch.is_whitespace() {
+                            break;
+                        }
+                        e += ch.len_utf8();
+                    }
+                    e
+                };
+                if end <= start {
+                    end = next_char_boundary(text, start);
+                }
+                while end > next_char_boundary(text, start) && unit.cost(&text[start..end]) > limit
+                {
+                    end = prev_char_boundary(text, end);
+                }
+                while end < text.len() {
+                    let next = next_char_boundary(text, end);
+                    let next_ch = text[end..].chars().next().unwrap_or_default();
+                    if next_ch.is_whitespace() {
+                        end = next;
+                        continue;
+                    }
+                    if unit.cost(&text[start..next]) > limit {
+                        break;
+                    }
+                    end = next;
+                }
+                ranges.push((start, end));
+                while pos_idx < positions.len() && positions[pos_idx].1 <= end {
+                    pos_idx += 1;
+                }
+                start = end;
+            }
         }
-        start = end;
     }
     ranges
 }

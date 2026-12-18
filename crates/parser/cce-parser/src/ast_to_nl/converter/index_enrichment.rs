@@ -35,8 +35,8 @@ use cce_types::language::Language;
 use cce_types::{BehaviorFactKind, EntityId};
 use source_extract::{
     code_body_start, confirmed_body_start, extract_body_without_signature, extract_clean_source,
-    find_entity_doc_comment, find_entity_signature, find_entity_span, is_docstring_statement,
-    is_meaningful_code, strip_trailing_closers,
+    find_entity_body_span, find_entity_doc_comment, find_entity_signature, find_entity_span,
+    is_docstring_statement, is_meaningful_code, strip_trailing_closers,
 };
 use syntax_strip::strip_syntax_noise;
 use topic_anchor::{insert_after_first_line, topic_anchor};
@@ -49,6 +49,92 @@ use topic_anchor::{insert_after_first_line, topic_anchor};
 pub(super) struct IndexTextEnricher<'a> {
     bm25_cleaner: &'a Bm25TextCleaner,
     calls_prune_enabled: bool,
+    lookup: Option<&'a EntityLookupIndex>,
+}
+
+/// Per-file entity span and file-documentation index.
+///
+/// Built once per file conversion (like `ResolvedCallsIndex`) so the
+/// per-entity body-slice builders below are constant-time lookups
+/// instead of linear scans over every group for every entity.
+#[derive(Debug, Default)]
+pub(super) struct EntityLookupIndex {
+    spans: std::collections::HashMap<EntityId, (usize, usize)>,
+    bodies: std::collections::HashMap<EntityId, (usize, usize)>,
+    file_doc_ids: std::collections::HashSet<EntityId>,
+}
+
+fn collect_body_spans(
+    group: &cce_types::grouper::EntityGroup,
+    bodies: &mut std::collections::HashMap<EntityId, (usize, usize)>,
+) {
+    let mut record = |entity: &cce_types::entity::GroupedEntity| {
+        let start = entity
+            .metadata
+            .get(cce_types::entity::meta_keys::BODY_START_BYTE)
+            .and_then(|v| v.parse::<usize>().ok());
+        let end = entity
+            .metadata
+            .get(cce_types::entity::meta_keys::BODY_END_BYTE)
+            .and_then(|v| v.parse::<usize>().ok());
+        if let (Some(start), Some(end)) = (start, end)
+            && start < end
+        {
+            bodies.entry(entity.id).or_insert((start, end));
+        }
+    };
+    if let Some(header) = &group.header {
+        record(header);
+    }
+    for member in &group.members {
+        record(member);
+    }
+    for nested in &group.nested_groups {
+        collect_body_spans(nested, bodies);
+    }
+}
+
+impl EntityLookupIndex {
+    pub(super) fn from_processing_result(processing_result: &ProcessingResult) -> Self {
+        let mut spans = std::collections::HashMap::new();
+        let mut bodies = std::collections::HashMap::new();
+        let mut file_doc_ids = std::collections::HashSet::new();
+        for group in &processing_result.groups {
+            for (entity_id, span) in &group.entity_spans {
+                if span.end_byte > span.start_byte {
+                    spans
+                        .entry(*entity_id)
+                        .or_insert((span.start_byte, span.end_byte));
+                }
+            }
+            collect_body_spans(group, &mut bodies);
+            if group.group_type == cce_types::GroupType::FileDocumentation {
+                if let Some(header) = &group.header {
+                    file_doc_ids.insert(header.id);
+                }
+                for member in &group.members {
+                    file_doc_ids.insert(member.id);
+                }
+            }
+        }
+        Self {
+            spans,
+            bodies,
+            file_doc_ids,
+        }
+    }
+
+    fn span_for(&self, entity_id: EntityId) -> Option<(usize, usize)> {
+        self.spans.get(&entity_id).copied()
+    }
+
+    fn is_file_doc(&self, entity_id: EntityId) -> bool {
+        self.file_doc_ids.contains(&entity_id)
+    }
+
+    fn body_for(&self, entity_id: EntityId) -> Option<(usize, usize)> {
+        self.bodies.get(&entity_id).copied()
+    }
 }
 
 /// Inputs for call pruning.
@@ -105,10 +191,62 @@ impl ResolvedCallsIndex {
 }
 
 impl<'a> IndexTextEnricher<'a> {
+    #[cfg(test)]
     pub fn new(bm25_cleaner: &'a Bm25TextCleaner, calls_prune_enabled: bool) -> Self {
         Self {
             bm25_cleaner,
             calls_prune_enabled,
+            lookup: None,
+        }
+    }
+
+    /// Attach the per-file entity lookup index built once per conversion.
+    pub fn with_lookup_index(
+        bm25_cleaner: &'a Bm25TextCleaner,
+        calls_prune_enabled: bool,
+        lookup: &'a EntityLookupIndex,
+    ) -> Self {
+        Self {
+            bm25_cleaner,
+            calls_prune_enabled,
+            lookup: Some(lookup),
+        }
+    }
+
+    fn entity_span(
+        &self,
+        processing_result: &ProcessingResult,
+        entity_id: EntityId,
+    ) -> Option<(usize, usize)> {
+        match self.lookup {
+            Some(index) => index.span_for(entity_id),
+            None => find_entity_span(processing_result, entity_id),
+        }
+    }
+
+    fn body_span(
+        &self,
+        processing_result: &ProcessingResult,
+        entity_id: EntityId,
+    ) -> Option<(usize, usize)> {
+        match self.lookup {
+            Some(index) => index.body_for(entity_id),
+            None => find_entity_body_span(processing_result, entity_id),
+        }
+    }
+
+    fn is_file_doc_entity(
+        &self,
+        processing_result: &ProcessingResult,
+        entity_id: EntityId,
+    ) -> bool {
+        match self.lookup {
+            Some(index) => index.is_file_doc(entity_id),
+            None => processing_result.groups.iter().any(|group| {
+                group.group_type == cce_types::GroupType::FileDocumentation
+                    && (group.header.as_ref().is_some_and(|h| h.id == entity_id)
+                        || group.members.iter().any(|m| m.id == entity_id))
+            }),
         }
     }
 
@@ -293,19 +431,28 @@ impl<'a> IndexTextEnricher<'a> {
         processing_result: &ProcessingResult,
         source: &str,
     ) -> Option<String> {
-        if processing_result.groups.iter().any(|group| {
-            group.group_type == cce_types::GroupType::FileDocumentation
-                && (group.header.as_ref().is_some_and(|h| h.id == entity_id)
-                    || group.members.iter().any(|m| m.id == entity_id))
-        }) {
+        if self.is_file_doc_entity(processing_result, entity_id) {
             return None;
         }
-        let (span_start, span_end) = find_entity_span(processing_result, entity_id)?;
-        let body_start = confirmed_body_start(source, span_start, span_end)?;
-        if body_start >= span_end {
+        let (span_start, span_end) = self.entity_span(processing_result, entity_id)?;
+        // The AST body range is authoritative where the grammar exposes
+        // one; the line heuristic still skips signature/docstring lines
+        // the AST body includes, so the start is the later of the two
+        // and the slice ends at the AST body end.
+        let ast_body = self.body_span(processing_result, entity_id);
+        let confirmed = confirmed_body_start(source, span_start, span_end);
+        let body_start = match (ast_body, confirmed) {
+            (Some((ast_start, _)), Some(heuristic)) => heuristic.max(ast_start),
+            (Some((ast_start, _)), None) => ast_start,
+            (None, Some(heuristic)) => heuristic,
+            (None, None) => return None,
+        };
+        let slice_end =
+            ast_body.map_or(span_end, |(_, ast_end)| ast_end.clamp(body_start, span_end));
+        if body_start >= slice_end {
             return None;
         }
-        let raw = extract_clean_source(source, body_start, span_end);
+        let raw = extract_clean_source(source, body_start, slice_end);
         let stripped = strip_trailing_closers(&raw);
         let trimmed = stripped.trim();
         if !is_meaningful_code(trimmed) {
@@ -336,11 +483,7 @@ impl<'a> IndexTextEnricher<'a> {
         // full document the template already compressed to ~300 tokens,
         // undoing the cap and splitting one summary into many near-identical
         // chunks. Docs carry no callable behavior, so there is no sidecar.
-        if processing_result.groups.iter().any(|group| {
-            group.group_type == cce_types::GroupType::FileDocumentation
-                && (group.header.as_ref().is_some_and(|h| h.id == entity_id)
-                    || group.members.iter().any(|m| m.id == entity_id))
-        }) {
+        if self.is_file_doc_entity(processing_result, entity_id) {
             return None;
         }
         let cf_facts = processing_result.control_flow.get(entity_id);
@@ -350,9 +493,17 @@ impl<'a> IndexTextEnricher<'a> {
         // behavior; the template already owns that text. Straddling facts
         // are clamped to the code body so re-extraction cannot pull raw
         // documentation back into the sidecar.
-        let entity_span = find_entity_span(processing_result, entity_id);
-        let body_start =
-            entity_span.map(|(span_start, span_end)| code_body_start(source, span_start, span_end));
+        let entity_span = self.entity_span(processing_result, entity_id);
+        let ast_body = self.body_span(processing_result, entity_id);
+        let body_start = entity_span.map(|(span_start, span_end)| {
+            let confirmed = confirmed_body_start(source, span_start, span_end);
+            match (ast_body, confirmed) {
+                (Some((ast_start, _)), Some(heuristic)) => heuristic.max(ast_start).min(span_end),
+                (Some((ast_start, _)), None) => ast_start.min(span_end),
+                (None, Some(heuristic)) => heuristic,
+                (None, None) => code_body_start(source, span_start, span_end),
+            }
+        });
 
         let mut all_fragments: Vec<(usize, usize, String)> = Vec::new();
 

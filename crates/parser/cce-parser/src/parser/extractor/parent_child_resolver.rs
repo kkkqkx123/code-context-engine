@@ -20,7 +20,7 @@ use cce_types::{Entity, EntityId, EntityKind};
 /// 2. For each function-like entity, checks if it's contained within an impl block
 /// 3. Sets the function's parent to the impl block's ID
 pub fn establish_impl_method_relationships(entities: &mut [Entity]) {
-    let impl_blocks: Vec<(EntityId, std::ops::Range<usize>)> = entities
+    let mut impl_blocks: Vec<(EntityId, std::ops::Range<usize>)> = entities
         .iter()
         .filter(|e| matches!(e.kind, EntityKind::InherentImpl | EntityKind::TraitImpl))
         .map(|e| (e.id, e.span.start_byte..e.span.end_byte))
@@ -29,21 +29,20 @@ pub fn establish_impl_method_relationships(entities: &mut [Entity]) {
     if impl_blocks.is_empty() {
         return;
     }
+    // Smallest-first order makes the first containing candidate the
+    // smallest (ties keep original order, as a strict-minimum scan did).
+    impl_blocks.sort_by_key(|(_, range)| range.len());
 
     for entity in entities.iter_mut() {
         if entity.kind.is_function_like() && entity.parent.is_none() {
             let entity_range = entity.span.start_byte..entity.span.end_byte;
 
             let mut best_impl_id = None;
-            let mut best_impl_size = usize::MAX;
 
             for (impl_id, impl_range) in &impl_blocks {
-                if impl_range.start <= entity_range.start
-                    && entity_range.end <= impl_range.end
-                    && impl_range.len() < best_impl_size
-                {
+                if impl_range.start <= entity_range.start && entity_range.end <= impl_range.end {
                     best_impl_id = Some(*impl_id);
-                    best_impl_size = impl_range.len();
+                    break;
                 }
             }
 
@@ -71,25 +70,24 @@ pub fn establish_module_entity_relationships(
     if module_spans.is_empty() {
         return;
     }
+    let mut sorted_modules: Vec<(EntityId, std::ops::Range<usize>)> = module_spans.to_vec();
+    sorted_modules.sort_by_key(|(_, range)| range.len());
 
     for entity in entities.iter_mut() {
         if entity.parent.is_none() && !entity.kind.is_module_like() {
             let entity_range = entity.span.start_byte..entity.span.end_byte;
 
             let mut best_module_id = None;
-            let mut best_module_size = usize::MAX;
 
-            for (module_id, module_range) in module_spans {
+            for (module_id, module_range) in &sorted_modules {
                 if entity.id == *module_id {
                     continue;
                 }
 
-                if module_range.start <= entity_range.start
-                    && entity_range.end <= module_range.end
-                    && module_range.len() < best_module_size
+                if module_range.start <= entity_range.start && entity_range.end <= module_range.end
                 {
                     best_module_id = Some(*module_id);
-                    best_module_size = module_range.len();
+                    break;
                 }
             }
 
@@ -120,7 +118,7 @@ pub fn establish_module_entity_relationships(
 /// are indistinguishable from function-local variables by span alone and
 /// would be misclaimed by enclosing classes.
 pub fn establish_struct_field_relationships(entities: &mut [Entity]) {
-    let containers: Vec<(EntityId, std::ops::Range<usize>)> = entities
+    let mut containers: Vec<(EntityId, std::ops::Range<usize>)> = entities
         .iter()
         .filter(|e| {
             matches!(
@@ -138,6 +136,7 @@ pub fn establish_struct_field_relationships(entities: &mut [Entity]) {
     if containers.is_empty() {
         return;
     }
+    containers.sort_by_key(|(_, range)| range.len());
 
     for entity in entities.iter_mut() {
         if matches!(
@@ -148,15 +147,13 @@ pub fn establish_struct_field_relationships(entities: &mut [Entity]) {
             let entity_range = entity.span.start_byte..entity.span.end_byte;
 
             let mut best_container_id = None;
-            let mut best_container_size = usize::MAX;
 
             for (container_id, container_range) in &containers {
                 if container_range.start <= entity_range.start
                     && entity_range.end <= container_range.end
-                    && container_range.len() < best_container_size
                 {
                     best_container_id = Some(*container_id);
-                    best_container_size = container_range.len();
+                    break;
                 }
             }
 
@@ -206,6 +203,15 @@ pub fn establish_function_scope_relationships(entities: &mut [Entity]) {
     if function_spans.is_empty() && type_spans.is_empty() {
         return;
     }
+    // Combined candidate list, smallest first (stable: function spans
+    // precede type spans at equal length, matching the former two-list
+    // strict-minimum scan where functions won ties).
+    let mut candidates: Vec<(EntityId, std::ops::Range<usize>, bool)> = function_spans
+        .into_iter()
+        .map(|(id, range)| (id, range, false))
+        .chain(type_spans.into_iter().map(|(id, range)| (id, range, true)))
+        .collect();
+    candidates.sort_by_key(|(_, range, _)| range.len());
 
     for entity in entities.iter_mut() {
         if entity.parent.is_some() {
@@ -242,34 +248,13 @@ pub fn establish_function_scope_relationships(entities: &mut [Entity]) {
             entity.kind.is_function_like() || entity.kind == EntityKind::TypeAlias;
 
         let mut best_id = None;
-        let mut best_size = usize::MAX;
-        for (id, range) in &function_spans {
-            if *id == entity_id {
+        for (id, range, is_type) in &candidates {
+            if *id == entity_id || (*is_type && !allow_type_parent) {
                 continue;
             }
-            if range.start <= entity_range.start
-                && entity_range.end <= range.end
-                && range.len() < best_size
-            {
+            if range.start <= entity_range.start && entity_range.end <= range.end {
                 best_id = Some(*id);
-                best_size = range.len();
-            }
-        }
-        // Variables must not parent to type definitions (class attributes);
-        // function-like entities may, so methods claim the class when no
-        // tighter function container applies.
-        if allow_type_parent {
-            for (id, range) in &type_spans {
-                if *id == entity_id {
-                    continue;
-                }
-                if range.start <= entity_range.start
-                    && entity_range.end <= range.end
-                    && range.len() < best_size
-                {
-                    best_id = Some(*id);
-                    best_size = range.len();
-                }
+                break;
             }
         }
 
@@ -342,7 +327,7 @@ pub fn disambiguate_duplicate_siblings(entities: &mut [Entity]) {
 /// Only sets parent on entities that don't already have a parent
 /// (preserving relationships set by `establish_impl_method_relationships`).
 pub fn establish_class_method_relationships(entities: &mut [Entity]) {
-    let containers: Vec<(EntityId, std::ops::Range<usize>)> = entities
+    let mut containers: Vec<(EntityId, std::ops::Range<usize>)> = entities
         .iter()
         .filter(|e| {
             matches!(
@@ -356,21 +341,20 @@ pub fn establish_class_method_relationships(entities: &mut [Entity]) {
     if containers.is_empty() {
         return;
     }
+    containers.sort_by_key(|(_, range)| range.len());
 
     for entity in entities.iter_mut() {
         if entity.kind.is_function_like() && entity.parent.is_none() {
             let entity_range = entity.span.start_byte..entity.span.end_byte;
 
             let mut best_container_id = None;
-            let mut best_container_size = usize::MAX;
 
             for (container_id, container_range) in &containers {
                 if container_range.start <= entity_range.start
                     && entity_range.end <= container_range.end
-                    && container_range.len() < best_container_size
                 {
                     best_container_id = Some(*container_id);
-                    best_container_size = container_range.len();
+                    break;
                 }
             }
 

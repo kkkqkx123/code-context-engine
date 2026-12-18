@@ -6,6 +6,8 @@
 use crate::tree_sitter_query::executor::Capture;
 use cce_types::Span;
 use cce_utils::normalize_whitespace;
+#[cfg(test)]
+use std::sync::Arc;
 use tree_sitter::{Node, Tree};
 
 /// Create a Span from a Capture
@@ -427,7 +429,7 @@ mod tests {
 
     fn create_test_capture(name: &str, start_byte: usize, end_byte: usize) -> Capture {
         Capture {
-            name: name.to_string(),
+            name: Arc::from(name),
             text: "test".to_string(),
             start_byte,
             end_byte,
@@ -507,12 +509,12 @@ fn demo() {
         // Find by exact suffix
         let result = find_capture_by_name(&captures, |name| name.ends_with(".name"));
         assert!(result.is_some());
-        assert_eq!(result.unwrap().name, "entity.function.name");
+        assert_eq!(&*result.unwrap().name, "entity.function.name");
 
         // Find by contains
         let result = find_capture_by_name(&captures, |name| name.contains("class"));
         assert!(result.is_some());
-        assert_eq!(result.unwrap().name, "entity.class.name");
+        assert_eq!(&*result.unwrap().name, "entity.class.name");
 
         // No match
         let result = find_capture_by_name(&captures, |name| name.contains("method"));

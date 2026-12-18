@@ -106,20 +106,56 @@ impl RelationExtractor {
     ) -> Result<Vec<Relation>, TreeSitterQueryError> {
         let mut relations = Vec::new();
 
+        // One traversal for both query types when available; each consumer
+        // falls back to its own execution when its matches are absent.
+        let combined = self
+            .query_executor
+            .execute_combined_query(
+                tree,
+                source,
+                language,
+                &[QueryType::Call, QueryType::Dependency],
+            )
+            .unwrap_or_default();
+        let mut call_matches: Option<Vec<crate::tree_sitter_query::executor::QueryMatch>> = None;
+        let mut dep_matches: Option<Vec<crate::tree_sitter_query::executor::QueryMatch>> = None;
+        for (qt, ms) in combined {
+            match qt {
+                QueryType::Call => call_matches = Some(ms),
+                QueryType::Dependency => dep_matches = Some(ms),
+                _ => {}
+            }
+        }
+
         // Extract call relations
-        let call_relations = self.extract_calls(tree, source, language, entities, file_id)?;
+        let call_relations = self.extract_calls_with_matches(
+            call_matches.as_deref(),
+            tree,
+            source,
+            language,
+            entities,
+            file_id,
+        )?;
         relations.extend(call_relations);
 
         // Extract dependency relations (file-level)
-        let dep_relations = self.extract_dependencies(tree, source, language, entities, file_id)?;
+        let dep_relations = self.extract_dependencies_with_matches(
+            dep_matches.as_deref(),
+            tree,
+            source,
+            language,
+            entities,
+            file_id,
+        )?;
         relations.extend(dep_relations);
 
         Ok(relations)
     }
 
-    /// Extract call relations
-    fn extract_calls(
+    /// Extract call relations, optionally over pre-executed matches.
+    fn extract_calls_with_matches(
         &self,
+        provided: Option<&[crate::tree_sitter_query::executor::QueryMatch]>,
         tree: &Tree,
         source: &str,
         language: &Language,
@@ -133,16 +169,23 @@ impl RelationExtractor {
         {
             return Ok(Vec::new());
         }
-        let matches = self
-            .query_executor
-            .execute_call_query(tree, source, language)?;
+        let owned_matches;
+        let matches: &[crate::tree_sitter_query::executor::QueryMatch] = match provided {
+            Some(m) => m,
+            None => {
+                owned_matches = self
+                    .query_executor
+                    .execute_call_query(tree, source, language)?;
+                &owned_matches
+            }
+        };
 
         // Build entity index for efficient caller lookup
         let entity_index = EntityIndex::new(entities);
 
         let mut relations = Vec::new();
 
-        for mat in &matches {
+        for mat in matches {
             // Ruby mixin declarations parse as calls; the mixin dependency
             // patterns already cover them, so the call-shaped duplicate is
             // dropped (mirrors the shadowed-require filter below).
@@ -171,7 +214,7 @@ impl RelationExtractor {
                 .map(|e| e.name.clone())
                 .collect();
             relations.extend(extract_macro_inner_calls(
-                &matches,
+                matches,
                 &entity_index,
                 language,
                 file_id,
@@ -186,9 +229,10 @@ impl RelationExtractor {
         Ok(relations)
     }
 
-    /// Extract dependency relations
-    fn extract_dependencies(
+    /// Extract dependency relations, optionally over pre-executed matches.
+    fn extract_dependencies_with_matches(
         &self,
+        provided: Option<&[crate::tree_sitter_query::executor::QueryMatch]>,
         tree: &Tree,
         source: &str,
         language: &Language,
@@ -202,14 +246,21 @@ impl RelationExtractor {
         {
             return Ok(Vec::new());
         }
-        let matches = self
-            .query_executor
-            .execute_dependency_query(tree, source, language)?;
+        let owned_matches;
+        let matches: &[crate::tree_sitter_query::executor::QueryMatch] = match provided {
+            Some(m) => m,
+            None => {
+                owned_matches = self
+                    .query_executor
+                    .execute_dependency_query(tree, source, language)?;
+                &owned_matches
+            }
+        };
 
         let entity_index = EntityIndex::new(entities);
         let mut relations = Vec::new();
 
-        for mat in &matches {
+        for mat in matches {
             // Rust `use prefix::{item}` matches carry the prefix and the
             // item as separate captures; compose the full item path first.
             if let Some(composed) = compose_rust_use_list_target(mat) {

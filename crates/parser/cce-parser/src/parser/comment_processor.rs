@@ -126,7 +126,7 @@ impl CommentProcessor {
                         capture.end_point.0,
                         capture.end_point.1,
                     ),
-                    capture_name: capture.name.clone(),
+                    capture_name: capture.name.to_string(),
                 });
             }
         }

@@ -6,6 +6,7 @@ use super::error::{Result, TreeSitterQueryError};
 use crate::tree_sitter_query::loader::{QueryLoader, QueryType};
 
 use cce_types::language::Language;
+use std::sync::Arc;
 use tree_sitter::{Query, QueryCursor, Tree};
 
 /// Query match result
@@ -22,8 +23,9 @@ pub struct QueryMatch {
 /// Capture result
 #[derive(Debug, Clone)]
 pub struct Capture {
-    /// Capture name (e.g., "@entity.function.name")
-    pub name: String,
+    /// Capture name (e.g., "@entity.function.name"). Interned per query
+    /// execution so per-capture clones are reference-count bumps.
+    pub name: Arc<str>,
     /// Capture text
     pub text: String,
     /// Start byte position
@@ -204,6 +206,44 @@ impl QueryExecutor {
         self.execute_query_internal(&query, tree, source)
     }
 
+    /// Execute several query types in a single tree traversal.
+    ///
+    /// The per-type queries are concatenated into one compiled query and
+    /// run once; matches are split back by pattern-index ranges and
+    /// renumbered to match per-type execution. Types the language does
+    /// not support are omitted from the result.
+    pub fn execute_combined_query(
+        &self,
+        tree: &Tree,
+        source: &str,
+        language: &Language,
+        types: &[QueryType],
+    ) -> Result<Vec<(QueryType, Vec<QueryMatch>)>> {
+        let (query, counts) = self.loader.get_combined_query(language, types)?;
+        let all = self.execute_query_internal(&query, tree, source)?;
+        let mut by_pattern: Vec<Vec<QueryMatch>> = counts.iter().map(|_| Vec::new()).collect();
+        let mut ranges = Vec::with_capacity(counts.len());
+        let mut offset = 0usize;
+        for (_, count) in &counts {
+            ranges.push(offset..offset + count);
+            offset += count;
+        }
+        for mat in all {
+            for (slot, range) in ranges.iter().enumerate() {
+                if range.contains(&mat.pattern_index) {
+                    let index = by_pattern[slot].len();
+                    by_pattern[slot].push(QueryMatch {
+                        index,
+                        pattern_index: mat.pattern_index - range.start,
+                        captures: mat.captures,
+                    });
+                    break;
+                }
+            }
+        }
+        Ok(counts.iter().map(|(qt, _)| *qt).zip(by_pattern).collect())
+    }
+
     /// Execute a query and return matches
     ///
     /// # Arguments
@@ -237,6 +277,14 @@ impl QueryExecutor {
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
 
+        // Intern capture names once per execution: thousands of captures
+        // share a handful of names.
+        let interned_names: Vec<Arc<str>> = query
+            .capture_names()
+            .iter()
+            .map(|name| Arc::from(*name))
+            .collect();
+
         let mut results = Vec::new();
 
         while let Some(mat) = matches.next() {
@@ -246,8 +294,8 @@ impl QueryExecutor {
             for capture in mat.captures {
                 let node = capture.node;
 
-                // Get capture name
-                let capture_name = query.capture_names()[capture.index as usize].to_string();
+                // Get capture name (interned)
+                let capture_name = interned_names[capture.index as usize].clone();
 
                 // Get node text
                 let text = node
@@ -351,7 +399,7 @@ impl QueryExecutor {
     pub fn extract_capture_text(matches: &[QueryMatch], capture_name: &str) -> Option<String> {
         for mat in matches {
             for capture in &mat.captures {
-                if capture.name == capture_name {
+                if &*capture.name == capture_name {
                     return Some(capture.text.clone());
                 }
             }
@@ -376,7 +424,7 @@ impl QueryExecutor {
 
         for mat in matches {
             for capture in &mat.captures {
-                if capture.name == capture_name {
+                if &*capture.name == capture_name {
                     texts.push(capture.text.clone());
                 }
             }
@@ -561,7 +609,7 @@ int main() {
             index: 0,
             pattern_index: 0,
             captures: vec![Capture {
-                name: "@entity.function.name".to_string(),
+                name: Arc::from("@entity.function.name"),
                 text: "main".to_string(),
                 start_byte: 0,
                 end_byte: 4,
@@ -584,7 +632,7 @@ int main() {
                 index: 0,
                 pattern_index: 0,
                 captures: vec![Capture {
-                    name: "@entity.function.name".to_string(),
+                    name: Arc::from("@entity.function.name"),
                     text: "foo".to_string(),
                     start_byte: 0,
                     end_byte: 3,
@@ -596,7 +644,7 @@ int main() {
                 index: 1,
                 pattern_index: 0,
                 captures: vec![Capture {
-                    name: "@entity.function.name".to_string(),
+                    name: Arc::from("@entity.function.name"),
                     text: "bar".to_string(),
                     start_byte: 10,
                     end_byte: 13,

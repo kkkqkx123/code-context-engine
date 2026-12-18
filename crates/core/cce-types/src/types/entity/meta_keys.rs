@@ -57,3 +57,11 @@ pub const DESCRIPTOR_ACCESSOR: &str = "descriptor_accessor";
 pub const ACCESSOR_ROLE: &str = "accessor_role";
 
 pub const IMPL_SOURCE_INHERENT: &str = "inherent";
+
+/// Byte offsets of the entity's AST `body` field node, when the grammar
+/// exposes one and it lies inside the entity span. The index-enrichment
+/// body slicing uses these as the authoritative body range, falling back
+/// to line-based heuristics for shapes without a body field.
+pub const BODY_START_BYTE: &str = "body_start_byte";
+
+pub const BODY_END_BYTE: &str = "body_end_byte";

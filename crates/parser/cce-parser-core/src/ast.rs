@@ -169,6 +169,20 @@ impl AstParser {
         content: &str,
         language: &Language,
     ) -> Result<(Tree, AstNode), ParseError> {
+        let tree = self.parse_tree_only(content, language)?;
+        let ast_node = self.convert_node(tree.root_node(), content);
+        Ok((tree, ast_node))
+    }
+
+    /// Parse without converting the tree into owned `AstNode` values.
+    ///
+    /// Callers that only run tree-sitter queries on the tree skip the
+    /// full subtree-text materialization `convert_node` performs.
+    pub fn parse_tree_only(
+        &mut self,
+        content: &str,
+        language: &Language,
+    ) -> Result<Tree, ParseError> {
         // Use custom resolver if set, otherwise fall back to global resolver
         let ts_language = if let Some(resolver) = self.custom_resolver {
             resolver(language)
@@ -187,14 +201,9 @@ impl AstParser {
             .set_language(&ts_language)
             .map_err(|e| ParseError::ast_parsing(format!("Failed to set language: {}", e)))?;
 
-        let tree = self
-            .parser
+        self.parser
             .parse(content, None)
-            .ok_or_else(|| ParseError::ast_parsing("Parsing failed".to_string()))?;
-
-        let ast_node = self.convert_node(tree.root_node(), content);
-
-        Ok((tree, ast_node))
+            .ok_or_else(|| ParseError::ast_parsing("Parsing failed".to_string()))
     }
 
     /// Check if a language is supported for AST parsing.

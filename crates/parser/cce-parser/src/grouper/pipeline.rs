@@ -166,7 +166,9 @@ impl PreprocessingPipeline {
             return self.finish_plugin_groups(groups, parsed_file, result.stats);
         }
         let mut result = result;
-        if drop_import_only_groups(&mut result.groups) > 0 {
+        let dropped_import_only = drop_import_only_groups(&mut result.groups);
+        if dropped_import_only > 0 {
+            result.stats.dropped_import_only_groups += dropped_import_only;
             result.stats.output_groups = result.groups.len();
             result.stats.record_test_partition(&result.groups);
         }
@@ -186,7 +188,7 @@ impl PreprocessingPipeline {
             inject_plugin_entities(&self.plugin_registry, &mut groups, parsed_file);
             groups = apply_plugin_post_group(&self.plugin_registry, groups, parsed_file);
         }
-        drop_import_only_groups(&mut groups);
+        stats.dropped_import_only_groups += drop_import_only_groups(&mut groups);
         let file_source = parsed_file.source.as_ref();
         for group in &mut groups {
             if group.group_type == GroupType::FileDocumentation {
@@ -274,14 +276,22 @@ impl PreprocessingPipeline {
             .filter(|e| e.kind.is_function_like())
             .map(|e| e.id)
             .collect();
-        let filtered_entities: Vec<_> = remaining_entities
-            .into_iter()
-            .filter(|e| !should_skip_low_value_entity(e))
-            .filter(|e| {
-                !(e.kind == EntityKind::Variable
-                    && e.parent.is_some_and(|p| function_like_ids.contains(&p)))
-            })
-            .collect();
+        let mut filtered_entities: Vec<_> = Vec::with_capacity(remaining_entities.len());
+        for entity in remaining_entities {
+            if should_skip_low_value_entity(&entity) {
+                stats.dropped_low_value_entities += 1;
+                continue;
+            }
+            if entity.kind == EntityKind::Variable
+                && entity
+                    .parent
+                    .is_some_and(|p| function_like_ids.contains(&p))
+            {
+                stats.dropped_local_variables += 1;
+                continue;
+            }
+            filtered_entities.push(entity);
+        }
 
         if self.config.enable_class_method_association && !filtered_entities.is_empty() {
             // Identify impl block entities (inherent and trait impls) and their
@@ -331,6 +341,13 @@ impl PreprocessingPipeline {
                     .filter(|e| e.kind == EntityKind::TypeAlias)
                     .map(|e| e.name.as_str())
                     .collect();
+                let entity_by_id: std::collections::HashMap<EntityId, &Entity> =
+                    entities.iter().map(|e| (e.id, e)).collect();
+                let mut alias_id_by_name: std::collections::HashMap<&str, EntityId> =
+                    std::collections::HashMap::new();
+                for e in entities.iter().filter(|e| e.kind == EntityKind::TypeAlias) {
+                    alias_id_by_name.entry(e.name.as_str()).or_insert(e.id);
+                }
 
                 for entity in still_remaining {
                     // Constructors/destructors owned by a parent type belong
@@ -349,6 +366,7 @@ impl PreprocessingPipeline {
                         EntityKind::Constructor | EntityKind::Destructor
                     ) && entity.parent.is_some()
                     {
+                        stats.dropped_owned_ctor_dtor += 1;
                         continue;
                     }
                     if entity.kind.is_impl_block() {
@@ -356,7 +374,7 @@ impl PreprocessingPipeline {
                             .children
                             .iter()
                             .filter_map(|&child_id| {
-                                entities.iter().find(|e| e.id == child_id).cloned()
+                                entity_by_id.get(&child_id).map(|e| (*e).clone())
                             })
                             .filter(|e| e.kind.is_function_like())
                             .collect();
@@ -367,12 +385,7 @@ impl PreprocessingPipeline {
                                 // so the converter produces per-method chunks.
                                 // The parent link must be the alias group id,
                                 // not the alias name, so tracker lookups resolve.
-                                let alias_id = entities
-                                    .iter()
-                                    .find(|e| {
-                                        e.kind == EntityKind::TypeAlias && e.name == entity.name
-                                    })
-                                    .map(|e| e.id);
+                                let alias_id = alias_id_by_name.get(entity.name.as_str()).copied();
                                 for method in methods {
                                     let method_language =
                                         crate::parser::embedded_types::resolve_entity_language(

@@ -32,6 +32,9 @@ pub struct ResolvedEmbeddingConfig {
     pub endpoint_path: String,
     /// Hosts that bypass the provider proxy
     pub no_proxy: Vec<String>,
+    /// Per-model token estimation overrides from the embedding model
+    /// config; installed process-wide at embedder assembly.
+    pub token_estimation: Option<crate::modules::TokenEstimationConfig>,
 }
 
 /// Resolved LLM connection - provider-level settings shared by all LLM services
@@ -244,6 +247,7 @@ impl AppConfig {
             no_proxy: connection.no_proxy.clone(),
             extra_headers: connection.extra_headers.clone(),
             extra_params: self.embedder.extra_params.clone(),
+            token_estimation: model.token_estimation.clone(),
         })
     }
 

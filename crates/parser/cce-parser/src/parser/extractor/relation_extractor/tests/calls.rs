@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 #[test]
 fn test_extract_full_scoped_type_reference() {
@@ -83,7 +84,7 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
         pattern_index: 0,
         captures: vec![
             Capture {
-                name: "call.method.object".to_string(),
+                name: Arc::from("call.method.object"),
                 text: "this".to_string(),
                 start_byte: 0,
                 end_byte: 4,
@@ -91,7 +92,7 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
                 end_point: (0, 4),
             },
             Capture {
-                name: "call.method.function".to_string(),
+                name: Arc::from("call.method.function"),
                 text: "method".to_string(),
                 start_byte: 5,
                 end_byte: 11,
@@ -123,7 +124,7 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
         pattern_index: 0,
         captures: vec![
             Capture {
-                name: "call.method.object".to_string(),
+                name: Arc::from("call.method.object"),
                 text: "self".to_string(),
                 start_byte: 0,
                 end_byte: 4,
@@ -131,7 +132,7 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
                 end_point: (0, 4),
             },
             Capture {
-                name: "call.method.function".to_string(),
+                name: Arc::from("call.method.function"),
                 text: "clone".to_string(),
                 start_byte: 5,
                 end_byte: 10,

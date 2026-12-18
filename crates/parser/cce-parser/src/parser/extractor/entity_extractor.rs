@@ -62,6 +62,11 @@ pub struct EntityExtractor {
     /// Optional plugin registry for the `LangHeuristics` entity-kind hook
     /// (capture names unknown to the built-in mapping).
     heuristics_registry: Option<Arc<cce_plugin::PluginRegistry>>,
+    /// Whether extraction associates doc comments itself. The main parse
+    /// pipeline disables this and associates comments once in its own
+    /// comment stage (which also owns plain-comment behavior facts);
+    /// standalone extraction (embedded blocks) keeps it enabled.
+    associate_comments: bool,
 }
 
 impl EntityExtractor {
@@ -72,6 +77,7 @@ impl EntityExtractor {
             id_counter: Arc::new(AtomicU64::new(0)),
             comment_processor: CommentProcessor::new(),
             heuristics_registry: None,
+            associate_comments: true,
         }
     }
 
@@ -82,6 +88,7 @@ impl EntityExtractor {
             id_counter: Arc::new(AtomicU64::new(0)),
             comment_processor: CommentProcessor::new(),
             heuristics_registry: None,
+            associate_comments: true,
         }
     }
 
@@ -95,7 +102,14 @@ impl EntityExtractor {
             id_counter: Arc::new(AtomicU64::new(0)),
             comment_processor,
             heuristics_registry: None,
+            associate_comments: true,
         }
+    }
+
+    /// Enable or disable in-extraction doc-comment association.
+    pub fn with_comment_association(mut self, enabled: bool) -> Self {
+        self.associate_comments = enabled;
+        self
     }
 
     /// Attach a plugin registry for the `LangHeuristics` entity-kind hook.
@@ -151,7 +165,33 @@ impl EntityExtractor {
         let matches = self
             .query_executor
             .execute_entity_query(tree, source, language)?;
+        self.extract_with_matches(&matches, tree, source, language)
+    }
 
+    /// Execute several query types in one traversal (used by the parse
+    /// pipeline to share a traversal across entity/control-flow/behavior).
+    pub fn execute_query_types(
+        &self,
+        tree: &Tree,
+        source: &str,
+        language: &Language,
+        types: &[crate::tree_sitter_query::loader::QueryType],
+    ) -> Result<
+        Vec<(crate::tree_sitter_query::loader::QueryType, Vec<QueryMatch>)>,
+        TreeSitterQueryError,
+    > {
+        self.query_executor
+            .execute_combined_query(tree, source, language, types)
+    }
+
+    /// Entity extraction over pre-executed query matches.
+    pub fn extract_with_matches(
+        &self,
+        matches: &[QueryMatch],
+        tree: &Tree,
+        source: &str,
+        language: &Language,
+    ) -> Result<Vec<Entity>, TreeSitterQueryError> {
         let mut context = ExtractionContext::new(self.id_counter.clone());
         let mut entities = Vec::new();
         let mut pending_annotations: Vec<String> = Vec::new();
@@ -167,7 +207,7 @@ impl EntityExtractor {
         // span; values carry (name byte offset, name, template entity).
         let mut pending_multiple: PendingMultiple = std::collections::HashMap::new();
 
-        for mat in &matches {
+        for mat in matches {
             if let Some(mut entity) = self.process_match(mat, &mut context, source, language, tree)
             {
                 let main_suffix_is_multiple = capture_module::parser::find_main_capture(mat)
@@ -355,17 +395,15 @@ impl EntityExtractor {
         // This must happen before parent-child resolution to avoid noise.
         filtering::filter_low_value_entities(&mut entities);
 
-        // Fourth pass: associate doc comments with entities
-        // This must happen before parent-child resolution so that doc comments
-        // are available when generating NL descriptions.
-        match self
-            .comment_processor
-            .process(tree, source, language, &mut entities)
+        // Fourth pass: associate doc comments with entities (standalone
+        // extraction only; the main pipeline associates once in its own
+        // comment stage so the comment query runs exactly once per file).
+        if self.associate_comments
+            && let Err(e) = self
+                .comment_processor
+                .process(tree, source, language, &mut entities)
         {
-            Ok(_file_doc) => {}
-            Err(e) => {
-                tracing::warn!("Comment processing failed: {e}");
-            }
+            tracing::warn!("Comment processing failed: {e}");
         }
 
         // Fourth-B pass: derive doc-comment types (Ruby YARD, PHPDoc) now
@@ -495,7 +533,7 @@ impl EntityExtractor {
         let mut descriptor_span: Option<cce_types::Span> = None;
         if language == &Language::JavaScript
             && kind == cce_types::EntityKind::Method
-            && main_capture.name == "entity.method"
+            && &*main_capture.name == "entity.method"
         {
             let pair = tree
                 .root_node()
@@ -593,6 +631,26 @@ impl EntityExtractor {
         }
         entity.name = utils::truncate_entity_name(entity.name);
 
+        // Record the AST body range when the grammar exposes a `body`
+        // field on the captured node; enrichment slices bodies by it.
+        if let Some(node) = tree
+            .root_node()
+            .descendant_for_byte_range(main_capture.start_byte, main_capture.end_byte)
+            && let Some(body) = node.child_by_field_name("body")
+            && body.start_byte() < body.end_byte()
+            && body.start_byte() >= entity.span.start_byte
+            && body.end_byte() <= entity.span.end_byte
+        {
+            entity.set_metadata(
+                cce_types::entity::meta_keys::BODY_START_BYTE,
+                body.start_byte().to_string(),
+            );
+            entity.set_metadata(
+                cce_types::entity::meta_keys::BODY_END_BYTE,
+                body.end_byte().to_string(),
+            );
+        }
+
         // Generic destructuring-source hookup: any `@....source` capture
         // records the provenance expression for pattern-bound variables
         // (`except E as e`, `case x:` against a subject, tuple unpacking
@@ -648,7 +706,7 @@ impl EntityExtractor {
             && let Some(recv) = mat
                 .captures
                 .iter()
-                .find(|c| c.name == "entity.method.receiver")
+                .find(|c| &*c.name == "entity.method.receiver")
         {
             let raw = utils::extract_text_from_source(source, recv.start_byte, recv.end_byte);
             if let Some(rt) = post_processing::receiver_from_capture(raw.trim()) {

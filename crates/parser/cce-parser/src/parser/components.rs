@@ -46,7 +46,7 @@ impl Components {
         Self {
             language_detector: LanguageDetector::new(),
             ast_parser: AstParser::new(),
-            entity_extractor: EntityExtractor::new(),
+            entity_extractor: EntityExtractor::new().with_comment_association(false),
             behavior_extractor: BehaviorExtractor::new(),
             macro_body_extractor: MacroBodyExtractor::new(),
             control_flow_extractor: ControlFlowExtractor::new(),
@@ -62,7 +62,7 @@ impl Components {
         Self {
             language_detector: LanguageDetector::new(),
             ast_parser: AstParser::new(),
-            entity_extractor: EntityExtractor::new(),
+            entity_extractor: EntityExtractor::new().with_comment_association(false),
             behavior_extractor: BehaviorExtractor::new(),
             macro_body_extractor: MacroBodyExtractor::new(),
             control_flow_extractor: ControlFlowExtractor::new(),
@@ -82,7 +82,9 @@ impl Components {
         Self {
             language_detector: LanguageDetector::new(),
             ast_parser: AstParser::new(),
-            entity_extractor: EntityExtractor::new().with_id_seed(seed),
+            entity_extractor: EntityExtractor::new()
+                .with_id_seed(seed)
+                .with_comment_association(false),
             behavior_extractor: BehaviorExtractor::new(),
             macro_body_extractor: MacroBodyExtractor::new(),
             control_flow_extractor: ControlFlowExtractor::new(),
@@ -99,7 +101,9 @@ impl Components {
         Self {
             language_detector: LanguageDetector::new(),
             ast_parser: AstParser::new(),
-            entity_extractor: EntityExtractor::new().with_heuristics_registry(registry.clone()),
+            entity_extractor: EntityExtractor::new()
+                .with_heuristics_registry(registry.clone())
+                .with_comment_association(false),
             behavior_extractor: BehaviorExtractor::new(),
             macro_body_extractor: MacroBodyExtractor::new(),
             control_flow_extractor: ControlFlowExtractor::new(),

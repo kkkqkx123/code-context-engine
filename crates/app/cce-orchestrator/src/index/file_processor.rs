@@ -283,6 +283,13 @@ impl FileProcessor {
                 false,
             );
         }
+        if output.dedup_skipped_entities > 0 {
+            tracing::debug!(
+                file_path,
+                dedup_skipped = output.dedup_skipped_entities,
+                "Entity conversions dropped as duplicate coverage"
+            );
+        }
         if let Some(ref metrics) = self.calls_prune_metrics {
             let stats = &output.prune_stats;
             metrics.record(

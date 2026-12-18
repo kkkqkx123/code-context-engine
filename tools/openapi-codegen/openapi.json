@@ -5448,6 +5448,18 @@
             }
           },
           {
+            "name": "allow_cross_epoch",
+            "in": "path",
+            "description": "Allow a package spanning mismatched data/relation generations.\nAbsent or false means a misaligned package fails fast.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "project_id",
             "in": "path",
             "description": "Project id",
@@ -10423,6 +10435,7 @@
           "symbol_overload_ms",
           "symbol_flat_ms",
           "symbol_cross_file_ms",
+          "propagation_not_converged",
           "export_spool_ms",
           "manifest_ms",
           "batch_overhead_ms",
@@ -10646,6 +10659,11 @@
             "minimum": 0
           },
           "progress_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "propagation_not_converged": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
@@ -14001,10 +14019,13 @@
       },
       "WikiDiffRequest": {
         "type": "object",
-        "description": "Baseline hashes for an incremental invalidation diff.\n\nAn empty baseline means the server-side baseline recorded by the last\nexport or diff; callers pass an explicit list only for one-off compares.",
+        "description": "Baseline hashes for an incremental invalidation diff.\n\nAbsent baseline means the server-side baseline recorded by the last\ndiff; callers pass an explicit list only for one-off compares. An\nexplicit empty list compares against an empty project.",
         "properties": {
           "baseline": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "$ref": "#/components/schemas/WikiFileHash"
             },
@@ -14307,6 +14328,11 @@
             "format": "int64",
             "description": "Epoch of the file inventory and entity catalog (the data generation).\n\nType entities supplemented from metadata share this epoch with the\nfile list, so downstream can join entity → file without a cross-epoch\nmismatch."
           },
+          "entity_total": {
+            "type": "integer",
+            "description": "Selected entities before entity paging and the package cap.",
+            "minimum": 0
+          },
           "epoch_aligned": {
             "type": "boolean",
             "description": "Whether `index_epoch`/`entity_epoch` and `relation_epoch` belong to the\nsame publication. `false` means the relation snapshot lagged the\nactive metadata generation and the package spans two generations."
@@ -14317,6 +14343,11 @@
           },
           "file_count": {
             "type": "integer",
+            "minimum": 0
+          },
+          "file_total": {
+            "type": "integer",
+            "description": "Selected files before file paging.",
             "minimum": 0
           },
           "include_snippets": {

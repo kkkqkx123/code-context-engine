@@ -9,6 +9,8 @@
 use crate::parser::extractor::capture;
 use crate::tree_sitter_query::executor::QueryMatch;
 use cce_types::entity::Entity;
+#[cfg(test)]
+use std::sync::Arc;
 
 /// Leading specifiers that act as modifiers rather than type names.
 const LEADING_SPECIFIERS: &[&str] = &[
@@ -100,7 +102,7 @@ mod tests {
     fn test_match(text: &str) -> QueryMatch {
         QueryMatch {
             captures: vec![Capture {
-                name: "entity.function".to_string(),
+                name: Arc::from("entity.function"),
                 text: text.to_string(),
                 start_byte: 0,
                 end_byte: text.len(),

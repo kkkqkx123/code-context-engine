@@ -5,6 +5,8 @@
 //! depend only on the capture/match data.
 
 use std::collections::{BTreeMap, HashMap};
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::parser::extractor::utils;
@@ -936,7 +938,7 @@ mod tests {
 
     fn make_capture(name: &str, text: &str, start: usize, end: usize) -> Capture {
         Capture {
-            name: name.to_string(),
+            name: Arc::from(name),
             text: text.to_string(),
             start_byte: start,
             end_byte: end,
@@ -954,7 +956,7 @@ mod tests {
         end_row: usize,
     ) -> Capture {
         Capture {
-            name: name.to_string(),
+            name: Arc::from(name),
             text: text.to_string(),
             start_byte: start,
             end_byte: end,

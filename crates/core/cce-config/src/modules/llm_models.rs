@@ -357,6 +357,82 @@ pub struct EmbeddingModelConfig {
     /// Preprocessor configuration
     #[serde(default)]
     pub preprocessor: PreprocessorConfig,
+
+    /// Per-model token estimation overrides. When configured, the host
+    /// installs the resolved estimator (real tokenizer if resolvable)
+    /// process-wide at embedder assembly so chunk budgets count with
+    /// the same rule the embedding provider uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_estimation: Option<TokenEstimationConfig>,
+}
+
+/// Local tokenizer backend selected for an embedding model.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenizerKind {
+    #[default]
+    Auto,
+    Heuristic,
+    Tiktoken,
+    Hf,
+}
+
+/// OpenAI BPE encoding supported by the local tiktoken backend.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TiktokenEncoding {
+    O200kBase,
+    Cl100kBase,
+    P50kBase,
+    P50kEdit,
+    R50kBase,
+}
+
+/// Local tokenizer selection for an embedding model.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TokenizerSpec {
+    /// Backend selector. Defaults to `auto`.
+    #[serde(default)]
+    pub kind: TokenizerKind,
+    /// Required for `kind = "tiktoken"`; the model default is used by `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<TiktokenEncoding>,
+    /// Required for `kind = "hf"`; must be a local regular file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<std::path::PathBuf>,
+    /// Whether the HF tokenizer counts its own special tokens (default: false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_special_tokens: Option<bool>,
+}
+
+/// Per-model token estimation overrides (mirrors the llm-suite profile
+/// shape so TOML configuration is identical on both sides).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TokenEstimationConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cjk_factor: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latin_factor: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_factor: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whitespace_factor: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_unicode_factor: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_overhead: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_overhead: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_pixels_per_token: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_base_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_image_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_overhead: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokenizer: Option<TokenizerSpec>,
 }
 
 impl Default for EmbeddingModelConfig {
@@ -371,6 +447,7 @@ impl Default for EmbeddingModelConfig {
             max_batch_tokens: default_max_batch_tokens(),
             max_item_tokens: default_max_item_tokens(),
             preprocessor: PreprocessorConfig::default(),
+            token_estimation: None,
         }
     }
 }

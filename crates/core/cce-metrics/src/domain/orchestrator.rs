@@ -142,6 +142,14 @@ pub struct IndexQualityMetrics {
     pub vocabulary_entries_truncated_total: LabeledCounter,
     /// The number of files whose text carries a domain terminology table.
     pub vocabulary_files_with_table_total: LabeledCounter,
+    /// Files with at least one chunk truncated by the hard limit.
+    pub truncated_files_total: LabeledCounter,
+    /// Grouper drops by reason (intentional content removal, counted so
+    /// recall regressions can be attributed).
+    pub grouper_dropped_low_value_total: LabeledCounter,
+    pub grouper_dropped_local_variables_total: LabeledCounter,
+    pub grouper_dropped_owned_ctor_dtor_total: LabeledCounter,
+    pub grouper_dropped_import_only_groups_total: LabeledCounter,
 }
 
 impl IndexQualityMetrics {
@@ -171,6 +179,24 @@ impl IndexQualityMetrics {
             ),
             vocabulary_files_with_table_total: registry.counter(
                 "vocabulary_files_with_table_total",
+                &[("project_id", &proj_val)],
+            ),
+            truncated_files_total: registry
+                .counter("truncated_files_total", &[("project_id", &proj_val)]),
+            grouper_dropped_low_value_total: registry.counter(
+                "grouper_dropped_low_value_total",
+                &[("project_id", &proj_val)],
+            ),
+            grouper_dropped_local_variables_total: registry.counter(
+                "grouper_dropped_local_variables_total",
+                &[("project_id", &proj_val)],
+            ),
+            grouper_dropped_owned_ctor_dtor_total: registry.counter(
+                "grouper_dropped_owned_ctor_dtor_total",
+                &[("project_id", &proj_val)],
+            ),
+            grouper_dropped_import_only_groups_total: registry.counter(
+                "grouper_dropped_import_only_groups_total",
                 &[("project_id", &proj_val)],
             ),
         })
@@ -215,6 +241,28 @@ impl IndexQualityMetrics {
         if count > 0 {
             self.dead_letter_truncated_total.add(count as u64);
         }
+    }
+
+    /// Record one file whose chunks were truncated by the hard limit.
+    pub fn record_truncated_file(&self) {
+        self.truncated_files_total.increment();
+    }
+
+    /// Record intentional grouper drops for one file by reason.
+    pub fn record_grouper_drops(
+        &self,
+        low_value: usize,
+        local_variables: usize,
+        owned_ctor_dtor: usize,
+        import_only_groups: usize,
+    ) {
+        self.grouper_dropped_low_value_total.add(low_value as u64);
+        self.grouper_dropped_local_variables_total
+            .add(local_variables as u64);
+        self.grouper_dropped_owned_ctor_dtor_total
+            .add(owned_ctor_dtor as u64);
+        self.grouper_dropped_import_only_groups_total
+            .add(import_only_groups as u64);
     }
 }
 

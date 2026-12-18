@@ -706,6 +706,7 @@ dependencies = [
  "llm-suite-embedding",
  "llm-suite-gateway",
  "llm-suite-rerank",
+ "llm-suite-token",
  "llm-suite-types",
  "serde",
  "serde_json",
