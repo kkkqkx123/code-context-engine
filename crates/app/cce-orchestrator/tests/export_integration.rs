@@ -120,8 +120,6 @@ impl ChunkBuilder {
             bm25_keywords: vec![],
             token_count: self.token_count,
             start_byte: 0,
-            prev_overlap: None,
-            next_overlap: None,
             related_groups: vec![],
             self_contained: false,
             truncated: false,

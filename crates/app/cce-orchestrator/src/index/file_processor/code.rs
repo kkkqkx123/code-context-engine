@@ -39,16 +39,10 @@ impl FileProcessor {
         })?;
 
         // Step 1: Parse file with pre-detected language info
-        let parsed = {
-            let mut coordinator = self.coordinator.lock().map_err(|_| {
-                OrchestratorError::index("parse", "parser coordinator lock poisoned")
-            })?;
-            coordinator.parse_with_language_info(
-                &file_entry.relative_path.to_string_lossy(),
-                content,
-                language_info,
-            )
-        }?;
+        let relative_path = file_entry.relative_path.to_string_lossy().into_owned();
+        let parsed = self.with_coordinator(|coordinator| {
+            coordinator.parse_with_language_info(&relative_path, content, language_info)
+        })?;
 
         // Step 2: Pre-process entities
         let grouper_start = std::time::Instant::now();
@@ -181,16 +175,15 @@ impl FileProcessor {
         })?;
 
         // Step 1: Parse file with pre-detected language info
+        let relative_path = file_entry.relative_path.to_string_lossy().into_owned();
         let (parsed, has_syntax_errors, syntax_diagnostics, syntax_diagnostic_tag) = {
-            let mut coordinator = self.coordinator.lock().map_err(|_| {
-                OrchestratorError::index("parse", "parser coordinator lock poisoned")
-            })?;
-            let (parsed, diagnostics) = coordinator
-                .parse_with_language_info_detailed_with_diagnostics(
-                    &file_entry.relative_path.to_string_lossy(),
+            let (parsed, diagnostics) = self.with_coordinator(|coordinator| {
+                coordinator.parse_with_language_info_detailed_with_diagnostics(
+                    &relative_path,
                     content,
                     language_info,
-                )?;
+                )
+            })?;
             (
                 parsed,
                 diagnostics.has_syntax_errors,

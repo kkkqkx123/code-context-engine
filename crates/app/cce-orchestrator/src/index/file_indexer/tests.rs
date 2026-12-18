@@ -144,6 +144,7 @@ fn test_indexer_with_hash(
                 failed_at: None,
             },
             scan_failures: Vec::new(),
+            retained_bytes: Arc::new(RetainedBytes::new(0)),
         },
         temp,
     )

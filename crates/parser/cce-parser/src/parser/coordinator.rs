@@ -564,6 +564,38 @@ int foo_create(struct foo_t* foo);
         );
     }
 
+    /// A `.c` file routes to the C grammar, but C++ content (here a
+    /// function template) must fall back to the C++ grammar instead of
+    /// indexing an ERROR-riddled tree with the template entity lost.
+    #[test]
+    fn test_coordinator_retries_cpp_in_c_file_with_cpp_grammar() {
+        let code = "template <typename T>\n\
+                    T clamp_value(T v) { return v; }\n\
+                    int plain_add(int a, int b) { return a + b; }\n";
+        let mut coordinator = ParseCoordinator::new();
+        let (parsed, has_syntax_errors) = coordinator
+            .parse_detailed("src/widget.c", code)
+            .expect("cpp-in-c file should parse");
+        assert_eq!(
+            parsed.language,
+            Language::Cpp,
+            "the C++ grammar must win when the C parse carries errors"
+        );
+        assert!(
+            !has_syntax_errors,
+            "the winning C++ parse must be error-free"
+        );
+        let names: Vec<&str> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert!(
+            names.contains(&"clamp_value"),
+            "template function stays reachable after adoption: {names:?}"
+        );
+        assert!(
+            names.contains(&"plain_add"),
+            "plain function stays reachable after adoption: {names:?}"
+        );
+    }
+
     #[test]
     fn test_coordinator_parse_rust_utils_fixture() {
         let mut coordinator = ParseCoordinator::new();

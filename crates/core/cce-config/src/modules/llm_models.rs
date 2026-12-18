@@ -358,10 +358,11 @@ pub struct EmbeddingModelConfig {
     #[serde(default)]
     pub preprocessor: PreprocessorConfig,
 
-    /// Per-model token estimation overrides. When configured, the host
-    /// installs the resolved estimator (real tokenizer if resolvable)
-    /// process-wide at embedder assembly so chunk budgets count with
-    /// the same rule the embedding provider uses.
+    /// Per-model token estimation overrides. At embedder assembly the
+    /// resolved estimator (real tokenizer if resolvable) is derived
+    /// from this configuration and injected into chunk budgets,
+    /// summary generation, and query annotation, so every pricing
+    /// surface counts with the same rule the embedding provider uses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_estimation: Option<TokenEstimationConfig>,
 }

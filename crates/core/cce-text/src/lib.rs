@@ -5,7 +5,10 @@ pub mod segment;
 pub mod text_cleaner;
 pub mod tokenizer;
 
-pub use budget::{ChunkUnit, split_to_fit, suffix_start_for_cost, truncate_to_cost};
+pub use budget::{
+    ChunkUnit, split_to_fit, split_to_fit_with, suffix_start_for_cost, suffix_start_for_cost_with,
+    truncate_to_cost, truncate_to_cost_with,
+};
 pub use cce_utils::text::{ceil_char_boundary, find_case_insensitive, floor_char_boundary};
 pub use segment::{
     MAX_TOKENIZE_CHARS, MixedToken, english_plural_variant, expand_with_plural_variants,

@@ -8,6 +8,9 @@
 //! - FileEntry creation
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::content::RetainedBytes;
 
 use crate::error::Result;
 use crate::models::FileEntry;
@@ -50,6 +53,9 @@ impl FileProcessorConfig {
 /// File processor for reading and analyzing file content
 pub struct FileProcessor {
     config: FileProcessorConfig,
+    /// Scan-retained bytes cache, when the caller bounded one. Files
+    /// read whole for hashing are retained for the processing phase.
+    retained_bytes: Option<Arc<RetainedBytes>>,
 }
 
 impl FileProcessor {
@@ -57,12 +63,28 @@ impl FileProcessor {
     pub fn new() -> Self {
         Self {
             config: FileProcessorConfig::default(),
+            retained_bytes: None,
         }
+    }
+
+    /// Attach the scan-retained bytes cache. Files read whole for the
+    /// scan fingerprint are retained for ready-form consumption.
+    pub fn with_retained_bytes(mut self, retained: Arc<RetainedBytes>) -> Self {
+        self.retained_bytes = Some(retained);
+        self
+    }
+
+    /// The attached retained-bytes cache handle, if any.
+    pub fn retained_bytes_handle(&self) -> Option<Arc<RetainedBytes>> {
+        self.retained_bytes.clone()
     }
 
     /// Create a new file processor with custom configuration
     pub fn with_config(config: FileProcessorConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            retained_bytes: None,
+        }
     }
 
     /// Process a single file and create FileEntry
@@ -111,7 +133,11 @@ impl FileProcessor {
         } else {
             let content =
                 std::fs::read(path).map_err(|e| Self::io_error("failed to read file", path, e))?;
-            (calculate_hash(&content), content)
+            let hash = calculate_hash(&content);
+            if let Some(retained) = &self.retained_bytes {
+                retained.retain(path, &hash, content.clone());
+            }
+            (hash, content)
         };
 
         Ok(Self::build_entry(

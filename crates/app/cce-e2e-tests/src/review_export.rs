@@ -478,19 +478,6 @@ fn render_chunking_file(chunks: &[cce_parser::ast_to_nl::chunker::ChunkedResult]
             out.push_str(&format!("related: {}\n", rel_str.join(", ")));
         }
 
-        if let Some(o) = &chunk.prev_overlap {
-            out.push_str(&format!(
-                "prev_overlap: {} tokens from {}\n",
-                o.token_count, o.source_chunk_id
-            ));
-        }
-        if let Some(o) = &chunk.next_overlap {
-            out.push_str(&format!(
-                "next_overlap: {} tokens from {}\n",
-                o.token_count, o.source_chunk_id
-            ));
-        }
-
         out.push('\n');
         out.push_str(&chunk.text);
         out.push('\n');

@@ -2,11 +2,11 @@ use std::path::Path;
 
 use crate::grouper::EntityGroup;
 use crate::grouper::types::GroupType;
-use cce_text::truncate_to_cost;
+use cce_text::truncate_to_cost_with;
 use cce_types::ConversionResult;
 use cce_types::entity::{EntityId, EntityKind};
 
-use super::boundary::{ChunkSegment, NlEntityBoundary, SplitReason, cost, unit};
+use super::boundary::{ChunkSegment, NlEntityBoundary, SplitReason, cost_with, unit};
 use super::result::{
     ChunkMetadata, ChunkPath, ChunkedResult, CodeSpecificMetadata, SourceSpanKind,
 };
@@ -363,6 +363,7 @@ impl ChunkBuilder {
         segment_text: &str,
         parent: Option<&str>,
         path: ChunkPath,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
     ) -> Option<String> {
         let first_line = segment_text.lines().next().unwrap_or_default();
         let owner = Self::resolve_owner(group, parent);
@@ -386,7 +387,7 @@ impl ChunkBuilder {
                 continue;
             }
             let identity = Self::identity_line(kind, &qualified);
-            let identity = truncate_to_cost(&identity, unit, IDENTITY_COST_CAP);
+            let identity = truncate_to_cost_with(&identity, unit, IDENTITY_COST_CAP, estimator);
             if identity.trim().is_empty() {
                 continue;
             }
@@ -408,15 +409,19 @@ impl ChunkBuilder {
     /// names members inside the body text and is already covered by the
     /// body budget, so it needs no extra room here. The separator is
     /// measured in the path unit instead of using a fixed constant.
-    pub(crate) fn decoration_allowance(group: &EntityGroup, path: ChunkPath) -> usize {
+    pub(crate) fn decoration_allowance(
+        group: &EntityGroup,
+        path: ChunkPath,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
+    ) -> usize {
         let first_line = format!("{} ({}).\n", group.name, group.kind.kind_label());
         let first = if path == ChunkPath::Embedding {
-            cost(&first_line, path)
+            cost_with(&first_line, path, estimator)
         } else {
             0
         };
-        let separator = cost("\n\n", path);
-        let mut continuation = cost(&first_line, path).saturating_add(separator);
+        let separator = cost_with("\n\n", path, estimator);
+        let mut continuation = cost_with(&first_line, path, estimator).saturating_add(separator);
         for id in group.all_entity_ids() {
             let Some((name, kind)) = Self::entity_name_and_kind(group, id) else {
                 continue;
@@ -430,8 +435,9 @@ impl ChunkBuilder {
                 format!("{}.{}", group.name, name)
             };
             let identity = Self::identity_line(kind, &qualified);
-            let capped = truncate_to_cost(&identity, unit(path), IDENTITY_COST_CAP);
-            continuation = continuation.max(cost(capped, path).saturating_add(separator));
+            let capped = truncate_to_cost_with(&identity, unit(path), IDENTITY_COST_CAP, estimator);
+            continuation =
+                continuation.max(cost_with(capped, path, estimator).saturating_add(separator));
         }
         first.max(continuation)
     }
@@ -838,8 +844,8 @@ impl ChunkBuilder {
             (Some(ctx.group.name.to_string()), ctx.keywords.to_vec())
         };
         let text_len = text.len();
-        let word_count = cost(&text, ChunkPath::Bm25);
-        let token_count = cost(&text, ctx.path);
+        let word_count = cost_with(&text, ChunkPath::Bm25, ctx.estimator);
+        let token_count = cost_with(&text, ctx.path, ctx.estimator);
         let fragment_info = Self::fragment_test_info(ctx.group, &content_entity_ids);
 
         ChunkedResult {
@@ -855,8 +861,6 @@ impl ChunkBuilder {
             token_count,
             start_byte: 0,
             end_byte: text_len,
-            prev_overlap: None,
-            next_overlap: None,
             related_groups: tracker.get_related_groups(&ctx.group.group_id),
             self_contained: false,
             truncated: false,
@@ -905,6 +909,7 @@ impl ChunkBuilder {
         keywords: &[String],
         nl_boundaries: &[NlEntityBoundary],
         header_ctx: Option<SegmentHeaderContext>,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
     ) -> Vec<ChunkedResult> {
         let total = segments.len();
         let is_fragment = total > 1;
@@ -1003,6 +1008,7 @@ impl ChunkBuilder {
                         &segment_text,
                         parent.as_deref(),
                         path,
+                        estimator,
                     ) {
                         segment_text = prefix + &segment_text;
                     } else {
@@ -1104,8 +1110,8 @@ impl ChunkBuilder {
                     segment_text =
                         super::boundary::ensure_single_trailing_file_role(&segment_text, file_path);
                 }
-                let word_count = cost(&segment_text, ChunkPath::Bm25);
-                let token_count = cost(&segment_text, path);
+                let word_count = cost_with(&segment_text, ChunkPath::Bm25, estimator);
+                let token_count = cost_with(&segment_text, path, estimator);
 
                 let self_contained = path == ChunkPath::Embedding
                     && (first_content_entity_id(
@@ -1178,8 +1184,6 @@ impl ChunkBuilder {
                     token_count,
                     start_byte: segment.boundary.start_byte,
                     end_byte: segment.boundary.end_byte,
-                    prev_overlap: None,
-                    next_overlap: None,
                     related_groups: related_groups.clone(),
                     self_contained,
                     truncated: false,
@@ -1215,7 +1219,6 @@ impl ChunkBuilder {
                                     None
                                 },
                                 pattern_info: serde_json::to_string(&group.pattern_info).ok(),
-                                ..Default::default()
                             },
                         );
                         set_source_coverage(&mut meta, source_ranges, source_span_kind);
@@ -1248,7 +1251,7 @@ impl ChunkBuilder {
                 None,
             );
 
-        let token_count = cost(&ctx.text, ctx.path);
+        let token_count = cost_with(&ctx.text, ctx.path, ctx.estimator);
         let states_topic = Self::states_own_topic(&ctx.text);
         let text = ctx.text;
 
@@ -1308,8 +1311,6 @@ impl ChunkBuilder {
             token_count,
             start_byte: 0,
             end_byte: ctx.end_byte,
-            prev_overlap: None,
-            next_overlap: None,
             related_groups: ctx.related_groups,
             self_contained,
             truncated: false,

@@ -45,14 +45,7 @@ mod tests {
     }
 
     fn make_capture(name: &str, text: &str) -> Capture {
-        Capture {
-            name: Arc::from(name),
-            text: text.to_string(),
-            start_byte: 0,
-            end_byte: text.len(),
-            start_point: (0, 0),
-            end_point: (0, 0),
-        }
+        Capture::synthetic(Arc::from(name), text, 0, text.len(), (0, 0), (0, 0))
     }
 
     #[test]

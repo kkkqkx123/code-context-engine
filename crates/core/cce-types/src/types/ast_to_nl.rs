@@ -35,7 +35,7 @@ pub mod split_reason;
 pub use chunk_path::ChunkPath;
 pub use chunked::{
     ChunkContentType, ChunkMetadata, ChunkedResult, CodeSpecificMetadata, DocumentSpecificMetadata,
-    GroupRelation, GroupRelationType, OverlapRegion, OverlapType, SourceSpanKind,
+    GroupRelation, GroupRelationType, SourceSpanKind,
 };
 pub use file_category::FileCategory;
 pub use group_conversions::GroupConversions;

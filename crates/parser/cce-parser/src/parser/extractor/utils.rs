@@ -428,14 +428,14 @@ mod tests {
     use cce_types::language::Language;
 
     fn create_test_capture(name: &str, start_byte: usize, end_byte: usize) -> Capture {
-        Capture {
-            name: Arc::from(name),
-            text: "test".to_string(),
+        Capture::synthetic(
+            Arc::from(name),
+            "test",
             start_byte,
             end_byte,
-            start_point: (0, 0),
-            end_point: (0, 4),
-        }
+            (0, 0),
+            (0, 4),
+        )
     }
 
     #[test]

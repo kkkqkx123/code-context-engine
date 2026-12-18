@@ -244,10 +244,31 @@ impl IndexOrchestrator {
             } else {
                 options
             };
+            // Baseline for batch-level (infrastructure) errors: per-file
+            // processing failures inside the waves must not abort the loop,
+            // but a wave-level entity failure is captured against this mark
+            // and stops the batch below.
+            let errors_before_batch = ctx.errors.total();
             let mut batch_result = BatchResult::default();
+            // Per-file state projections cover only the files that actually
+            // produced results; failed files stay at their initial state so
+            // a resume can retry them. Accumulated wave by wave as files land.
+            let mut success_paths: Vec<PathBuf> = Vec::new();
+            // Wave-level landing: the relation spool append, entity-row
+            // commit, Parsing phase mark, summaries and export chunks all
+            // commit per wave, so parsed files and grouping results release
+            // at wave end instead of accumulating across the manifest
+            // batch. Chunks still accumulate into the batch result for the
+            // deferred vector/BM25 staging cadence below, and the
+            // checkpoint batch boundary still advances only when the whole
+            // batch completes. A wave whose entity commit fails stops the
+            // batch with the boundary unadvanced; already-landed waves
+            // replay idempotently on resume (entity upserts, spool rebuilt
+            // per run, file checkpoint rows overwritten by path).
+            let mut entity_store_ok = true;
             for (start, end) in waves {
                 let wave_started = Instant::now();
-                let wave_result = self
+                let mut wave_result = self
                     .process_batch_with_mode(
                         &batch[start..end],
                         batch_idx,
@@ -256,100 +277,277 @@ impl IndexOrchestrator {
                         &recovered_parsed,
                         checkpoint_manager.clone(),
                         &operation_id,
+                        ctx.file_indexer.retained_bytes(),
                     )
                     .await;
                 ctx.stages.batch_process_ms += wave_started.elapsed().as_millis() as u64;
+
+                let wave_parsed = std::mem::take(&mut wave_result.parsed_files);
+                let wave_processing = std::mem::take(&mut wave_result.processing_results);
+                let wave_succeeded: HashSet<&str> =
+                    wave_parsed.iter().map(|pf| pf.path.as_str()).collect();
+                let wave_success_paths: Vec<PathBuf> = batch[start..end]
+                    .iter()
+                    .map(|entry| entry.path.clone())
+                    .filter(|path| wave_succeeded.contains(path.to_string_lossy().as_ref()))
+                    .collect();
+                success_paths.extend(wave_success_paths.iter().cloned());
+
+                let spool_started = Instant::now();
+                if let Some(spool) = ctx.relation_spool.as_mut() {
+                    for parsed in &wave_parsed {
+                        // Build-config files are injected later as synthetic
+                        // `Module` nodes with `config -> dependency` edges.
+                        // Their document-pipeline placeholder carries no
+                        // entities and would create a duplicate spool entry
+                        // that is later overwritten by path key, inflating
+                        // replay counts. Skip them here and let
+                        // `build_and_publish_relations` supply the single
+                        // canonical entry.
+                        let file_name = cce_types::path::file_name_str(&parsed.path);
+                        if cce_types::path::is_build_config_name(file_name) {
+                            continue;
+                        }
+                        let write_started = Instant::now();
+                        spool.append(parsed).map_err(|error| {
+                            OrchestratorError::index(
+                                "relation_build_spool",
+                                format!("Failed to store relation input: {error}"),
+                            )
+                        })?;
+                        ctx.stages.relation_spool_write_ms +=
+                            write_started.elapsed().as_millis() as u64;
+                    }
+                }
+                ctx.stages.relation_spool_ms += spool_started.elapsed().as_millis() as u64;
+
+                // Mark this wave's files as completing the Parsing phase.
+                let wave_state_started = Instant::now();
+                self.state_tracker
+                    .mark_phase_complete(&wave_success_paths, IndexPhase::Parsing)
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, "State tracking operation failed");
+                    });
+                ctx.stages.state_projection_ms += wave_state_started.elapsed().as_millis() as u64;
+
+                // Entity rows commit per wave before any derived write of
+                // this wave: vectors and BM25 resolve their entity links
+                // from these rows, so continuing after an entity failure
+                // only amplifies one fault into entity-mapping errors.
+                let mut wave_entity_ok = true;
+                let entity_started = Instant::now();
+                if !wave_parsed.is_empty() {
+                    ctx.stages.entity_store_calls += 1;
+                    if let Err(error) = self.storage.store_parsed_files(&wave_parsed).await {
+                        wave_entity_ok = false;
+                        entity_store_ok = false;
+                        tracing::error!(
+                            error = %error,
+                            batch = batch_num,
+                            "Failed to persist ordinary entity generation; skipping vector/BM25 for this batch"
+                        );
+                        ctx.errors.push(format!(
+                            "Entity storage failed for batch {}: {}",
+                            batch_num, error
+                        ));
+                    }
+                }
+                ctx.stages.entity_store_ms += entity_started.elapsed().as_millis() as u64;
+
+                if wave_entity_ok {
+                    // Summaries and export spool land with the wave, while
+                    // its parsed files are still resident. Skipped without
+                    // an exporter and when this wave's entity rows did not
+                    // commit: the batch stops below and a resume replays
+                    // it, so spending LLM calls on summaries that cannot
+                    // be linked yet only wastes budget.
+                    let mut file_summary_map: HashMap<String, cce_parser::summary::FileSummary> =
+                        HashMap::new();
+                    if self.nl_exporter.is_some()
+                        && options.store_summaries
+                        && !wave_parsed.is_empty()
+                    {
+                        self.state_tracker
+                            .mark_phase_complete(&wave_success_paths, IndexPhase::SummaryGenerating)
+                            .await
+                            .unwrap_or_else(|e| {
+                                tracing::warn!(error = %e, "State tracking operation failed");
+                            });
+
+                        let summary_state_started = Instant::now();
+                        for path in &wave_success_paths {
+                            self.state_tracker
+                                .update_module_state(
+                                    path,
+                                    ModuleType::Summary,
+                                    ModuleUpdateState::Updating,
+                                )
+                                .await
+                                .unwrap_or_else(|e| {
+                                    tracing::warn!(error = %e, "State tracking operation failed");
+                                });
+                        }
+                        ctx.stages.state_projection_ms +=
+                            summary_state_started.elapsed().as_millis() as u64;
+
+                        let summary_started = Instant::now();
+                        let summaries: Vec<cce_parser::summary::FileSummary> =
+                            if wave_processing.len() == wave_parsed.len() {
+                                self.summary_generator
+                                    .generate_batch_with_groups(&wave_parsed, &wave_processing)
+                                    .await
+                            } else {
+                                self.summary_generator.generate_batch(&wave_parsed).await
+                            };
+                        ctx.stages.summary_ms += summary_started.elapsed().as_millis() as u64;
+
+                        for (pf, summary) in wave_parsed.iter().zip(summaries.iter()) {
+                            file_summary_map.insert(pf.path.clone(), summary.clone());
+                        }
+
+                        // Persist the generated summaries into the file
+                        // checkpoints so a resumed run reuses them for the
+                        // final NL document export instead of regenerating.
+                        let summary_config_fingerprint = self
+                            .summary_config
+                            .as_ref()
+                            .map(cce_export::config_fingerprint);
+                        if let Some(cm) = &checkpoint_manager {
+                            let entries: Vec<(
+                                String,
+                                cce_parser::summary::FileSummary,
+                                Option<String>,
+                            )> = wave_parsed
+                                .iter()
+                                .zip(summaries.iter())
+                                .map(|(pf, summary)| {
+                                    (
+                                        pf.path.clone(),
+                                        summary.clone(),
+                                        crate::operation::checkpoint::plugin_fingerprint_for(
+                                            pf.language,
+                                        ),
+                                    )
+                                })
+                                .collect();
+                            crate::operation::checkpoint::persist_summaries_to_checkpoints(
+                                cm,
+                                &operation_id,
+                                batch_idx as u32,
+                                &entries,
+                                summary_config_fingerprint,
+                            )
+                            .await
+                            .map_err(OrchestratorError::Storage)?;
+                        }
+
+                        // A permanent model failure keeps the rule-based
+                        // text (already in the export map above) but must
+                        // not masquerade as a clean Summary success: those
+                        // files dead-letter with zero retries so a resume
+                        // re-picks them after the config/key is fixed.
+                        // Transient fallbacks and clean generations mark
+                        // success; degraded counting happens in the
+                        // per-file loop.
+                        let outcome_started = Instant::now();
+                        for path in &wave_success_paths {
+                            let outcome = file_summary_map
+                                .get(path.to_string_lossy().as_ref())
+                                .map(|s| s.outcome.clone());
+                            match outcome {
+                                Some(cce_parser::summary::SummaryOutcome::Failed {
+                                    code,
+                                    message,
+                                }) => {
+                                    let failure = TrackerFailure {
+                                        message,
+                                        code: Some(code),
+                                        retryable: false,
+                                    };
+                                    self.state_tracker
+                                        .mark_failed(path, ModuleType::Summary, failure)
+                                        .await
+                                        .unwrap_or_else(|e| {
+                                            tracing::warn!(
+                                                error = %e,
+                                                "State tracking operation failed"
+                                            );
+                                        });
+                                }
+                                _ => {
+                                    if matches!(
+                                        outcome,
+                                        Some(cce_parser::summary::SummaryOutcome::Fallback { .. })
+                                    ) {
+                                        ctx.total_degraded += 1;
+                                    }
+                                    self.state_tracker
+                                        .mark_success(path, ModuleType::Summary)
+                                        .await
+                                        .unwrap_or_else(|e| {
+                                            tracing::warn!(
+                                                error = %e,
+                                                "State tracking operation failed"
+                                            );
+                                        });
+                                }
+                            }
+                        }
+                        ctx.stages.state_projection_ms +=
+                            outcome_started.elapsed().as_millis() as u64;
+                    }
+
+                    // Export chunks land with the wave; documents are
+                    // exported once all batches complete and the relation
+                    // index is finalized, so relation enhancement is active.
+                    let export_spool_started = Instant::now();
+                    if self.nl_exporter.is_some() {
+                        let Some(spool) = ctx.export_spool.as_mut() else {
+                            return Err(OrchestratorError::index(
+                                "export_spool",
+                                "export spool missing for batch chunk accumulation",
+                            ));
+                        };
+                        let mut chunks_by_file: HashMap<String, Vec<_>> = HashMap::new();
+                        for chunk in &wave_result.chunks {
+                            chunks_by_file
+                                .entry(chunk.metadata.file_path.clone())
+                                .or_default()
+                                .push(chunk.clone());
+                        }
+                        for (file_path, chunks) in chunks_by_file {
+                            let summary = file_summary_map.get(&file_path).cloned();
+                            spool.append(&file_path, chunks, summary).map_err(|error| {
+                                OrchestratorError::index(
+                                    "export_spool",
+                                    format!(
+                                        "Failed to spool export chunks for {file_path}: {error}"
+                                    ),
+                                )
+                            })?;
+                        }
+                    }
+                    ctx.stages.export_spool_ms += export_spool_started.elapsed().as_millis() as u64;
+                }
+
+                // Parsed files and grouping results release here; chunks
+                // and scalar counts fold into the batch accumulator.
                 batch_result.merge(wave_result);
+                if !wave_entity_ok {
+                    break;
+                }
             }
             ctx.errors.extend(batch_result.errors);
             ctx.total_skipped_permanent += batch_result.skipped_permanent.len();
-            // Baseline for batch-level (infrastructure) errors: per-file
-            // processing failures are merged above and must not abort the loop.
-            let errors_before_batch = ctx.errors.total();
-
-            // Per-file state projections must cover only the files that
-            // actually produced results; failed files stay at their initial
-            // state so a resume can retry them.
-            let succeeded: HashSet<&str> = batch_result
-                .parsed_files
-                .iter()
-                .map(|pf| pf.path.as_str())
-                .collect();
-            let success_paths: Vec<_> = batch_paths
-                .iter()
-                .filter(|p| succeeded.contains(p.to_string_lossy().as_ref()))
-                .cloned()
-                .collect();
             ctx.total_indexed += batch_result.success_count;
             ctx.total_failed += batch_result.failed_count;
             ctx.total_degraded += batch_result.degraded_files;
             ctx.total_entities += batch_result.entity_count;
-            let spool_started = Instant::now();
-            if let Some(spool) = ctx.relation_spool.as_mut() {
-                for parsed in &batch_result.parsed_files {
-                    // Build-config files are injected later as synthetic `Module`
-                    // nodes with `config -> dependency` edges. Their document-pipeline
-                    // placeholder carries no entities and would create a duplicate
-                    // spool entry that is later overwritten by path key, inflating
-                    // replay counts. Skip them here and let `build_and_publish_relations`
-                    // supply the single canonical entry.
-                    let file_name = cce_types::path::file_name_str(&parsed.path);
-                    if cce_types::path::is_build_config_name(file_name) {
-                        continue;
-                    }
-                    let write_started = Instant::now();
-                    spool.append(parsed).map_err(|error| {
-                        OrchestratorError::index(
-                            "relation_build_spool",
-                            format!("Failed to store relation input: {error}"),
-                        )
-                    })?;
-                    ctx.stages.relation_spool_write_ms +=
-                        write_started.elapsed().as_millis() as u64;
-                }
-            }
-            ctx.stages.relation_spool_ms += spool_started.elapsed().as_millis() as u64;
-
-            // Mark batch as completing Parsing phase (after actual processing)
-            let state_started = Instant::now();
-            self.state_tracker
-                .mark_phase_complete(&success_paths, IndexPhase::Parsing)
-                .await
-                .unwrap_or_else(|e| {
-                    tracing::warn!(error = %e, "State tracking operation failed");
-                });
-            ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
 
             let progress_started = Instant::now();
             self.progress.set_total(ctx.total_files);
             ctx.stages.progress_ms += progress_started.elapsed().as_millis() as u64;
-
-            // Store results immediately. Entity rows must commit before any
-            // derived write: vectors and BM25 resolve their entity links from
-            // these rows, so continuing after an entity failure only amplifies
-            // one fault into entity-mapping errors downstream.
-            let mut entity_store_ok = true;
-            let stage_started = Instant::now();
-            if !batch_result.parsed_files.is_empty() {
-                ctx.stages.entity_store_calls += 1;
-                if let Err(error) = self
-                    .storage
-                    .store_parsed_files(&batch_result.parsed_files)
-                    .await
-                {
-                    entity_store_ok = false;
-                    tracing::error!(
-                        error = %error,
-                        batch = batch_num,
-                        "Failed to persist ordinary entity generation; skipping vector/BM25 for this batch"
-                    );
-                    ctx.errors.push(format!(
-                        "Entity storage failed for batch {}: {}",
-                        batch_num, error
-                    ));
-                }
-            }
-            ctx.stages.entity_store_ms += stage_started.elapsed().as_millis() as u64;
             if entity_store_ok {
                 // Resolve only the ids this batch's chunks reference. The map
                 // is replaced every batch instead of accumulating across the
@@ -715,179 +913,6 @@ impl IndexOrchestrator {
             // relation graph is only built after every batch finishes
             // (`build_and_publish_relations`), and state must reflect the
             // build result, not its anticipation.
-
-            // Build file_path -> summary map for NL document export
-            let mut file_summary_map: HashMap<String, cce_parser::summary::FileSummary> =
-                HashMap::new();
-
-            // Generate summaries for this batch as NL document export input.
-            // Skipped without an exporter (no consumer remains) and when
-            // entity rows did not commit: the batch stops below and a resume
-            // replays it, so spending LLM calls on summaries that cannot be
-            // linked yet only wastes budget.
-            if self.nl_exporter.is_some()
-                && options.store_summaries
-                && entity_store_ok
-                && !batch_result.parsed_files.is_empty()
-            {
-                // Mark phase as SummaryGenerating
-                self.state_tracker
-                    .mark_phase_complete(&success_paths, IndexPhase::SummaryGenerating)
-                    .await
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(error = %e, "State tracking operation failed");
-                    });
-
-                // Mark all files as updating Summary module
-                let state_started = Instant::now();
-                for path in &success_paths {
-                    self.state_tracker
-                        .update_module_state(path, ModuleType::Summary, ModuleUpdateState::Updating)
-                        .await
-                        .unwrap_or_else(|e| {
-                            tracing::warn!(error = %e, "State tracking operation failed");
-                        });
-                }
-                ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
-
-                let stage_started = Instant::now();
-                let summaries: Vec<cce_parser::summary::FileSummary> =
-                    if batch_result.processing_results.len() == batch_result.parsed_files.len() {
-                        self.summary_generator
-                            .generate_batch_with_groups(
-                                &batch_result.parsed_files,
-                                &batch_result.processing_results,
-                            )
-                            .await
-                    } else {
-                        self.summary_generator
-                            .generate_batch(&batch_result.parsed_files)
-                            .await
-                    };
-                ctx.stages.summary_ms += stage_started.elapsed().as_millis() as u64;
-
-                // Populate summary map for NL document export
-                for (pf, summary) in batch_result.parsed_files.iter().zip(summaries.iter()) {
-                    file_summary_map.insert(pf.path.clone(), summary.clone());
-                }
-
-                // Persist the generated summaries into the file checkpoints so a
-                // resumed run reuses them for the final NL document export
-                // instead of regenerating them.
-                let summary_config_fingerprint = self
-                    .summary_config
-                    .as_ref()
-                    .map(cce_export::config_fingerprint);
-                if let Some(cm) = &checkpoint_manager {
-                    let entries: Vec<(String, cce_parser::summary::FileSummary, Option<String>)> =
-                        batch_result
-                            .parsed_files
-                            .iter()
-                            .zip(summaries.iter())
-                            .map(|(pf, summary)| {
-                                (
-                                    pf.path.clone(),
-                                    summary.clone(),
-                                    crate::operation::checkpoint::plugin_fingerprint_for(
-                                        pf.language,
-                                    ),
-                                )
-                            })
-                            .collect();
-                    crate::operation::checkpoint::persist_summaries_to_checkpoints(
-                        cm,
-                        &operation_id,
-                        batch_idx as u32,
-                        &entries,
-                        summary_config_fingerprint,
-                    )
-                    .await
-                    .map_err(OrchestratorError::Storage)?;
-                }
-
-                // A permanent model failure keeps the rule-based text
-                // (already in the export map above) but must not masquerade
-                // as a clean Summary success: those files dead-letter with
-                // zero retries so a resume re-picks them after the
-                // config/key is fixed. Transient fallbacks and clean
-                // generations mark success; degraded counting happens
-                // in the per-file loop.
-                let state_started = Instant::now();
-                for path in &success_paths {
-                    let outcome = file_summary_map
-                        .get(path.to_string_lossy().as_ref())
-                        .map(|s| s.outcome.clone());
-                    match outcome {
-                        // A permanent model failure keeps the
-                        // rule-based text (already in the export map) but
-                        // must not masquerade as a clean Summary
-                        // success: the module dead-letters with zero
-                        // retries so a resume re-picks the file once
-                        // the LLM configuration is fixed.
-                        Some(cce_parser::summary::SummaryOutcome::Failed { code, message }) => {
-                            let failure = TrackerFailure {
-                                message,
-                                code: Some(code),
-                                retryable: false,
-                            };
-                            self.state_tracker
-                                .mark_failed(path, ModuleType::Summary, failure)
-                                .await
-                                .unwrap_or_else(|e| {
-                                    tracing::warn!(error = %e, "State tracking operation failed");
-                                });
-                        }
-                        _ => {
-                            // A transient fallback produced usable but
-                            // rule-only content: the file is degraded.
-                            if matches!(
-                                outcome,
-                                Some(cce_parser::summary::SummaryOutcome::Fallback { .. })
-                            ) {
-                                ctx.total_degraded += 1;
-                            }
-                            self.state_tracker
-                                .mark_success(path, ModuleType::Summary)
-                                .await
-                                .unwrap_or_else(|e| {
-                                    tracing::warn!(error = %e, "State tracking operation failed");
-                                });
-                        }
-                    }
-                }
-                ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
-            }
-
-            // Accumulate chunks and summaries for the final (post-finalize)
-            // NL document export. Documents are exported once all batches
-            // complete and the relation index is finalized, so relation
-            // enhancement is active.
-            let export_spool_started = Instant::now();
-            if self.nl_exporter.is_some() {
-                let Some(spool) = ctx.export_spool.as_mut() else {
-                    return Err(OrchestratorError::index(
-                        "export_spool",
-                        "export spool missing for batch chunk accumulation",
-                    ));
-                };
-                let mut chunks_by_file: HashMap<String, Vec<_>> = HashMap::new();
-                for chunk in &batch_result.chunks {
-                    chunks_by_file
-                        .entry(chunk.metadata.file_path.clone())
-                        .or_default()
-                        .push(chunk.clone());
-                }
-                for (file_path, chunks) in chunks_by_file {
-                    let summary = file_summary_map.get(&file_path).cloned();
-                    spool.append(&file_path, chunks, summary).map_err(|error| {
-                        OrchestratorError::index(
-                            "export_spool",
-                            format!("Failed to spool export chunks for {file_path}: {error}"),
-                        )
-                    })?;
-                }
-            }
-            ctx.stages.export_spool_ms += export_spool_started.elapsed().as_millis() as u64;
 
             // Mark phase as Completed once this batch's vector and fulltext
             // writes are durable; deferred batches carry the marker to their

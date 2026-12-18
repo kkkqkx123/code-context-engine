@@ -129,7 +129,7 @@ pub fn resolve_expansion_units_with_filter(
                 relation,
                 score: *score,
             },
-            shaping,
+            shaping.clone(),
         ) {
             forward.push(unit);
         }
@@ -201,7 +201,7 @@ pub fn resolve_expansion_units_with_filter(
                     relation,
                     score: *score,
                 },
-                shaping,
+                shaping.clone(),
             ) {
                 backward.push(unit);
             }

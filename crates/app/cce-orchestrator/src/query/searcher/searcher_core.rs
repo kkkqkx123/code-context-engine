@@ -686,6 +686,7 @@ impl Searcher {
             &records,
             project_root.as_deref(),
             max_content_tokens,
+            &self.embedder.token_estimator(),
         );
     }
 }

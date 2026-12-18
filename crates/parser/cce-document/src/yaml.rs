@@ -33,6 +33,7 @@ use cce_types::ast_to_nl::options::OutputMode;
 /// YAML processing pipeline
 #[derive(Clone)]
 pub struct YamlPipeline {
+    estimator: cce_utils::token_estimation::TokenEstimator,
     summarizer: YamlSummarizer,
 }
 
@@ -40,8 +41,20 @@ impl YamlPipeline {
     /// Create a new YAML pipeline
     pub fn new() -> Self {
         Self {
+            estimator: cce_utils::token_estimation::TokenEstimator::default(),
             summarizer: YamlSummarizer::new(),
         }
+    }
+}
+
+impl YamlPipeline {
+    /// Price group token counts with the owning model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.estimator = (*estimator).clone();
+        self
     }
 }
 
@@ -65,7 +78,8 @@ impl TextPipeline for YamlPipeline {
         nodes: Vec<Self::ParsedNode>,
         file_path: &str,
     ) -> Result<Vec<Self::Group>, ParseError> {
-        let mut grouper = YamlGrouper::new();
+        let mut grouper =
+            YamlGrouper::new().with_token_estimator(std::sync::Arc::new(self.estimator.clone()));
         grouper.group(nodes, file_path)
     }
 

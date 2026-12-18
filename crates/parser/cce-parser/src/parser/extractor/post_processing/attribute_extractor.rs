@@ -178,14 +178,14 @@ mod tests {
         QueryMatch {
             index: 0,
             pattern_index: 0,
-            captures: vec![Capture {
-                name: Arc::from("entity.function"),
-                text: "fn target()".to_string(),
+            captures: vec![Capture::synthetic(
+                Arc::from("entity.function"),
+                "fn target()",
                 start_byte,
-                end_byte: start_byte + "fn target()".len(),
-                start_point: (0, 0),
-                end_point: (0, 0),
-            }],
+                start_byte + "fn target()".len(),
+                (0, 0),
+                (0, 0),
+            )],
         }
     }
 

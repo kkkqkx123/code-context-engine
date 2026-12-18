@@ -170,6 +170,7 @@ pub async fn scan_local(
         max_content_size: Some(MAX_INGEST_FILE_BYTES),
         max_file_size: Some(MAX_INGEST_FILE_BYTES),
         parallelism: None,
+        retained_bytes_budget: 0,
     };
     let mut scanner = FSScanner::new();
     let report = match previous {

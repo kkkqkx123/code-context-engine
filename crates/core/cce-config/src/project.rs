@@ -518,10 +518,8 @@ pub struct ProjectEmbeddingGeneratorPatch {
 #[serde(default)]
 pub struct ProjectChunkingPatch {
     pub max_tokens: Option<usize>,
-    pub overlap_tokens: Option<usize>,
     pub max_bm25_terms: Option<usize>,
     pub overlap_bm25_terms: Option<usize>,
-    pub max_overlap_ratio: Option<f32>,
     pub min_chunk_tokens: Option<usize>,
     pub min_chunk_bm25_terms: Option<usize>,
     pub respect_boundaries: Option<bool>,
@@ -1177,15 +1175,6 @@ impl Validate for ProjectChunkingPatch {
                 "must be greater than 0",
             ));
         }
-        if let Some(overlap) = self.overlap_tokens
-            && let Some(max) = self.max_tokens
-            && overlap >= max
-        {
-            errors.push(ConfigValidationError::invalid_field(
-                "chunking.overlap_tokens",
-                "must be less than max_tokens",
-            ));
-        }
         if let Some(overlap) = self.overlap_bm25_terms
             && let Some(max) = self.max_bm25_terms
             && overlap >= max
@@ -1211,16 +1200,6 @@ impl Validate for ProjectChunkingPatch {
             errors.push(ConfigValidationError::invalid_field(
                 "chunking.min_chunk_bm25_terms",
                 "must be no greater than max_bm25_terms",
-            ));
-        }
-        if let Some(ratio) = self.max_overlap_ratio
-            && (ratio <= 0.0 || ratio > 1.0)
-        {
-            errors.push(ConfigValidationError::out_of_range(
-                "chunking.max_overlap_ratio",
-                ratio.to_string(),
-                "0",
-                "1",
             ));
         }
         if let Some(ratio) = self.glossary_reserve_ratio

@@ -8,7 +8,6 @@ use crate::config::EmbeddingConfig;
 use crate::suite::{embedding_resilience, full_endpoint_url, map_embedding_error, query_string};
 use cce_config::global::ResolvedEmbeddingConfig;
 use cce_llm::{EmbeddingResult, EmbeddingTiming, LlmError};
-use cce_utils::token_estimation::estimate_tokens;
 use futures::stream::{self, StreamExt};
 use llm_suite_client::Resilience;
 use llm_suite_embedding::EmbeddingProvider;
@@ -25,6 +24,68 @@ pub struct SuiteEmbeddingTransport<P = llm_suite_embedding::OpenAICompatibleProv
     resilience: Resilience,
     first_call_pending: AtomicBool,
     first_call_ms: AtomicU64,
+    /// Token estimator derived from the resolved model configuration.
+    /// Batch budgeting counts with this instance, never with shared
+    /// process state, so coexisting models keep their own rules.
+    token_estimator: Arc<llm_suite_token::estimation::TokenEstimator>,
+    /// Fixed provider-template overhead measured under the estimator.
+    template_overhead_tokens: usize,
+}
+
+/// Derive the token estimator for a resolved embedding model.
+///
+/// An explicitly configured tokenizer that cannot resolve is a
+/// configuration error, not a silent heuristic fallback; a model
+/// without token estimation yields the coefficient default. Assembly
+/// and orchestrator injection share this single derivation so index
+/// and query pricing cannot drift apart.
+pub fn token_estimator_from_resolved(
+    resolved: &ResolvedEmbeddingConfig,
+) -> Result<Arc<llm_suite_token::estimation::TokenEstimator>, LlmError> {
+    let Some(token_estimation) = &resolved.token_estimation else {
+        return Ok(Arc::new(
+            llm_suite_token::estimation::TokenEstimator::default(),
+        ));
+    };
+    let suite = suite_token_estimation(token_estimation);
+    if let Some(spec) = &suite.tokenizer {
+        use llm_suite_types::llm::TokenizerKind;
+        if matches!(spec.kind, TokenizerKind::Tiktoken | TokenizerKind::Hf) {
+            llm_suite_token::resolve_tokenizer_checked(Some(spec)).map_err(|error| {
+                LlmError::config(format!(
+                    "configured embedding tokenizer cannot be resolved: {error}"
+                ))
+            })?;
+        }
+    }
+    Ok(Arc::new(
+        llm_suite_token::estimation::TokenEstimator::from_config(&suite),
+    ))
+}
+
+/// Measure the fixed literal overhead the provider template wraps
+/// around each embedded text, under the resolved estimator.
+///
+/// Only literal segments count; variable template segments are the
+/// text itself. Without a resolved tokenizer the overhead is zero,
+/// matching the historical accounting where local encoding knew
+/// nothing of the remote template.
+pub fn template_overhead_tokens(
+    resolved: &ResolvedEmbeddingConfig,
+    estimator: &llm_suite_token::estimation::TokenEstimator,
+) -> usize {
+    if estimator.tokenizer_id().is_none() {
+        return 0;
+    }
+    use llm_suite_embedding::PreprocessorConfig;
+    match suite_preprocessor(&resolved.preprocessor) {
+        PreprocessorConfig::None => 0,
+        PreprocessorConfig::Prefix { prefix } => estimator.estimate_text(&prefix),
+        PreprocessorConfig::Template { template } => template
+            .split("{{text}}")
+            .map(|literal| estimator.estimate_text(literal))
+            .sum(),
+    }
 }
 
 /// Translates the CCE preprocessor configuration into the suite's
@@ -122,15 +183,12 @@ fn suite_token_estimation(
 impl SuiteEmbeddingTransport<llm_suite_embedding::OpenAICompatibleProvider> {
     /// Builds the transport from a resolved embedding model.
     pub fn from_resolved(resolved: &ResolvedEmbeddingConfig) -> Result<Self, LlmError> {
-        // Install the model's token estimator process-wide so chunk
-        // budgets count with the same rule (real tokenizer when the
-        // configured spec resolves) the embedding provider uses.
-        if let Some(token_estimation) = &resolved.token_estimation {
-            let suite = suite_token_estimation(token_estimation);
-            llm_suite_token::estimation::set_global_token_estimator(
-                llm_suite_token::estimation::TokenEstimator::from_config(&suite),
-            );
-        }
+        // The estimator travels with this transport instance; chunk
+        // budgets and provider batching read it from here, so index
+        // and query pricing follow the owning model even when several
+        // models coexist in one process.
+        let token_estimator = token_estimator_from_resolved(resolved)?;
+        let template_overhead_tokens = template_overhead_tokens(resolved, &token_estimator);
         let mut config = llm_suite_embedding::EmbeddingConfig::new(
             full_endpoint_url(&resolved.base_url, &resolved.endpoint_path),
             resolved.model.clone(),
@@ -163,6 +221,8 @@ impl SuiteEmbeddingTransport<llm_suite_embedding::OpenAICompatibleProvider> {
             resilience,
             first_call_pending: AtomicBool::new(true),
             first_call_ms: AtomicU64::new(0),
+            token_estimator,
+            template_overhead_tokens,
         })
     }
 }
@@ -237,7 +297,19 @@ impl<P: EmbeddingProvider> SuiteEmbeddingTransport<P> {
             resilience: Resilience::new(),
             first_call_pending: AtomicBool::new(true),
             first_call_ms: AtomicU64::new(0),
+            token_estimator: Arc::new(llm_suite_token::estimation::TokenEstimator::default()),
+            template_overhead_tokens: 0,
         }
+    }
+
+    /// The token estimator this transport's model resolved.
+    pub fn token_estimator(&self) -> &Arc<llm_suite_token::estimation::TokenEstimator> {
+        &self.token_estimator
+    }
+
+    /// Fixed provider-template overhead measured for this model.
+    pub fn template_overhead_tokens(&self) -> usize {
+        self.template_overhead_tokens
     }
 
     /// Overrides the resilience stack (test-only).
@@ -395,7 +467,7 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
         let mut current_tokens = 0usize;
 
         for text in texts {
-            let tokens = estimate_tokens(text);
+            let tokens = self.inner.token_estimator.estimate_text(text);
 
             if tokens > config.max_item_tokens && config.max_item_tokens > 0 {
                 return Err(LlmError::token_limit_exceeded(
@@ -454,6 +526,30 @@ mod tests {
             endpoint_path: "embeddings".to_string(),
             token_estimation: None,
         }
+    }
+
+    /// An explicitly configured HF tokenizer whose file does not exist
+    /// fails assembly instead of silently degrading chunk budgets to
+    /// the coefficient heuristic.
+    #[test]
+    fn from_resolved_rejects_unresolvable_explicit_tokenizer() {
+        use cce_config::modules::{TokenEstimationConfig, TokenizerKind, TokenizerSpec};
+        let mut resolved = test_resolved();
+        resolved.token_estimation = Some(TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Hf,
+                path: Some(std::path::PathBuf::from("/definitely/not/a/tokenizer.json")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let error = SuiteEmbeddingTransport::from_resolved(&resolved)
+            .err()
+            .expect("unresolvable explicit tokenizer must fail assembly");
+        assert!(
+            error.to_string().contains("tokenizer"),
+            "error names the tokenizer failure: {error}"
+        );
     }
 
     fn test_handler() -> EmbeddingRequestHandler {

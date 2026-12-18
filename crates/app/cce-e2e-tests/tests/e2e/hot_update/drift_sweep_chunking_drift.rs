@@ -84,7 +84,7 @@ fn drifted_chunking_config() -> AstToNlConfig {
     let mut config = DriftScaffold::base_ast_to_nl_config();
     config.chunking.max_tokens = 96;
     config.chunking.min_chunk_tokens = 16;
-    config.chunking.overlap_tokens = 8;
+    config.chunking.overlap_bm25_terms = 3;
     config
 }
 

@@ -1,5 +1,6 @@
 use crate::hot_update::FileChangeType;
 use cce_types::{ParsedFile, StorageError};
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
 use super::CheckpointManager;
@@ -8,10 +9,12 @@ use super::CheckpointManager;
 ///
 /// The project is in the development stage and treats checkpoint schema as an
 /// internal iteration concern. Version 3 introduced the explicit
-/// [`cce_types::INDEX_FORMAT_VERSION`] record on the envelope; payloads
-/// written before the change fail to decode (missing required field) or the
-/// compatibility check, and recovery falls back to re-parsing the source file.
-pub const PARSED_CHECKPOINT_SCHEMA_VERSION: u32 = 3;
+/// [`cce_types::INDEX_FORMAT_VERSION`] record on the envelope; version 4
+/// switched the encoding from JSON to the same rkyv+zstd binary form the
+/// relation spool uses. Payloads written before either change fail to
+/// decode or the compatibility check, and recovery falls back to
+/// re-parsing the source file.
+pub const PARSED_CHECKPOINT_SCHEMA_VERSION: u32 = 4;
 
 /// Schema version for summary checkpoint payloads.
 pub const SUMMARY_CHECKPOINT_SCHEMA_VERSION: u32 = 2;
@@ -22,7 +25,7 @@ pub const SUMMARY_CHECKPOINT_SCHEMA_VERSION: u32 = 2;
 /// optional parse result; the tombstone is now explicit so a deleted entry
 /// can never carry parse data, and every consumer of
 /// [`ParsedCheckpointEnvelope`] can rely on its parse result being present.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum ParsedCheckpointPayload {
     /// A successfully parsed file. Boxed because the tombstone variant makes
     /// the payload size otherwise dominated by the envelope.
@@ -52,7 +55,7 @@ impl ParsedCheckpointPayload {
 /// [`ParsedCheckpointPayload::Deleted`]. Generated summaries are stored next
 /// to this envelope in their own record column (see
 /// [`SummaryCheckpointPayload`]), not inside it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct ParsedCheckpointEnvelope {
     pub schema_version: u32,
     pub parser_version: u32,
@@ -178,19 +181,24 @@ const TOMBSTONE_MARKER: u8 = 0x00;
 
 /// Encode a parsed checkpoint payload for durable storage.
 ///
-/// The JSON payload (which embeds the full file source) is zstd-compressed;
-/// uncompressed checkpoints would dominate the `checkpoint_file` volume.
-/// Deletion tombstones use the single-byte marker instead.
+/// The payload uses the same rkyv+zstd binary encoding as the relation
+/// spool (the spool projection is a subset of this payload), so the
+/// checkpoint path and the spool path share one serialization cost
+/// model. The envelope's own version fields remain the compatibility
+/// authority; no cache-envelope header is layered on top, so payloads
+/// that do not reference custom plugin languages stay valid across
+/// registry changes exactly as the envelope check intends. Deletion
+/// tombstones use the single-byte marker instead.
 pub fn encode_parsed_checkpoint(
     payload: &ParsedCheckpointPayload,
 ) -> Result<Vec<u8>, StorageError> {
     if matches!(payload, ParsedCheckpointPayload::Deleted) {
         return Ok(vec![TOMBSTONE_MARKER]);
     }
-    let json = serde_json::to_vec(payload).map_err(|error| {
+    let raw = rkyv::to_bytes::<rkyv::rancor::Error>(payload).map_err(|error| {
         StorageError::query(format!("Failed to serialize parsed checkpoint: {error}"))
     })?;
-    zstd::encode_all(&*json, 3).map_err(|error| {
+    zstd::encode_all(&*raw, 3).map_err(|error| {
         StorageError::query(format!("Failed to compress parsed checkpoint: {error}"))
     })
 }
@@ -203,8 +211,8 @@ pub fn decode_parsed_checkpoint(bytes: &[u8]) -> Option<ParsedCheckpointPayload>
     if bytes == [TOMBSTONE_MARKER] {
         return Some(ParsedCheckpointPayload::Deleted);
     }
-    let json = zstd::decode_all(bytes).ok()?;
-    serde_json::from_slice(&json).ok()
+    let raw = zstd::decode_all(bytes).ok()?;
+    rkyv::from_bytes::<ParsedCheckpointPayload, rkyv::rancor::Error>(&raw).ok()
 }
 
 /// Encode a summary checkpoint payload (same compression contract as
@@ -355,20 +363,18 @@ mod tests {
             source: "fn example() {}".repeat(512).into(),
             ..Default::default()
         };
+        let source_len = parsed.source.len();
         let payload = ParsedCheckpointPayload::Parsed(Box::new(ParsedCheckpointEnvelope::new(
             FileChangeType::Modified,
             parsed,
         )));
 
-        let json_len = serde_json::to_vec(&payload)
-            .expect("payload serializes")
-            .len();
         let encoded = encode_parsed_checkpoint(&payload).expect("payload encodes");
         assert!(
-            encoded.len() < json_len / 2,
-            "compressed payload ({}) must be far smaller than raw JSON ({})",
+            encoded.len() < source_len / 2,
+            "compressed payload ({}) must be far smaller than the embedded source ({})",
             encoded.len(),
-            json_len
+            source_len
         );
     }
 

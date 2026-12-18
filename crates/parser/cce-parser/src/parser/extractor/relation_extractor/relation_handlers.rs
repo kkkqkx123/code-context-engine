@@ -67,26 +67,45 @@ fn ast_name_from_capture(
     tree: &tree_sitter::Tree,
     source: &str,
 ) -> Option<String> {
-    // When capture text is explicitly set and differs from the AST node text,
-    // prefer the capture text. This allows callers to override the source-level
+    // When a synthetic override is set and differs from the AST node
+    // text, prefer the override: it lets callers replace the source-level
     // text (e.g., normalizing `self` to `Self` for Rust type dispatch).
+    // Plain executor captures slice their span; a span beyond the old
+    // materialization cap counts as unmaterialized and prefers the AST
+    // name, matching the historical empty-text fallback.
+    let sourced = capture.text_from_source(source);
+    let unmaterialized = capture.synthetic_text.is_none()
+        && capture.end_byte.saturating_sub(capture.start_byte) > 4096;
     if let Some(node) = tree
         .root_node()
         .descendant_for_byte_range(capture.start_byte, capture.end_byte)
         && let Some(ast_name) =
             cce_parser_core::ast_accessor::build_callee_name(node, source.as_bytes())
     {
-        if ast_name == capture.text || capture.text.is_empty() {
+        if ast_name == sourced || unmaterialized {
             return Some(ast_name);
         }
-        // Capture text was overridden; use it instead of the AST text.
-        return Some(capture.text.clone());
+        // Capture text was overridden (or differs); use it instead of
+        // the AST text.
+        return Some(sourced.to_string());
     }
     // Fallback to capture text when AST lookup fails.
-    if !capture.text.is_empty() {
-        return Some(capture.text.clone());
+    if !sourced.is_empty() {
+        return Some(sourced.to_string());
     }
     None
+}
+
+/// Materialize a capture for the rule-table DTOs under the historical
+/// materialization cap: small captures slice their text, large ones
+/// stay empty (the rules only ever read small name captures).
+fn captured_item_text(capture: &Capture, source: &str) -> String {
+    if capture.synthetic_text.is_none()
+        && capture.end_byte.saturating_sub(capture.start_byte) > 4096
+    {
+        return String::new();
+    }
+    capture.text_from_source(source).to_string()
 }
 
 /// Build the full callee name for a call match, preserving the receiver or
@@ -131,7 +150,8 @@ pub(crate) fn build_full_callee_name(
     // Parse the raw source text to extract qualified name
     if let Some(reference_text) = utils::find_capture_by_name(&mat.captures, |name| {
         name.ends_with(".reference") || name.ends_with(".hof.callback")
-    }) && let Some(qualified_name) = parse_method_reference(&reference_text.text, language)
+    }) && let Some(qualified_name) =
+        parse_method_reference(reference_text.text_from_source(source), language)
     {
         return Some(qualified_name);
     }
@@ -143,9 +163,9 @@ pub(crate) fn build_full_callee_name(
         name.ends_with(".associated.nested.function.name")
     }) {
         let path_name = ast_name_from_capture(path, tree, source)
-            .unwrap_or_else(|| normalize_callee_name(&path.text));
+            .unwrap_or_else(|| normalize_callee_name(path.text_from_source(source)));
         let func_name = ast_name_from_capture(func, tree, source)
-            .unwrap_or_else(|| normalize_callee_name(&func.text));
+            .unwrap_or_else(|| normalize_callee_name(func.text_from_source(source)));
         return Some(format!("{}::{}", path_name, func_name));
     }
     if let Some(type_name) = utils::find_capture_by_name(&mat.captures, |name| {
@@ -154,9 +174,9 @@ pub(crate) fn build_full_callee_name(
         name.ends_with(".associated.function.name")
     }) {
         let type_name_str = ast_name_from_capture(type_name, tree, source)
-            .unwrap_or_else(|| normalize_callee_name(&type_name.text));
+            .unwrap_or_else(|| normalize_callee_name(type_name.text_from_source(source)));
         let func_name = ast_name_from_capture(func, tree, source)
-            .unwrap_or_else(|| normalize_callee_name(&func.text));
+            .unwrap_or_else(|| normalize_callee_name(func.text_from_source(source)));
         return Some(format!("{}::{}", type_name_str, func_name));
     }
 
@@ -192,9 +212,9 @@ pub(crate) fn build_full_callee_name(
     })?;
 
     let method_name = ast_name_from_capture(method_capture, tree, source)
-        .unwrap_or_else(|| normalize_callee_name(&method_capture.text));
+        .unwrap_or_else(|| normalize_callee_name(method_capture.text_from_source(source)));
     let receiver_name = ast_name_from_capture(receiver, tree, source)
-        .unwrap_or_else(|| normalize_callee_name(&receiver.text));
+        .unwrap_or_else(|| normalize_callee_name(receiver.text_from_source(source)));
 
     Some(format_method_callee(&receiver_name, &method_name, language))
 }
@@ -223,7 +243,7 @@ pub(crate) fn extract_receiver_name(
     });
     if let Some(capture) = receiver_capture {
         let name = ast_name_from_capture(capture, tree, source)
-            .unwrap_or_else(|| normalize_callee_name(&capture.text));
+            .unwrap_or_else(|| normalize_callee_name(capture.text_from_source(source)));
         let name = name.trim().to_string();
         if !name.is_empty() {
             return Some(name);
@@ -233,7 +253,8 @@ pub(crate) fn extract_receiver_name(
     // part before the final separator of the qualified name.
     if let Some(reference) = utils::find_capture_by_name(&mat.captures, |name| {
         name.ends_with(".reference") || name.ends_with(".hof.callback")
-    }) && let Some(qualified) = parse_method_reference(&reference.text, language)
+    }) && let Some(qualified) =
+        parse_method_reference(reference.text_from_source(source), language)
     {
         let cut = qualified.rfind("::").or_else(|| qualified.rfind('.'))?;
         let receiver = qualified[..cut].trim();
@@ -285,7 +306,7 @@ fn build_hof_callee_name(
         utils::find_capture_by_name(&mat.captures, |name| name.ends_with(".hof.name"))
     {
         return ast_name_from_capture(name, tree, source)
-            .or_else(|| Some(normalize_callee_name(&name.text)));
+            .or_else(|| Some(normalize_callee_name(name.text_from_source(source))));
     }
 
     // For method calls with receiver (e.g., arr.map), find the receiver
@@ -301,9 +322,9 @@ fn build_hof_callee_name(
 
         if let Some(recv) = receiver {
             let method_name = ast_name_from_capture(method, tree, source)
-                .unwrap_or_else(|| normalize_callee_name(&method.text));
+                .unwrap_or_else(|| normalize_callee_name(method.text_from_source(source)));
             let receiver_name = ast_name_from_capture(recv, tree, source)
-                .unwrap_or_else(|| normalize_callee_name(&recv.text));
+                .unwrap_or_else(|| normalize_callee_name(recv.text_from_source(source)));
             return Some(format_method_callee(&receiver_name, &method_name, language));
         }
     }
@@ -351,14 +372,14 @@ fn parse_method_reference(text: &str, language: &Language) -> Option<String> {
 /// provide a deterministic, table-driven approach to capture selection.
 /// The rules are statically defined per language, eliminating runtime
 /// string matching heuristics.
-pub(crate) fn find_callee_capture(mat: &QueryMatch) -> Option<&Capture> {
+pub(crate) fn find_callee_capture<'a>(mat: &'a QueryMatch, source: &str) -> Option<&'a Capture> {
     // Convert Capture to CapturedItem for the new rule system
     let captured_items: Vec<CapturedItem> = mat
         .captures
         .iter()
         .map(|c| CapturedItem {
             name: c.name.to_string(),
-            text: c.text.clone(),
+            text: captured_item_text(c, source),
         })
         .collect();
 
@@ -401,14 +422,17 @@ pub(crate) fn find_callee_capture(mat: &QueryMatch) -> Option<&Capture> {
 /// provide a deterministic, table-driven approach to capture selection.
 /// The rules are statically defined per language, eliminating runtime
 /// string matching heuristics.
-pub(crate) fn find_dependency_capture(mat: &QueryMatch) -> Option<&Capture> {
+pub(crate) fn find_dependency_capture<'a>(
+    mat: &'a QueryMatch,
+    source: &str,
+) -> Option<&'a Capture> {
     // Convert Capture to CapturedItem for the new rule system
     let captured_items: Vec<CapturedItem> = mat
         .captures
         .iter()
         .map(|c| CapturedItem {
             name: c.name.to_string(),
-            text: c.text.clone(),
+            text: captured_item_text(c, source),
         })
         .collect();
 

@@ -164,6 +164,7 @@ pub enum FoldMode {
 #[derive(Debug, Clone)]
 pub struct FileFolder {
     config: FileFoldingConfig,
+    token_estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
 }
 
 impl FileFolder {
@@ -171,12 +172,29 @@ impl FileFolder {
     pub fn new() -> Self {
         Self {
             config: FileFoldingConfig::default(),
+            token_estimator: std::sync::Arc::new(
+                cce_utils::token_estimation::TokenEstimator::default(),
+            ),
         }
     }
 
     /// Create with custom configuration
     pub fn with_config(config: FileFoldingConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            token_estimator: std::sync::Arc::new(
+                cce_utils::token_estimation::TokenEstimator::default(),
+            ),
+        }
+    }
+
+    /// Price folding decisions with the owning model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.token_estimator = estimator;
+        self
     }
 
     /// Set maximum tokens
@@ -579,7 +597,7 @@ impl FileFolder {
             candidate.sort_by_key(|section| section.start_line);
             let section_lines = self.format_section_lines(&candidate);
             let content = Self::assemble_content(prefix_lines, &section_lines);
-            let estimated_tokens = estimate_tokens(&content);
+            let estimated_tokens = self.token_estimator.estimate_text(&content);
 
             if estimated_tokens <= target_tokens {
                 let dropped_sections = original_count - candidate.len();

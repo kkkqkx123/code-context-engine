@@ -234,7 +234,7 @@ pub fn lua_table_to_plugin_document(table: &Table) -> Result<PluginDocument, mlu
 /// Parse a [`ChunkedResult`] from a Lua table.
 ///
 /// Metadata fields that are difficult to round-trip through Lua (`test_info`,
-/// `file_category`, `merged_group_ids`, overlap regions) are defaulted; the
+/// `file_category`, `merged_group_ids`) are defaulted; the
 /// host fills `file_path`/`source_span`/`segment_id` where required.
 pub fn lua_table_to_chunked_result(table: &Table) -> Result<ChunkedResult, mlua::Error> {
     let path = match get_string(table, "path").as_deref() {
@@ -293,8 +293,6 @@ pub fn lua_table_to_chunked_result(table: &Table) -> Result<ChunkedResult, mlua:
         token_count: get_u64(table, "token_count") as usize,
         start_byte: get_u64(table, "start_byte") as usize,
         end_byte: get_u64(table, "end_byte") as usize,
-        prev_overlap: None,
-        next_overlap: None,
         related_groups: Vec::new(),
         self_contained: table
             .get::<Option<bool>>("self_contained")?

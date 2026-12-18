@@ -46,8 +46,8 @@ pub struct ChunkInfrastructure<'a> {
 impl ChunkInfrastructure<'_> {
     pub(crate) fn budget(&self, path: ChunkPath) -> cce_config::modules::ChunkBudget {
         match path {
-            ChunkPath::Bm25 => self.bm25_budget,
-            ChunkPath::Embedding => self.emb_budget,
+            ChunkPath::Bm25 => self.bm25_budget.clone(),
+            ChunkPath::Embedding => self.emb_budget.clone(),
         }
     }
 }
@@ -139,7 +139,16 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
         let builder = ChunkBuilder::new();
         let chunks = if let Some(header) = &header_mode {
             vec![build_unsplit_header_chunk(
-                &builder, active, header, group, file_path, path, text, word_count, keywords,
+                &builder,
+                active,
+                header,
+                group,
+                file_path,
+                path,
+                text,
+                word_count,
+                keywords,
+                infra.estimator,
             )]
         } else {
             vec![builder.from_single_text(
@@ -150,6 +159,7 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
                     path,
                     text,
                     keywords,
+                    estimator: infra.estimator,
                 },
             )]
         };
@@ -163,20 +173,20 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
         ));
     }
 
-    let mut current_emb_budget = infra.emb_budget;
-    let mut current_bm25_budget = infra.bm25_budget;
+    let mut current_emb_budget = infra.emb_budget.clone();
+    let mut current_bm25_budget = infra.bm25_budget.clone();
     let mut current_body = budget.body_limit;
     let pre_limit = budget.pre_injection_limit;
     let mut last_output: Option<ChunkOutput> = None;
     for attempt in 0..MAX_DECORATION_REPAIR_PASSES {
         let current_budget = match path {
-            ChunkPath::Bm25 => current_bm25_budget,
-            ChunkPath::Embedding => current_emb_budget,
+            ChunkPath::Bm25 => current_bm25_budget.clone(),
+            ChunkPath::Embedding => current_emb_budget.clone(),
         };
         let current_splitter = TextSplitter::with_budgets(
             infra.config.clone(),
-            current_emb_budget,
-            current_bm25_budget,
+            current_emb_budget.clone(),
+            current_bm25_budget.clone(),
         );
         let repair_infra = ChunkInfrastructure {
             config: infra.config,
@@ -184,8 +194,8 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
             splitter: &current_splitter,
             pre_injection_embedding: current_emb_budget.pre_injection_limit,
             pre_injection_bm25: current_bm25_budget.pre_injection_limit,
-            emb_budget: current_emb_budget,
-            bm25_budget: current_bm25_budget,
+            emb_budget: current_emb_budget.clone(),
+            bm25_budget: current_bm25_budget.clone(),
             has_vocabulary: infra.has_vocabulary,
         };
         let segments = if let Some(nl) = nl_boundaries {
@@ -244,10 +254,15 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
             keywords,
             nl_boundaries.unwrap_or_default(),
             header_ctx,
+            infra.estimator,
         );
         let max_cost = chunks
             .iter()
-            .map(|chunk| current_budget.unit.cost(&chunk.text))
+            .map(|chunk| {
+                current_budget
+                    .unit
+                    .cost_with(&chunk.text, &current_budget.token_estimator)
+            })
             .max()
             .unwrap_or(0);
         // Single-entity BM25 wholes stay whole by design: tightening the body
@@ -259,7 +274,12 @@ pub fn chunk_single_path(input: ChunkInput) -> Result<ChunkOutput, ParseError> {
         let over_pre_single_only = path == ChunkPath::Bm25
             && chunks
                 .iter()
-                .filter(|chunk| current_budget.unit.cost(&chunk.text) > pre_limit)
+                .filter(|chunk| {
+                    current_budget
+                        .unit
+                        .cost_with(&chunk.text, &current_budget.token_estimator)
+                        > pre_limit
+                })
                 .all(|chunk| {
                     chunk
                         .metadata
@@ -356,6 +376,7 @@ pub(crate) fn build_unsplit_header_chunk(
     text: &str,
     word_count: usize,
     keywords: &[String],
+    estimator: &cce_utils::token_estimation::TokenEstimator,
 ) -> ChunkedResult {
     let content_entity_ids = if header.chunk_index == 0 {
         let mut ids: Vec<EntityId> = Vec::new();
@@ -393,6 +414,7 @@ pub(crate) fn build_unsplit_header_chunk(
         content_entity_ids,
         context_entity_ids,
         keywords: keywords.to_vec(),
+        estimator,
         parent_qualifier: ChunkBuilder::cross_group_parent(group, tracker),
         split_reason,
         related_groups: tracker.get_related_groups(&group.group_id),

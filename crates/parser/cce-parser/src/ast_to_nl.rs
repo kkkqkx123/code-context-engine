@@ -56,7 +56,7 @@ pub(crate) mod options;
 /// artifact cache key: bump this whenever the pipeline output changes in a
 /// way not expressed by `AstToNlConfig`, so cached conversion outputs are
 /// invalidated together with the code change.
-pub const PIPELINE_VERSION: &str = "3";
+pub const PIPELINE_VERSION: &str = "4";
 
 // Re-export main types
 pub use code_form_converter::{CodeFormContext, CodeFormConverter, CodeFormEntity, CodeFormGroup};
@@ -68,8 +68,8 @@ pub use options::{ConversionOptions, ConversionRequest};
 // Re-export from chunker
 pub use chunker::{
     ChunkBoundary, ChunkMetadata, ChunkedResult, ChunkingConfig, CodeSpecificMetadata,
-    GroupChunker, GroupRelation, GroupRelationType, GroupTracker, OverlapManager, OverlapRegion,
-    OverlapType, SplitReason, SplitStrategy, TextSplitter,
+    GroupChunker, GroupRelation, GroupRelationType, GroupTracker, SplitReason, SplitStrategy,
+    TextSplitter,
 };
 
 // Re-export from common for convenience

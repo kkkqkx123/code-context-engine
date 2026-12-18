@@ -137,7 +137,12 @@ fn default_batch_stage_overlap() -> bool {
 }
 
 fn default_embedding_microbatch_concurrency() -> usize {
-    1
+    // Four microbatches in flight by default: embedding calls are
+    // network-bound, so the sequential loop makes the vector stage the
+    // floor on total indexing time. Rate-limited failures still fall
+    // into the ordered deferred-retry pass, so a modest default is safe
+    // against provider limits; the low-memory preset keeps 1.
+    4
 }
 
 fn default_metadata_size_warn_bytes_per_file() -> u64 {
@@ -284,7 +289,7 @@ pub struct BatchConfig {
     pub batch_stage_overlap: bool,
     /// Maximum embedding microbatches in flight within one vector stage.
     ///
-    /// 1 keeps the historical sequential microbatch loop with an
+    /// 1 keeps the sequential microbatch loop with an
     /// inter-batch delay between calls. Higher values dispatch microbatch
     /// embedding calls concurrently (bounded by this number) while
     /// persistence and the deferred retry pass stay ordered, so work-unit
@@ -923,6 +928,11 @@ mod tests {
         let config = OrchestratorConfig::default();
         assert_eq!(config.batch.scan_batch_size, 100);
         assert_eq!(config.batch.parse_concurrency, 10);
+        assert_eq!(config.batch.embedding_microbatch_concurrency, 4);
+        assert_eq!(
+            BatchConfig::low_memory().embedding_microbatch_concurrency,
+            1
+        );
         assert!(config.hot_update.enabled);
         assert!(config.cache.enabled);
     }

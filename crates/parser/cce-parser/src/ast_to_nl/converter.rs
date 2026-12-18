@@ -62,6 +62,7 @@ use cce_plugin::vocabulary::FileVocabulary;
 use cce_text::Bm25TextCleaner;
 use cce_types::OutputMode;
 use cce_types::language::Language;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// AST to Natural Language converter
 ///
@@ -83,10 +84,12 @@ impl AstToNlConverter {
         Self {
             config: config.clone(),
             bm25_generator: Bm25Generator::with_config(&config.bm25),
-            embedding_generator: EmbeddingGenerator::with_config(&config.embedding),
+            embedding_generator: EmbeddingGenerator::with_config(&config.embedding)
+                .with_token_estimator(config.chunking.token_estimator_handle()),
             plugin_registry: None,
             bm25_cleaner: Bm25TextCleaner::with_config(config.text_cleaner.clone()),
-            embedding_cleaner: EmbeddingTextCleaner::new(),
+            embedding_cleaner: EmbeddingTextCleaner::new()
+                .with_token_estimator(config.chunking.token_estimator_handle()),
         }
     }
 
@@ -99,6 +102,11 @@ impl AstToNlConverter {
     /// Create a new converter with default configuration
     pub fn new() -> Self {
         Self::with_config(&AstToNlConfig::default())
+    }
+
+    /// The token estimator assembled into the chunking configuration.
+    pub(crate) fn token_estimator(&self) -> &TokenEstimator {
+        self.config.chunking.token_estimator()
     }
 
     /// Get the output mode based on request and config

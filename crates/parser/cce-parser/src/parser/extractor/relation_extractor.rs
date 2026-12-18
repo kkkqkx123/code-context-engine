@@ -189,7 +189,7 @@ impl RelationExtractor {
             // Ruby mixin declarations parse as calls; the mixin dependency
             // patterns already cover them, so the call-shaped duplicate is
             // dropped (mirrors the shadowed-require filter below).
-            if is_ruby_mixin_call(mat, language) {
+            if is_ruby_mixin_call(mat, language, source) {
                 continue;
             }
             if let Some(relation) = process_call_match(
@@ -263,20 +263,20 @@ impl RelationExtractor {
         for mat in matches {
             // Rust `use prefix::{item}` matches carry the prefix and the
             // item as separate captures; compose the full item path first.
-            if let Some(composed) = compose_rust_use_list_target(mat) {
+            if let Some(composed) = compose_rust_use_list_target(mat, source) {
                 if let Some(relation) =
-                    process_dependency_match(&composed, file_id, &entity_index, language)
+                    process_dependency_match(&composed, file_id, &entity_index, language, source)
                 {
                     relations.push(relation);
                 }
                 continue;
             }
-            if let Some(dep_capture) = find_dependency_capture(mat) {
-                if is_shadowed_require(mat, dep_capture, entities, language) {
+            if let Some(dep_capture) = find_dependency_capture(mat, source) {
+                if is_shadowed_require(mat, dep_capture, entities, language, source) {
                     continue;
                 }
                 if let Some(relation) =
-                    process_dependency_match(dep_capture, file_id, &entity_index, language)
+                    process_dependency_match(dep_capture, file_id, &entity_index, language, source)
                 {
                     relations.push(relation);
                 }

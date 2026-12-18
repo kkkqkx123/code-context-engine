@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+#[cfg(test)]
 use cce_utils::token_estimation::TokenEstimator;
 
 use super::aggregator::{AggregatedSegment, SegmentAggregator};
@@ -78,7 +79,7 @@ impl StructureConcatenator {
         // rendered as the `rel` attribute of the fragment tag, so no marker
         // line is needed here.
         for unit in forward.iter().chain(backward.iter()) {
-            let segment = AggregatedSegment::from_unit(unit.clone());
+            let segment = AggregatedSegment::from_unit(unit.clone(), &self.config.token_estimator);
             segments.push(segment);
         }
 
@@ -132,7 +133,10 @@ impl StructureConcatenator {
                 root.join(path)
             };
             if tokio::fs::metadata(&resolved).await.is_err() {
-                segment.downgrade_to_reference(DowngradeReason::FileMissing);
+                segment.downgrade_to_reference(
+                    DowngradeReason::FileMissing,
+                    &self.config.token_estimator,
+                );
             }
         }
     }
@@ -147,7 +151,10 @@ impl StructureConcatenator {
                 continue;
             }
             if self.standalone_cost(segment) > self.config.get_max_length() {
-                segment.downgrade_to_reference(DowngradeReason::OverLimit);
+                segment.downgrade_to_reference(
+                    DowngradeReason::OverLimit,
+                    &self.config.token_estimator,
+                );
             }
         }
     }
@@ -161,7 +168,8 @@ impl StructureConcatenator {
         if self.config.omit_primary_body {
             return false;
         }
-        let mut segment = AggregatedSegment::from_unit(primary.clone());
+        let mut segment =
+            AggregatedSegment::from_unit(primary.clone(), &self.config.token_estimator);
         self.apply_existence_check(std::slice::from_mut(&mut segment))
             .await;
         self.apply_segment_budget(std::slice::from_mut(&mut segment));
@@ -347,15 +355,15 @@ impl StructureConcatenator {
                 segment.body_tokens,
                 reason,
             );
-            return TokenEstimator::estimate(&tag) + 1;
+            return self.config.token_estimator.estimate_text(&tag) + 1;
         }
         let open = Self::open_tag(segment);
         let close = "</unit>";
-        TokenEstimator::estimate(&segment.code)
+        self.config.token_estimator.estimate_text(&segment.code)
             + 1
-            + TokenEstimator::estimate(&open)
+            + self.config.token_estimator.estimate_text(&open)
             + 1
-            + TokenEstimator::estimate(close)
+            + self.config.token_estimator.estimate_text(close)
             + 1
     }
 

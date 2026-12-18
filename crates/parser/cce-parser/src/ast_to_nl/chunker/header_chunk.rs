@@ -1,6 +1,6 @@
 use crate::grouper::EntityGroup;
 use crate::grouper::types::GroupType;
-use cce_text::truncate_to_cost;
+use cce_text::truncate_to_cost_with;
 use cce_types::ConversionResult;
 use cce_types::ParseError;
 
@@ -417,10 +417,11 @@ fn process_path(
         let header_text = if idx == 0 {
             header_text
         } else {
-            capped_head = truncate_to_cost(
+            capped_head = truncate_to_cost_with(
                 header_text,
                 unit(input.path),
                 super::chunk_builder::SYNTHETIC_HEAD_COST_CAP,
+                input.helper.token_estimator(),
             )
             .to_string();
             capped_head.as_str()
@@ -623,7 +624,8 @@ mod tests {
         let mut bm25_budget = cfg.budget(ChunkPath::Bm25, false, 0);
         bm25_budget.body_limit = 50;
         let emb_budget = cfg.budget(ChunkPath::Embedding, false, 0);
-        let splitter = TextSplitter::with_budgets(cfg.clone(), emb_budget, bm25_budget);
+        let splitter =
+            TextSplitter::with_budgets(cfg.clone(), emb_budget.clone(), bm25_budget.clone());
         let infra = super::super::chunker::ChunkInfrastructure {
             config: &cfg,
             estimator: &est,
@@ -675,7 +677,8 @@ mod tests {
         let mut bm25_budget = cfg.budget(ChunkPath::Bm25, false, 0);
         bm25_budget.body_limit = 50;
         let emb_budget = cfg.budget(ChunkPath::Embedding, false, 0);
-        let splitter = TextSplitter::with_budgets(cfg.clone(), emb_budget, bm25_budget);
+        let splitter =
+            TextSplitter::with_budgets(cfg.clone(), emb_budget.clone(), bm25_budget.clone());
         let infra = super::super::chunker::ChunkInfrastructure {
             config: &cfg,
             estimator: &est,
@@ -1000,11 +1003,12 @@ mod tests {
             },
         ];
         let (combined, member_ids) = assemble_combined_text(header_text, &members, ChunkPath::Bm25);
-        let emb_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding);
-        let bm25_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Bm25);
+        let emb_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding, &est);
+        let bm25_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Bm25, &est);
         let emb_budget = base.budget(ChunkPath::Embedding, false, emb_dec);
         let bm25_budget = base.budget(ChunkPath::Bm25, false, bm25_dec);
-        let splitter = TextSplitter::with_budgets(base.clone(), emb_budget, bm25_budget);
+        let splitter =
+            TextSplitter::with_budgets(base.clone(), emb_budget.clone(), bm25_budget.clone());
         let infra = super::super::chunker::ChunkInfrastructure {
             config: &base,
             estimator: &est,
@@ -1037,11 +1041,12 @@ mod tests {
         let empty: [ConversionResult; 0] = [];
         let text = n_words(300);
         let (combined, member_ids) = assemble_combined_text(&text, &empty, ChunkPath::Bm25);
-        let emb_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding);
-        let bm25_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Bm25);
+        let emb_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding, &est);
+        let bm25_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Bm25, &est);
         let emb_budget = base.budget(ChunkPath::Embedding, false, emb_dec);
         let bm25_budget = base.budget(ChunkPath::Bm25, false, bm25_dec);
-        let splitter = TextSplitter::with_budgets(base.clone(), emb_budget, bm25_budget);
+        let splitter =
+            TextSplitter::with_budgets(base.clone(), emb_budget.clone(), bm25_budget.clone());
         let infra = super::super::chunker::ChunkInfrastructure {
             config: &base,
             estimator: &est,
@@ -1081,6 +1086,7 @@ mod tests {
                 header_entity_id: group.header_id,
                 include_header_in_first_coverage: true,
             }),
+            &cce_utils::token_estimation::TokenEstimator::default(),
         )
     }
 

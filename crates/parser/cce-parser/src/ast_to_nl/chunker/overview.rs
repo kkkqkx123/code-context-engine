@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use cce_types::ast_to_nl::SplitReason;
 use cce_types::entity::EntityId;
 
-use super::boundary::cost;
+use super::boundary::cost_with;
 use super::result::{ChunkPath, ChunkedResult, SourceSpanKind};
 use super::strategies::sentences::find_sentence_boundaries;
 
@@ -72,18 +72,27 @@ fn max_cost(path: ChunkPath) -> usize {
 }
 
 /// Head-truncate text to the overview budget, preferring a sentence end.
-fn head_text(text: &str, path: ChunkPath) -> String {
-    head_text_with_budget(text, path, max_cost(path))
+fn head_text(
+    text: &str,
+    path: ChunkPath,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
+) -> String {
+    head_text_with_budget(text, path, max_cost(path), estimator)
 }
 
 /// Head-truncate text to an explicit budget, preferring a sentence end.
-fn head_text_with_budget(text: &str, path: ChunkPath, budget: usize) -> String {
-    if cost(text, path) <= budget {
+fn head_text_with_budget(
+    text: &str,
+    path: ChunkPath,
+    budget: usize,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
+) -> String {
+    if cost_with(text, path, estimator) <= budget {
         return text.to_string();
     }
     let mut end = 0usize;
     for boundary in find_sentence_boundaries(text) {
-        if cost(&text[..boundary], path) > budget {
+        if cost_with(&text[..boundary], path, estimator) > budget {
             break;
         }
         end = boundary;
@@ -91,7 +100,7 @@ fn head_text_with_budget(text: &str, path: ChunkPath, budget: usize) -> String {
     if end == 0 {
         for piece in text.split_inclusive('\n') {
             let candidate = end + piece.len();
-            if cost(&text[..candidate], path) > budget {
+            if cost_with(&text[..candidate], path, estimator) > budget {
                 break;
             }
             end = candidate;
@@ -118,10 +127,11 @@ fn union_heads(
     path: ChunkPath,
     union_start: usize,
     union_end: usize,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
 ) -> String {
     let budget = max_cost(path);
-    let mut overview = head_text(&first.text, path);
-    if cost(&overview, path) >= budget {
+    let mut overview = head_text(&first.text, path, estimator);
+    if cost_with(&overview, path, estimator) >= budget {
         return overview;
     }
     let mut seen = std::collections::HashSet::new();
@@ -138,11 +148,11 @@ fn union_heads(
         .collect();
     siblings.sort_by_key(|chunk| chunk.start_byte);
     for sibling in siblings {
-        let remaining = budget.saturating_sub(cost(&overview, path));
+        let remaining = budget.saturating_sub(cost_with(&overview, path, estimator));
         if remaining == 0 {
             break;
         }
-        let head = head_text_with_budget(&sibling.text, path, remaining);
+        let head = head_text_with_budget(&sibling.text, path, remaining, estimator);
         if head.trim().is_empty() || !seen.insert(head.clone()) {
             continue;
         }
@@ -161,7 +171,10 @@ fn union_heads(
 /// Append one overview card per member that owns two or more single-entity
 /// fragments. Existing chunks keep their ids and indices; only the
 /// per-group per-path totals grow.
-pub fn synthesize_overviews(chunks: &mut Vec<ChunkedResult>) {
+pub fn synthesize_overviews(
+    chunks: &mut Vec<ChunkedResult>,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
+) {
     let mut by_entity: HashMap<(ChunkPath, EntityId), Vec<usize>> = HashMap::new();
     for (index, chunk) in chunks.iter().enumerate() {
         if chunk.path != ChunkPath::Embedding {
@@ -238,9 +251,9 @@ pub fn synthesize_overviews(chunks: &mut Vec<ChunkedResult>) {
         // Embedding cards keep the single-head text: the similarity model
         // degrades on stitched text. The term path no longer reaches here.
         let overview = if path == ChunkPath::Bm25 {
-            union_heads(chunks, first, path, start_byte, end_byte)
+            union_heads(chunks, first, path, start_byte, end_byte, estimator)
         } else {
-            head_text(&first.text, path)
+            head_text(&first.text, path, estimator)
         };
         if overview.trim().is_empty() {
             continue;
@@ -255,21 +268,18 @@ pub fn synthesize_overviews(chunks: &mut Vec<ChunkedResult>) {
         card.chunk_index = index;
         card.total_chunks = index + 1;
         card.text = overview;
-        card.token_count = cost(&card.text, path);
+        card.token_count = cost_with(&card.text, path, estimator);
         card.start_byte = start_byte;
         card.end_byte = end_byte;
-        card.prev_overlap = None;
-        card.next_overlap = None;
         card.self_contained = false;
         card.truncated = false;
         card.metadata.source_span = union_span;
         card.metadata.source_ranges = vec![union_span];
         card.metadata.source_span_kind = SourceSpanKind::ExactEntities;
         if path == ChunkPath::Bm25 {
-            card.metadata.bm25_word_count = Some(cost(&card.text, path));
+            card.metadata.bm25_word_count = Some(cost_with(&card.text, path, estimator));
         }
         if let Some(code) = card.metadata.code_metadata.as_mut() {
-            code.has_overlap = false;
             code.is_fragment = false;
             code.fragment_index = None;
             code.total_fragments = None;
@@ -335,11 +345,13 @@ mod tests {
             text: text.to_string(),
             bm25_title: Some(format!("{group} title")),
             bm25_keywords: vec![group.to_string()],
-            token_count: cost(text, path),
+            token_count: cost_with(
+                text,
+                path,
+                &cce_utils::token_estimation::TokenEstimator::default(),
+            ),
             start_byte: start,
             end_byte: end,
-            prev_overlap: None,
-            next_overlap: None,
             related_groups: Vec::new(),
             self_contained: false,
             truncated: false,
@@ -373,7 +385,10 @@ mod tests {
                 tail,
             ),
         ];
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 3, "one card appended");
         let card = chunks.last().expect("card present");
         assert!(card.chunk_id.contains("overview"), "id marks the card");
@@ -425,7 +440,10 @@ mod tests {
                 "whole member",
             ),
         ];
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 3, "no card without a split member");
     }
 
@@ -460,7 +478,10 @@ mod tests {
             .expect("code metadata present")
             .content_entity_ids
             .push(EntityId(8));
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 2, "term path skips overview cards");
     }
 
@@ -495,7 +516,10 @@ mod tests {
             .expect("code metadata present")
             .content_entity_ids
             .push(EntityId(8));
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 3, "spillover tail still chains");
         let card = chunks.last().expect("card present");
         assert_eq!(card.start_byte, 0, "union covers the head");
@@ -526,7 +550,10 @@ mod tests {
                 "candidate amortizes",
             ),
         ];
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 2, "term path skips overview cards");
     }
 
@@ -554,7 +581,10 @@ mod tests {
                 "beta gamma",
             ),
         ];
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 2, "term path skips overview cards");
     }
 
@@ -582,7 +612,10 @@ mod tests {
                 "candidate amortizes",
             ),
         ];
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 3, "one card appended");
         let card = chunks.last().expect("card present");
         assert!(
@@ -617,7 +650,10 @@ mod tests {
         );
         body.metadata.source_span = cce_types::Span::new(600, 660, 60, 0, 66, 0);
         let mut chunks = vec![head, body];
-        synthesize_overviews(&mut chunks);
+        synthesize_overviews(
+            &mut chunks,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
         assert_eq!(chunks.len(), 2, "far-apart chunks never chain");
     }
 }

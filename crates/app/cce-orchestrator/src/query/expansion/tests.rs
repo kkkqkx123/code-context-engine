@@ -91,8 +91,12 @@ fn test_window_excerpt_keeps_head_and_tail() {
         .map(|i| format!("line {i}: {}", "x".repeat(30)))
         .collect::<Vec<_>>()
         .join("\n");
-    let excerpt = window_excerpt(&body, ExpansionShaping::default().max_unit_tokens)
-        .expect("oversized body must be windowed");
+    let excerpt = window_excerpt(
+        &body,
+        ExpansionShaping::default().max_unit_tokens,
+        &ExpansionShaping::default().token_estimator,
+    )
+    .expect("oversized body must be windowed");
     assert!(excerpt.starts_with("line 0"));
     assert!(excerpt.contains("line 59"));
     assert!(excerpt.contains("excerpt: lines 25-56 of 60 omitted"));
@@ -116,8 +120,12 @@ fn test_window_excerpt_keeps_call_context_lines() {
         }
     }
     let body = parts.join("\n");
-    let excerpt = window_excerpt(&body, ExpansionShaping::default().max_unit_tokens)
-        .expect("oversized body must be windowed");
+    let excerpt = window_excerpt(
+        &body,
+        ExpansionShaping::default().max_unit_tokens,
+        &ExpansionShaping::default().token_estimator,
+    )
+    .expect("oversized body must be windowed");
     assert!(excerpt.contains("    do_work(arg);"));
     assert!(excerpt.contains("    let value = compute(other);"));
     assert!(excerpt.contains("excerpt: lines 25-30 of 60 omitted"));
@@ -135,7 +143,14 @@ fn test_window_excerpt_windows_dense_body_over_token_budget() {
         .map(|_| ";".repeat(38))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(window_excerpt(&body, ExpansionShaping::default().max_unit_tokens).is_some());
+    assert!(
+        window_excerpt(
+            &body,
+            ExpansionShaping::default().max_unit_tokens,
+            &ExpansionShaping::default().token_estimator
+        )
+        .is_some()
+    );
 }
 
 #[test]
@@ -177,12 +192,26 @@ fn test_is_call_like_line() {
 #[test]
 fn test_window_excerpt_passes_short_body_through() {
     let budget = ExpansionShaping::default().max_unit_tokens;
-    assert_eq!(window_excerpt("fn a() {}", budget), None);
+    assert_eq!(
+        window_excerpt(
+            "fn a() {}",
+            budget,
+            &cce_utils::token_estimation::TokenEstimator::default()
+        ),
+        None
+    );
     let short: String = (0..10)
         .map(|i| format!("line {i}"))
         .collect::<Vec<_>>()
         .join("\n");
-    assert_eq!(window_excerpt(&short, budget), None);
+    assert_eq!(
+        window_excerpt(
+            &short,
+            budget,
+            &cce_utils::token_estimation::TokenEstimator::default()
+        ),
+        None
+    );
 }
 
 fn scored_index_entity(id: u64, name: &str, start_row: usize, end_row: usize) -> cce_types::Entity {

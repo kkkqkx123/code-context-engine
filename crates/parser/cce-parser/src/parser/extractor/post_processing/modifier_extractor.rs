@@ -48,7 +48,7 @@ pub fn extract_modifiers(mat: &QueryMatch, entity: &mut Entity, language: &Langu
         }
         Language::Php => {
             crate::parser::extractor::post_processing::modifier::php::extract_php_modifiers(
-                mat, entity,
+                mat, entity, source,
             )
         }
         // Conscious empty: Go signals visibility by name, Ruby by method

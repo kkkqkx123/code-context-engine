@@ -81,6 +81,14 @@ pub struct IndexOrchestrator {
     /// Embedder input token budget used as the truncation threshold by the
     /// dead-letter truncate-retry executor.
     pub(crate) embed_input_token_limit: usize,
+    /// Token estimator assembled from the embedding model. Injected into
+    /// the file processor's chunking configuration at embedder assembly
+    /// and reapplied whenever the processor is rebuilt from project
+    /// configuration, so every pricing surface follows this project
+    /// model. The coefficient default holds until assembly.
+    pub(crate) token_estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
+    /// Provider template overhead measured under `token_estimator`.
+    pub(crate) template_overhead_tokens: usize,
 }
 
 pub(crate) struct FullIndexContext {

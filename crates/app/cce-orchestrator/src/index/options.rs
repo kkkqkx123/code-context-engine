@@ -155,6 +155,7 @@ impl IndexOptions {
             max_content_size: None,
             max_file_size: None,
             parallelism: self.parallelism,
+            retained_bytes_budget: 0,
         }
     }
 }

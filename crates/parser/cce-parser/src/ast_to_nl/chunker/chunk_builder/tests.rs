@@ -87,6 +87,7 @@ fn continuation_of_the_group_header_keeps_source_coverage() {
             header_entity_id: group.header_id,
             include_header_in_first_coverage: true,
         }),
+        &cce_utils::token_estimation::TokenEstimator::default(),
     );
 
     assert_eq!(chunks.len(), 2);
@@ -175,6 +176,7 @@ fn test_standalone_method_title_uses_recorded_parent() {
             path: ChunkPath::Bm25,
             text,
             keywords: &[],
+            estimator: &cce_utils::token_estimation::TokenEstimator::default(),
         },
     );
     assert_eq!(chunk.bm25_title.as_deref(), Some("Processor.findName"));
@@ -196,6 +198,7 @@ fn test_standalone_method_title_falls_back_without_parent() {
             path: ChunkPath::Bm25,
             text: "method findName.\nfindName(int hash)",
             keywords: &[],
+            estimator: &cce_utils::token_estimation::TokenEstimator::default(),
         },
     );
     assert_eq!(chunk.bm25_title.as_deref(), Some("findName"));
@@ -224,6 +227,7 @@ fn test_continuation_identity_uses_parent_qualifier() {
         "body fragment without the signature line",
         Some("Processor"),
         ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
     )
     .expect("covered method repeats its identity");
     assert!(
@@ -251,6 +255,7 @@ fn test_continuation_identity_falls_back_without_signature() {
         "body fragment",
         Some("Processor"),
         ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
     )
     .expect("identity without signature falls back to kind plus name");
     assert!(
@@ -274,6 +279,7 @@ fn test_continuation_identity_never_repeats_the_signature() {
         "loop body fragment",
         Some("mpeg-pat"),
         ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
     )
     .expect("a pointer-return function repeats its name");
     // A parameter list can be longer than the fragment body, so repeating
@@ -313,6 +319,7 @@ fn test_continuation_identity_anchors_single_entity() {
         "tail body without names",
         None,
         ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
     )
     .expect("continuation must anchor the covered entities");
     let trimmed = identity.trim_end().to_string();
@@ -324,7 +331,11 @@ fn test_continuation_identity_anchors_single_entity() {
         trimmed.contains("first") || trimmed.contains("second"),
         "anchor must name one covered entity, got: {identity}"
     );
-    let allowance = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding);
+    let allowance = ChunkBuilder::decoration_allowance(
+        &group,
+        ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     assert!(
         crate::ast_to_nl::chunker::boundary::cost(&identity, ChunkPath::Embedding) <= allowance,
         "anchor must fit the reserved decoration room"
@@ -341,9 +352,14 @@ fn test_measured_allowance_below_universal_and_repair_covers_parent() {
         "tail body without names",
         Some(long_parent),
         ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
     )
     .expect("parent-qualified anchor must still be produced");
-    let measured = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding);
+    let measured = ChunkBuilder::decoration_allowance(
+        &group,
+        ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     let universal = ChunkBuilder::universal_decoration_upper_bound();
     assert!(
         measured < universal,

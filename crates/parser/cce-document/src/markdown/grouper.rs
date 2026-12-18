@@ -53,6 +53,12 @@ impl DocGrouper {
         }
     }
 
+    /// Price group token counts with the owning model's estimator.
+    pub fn with_token_estimator(mut self, estimator: std::sync::Arc<TokenEstimator>) -> Self {
+        self.estimator = (*estimator).clone();
+        self
+    }
+
     /// Set configuration
     pub fn with_config(mut self, config: MarkdownGrouperConfig) -> Self {
         self.config = config;
@@ -177,7 +183,7 @@ impl DocGrouper {
                             let word_count = cce_text::ChunkUnit::Terms.cost(&group.bm25_text);
                             word_count > self.config.max_bm25_terms && !group.members.is_empty()
                         } else if self.config.max_tokens > 0 {
-                            let tokens = cce_text::ChunkUnit::Tokens.cost(&group.bm25_text);
+                            let tokens = self.estimator.estimate_text(&group.bm25_text);
                             tokens > self.config.max_tokens && !group.members.is_empty()
                         } else {
                             false
@@ -230,7 +236,7 @@ impl DocGrouper {
         match &node.node_type {
             DocNodeType::CodeBlock { .. } => {
                 // Check both token count and BM25 term count
-                let token_count = cce_text::ChunkUnit::Tokens.cost(&node.content);
+                let token_count = self.estimator.estimate_text(&node.content);
                 let bm25_term_count = cce_text::ChunkUnit::Terms.cost(&node.content);
 
                 // Standalone if either threshold is met

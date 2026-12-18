@@ -10,7 +10,9 @@ use crate::ast_to_nl::noise::NoiseProfile;
 use crate::grouper::types::{EntityGroup, GroupType};
 use cce_config::EmbeddingGeneratorConfig;
 use cce_types::{EntityKind, GroupedEntity, Language};
-use cce_utils::token_estimation::estimate_tokens;
+use std::sync::Arc;
+
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Minimum token count for a docstring to be split into a separate description segment.
 const LONG_DOC_THRESHOLD: usize = 500;
@@ -23,6 +25,7 @@ pub struct EmbeddingGenerator {
     config: EmbeddingGeneratorConfig,
     template_dispatcher: GroupTemplateDispatcher,
     text_cleaner: EmbeddingTextCleaner,
+    token_estimator: Arc<TokenEstimator>,
 }
 
 impl EmbeddingGenerator {
@@ -32,7 +35,20 @@ impl EmbeddingGenerator {
             config: config.clone(),
             template_dispatcher: GroupTemplateDispatcher::new(),
             text_cleaner: EmbeddingTextCleaner::new(),
+            token_estimator: Arc::new(TokenEstimator::default()),
         }
+    }
+
+    /// Price every token decision with the owning model's estimator.
+    pub fn with_token_estimator(mut self, estimator: Arc<TokenEstimator>) -> Self {
+        self.template_dispatcher = self
+            .template_dispatcher
+            .with_token_estimator(Arc::clone(&estimator));
+        self.text_cleaner = self
+            .text_cleaner
+            .with_token_estimator(Arc::clone(&estimator));
+        self.token_estimator = estimator;
+        self
     }
 
     /// Create a new embedding generator with default configuration
@@ -73,8 +89,10 @@ impl EmbeddingGenerator {
             {
                 let cleaned = self.text_cleaner.clean(doc);
                 let summary = self.file_doc_summary(&cleaned);
-                stats.file_doc_tokens = estimate_tokens(&cleaned)
-                    .saturating_sub(estimate_tokens(&summary));
+                stats.file_doc_tokens = self
+                    .token_estimator
+                    .estimate_text(&cleaned)
+                    .saturating_sub(self.token_estimator.estimate_text(&summary));
                 if !summary.is_empty() {
                     let profile = NoiseProfile::for_language(group.language);
                     let summary = crate::ast_to_nl::common::filter_nl_noise(&summary, profile);
@@ -105,7 +123,7 @@ impl EmbeddingGenerator {
         {
             let profile = NoiseProfile::for_language(group.language);
             if let Some(cleaned) = Self::cleaned_doc_for_threshold(doc, profile)
-                && estimate_tokens(&cleaned) > LONG_DOC_THRESHOLD
+                && self.token_estimator.estimate_text(&cleaned) > LONG_DOC_THRESHOLD
             {
                 descriptions.push(format!("Documentation of {}:\n{}", group.name, cleaned));
             }
@@ -213,13 +231,14 @@ impl EmbeddingGenerator {
     /// segment capped at ~300 tokens.
     fn file_doc_summary(&self, doc: &str) -> String {
         use crate::ast_to_nl::embedding::text_cleaner::find_trim_point;
-        use cce_utils::token_estimation::TokenEstimator;
 
         const FILE_DOC_SUMMARY_TOKENS: usize = 300;
-        if estimate_tokens(doc) <= FILE_DOC_SUMMARY_TOKENS {
+        if self.token_estimator.estimate_text(doc) <= FILE_DOC_SUMMARY_TOKENS {
             return doc.to_string();
         }
-        let byte_pos = TokenEstimator::default().find_split_point(doc, FILE_DOC_SUMMARY_TOKENS);
+        let byte_pos = self
+            .token_estimator
+            .find_split_point(doc, FILE_DOC_SUMMARY_TOKENS);
         let split_point = find_trim_point(doc, byte_pos);
         doc.get(..split_point).unwrap_or("").trim_end().to_string()
     }
@@ -311,16 +330,27 @@ mod tests {
     #[test]
     fn test_file_doc_truncation_stats_counts_dropped_tokens() {
         let generator = EmbeddingGenerator::new();
-        let long_doc = "The cache evicts least recently used entries under memory pressure. ".repeat(400);
+        let long_doc =
+            "The cache evicts least recently used entries under memory pressure. ".repeat(400);
         let group = file_doc_group(long_doc);
         let (descs, stats) = generator.generate_for_group_with_stats(&group);
         assert!(!descs.is_empty());
-        assert_eq!(descs, generator.generate_for_group(&group), "stats path keeps text identical");
-        assert!(stats.file_doc_tokens > 0, "over-cap doc must report dropped tokens");
+        assert_eq!(
+            descs,
+            generator.generate_for_group(&group),
+            "stats path keeps text identical"
+        );
+        assert!(
+            stats.file_doc_tokens > 0,
+            "over-cap doc must report dropped tokens"
+        );
 
         let short_group = file_doc_group("Short file documentation.".to_string());
         let (_, short_stats) = generator.generate_for_group_with_stats(&short_group);
-        assert_eq!(short_stats.file_doc_tokens, 0, "under-cap doc drops nothing");
+        assert_eq!(
+            short_stats.file_doc_tokens, 0,
+            "under-cap doc drops nothing"
+        );
     }
 
     #[test]

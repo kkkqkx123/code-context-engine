@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use cce_types::Span;
 
 use crate::ast_to_nl::chunker::SplitReason;
-use crate::ast_to_nl::chunker::boundary::{cost, merge_limits};
+use crate::ast_to_nl::chunker::boundary::merge_limits;
 use crate::ast_to_nl::chunker::chunk_builder::ChunkBuilder;
 use crate::ast_to_nl::chunker::config::ChunkingConfig;
 use crate::ast_to_nl::chunker::result::{ChunkPath, ChunkedResult};
@@ -21,8 +21,17 @@ use crate::ast_to_nl::chunker::result::{ChunkPath, ChunkedResult};
 /// produced by `merge_two_chunks`. Cost is path-dependent:
 /// - BM25: terms produced by the index tokenizer
 /// - Embedding: estimated tokens
-pub(crate) fn combined_cost(a: &ChunkedResult, b: &ChunkedResult, path: ChunkPath) -> usize {
-    cost(&format!("{}\n\n{}", a.text, b.text), path)
+pub(crate) fn combined_cost(
+    a: &ChunkedResult,
+    b: &ChunkedResult,
+    path: ChunkPath,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
+) -> usize {
+    crate::ast_to_nl::chunker::boundary::cost_with(
+        &format!("{}\n\n{}", a.text, b.text),
+        path,
+        estimator,
+    )
 }
 
 /// Whether `prev` should absorb `next` according to merge policy.
@@ -65,11 +74,12 @@ pub(crate) fn should_merge(
     let budget = config.budget(path, false, 0);
     if path == ChunkPath::Embedding && (prev.self_contained || next.self_contained) {
         let (min_threshold, _) = merge_limits(path, &budget);
-        let protects_small_topic =
-            (prev.self_contained && is_topic_unit(prev) && cost(&prev.text, path) < min_threshold)
-                || (next.self_contained
-                    && is_topic_unit(next)
-                    && cost(&next.text, path) < min_threshold);
+        let protects_small_topic = (prev.self_contained
+            && is_topic_unit(prev)
+            && config.cost(&prev.text, path) < min_threshold)
+            || (next.self_contained
+                && is_topic_unit(next)
+                && config.cost(&next.text, path) < min_threshold);
         if protects_small_topic {
             return false;
         }
@@ -95,10 +105,10 @@ pub(crate) fn should_merge(
     {
         let (min_threshold, _) = merge_limits(path, &budget);
         let tiny = min_threshold / 3;
-        let prev_cost = cost(&prev.text, path);
-        let next_cost = cost(&next.text, path);
+        let prev_cost = config.cost(&prev.text, path);
+        let next_cost = config.cost(&next.text, path);
         if (prev_cost <= tiny || next_cost <= tiny)
-            && combined_cost(prev, next, path) <= budget.hard_limit
+            && combined_cost(prev, next, path, config.token_estimator()) <= budget.hard_limit
             && (prev.source_group_id == next.source_group_id
                 || spans_contain_or_contained(
                     &prev.metadata.source_span,
@@ -123,14 +133,14 @@ pub(crate) fn should_merge(
         && is_topic_unit(prev)
     {
         let (_, ceiling) = merge_limits(path, &budget);
-        if combined_cost(prev, next, path) <= ceiling {
+        if combined_cost(prev, next, path, config.token_estimator()) <= ceiling {
             return true;
         }
     }
     let (min_threshold, ceiling) = merge_limits(path, &budget);
-    let prev_cost = cost(&prev.text, path);
-    let next_cost = cost(&next.text, path);
-    let combined = combined_cost(prev, next, path);
+    let prev_cost = config.cost(&prev.text, path);
+    let next_cost = config.cost(&next.text, path);
+    let combined = combined_cost(prev, next, path, config.token_estimator());
     combined <= ceiling && (prev_cost < min_threshold || next_cost < min_threshold)
 }
 

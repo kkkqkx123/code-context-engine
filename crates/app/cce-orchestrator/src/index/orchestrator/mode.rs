@@ -70,7 +70,12 @@ impl IndexOrchestrator {
 
     /// Build scan options from index options
     pub(crate) fn build_scan_options(&self, options: &IndexOptions) -> ScanOptions {
-        options.to_scan_options()
+        let mut scan_options = options.to_scan_options();
+        // Align the scan-retained-bytes budget with the wave byte
+        // budget: at most one wave of source bytes stays resident
+        // between scan and processing.
+        scan_options.retained_bytes_budget = self.batch_config.scan_batch_bytes;
+        scan_options
     }
 
     /// Get the state tracker for querying index state

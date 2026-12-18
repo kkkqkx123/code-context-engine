@@ -62,6 +62,8 @@ impl IndexOrchestrator {
             cached_build_config: None,
             dead_letter_truncate_retry: false,
             embed_input_token_limit: default_embed_input_token_limit(),
+            token_estimator: Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+            template_overhead_tokens: 0,
         })
     }
 
@@ -135,12 +137,43 @@ impl IndexOrchestrator {
 }
 impl IndexOrchestrator {
     /// Set embedder
-    pub fn with_embedder(
+    ///
+    /// The estimator and template overhead the embedder resolved travel
+    /// with it into the chunking configuration, so index pricing follows
+    /// the owning model even when several models coexist in-process.
+    pub fn with_embedder(self, embedder: Arc<cce_llm_client::OpenAICompatibleProvider>) -> Self {
+        let estimator = embedder.token_estimator();
+        let overhead = embedder.template_overhead_tokens();
+        let mut this = self.with_token_estimator(estimator, overhead);
+        this.storage = this.storage.with_embedder(embedder);
+        this
+    }
+
+    /// Inject the token estimator assembled from the embedding model.
+    ///
+    /// Stored on the orchestrator and pushed into the file processor;
+    /// processor rebuilds from project configuration reapply it, and
+    /// summary generation plus dead-letter retries price with it.
+    pub fn with_token_estimator(
         mut self,
-        embedder: Arc<cce_llm_client::OpenAICompatibleProvider>,
+        estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
+        template_overhead_tokens: usize,
     ) -> Self {
-        self.storage = self.storage.with_embedder(embedder);
+        self.file_processor = self
+            .file_processor
+            .clone()
+            .with_token_estimator(Arc::clone(&estimator), template_overhead_tokens);
+        self.token_estimator = estimator;
+        self.template_overhead_tokens = template_overhead_tokens;
+        if let Some(config) = self.summary_config.clone() {
+            self.summary_generator = self.build_generator(config);
+        }
         self
+    }
+
+    /// The estimator assembled for this orchestrator's model.
+    pub fn token_estimator(&self) -> Arc<cce_utils::token_estimation::TokenEstimator> {
+        Arc::clone(&self.token_estimator)
     }
 
     /// Set BM25 client
@@ -186,6 +219,16 @@ impl IndexOrchestrator {
     pub fn with_pre_processor_config(mut self, config: NestProcessorConfig) -> Self {
         self.file_processor =
             FileProcessor::with_pre_processor_config(config).with_project_id(self.project_id);
+        self = self.reapply_token_estimator();
+        self
+    }
+
+    /// Re-push the stored estimator into a freshly rebuilt file processor.
+    fn reapply_token_estimator(mut self) -> Self {
+        self.file_processor = self.file_processor.clone().with_token_estimator(
+            Arc::clone(&self.token_estimator),
+            self.template_overhead_tokens,
+        );
         self
     }
 
@@ -199,6 +242,7 @@ impl IndexOrchestrator {
         self.file_processor = FileProcessor::with_configs(pre_config, ast_to_nl_config)
             .with_license_config(license_config.clone())
             .with_project_id(self.project_id);
+        self = self.reapply_token_estimator();
         self
     }
 
@@ -258,7 +302,8 @@ impl IndexOrchestrator {
         ) && let (Some(client), Some(chat_cfg)) = (&self.llm_client, &self.chat_config)
         {
             let mut generator =
-                ModelEnhancedGenerator::with_config(client.clone(), chat_cfg.clone(), config);
+                ModelEnhancedGenerator::with_config(client.clone(), chat_cfg.clone(), config)
+                    .with_token_estimator(Arc::clone(&self.token_estimator));
 
             if let Some(metrics) = summary_metrics.as_ref().cloned() {
                 generator = generator.with_metrics(metrics);
@@ -266,7 +311,8 @@ impl IndexOrchestrator {
 
             return Box::new(generator);
         }
-        let mut generator = RuleBasedGenerator::with_config(config);
+        let mut generator = RuleBasedGenerator::with_config(config)
+            .with_token_estimator(Arc::clone(&self.token_estimator));
         if let Some(metrics) = summary_metrics {
             generator = generator.with_metrics(metrics);
         }

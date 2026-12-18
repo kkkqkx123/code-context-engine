@@ -471,7 +471,11 @@ mod tests {
 
         let template = RegularGroupTemplate::new();
         let (text, stats) = template.generate_with_stats(&group);
-        assert_eq!(text, template.generate(&group), "stats path keeps text identical");
+        assert_eq!(
+            text,
+            template.generate(&group),
+            "stats path keeps text identical"
+        );
         assert_eq!(stats.member_names, 40 - 32);
         assert_eq!(stats.member_types, 40 - 16, "types overflow: {stats:?}");
     }

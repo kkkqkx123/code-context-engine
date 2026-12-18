@@ -32,7 +32,7 @@ pub(crate) fn process_call_match(
     heuristics_registry: Option<&cce_plugin::PluginRegistry>,
 ) -> Option<Relation> {
     // Find the callee name
-    let callee_capture = find_callee_capture(mat)?;
+    let callee_capture = find_callee_capture(mat, source)?;
 
     // Determine relation type first (needed for caller lookup strategy)
     let relation_type = determine_call_relation_type(&callee_capture.name);
@@ -44,7 +44,7 @@ pub(crate) fn process_call_match(
     // Create span from capture
     let span = utils::create_span_from_capture(callee_capture);
     let callee_name = build_full_callee_name(mat, language, tree, source)
-        .unwrap_or_else(|| normalize_callee_name(&callee_capture.text));
+        .unwrap_or_else(|| normalize_callee_name(callee_capture.text_from_source(source)));
 
     // Pre-compute argument count using AST when available.
     // This avoids re-scanning source text later in local_call_resolver.
@@ -276,7 +276,7 @@ pub(crate) fn extract_macro_inner_calls(
         let Some(token_tree) = find_macro_token_tree(tree, callee_capture.start_byte) else {
             continue;
         };
-        let macro_name = normalize_callee_name(&callee_capture.text);
+        let macro_name = normalize_callee_name(callee_capture.text_from_source(source));
         let call_start = mat.captures.first().map(|c| c.start_byte).unwrap_or(0);
         let caller = index.find_caller_by_type(call_start, RelationType::DirectCall);
         let tree_text = source

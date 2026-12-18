@@ -36,6 +36,7 @@ impl FileProcessor {
         });
         coordinator.set_license_config(config);
         drop(coordinator);
+        self.clear_coordinator_pool();
         self
     }
 
@@ -50,6 +51,7 @@ impl FileProcessor {
         });
         coordinator.set_ast_max_depth(max_depth);
         drop(coordinator);
+        self.clear_coordinator_pool();
         self
     }
 
@@ -64,6 +66,7 @@ impl FileProcessor {
         });
         coordinator.set_ast_max_nodes(max_nodes);
         drop(coordinator);
+        self.clear_coordinator_pool();
         self
     }
 
@@ -73,6 +76,7 @@ impl FileProcessor {
             .expect("DEFAULT_CACHE_SIZE must be non-zero");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
+            coordinator_pool: Arc::new(Mutex::new(Vec::new())),
             pre_processor: Arc::new(PreprocessingPipeline::new()),
             converter: Arc::new(AstToNlConverter::with_config(config)),
             chunker: Arc::new(GroupChunker::new(config.chunking.clone())),
@@ -101,6 +105,7 @@ impl FileProcessor {
             .expect("DEFAULT_CACHE_SIZE must be non-zero");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
+            coordinator_pool: Arc::new(Mutex::new(Vec::new())),
             pre_processor: Arc::new(PreprocessingPipeline::with_config(pre_config)),
             converter: Arc::new(AstToNlConverter::with_config(&config)),
             chunker: Arc::new(GroupChunker::new(config.chunking.clone())),
@@ -128,6 +133,7 @@ impl FileProcessor {
             .expect("DEFAULT_CACHE_SIZE must be non-zero");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
+            coordinator_pool: Arc::new(Mutex::new(Vec::new())),
             pre_processor: Arc::new(PreprocessingPipeline::with_config(pre_config)),
             converter: Arc::new(AstToNlConverter::with_config(ast_to_nl_config)),
             chunker: Arc::new(GroupChunker::new(ast_to_nl_config.chunking.clone())),
@@ -156,6 +162,7 @@ impl FileProcessor {
             NonZeroUsize::new(cache_size.max(1)).expect("cache_size must be non-zero after max(1)");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
+            coordinator_pool: Arc::new(Mutex::new(Vec::new())),
             pre_processor: Arc::new(PreprocessingPipeline::new()),
             converter: Arc::new(AstToNlConverter::with_config(&config)),
             chunker: Arc::new(GroupChunker::new(config.chunking.clone())),
@@ -175,6 +182,44 @@ impl FileProcessor {
             project_id: 0,
             license_header: LicenseHeaderConfig::default(),
         }
+    }
+
+    /// Inject the token estimator assembled from the embedding model.
+    ///
+    /// Rebuilds the converter, chunker, and document pipeline around the
+    /// estimator: the chunking configurations carry it for every budget
+    /// decision, the converter prices its embedding text with it, and
+    /// the document pipelines price group tokens with it. A plugin
+    /// registry injected earlier survives the rebuild.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
+        template_overhead_tokens: usize,
+    ) -> Self {
+        self.chunking_config = self
+            .chunking_config
+            .clone()
+            .with_token_estimator(Arc::clone(&estimator), template_overhead_tokens);
+        if let Some(document_chunking) = &self.document_chunking_config {
+            self.document_chunking_config = Some(
+                document_chunking
+                    .clone()
+                    .with_token_estimator(Arc::clone(&estimator), template_overhead_tokens),
+            );
+        }
+        self.ast_to_nl_config.chunking = self.chunking_config.clone();
+        self.ast_to_nl_config.document_chunking = self.document_chunking_config.clone();
+
+        let mut converter = AstToNlConverter::with_config(&self.ast_to_nl_config);
+        let mut chunker = GroupChunker::new(self.chunking_config.clone());
+        if let Some(registry) = &self.plugin_registry {
+            converter = converter.with_plugin_registry(Arc::clone(registry));
+            chunker = chunker.with_plugin_registry(Arc::clone(registry));
+        }
+        self.converter = Arc::new(converter);
+        self.chunker = Arc::new(chunker);
+        self.doc_pipeline = Arc::new((*self.doc_pipeline).clone().with_token_estimator(estimator));
+        self
     }
 
     /// Set the project ID for cache key isolation
@@ -210,6 +255,7 @@ impl FileProcessor {
         let new_coordinator = ParseCoordinator::with_plugin_registry(plugin_registry.clone())
             .with_license_config(self.license_header.clone());
         self.coordinator = Arc::new(Mutex::new(new_coordinator));
+        self.clear_coordinator_pool();
 
         self.pre_processor =
             Arc::new(PreprocessingPipeline::new().with_plugin_registry(plugin_registry.clone()));
@@ -252,6 +298,7 @@ impl FileProcessor {
                 poison.into_inner()
             })
             .set_metrics(metrics.clone());
+        self.clear_coordinator_pool();
         self.parser_metrics = Some(metrics);
         self
     }

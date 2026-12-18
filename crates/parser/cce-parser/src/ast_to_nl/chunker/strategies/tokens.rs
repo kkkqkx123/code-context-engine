@@ -25,7 +25,7 @@ pub fn split_by_tokens_in_range(
     range: Range<usize>,
     path: ChunkPath,
     config: &ChunkingConfig,
-    _estimator: &TokenEstimator,
+    estimator: &TokenEstimator,
 ) -> Vec<ChunkBoundary> {
     let mut boundaries = Vec::new();
     let mut current_pos = range.start;
@@ -42,8 +42,12 @@ pub fn split_by_tokens_in_range(
 
     while current_pos < range.end {
         let remaining = &text[current_pos..range.end];
-        let prefix =
-            cce_text::truncate_to_cost(remaining, super::super::boundary::unit(path), limit);
+        let prefix = cce_text::truncate_to_cost_with(
+            remaining,
+            super::super::boundary::unit(path),
+            limit,
+            estimator,
+        );
         let mut safe_end = current_pos + prefix.len();
         if safe_end <= current_pos {
             // The limit is smaller than one character in this unit. Emit one

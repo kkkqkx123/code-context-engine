@@ -95,7 +95,13 @@ fn test_enrich_populates_entity_ids_when_payload_empty() {
     };
     let records = HashMap::from([("chunk_x".to_string(), chunk_record(&[7, 8]))]);
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(results[0].entity_ids, vec![EntityId(7), EntityId(8)]);
 }
@@ -109,7 +115,13 @@ fn test_enrich_keeps_payload_when_populated() {
     };
     let records = HashMap::from([("chunk_x".to_string(), chunk_record(&[7, 8]))]);
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(results[0].entity_ids, vec![EntityId(7), EntityId(8)]);
 }
@@ -129,7 +141,13 @@ fn test_enrich_names_single_entity_hit_by_its_own_name() {
         ..Default::default()
     };
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     assert_eq!(results[0].name, "beta");
 }
 
@@ -206,7 +224,13 @@ fn test_enrich_kinds_single_entity_hit_by_its_own_kind() {
         ..Default::default()
     };
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     assert_eq!(results[0].kind, "method");
 }
 
@@ -220,7 +244,13 @@ fn test_enrich_kind_falls_back_to_chunk_type_without_kinds() {
         ..Default::default()
     };
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     // Legacy rows carry no kinds list; the chunk-level type ("unknown"
     // from the test helper) is kept instead of an empty string.
     assert_eq!(results[0].kind, "unknown");
@@ -256,7 +286,13 @@ fn materialize_downgrades_over_budget_body_to_reference() {
         ),
     )]);
     let mut results = vec![result];
-    enrich_results(&mut results, &records, Some(dir.path()), 50);
+    enrich_results(
+        &mut results,
+        &records,
+        Some(dir.path()),
+        50,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(
         results[0].content_state,
@@ -311,7 +347,13 @@ fn materialize_narrows_over_budget_group_to_hit_chunk() {
         ..Default::default()
     };
     let mut results = vec![result];
-    enrich_results(&mut results, &records, Some(dir.path()), 50);
+    enrich_results(
+        &mut results,
+        &records,
+        Some(dir.path()),
+        50,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(results[0].content_state, ContentState::Full);
     assert_eq!(results[0].start_line, 11);
@@ -343,7 +385,13 @@ fn materialize_missing_file_becomes_reference() {
         ),
     )]);
     let mut results = vec![result];
-    enrich_results(&mut results, &records, Some(dir.path()), 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        Some(dir.path()),
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(
         results[0].content_state,
@@ -377,7 +425,13 @@ fn materialize_keeps_body_within_budget() {
         ),
     )]);
     let mut results = vec![result];
-    enrich_results(&mut results, &records, Some(dir.path()), 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        Some(dir.path()),
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(results[0].content_state, ContentState::Full);
     assert_eq!(results[0].content, "fn a() {}\nfn b() {}");
@@ -394,7 +448,13 @@ fn materialize_unknown_hit_without_record_downgrades_honestly() {
     };
     let records = HashMap::new();
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(
         results[0].content_state,
@@ -419,7 +479,13 @@ fn materialize_missing_chunk_record_downgrades_honestly() {
     };
     let records = HashMap::new();
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(
         results[0].content_state,
@@ -453,7 +519,13 @@ fn materialize_missing_chunk_record_keeps_existing_body() {
     };
     let records = HashMap::new();
     let mut results = vec![result];
-    enrich_results(&mut results, &records, None, 2000);
+    enrich_results(
+        &mut results,
+        &records,
+        None,
+        2000,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(results[0].content_state, ContentState::Full);
     assert_eq!(results[0].content, "already present");

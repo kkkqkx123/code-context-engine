@@ -35,6 +35,10 @@ pub use payload::{
 /// file difference tracking
 /// to FileDiffManager while keeping core checkpoint operations here.
 pub struct CheckpointManager {
+    /// Encoded parsed-checkpoint payload bytes saved this process.
+    /// Compared against relation-spool bytes it prices the
+    /// checkpoint/spool double-write.
+    encoded_bytes: std::sync::atomic::AtomicU64,
     /// Project ID for multi-project support: 0 for global project, >0 for user projects
     project_id: i64,
     /// Relation backend for checkpoint persistence
@@ -63,6 +67,7 @@ impl CheckpointManager {
         let file_diff_manager = Arc::new(FileDiffManager::new(project_id, db.clone()));
 
         Self {
+            encoded_bytes: std::sync::atomic::AtomicU64::new(0),
             project_id,
             db,
             file_diff_manager,
@@ -219,10 +224,22 @@ impl CheckpointManager {
     ///
     /// This is called after processing each file through the pipeline.
     /// It persists parsed data artifacts.
+    /// Encoded parsed-checkpoint bytes saved through this manager.
+    pub fn encoded_checkpoint_bytes(&self) -> u64 {
+        self.encoded_bytes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub async fn save_file_checkpoint(
         &self,
         file_checkpoint: &FileCheckpointRecord,
     ) -> Result<(), StorageError> {
+        if let Some(parsed_data) = &file_checkpoint.parsed_data {
+            self.encoded_bytes.fetch_add(
+                parsed_data.len() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         trace!(
             file_path = %file_checkpoint.file_path,
             "Saving file checkpoint"

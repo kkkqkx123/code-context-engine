@@ -4,7 +4,51 @@
 //! and provider fallbacks agree on one counting rule. CCE-specific helpers
 //! (budget truncation) stay here.
 
-pub use llm_suite_token::estimation::{SYMBOL_FACTOR, TokenEstimator, estimate_tokens};
+pub use llm_suite_token::estimation::{SYMBOL_FACTOR, TokenEstimator};
+
+/// Estimate tokens with the coefficient-default estimator.
+///
+/// Retained for callers without a resolved embedding model. Paths that
+/// own a model configuration count with their assembled estimator
+/// instance instead of any process-wide state, so two projects with
+/// different tokenizers in one process never contaminate each other.
+pub fn estimate_tokens(text: &str) -> usize {
+    TokenEstimator::default().estimate_text(text)
+}
+
+/// Deterministic fingerprint of an estimator's counting rule: every
+/// coefficient bit pattern, the fixed overheads, and the resolved
+/// tokenizer identity (absent for the coefficient heuristic).
+///
+/// Pipeline fingerprints fold this in so changing the tokenizer or any
+/// coefficient invalidates previously indexed chunks and triggers a
+/// regeneration sweep.
+pub fn estimator_fingerprint(estimator: &TokenEstimator) -> String {
+    let mut material = String::with_capacity(160);
+    for value in [
+        estimator.cjk_factor,
+        estimator.latin_factor,
+        estimator.symbol_factor,
+        estimator.whitespace_factor,
+        estimator.other_unicode_factor,
+        estimator.image_pixels_per_token,
+    ] {
+        material.push_str(&value.to_bits().to_string());
+        material.push(',');
+    }
+    for value in [
+        estimator.message_overhead,
+        estimator.tool_overhead,
+        estimator.image_base_tokens,
+        estimator.remote_image_tokens,
+        estimator.attachment_overhead,
+    ] {
+        material.push_str(&value.to_string());
+        material.push(',');
+    }
+    material.push_str(estimator.tokenizer_id().unwrap_or("heuristic"));
+    crate::hash::calculate_hash(material.as_bytes())
+}
 
 /// Proportional cut applied per truncation round (80% = 4/5 of current length)
 const TRUNCATE_RATIO_NUM: usize = 4;
@@ -38,7 +82,16 @@ pub struct TruncationResult {
 /// A final `find_split_point` pass guarantees an absolute cut when the floor is
 /// hit while the estimate is still over budget.
 pub fn truncate_to_token_budget(text: &str, max_tokens: usize) -> TruncationResult {
-    let estimator = TokenEstimator::default();
+    truncate_to_token_budget_with(text, max_tokens, &TokenEstimator::default())
+}
+
+/// [`truncate_to_token_budget`] under an explicitly supplied estimator,
+/// so truncation agrees with the chunk budgets of the owning model.
+pub fn truncate_to_token_budget_with(
+    text: &str,
+    max_tokens: usize,
+    estimator: &TokenEstimator,
+) -> TruncationResult {
     let original_len = text.len();
     let original_estimate = estimator.estimate_text(text);
 
@@ -100,6 +153,22 @@ pub fn truncate_to_token_budget(text: &str, max_tokens: usize) -> TruncationResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_estimator_fingerprint_tracks_coefficients() {
+        let base = estimator_fingerprint(&TokenEstimator::default());
+        assert_eq!(base, estimator_fingerprint(&TokenEstimator::default()));
+        assert_ne!(
+            base,
+            estimator_fingerprint(&TokenEstimator::new(0.5, 0.25)),
+            "a coefficient change must change the fingerprint"
+        );
+        assert_ne!(
+            base,
+            estimator_fingerprint(&TokenEstimator::new(1.0, 0.3)),
+            "a latin factor change must change the fingerprint"
+        );
+    }
 
     #[test]
     fn test_empty_text() {

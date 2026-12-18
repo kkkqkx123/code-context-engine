@@ -13,8 +13,9 @@ pub(crate) mod walker;
 
 pub use cce_config::ScannerConfig;
 pub use content::{
-    decode_verified_bytes, file_matches_scan_hash, read_verified_payload, read_verified_utf8,
-    read_verified_utf8_for_entry, read_verified_utf8_for_entry_with_hint,
+    RetainedBytes, decode_verified_bytes, file_matches_scan_hash, read_verified_payload,
+    read_verified_utf8, read_verified_utf8_for_entry, read_verified_utf8_for_entry_with_hint,
+    read_verified_utf8_for_entry_with_retained,
 };
 pub use error::{Result, ScannerError};
 pub use file_processor::{FileProcessor, FileProcessorConfig, compute_content_hash};

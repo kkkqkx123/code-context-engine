@@ -97,7 +97,11 @@ pub fn reconstruct_signature_from_subcaptures(mat: &QueryMatch, source: &str) ->
         .iter()
         .map(|c| {
             let raw = utils::extract_text_from_source(source, c.start_byte, c.end_byte);
-            let text = if raw.is_empty() { c.text.clone() } else { raw };
+            let text = if raw.is_empty() {
+                c.text_from_source(source).to_string()
+            } else {
+                raw
+            };
             let text = text.trim().to_string();
             // Provenance roles (`for x in <collection>`) bind data, not
             // declarations: keep the collection head, drop the rows.
@@ -425,9 +429,10 @@ pub fn extract_parameters(
         if let Some(suffix) = capture.name.split('.').next_back() {
             match suffix {
                 "params" => {
-                    for (idx, (name, typ, _)) in parse_parameters_text(capture.text_from_source(source), language)
-                        .into_iter()
-                        .enumerate()
+                    for (idx, (name, typ, _)) in
+                        parse_parameters_text(capture.text_from_source(source), language)
+                            .into_iter()
+                            .enumerate()
                     {
                         param_captures
                             .entry(idx)
@@ -438,13 +443,13 @@ pub fn extract_parameters(
                     param_captures
                         .entry(capture.start_byte)
                         .or_insert((None, None))
-                        .0 = Some(capture.text.clone());
+                        .0 = Some(capture.text_from_source(source).to_string());
                 }
                 "type" => {
                     param_captures
                         .entry(capture.start_byte)
                         .or_insert((None, None))
-                        .1 = Some(capture.text.clone());
+                        .1 = Some(capture.text_from_source(source).to_string());
                 }
                 _ => {}
             }
@@ -813,7 +818,7 @@ pub fn extract_doc_comment(mat: &QueryMatch, source: &str) -> Option<String> {
 }
 
 /// Extract element attributes (class, id, etc.) from HTML/Vue/JSX elements
-pub fn extract_attributes(mat: &QueryMatch) -> HashMap<String, String> {
+pub fn extract_attributes(mat: &QueryMatch, source: &str) -> HashMap<String, String> {
     let mut attributes = HashMap::new();
     let mut attr_names: HashMap<String, (usize, String)> = HashMap::new();
 
@@ -824,7 +829,7 @@ pub fn extract_attributes(mat: &QueryMatch) -> HashMap<String, String> {
                 || name_lower.ends_with(".attr_name")
                 || name_lower.ends_with(".attr"))
         {
-            let attr_name = capture.text.trim().to_string();
+            let attr_name = capture.text_from_source(source).trim().to_string();
             attr_names.insert(attr_name.clone(), (capture.start_byte, attr_name));
         }
     }
@@ -852,7 +857,7 @@ pub fn extract_attributes(mat: &QueryMatch) -> HashMap<String, String> {
 
             if let Some(attr_name) = closest_attr {
                 let value = capture
-                    .text
+                    .text_from_source(source)
                     .trim()
                     .trim_matches('"')
                     .trim_matches('\'')
@@ -868,11 +873,11 @@ pub fn extract_attributes(mat: &QueryMatch) -> HashMap<String, String> {
 }
 
 /// Extract CSS property value from match
-pub fn extract_css_property_value(mat: &QueryMatch) -> Option<String> {
+pub fn extract_css_property_value(mat: &QueryMatch, source: &str) -> Option<String> {
     mat.captures
         .iter()
         .find(|c| c.name.contains("style_property") && c.name.ends_with(".value"))
-        .map(|c| c.text.trim().to_string())
+        .map(|c| c.text_from_source(source).trim().to_string())
 }
 
 /// Extract Python method type from captures
@@ -897,7 +902,7 @@ pub fn extract_python_method_type(mat: &QueryMatch) -> Option<String> {
 /// Extract base class names from `@entity.class.base` captures.
 /// Stacked signature aliases share the same span as the plain capture, so
 /// duplicates are removed while keeping source order.
-pub fn extract_base_classes(mat: &QueryMatch) -> Vec<String> {
+pub fn extract_base_classes(mat: &QueryMatch, source: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut bases = Vec::new();
     let mut ordered: Vec<&Capture> = mat
@@ -907,8 +912,9 @@ pub fn extract_base_classes(mat: &QueryMatch) -> Vec<String> {
         .collect();
     ordered.sort_by_key(|c| c.start_byte);
     for c in ordered {
-        if seen.insert((c.start_byte, c.end_byte, c.text.clone())) {
-            bases.push(c.text.clone());
+        let text = c.text_from_source(source);
+        if seen.insert((c.start_byte, c.end_byte, text.to_string())) {
+            bases.push(text.to_string());
         }
     }
     bases
@@ -939,14 +945,7 @@ mod tests {
     use crate::tree_sitter_query::executor::Capture;
 
     fn make_capture(name: &str, text: &str, start: usize, end: usize) -> Capture {
-        Capture {
-            name: Arc::from(name),
-            text: text.to_string(),
-            start_byte: start,
-            end_byte: end,
-            start_point: (0, 0),
-            end_point: (0, 0),
-        }
+        Capture::synthetic(Arc::from(name), text, start, end, (0, 0), (0, 0))
     }
 
     fn make_capture_with_pos(
@@ -957,14 +956,14 @@ mod tests {
         start_row: usize,
         end_row: usize,
     ) -> Capture {
-        Capture {
-            name: Arc::from(name),
-            text: text.to_string(),
-            start_byte: start,
-            end_byte: end,
-            start_point: (start_row, 0),
-            end_point: (end_row, 0),
-        }
+        Capture::synthetic(
+            Arc::from(name),
+            text,
+            start,
+            end,
+            (start_row, 0),
+            (end_row, 0),
+        )
     }
 
     fn make_match(captures: Vec<Capture>) -> QueryMatch {
@@ -1355,7 +1354,10 @@ mod tests {
             0,
             13,
         )]);
-        assert_eq!(find_main_capture(&mat).unwrap().text, "fn foo() {}");
+        assert_eq!(
+            find_main_capture(&mat).unwrap().text_from_source(""),
+            "fn foo() {}"
+        );
     }
 
     #[test]
@@ -1394,7 +1396,7 @@ mod tests {
         ]);
         let result = find_main_capture(&mat);
         assert!(result.is_some());
-        assert_eq!(result.unwrap().text, "Foo");
+        assert_eq!(result.unwrap().text_from_source(""), "Foo");
     }
 
     #[test]
@@ -1429,7 +1431,7 @@ mod tests {
         )]);
         let result = find_main_capture(&mat);
         assert!(result.is_some());
-        assert_eq!(result.unwrap().text, "real_func");
+        assert_eq!(result.unwrap().text_from_source(""), "real_func");
     }
 
     #[test]

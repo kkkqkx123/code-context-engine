@@ -98,7 +98,7 @@ impl NeighbourResolver {
             primary_score: hit.primary_score,
             query_terms: self.query_terms.clone(),
             scoring: self.scoring,
-            shaping: self.shaping,
+            shaping: self.shaping.clone(),
         };
         resolve_expansion_units_with_filter(&self.searcher, &self.project_root, request)
     }

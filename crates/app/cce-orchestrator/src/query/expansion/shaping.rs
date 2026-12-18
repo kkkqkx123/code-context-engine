@@ -2,7 +2,7 @@
 
 use super::super::annotation::RelationAnnotationConfig;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ExpansionShaping {
     /// Maximum seed entities taken from one hit line range.
     pub max_seeds: usize,
@@ -10,6 +10,8 @@ pub struct ExpansionShaping {
     pub context_lines: usize,
     /// Whole-body token budget for one expansion unit.
     pub max_unit_tokens: usize,
+    /// Token estimator assembled from the embedding model.
+    pub token_estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
 }
 
 impl Default for ExpansionShaping {
@@ -18,6 +20,9 @@ impl Default for ExpansionShaping {
             max_seeds: 4,
             context_lines: 1,
             max_unit_tokens: 512,
+            token_estimator: std::sync::Arc::new(
+                cce_utils::token_estimation::TokenEstimator::default(),
+            ),
         }
     }
 }
@@ -28,6 +33,7 @@ impl From<&RelationAnnotationConfig> for ExpansionShaping {
             max_seeds: config.max_seeds_per_hit.max(1),
             context_lines: config.callsite_context_lines,
             max_unit_tokens: config.max_expansion_unit_tokens.max(1),
+            token_estimator: std::sync::Arc::clone(&config.token_estimator),
         }
     }
 }

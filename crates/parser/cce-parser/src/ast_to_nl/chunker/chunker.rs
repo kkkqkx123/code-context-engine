@@ -15,7 +15,7 @@
 //! - All chunks respect configured token and word limits
 //! - UTF-8 safety in all text operations
 //! - Proper fragment metadata for multi-chunk entities
-//! - Context preservation through overlaps and header repetition
+//! - Context preservation through header repetition
 //!
 //! # Policy vs. Mechanism
 //!
@@ -91,7 +91,6 @@ type OverridePlugins = (Vec<Arc<dyn CodePlugin>>, Vec<Arc<dyn CodePlugin>>);
 use super::boundary::NlEntityBoundary;
 use super::chunk_builder::ChunkBuilder;
 use super::config::ChunkingConfig;
-use super::overlap::OverlapManager;
 use super::result::{ChunkPath, ChunkedResult};
 use super::splitter::TextSplitter;
 use super::strategy::SplitStrategy;
@@ -99,8 +98,8 @@ use super::tracker::GroupTracker;
 
 /// Embedding-path chunk wrapper.
 ///
-/// Type-system guarantee: only embedding chunks can enter cross-group merge
-/// and overlap passes. BM25 chunks are excluded at compile time.
+/// Type-system guarantee: only embedding chunks enter the embedding merge
+/// pass. BM25 chunks are kept separate at compile time.
 #[derive(Debug, Clone)]
 pub struct EmbeddingChunk(pub ChunkedResult);
 
@@ -124,8 +123,8 @@ impl EmbeddingChunk {
 
 /// BM25-path chunk wrapper.
 ///
-/// Type-system guarantee: BM25 chunks never enter cross-group merge or overlap
-/// passes. They are kept separate from embedding chunks at compile time.
+/// Type-system guarantee: BM25 chunks never enter the embedding merge
+/// pass. They are kept separate from embedding chunks at compile time.
 #[derive(Debug, Clone)]
 pub struct Bm25Chunk(pub ChunkedResult);
 
@@ -151,7 +150,6 @@ impl Bm25Chunk {
 pub struct GroupChunker {
     config: ChunkingConfig,
     estimator: TokenEstimator,
-    overlap_manager: OverlapManager,
     /// Plugin registry for the `Chunk` override capability and the
     /// `Vocabulary` terminology table.
     plugin_registry: Option<std::sync::Arc<crate::plugin::PluginRegistry>>,
@@ -160,10 +158,10 @@ pub struct GroupChunker {
 impl GroupChunker {
     /// Create new GroupChunker
     pub fn new(config: ChunkingConfig) -> Self {
+        let estimator = config.token_estimator().clone();
         Self {
-            overlap_manager: OverlapManager::new(config.clone()),
             config,
-            estimator: TokenEstimator::default(),
+            estimator,
             plugin_registry: None,
         }
     }
@@ -219,7 +217,6 @@ impl GroupChunker {
         if matched.is_empty() {
             return 0;
         }
-        let unit = self.config.unit(path);
         let mut costs: Vec<usize> = matched
             .iter()
             .map(|entry| {
@@ -227,7 +224,7 @@ impl GroupChunker {
                     ChunkPath::Bm25 => format!(" [{} = {}]", entry.token, entry.expansion),
                     ChunkPath::Embedding => format!(" ({})", entry.expansion),
                 };
-                unit.cost(&block)
+                self.config.cost(&block, path)
             })
             .collect();
         costs.sort_unstable_by(|a, b| b.cmp(a));
@@ -281,7 +278,6 @@ impl GroupChunker {
                 continue;
             }
             for path in [ChunkPath::Embedding, ChunkPath::Bm25] {
-                let unit = self.config.unit(path);
                 let mut costs: Vec<usize> = matched
                     .iter()
                     .map(|entry| {
@@ -291,7 +287,7 @@ impl GroupChunker {
                             }
                             ChunkPath::Embedding => format!(" ({})", entry.expansion),
                         };
-                        unit.cost(&block)
+                        self.config.cost(&block, path)
                     })
                     .collect();
                 costs.sort_unstable_by(|a, b| b.cmp(a));
@@ -342,12 +338,13 @@ impl GroupChunker {
         let bm25_reserve =
             self.measured_terminology_reserve(file_path, language, texts, ChunkPath::Bm25);
         let mut embedding_decoration =
-            ChunkBuilder::decoration_allowance(group, ChunkPath::Embedding);
+            ChunkBuilder::decoration_allowance(group, ChunkPath::Embedding, &self.estimator);
         if let Some(role) = super::boundary::file_role_for_file(file_path) {
             embedding_decoration = embedding_decoration
                 .saturating_add(self.config.cost(&format!("\n{role}"), ChunkPath::Embedding));
         }
-        let bm25_decoration = ChunkBuilder::decoration_allowance(group, ChunkPath::Bm25);
+        let bm25_decoration =
+            ChunkBuilder::decoration_allowance(group, ChunkPath::Bm25, &self.estimator);
         let emb_budget: ChunkBudget = self.config.budget_with_reserve(
             ChunkPath::Embedding,
             emb_reserve,
@@ -435,16 +432,19 @@ impl GroupChunker {
         let group_texts = [bm25_text.as_str(), embedding_text.as_str()];
         let (config, emb_budget, bm25_budget) =
             self.group_config(group, file_path, Some(&language), &group_texts)?;
-        let splitter = TextSplitter::with_budgets(config.clone(), emb_budget, bm25_budget);
+        let splitter =
+            TextSplitter::with_budgets(config.clone(), emb_budget.clone(), bm25_budget.clone());
         let infra = super::single_path::ChunkInfrastructure {
             config: &config,
             estimator: &self.estimator,
             splitter: &splitter,
             pre_injection_embedding: emb_budget.pre_injection_limit,
             pre_injection_bm25: bm25_budget.pre_injection_limit,
-            emb_budget,
-            bm25_budget,
             has_vocabulary: emb_budget.reserve > 0 || bm25_budget.reserve > 0,
+
+            emb_budget,
+
+            bm25_budget,
         };
 
         if !bm25_text.trim().is_empty() {
@@ -495,24 +495,12 @@ impl GroupChunker {
             all_chunks.absorb(super::single_path::chunk_single_path(input)?);
         }
 
-        // The expansions are placed before the overlap, so the overlap a
-        // chunk carries points into the text the retriever sees.
         if let Some(vocabulary) = self.terminology(file_path, Some(&language)) {
             let stats = self.inject_vocabulary(&mut all_chunks.chunks, &vocabulary);
             all_chunks.vocabulary.absorb(stats);
         }
         super::limits::enforce_hard_limit(&mut all_chunks.chunks, &self.config, file_path)?;
         restore_trailing_file_roles(&mut all_chunks.chunks, &self.config);
-
-        let first_emb = all_chunks
-            .chunks
-            .iter()
-            .position(|c| c.path == ChunkPath::Embedding)
-            .unwrap_or(all_chunks.chunks.len());
-        if first_emb < all_chunks.chunks.len() {
-            self.overlap_manager
-                .apply_overlap(&mut all_chunks.chunks[first_emb..], ChunkPath::Embedding);
-        }
 
         super::single_path::add_relations(&tracker, &mut all_chunks.chunks);
 
@@ -554,16 +542,19 @@ impl GroupChunker {
         }
         let (config, emb_budget, bm25_budget) =
             self.group_config(group, file_path, Some(&language), &conversion_texts)?;
-        let splitter = TextSplitter::with_budgets(config.clone(), emb_budget, bm25_budget);
+        let splitter =
+            TextSplitter::with_budgets(config.clone(), emb_budget.clone(), bm25_budget.clone());
         let infra = super::single_path::ChunkInfrastructure {
             config: &config,
             estimator: &self.estimator,
             splitter: &splitter,
             pre_injection_embedding: emb_budget.pre_injection_limit,
             pre_injection_bm25: bm25_budget.pre_injection_limit,
-            emb_budget,
-            bm25_budget,
             has_vocabulary: emb_budget.reserve > 0 || bm25_budget.reserve > 0,
+
+            emb_budget,
+
+            bm25_budget,
         };
         let mut tracker = GroupTracker::new();
         let mut output = crate::ast_to_nl::chunker::header_chunk::chunk_group_with_conversions(
@@ -581,7 +572,7 @@ impl GroupChunker {
         ));
         // The header path owns no injection of its own: the single-group
         // entry point must place expansions exactly like `chunk_group` and
-        // `chunk_groups_builtin` do — after splitting, before overlap — or a
+        // `chunk_groups_builtin` do — after splitting — or a
         // caller that chunks one group at a time silently loses terminology.
         if let Some(vocabulary) = self.terminology(file_path, Some(&language)) {
             let stats = self.inject_vocabulary(&mut output.chunks, &vocabulary);
@@ -589,15 +580,6 @@ impl GroupChunker {
         }
         super::limits::enforce_hard_limit(&mut output.chunks, &self.config, file_path)?;
         restore_trailing_file_roles(&mut output.chunks, &self.config);
-        let first_emb = output
-            .chunks
-            .iter()
-            .position(|c| c.path == ChunkPath::Embedding)
-            .unwrap_or(output.chunks.len());
-        if first_emb < output.chunks.len() {
-            self.overlap_manager
-                .apply_overlap(&mut output.chunks[first_emb..], ChunkPath::Embedding);
-        }
         Ok(output)
     }
 
@@ -682,7 +664,7 @@ impl GroupChunker {
     /// Inject the domain terminology into the chunks of an output.
     ///
     /// The built-in chunker places the expansions itself, between the merge
-    /// and the overlap pass. A plugin that produced the chunks instead owns
+    /// A plugin that produced the chunks instead owns
     /// the whole text, so the host places the expansions here.
     fn inject_into_output(
         &self,
@@ -697,7 +679,7 @@ impl GroupChunker {
         output.vocabulary.absorb(stats);
     }
 
-    /// Chunk groups with the built-in chunker (merge + overlap passes).
+    /// Chunk groups with the built-in chunker (merge pass).
     fn chunk_groups_builtin(
         &self,
         group_conversions: &[crate::ast_to_nl::converter::GroupConversions],
@@ -740,16 +722,19 @@ impl GroupChunker {
             }
             let (config, emb_budget, bm25_budget) =
                 self.group_config(&gc.group, file_path, language.as_deref(), &conversion_texts)?;
-            let splitter = TextSplitter::with_budgets(config.clone(), emb_budget, bm25_budget);
+            let splitter =
+                TextSplitter::with_budgets(config.clone(), emb_budget.clone(), bm25_budget.clone());
             let infra = super::single_path::ChunkInfrastructure {
                 config: &config,
                 estimator: &self.estimator,
                 splitter: &splitter,
                 pre_injection_embedding: emb_budget.pre_injection_limit,
                 pre_injection_bm25: bm25_budget.pre_injection_limit,
-                emb_budget,
-                bm25_budget,
                 has_vocabulary: emb_budget.reserve > 0 || bm25_budget.reserve > 0,
+
+                emb_budget,
+
+                bm25_budget,
             };
             let chunks = crate::ast_to_nl::chunker::header_chunk::chunk_group_with_conversions(
                 &infra,
@@ -792,8 +777,7 @@ impl GroupChunker {
         // BM25 tiny residues (single-line splinters, bare fields) are as poor
         // retrieval units as their embedding counterparts, so they rejoin a
         // same-kind neighbour within the merge ceiling. The shared kind and
-        // test guards still forbid mixing unrelated entities, and overlap
-        // stays embedding-only so BM25 documents never repeat content.
+        // test guards still forbid mixing unrelated entities.
         let emb_chunks_inner: Vec<ChunkedResult> =
             emb_chunks.into_iter().map(|c| c.into_inner()).collect();
         let bm25_inner: Vec<ChunkedResult> =
@@ -822,17 +806,14 @@ impl GroupChunker {
         let mut emb_results: Vec<ChunkedResult> = merged_emb_chunks;
         let mut bm25_results: Vec<ChunkedResult> = merged_bm25_chunks;
 
-        // The expansions are placed before the overlap, so the overlap a
-        // chunk carries points into the text the retriever sees.
         let mut vocabulary = VocabularyStats::default();
         if let Some(table) = self.terminology(file_path, language.as_deref()) {
             vocabulary = self.inject_vocabulary(&mut emb_results, &table);
             vocabulary.absorb(self.inject_vocabulary(&mut bm25_results, &table));
         }
 
-        let mut emb_chunks: Vec<EmbeddingChunk> =
+        let emb_chunks: Vec<EmbeddingChunk> =
             emb_results.into_iter().map(EmbeddingChunk::new).collect();
-        self.overlap_manager.apply_overlap_emb(&mut emb_chunks);
 
         let total_chunks = emb_chunks.len() + bm25_results.len();
 
@@ -843,7 +824,7 @@ impl GroupChunker {
         // the first fragment over the union of the fragments' spans.
         // Plugin outputs bypass the built-in chunker, so they own their
         // whole text and never receive cards.
-        super::overview::synthesize_overviews(&mut result);
+        super::overview::synthesize_overviews(&mut result, &self.estimator);
         Ok(ChunkOutput {
             chunks: result,
             dropped_blank_segments,
@@ -926,10 +907,11 @@ fn restore_trailing_file_roles(chunks: &mut [ChunkedResult], config: &ChunkingCo
                 }
                 body.push(line);
             }
-            let mut truncated = cce_text::truncate_to_cost(
+            let mut truncated = cce_text::truncate_to_cost_with(
                 &body.join("\n"),
                 config.unit(ChunkPath::Embedding),
                 body_cap,
+                config.token_estimator(),
             )
             .to_string();
             if truncated.trim().is_empty() {

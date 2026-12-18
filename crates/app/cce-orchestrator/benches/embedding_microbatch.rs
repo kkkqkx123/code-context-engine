@@ -185,8 +185,6 @@ fn make_chunk(i: usize) -> ChunkedResult {
         token_count: 12,
         start_byte: 0,
         end_byte: 48,
-        prev_overlap: None,
-        next_overlap: None,
         related_groups: Vec::new(),
         self_contained: false,
         truncated: false,

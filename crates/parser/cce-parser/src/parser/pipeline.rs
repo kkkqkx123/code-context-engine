@@ -7,6 +7,7 @@ use crate::parser::context::ParseContext;
 use crate::parser::cpp_interop_guard;
 use crate::parser::stages;
 use cce_types::ParseError;
+use cce_types::language::Language;
 use std::borrow::Cow;
 
 /// Execute the full parsing pipeline on the given context.
@@ -56,7 +57,7 @@ fn language_detection(
 }
 
 fn ast_parsing(context: &mut ParseContext, components: &mut Components) -> Result<(), ParseError> {
-    let language = *context
+    let mut language = *context
         .language()
         .ok_or_else(|| ParseError::unsupported_language("language not detected"))?;
 
@@ -64,20 +65,49 @@ fn ast_parsing(context: &mut ParseContext, components: &mut Components) -> Resul
         return Err(ParseError::unsupported_language(language.to_string()));
     }
 
-    // The C/C++ grammars mis-nest the preprocessor conditionals that wrap
-    // `extern "C" { ... }`, so parse a shadow copy with those two brace
-    // lines blanked. The shadow is byte-length preserving, so all spans
-    // taken from its tree index into the original source unchanged.
-    let shadow = cpp_interop_guard::shadow_for_parse(context.source(), &language);
-    let had_guard_pair = shadow.is_some();
-    let parse_source = match shadow {
-        Some(shadow) => shadow,
-        None => Cow::Borrowed(context.source()),
-    };
+    let (mut tree, mut had_guard_pair) =
+        parse_tree_for_language(context.source(), &language, components)?;
 
-    let tree = components
-        .ast_parser
-        .parse_tree_only(&parse_source, &language)?;
+    // Extension-based routing cannot tell C from C++ (notably `.h`), and
+    // the wrong sibling grammar turns valid declarations into ERROR
+    // regions. When the first tree has errors, retry with the sibling
+    // grammar and keep whichever tree carries fewer syntax diagnostics;
+    // adoption also switches the context language so every later query
+    // stage runs against the grammar that produced the tree.
+    if matches!(language, Language::C | Language::Cpp) && tree.root_node().has_error() {
+        let sibling = if language == Language::C {
+            Language::Cpp
+        } else {
+            Language::C
+        };
+        if let Ok((sibling_tree, sibling_guard)) =
+            parse_tree_for_language(context.source(), &sibling, components)
+        {
+            let own_diagnostics =
+                crate::parser::diagnostics::collect_syntax_diagnostics(&tree).len();
+            let sibling_diagnostics =
+                crate::parser::diagnostics::collect_syntax_diagnostics(&sibling_tree).len();
+            if sibling_diagnostics < own_diagnostics {
+                tracing::warn!(
+                    file = %context.file_path(),
+                    from = %language,
+                    to = %sibling,
+                    own_diagnostics,
+                    sibling_diagnostics,
+                    "Sibling grammar produced fewer syntax errors; adopting it"
+                );
+                if let Some(info) = context.language_info.as_mut() {
+                    info.language = sibling;
+                }
+                if let Some(info) = context.input.language_info.as_mut() {
+                    info.language = sibling;
+                }
+                language = sibling;
+                tree = sibling_tree;
+                had_guard_pair = sibling_guard;
+            }
+        }
+    }
 
     // Syntax errors produce a partial tree that is still consumed downstream;
     // entities inside ERROR regions are silently lost, so surface the fact
@@ -103,6 +133,30 @@ fn ast_parsing(context: &mut ParseContext, components: &mut Components) -> Resul
 
     context.tree = Some(tree);
     Ok(())
+}
+
+/// Parse `source` with one grammar, applying the C/C++ interop shadow
+/// when the language needs it. Returns the tree and whether a guard pair
+/// was blanked for it.
+fn parse_tree_for_language(
+    source: &str,
+    language: &Language,
+    components: &mut Components,
+) -> Result<(tree_sitter::Tree, bool), ParseError> {
+    // The C/C++ grammars mis-nest the preprocessor conditionals that wrap
+    // `extern "C" { ... }`, so parse a shadow copy with those two brace
+    // lines blanked. The shadow is byte-length preserving, so all spans
+    // taken from its tree index into the original source unchanged.
+    let shadow = cpp_interop_guard::shadow_for_parse(source, language);
+    let had_guard_pair = shadow.is_some();
+    let parse_source = match shadow {
+        Some(shadow) => shadow,
+        None => Cow::Borrowed(source),
+    };
+    let tree = components
+        .ast_parser
+        .parse_tree_only(&parse_source, language)?;
+    Ok((tree, had_guard_pair))
 }
 
 fn entity_extraction(

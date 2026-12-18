@@ -6,6 +6,7 @@
 
 use crate::grouper::EntityGroup;
 use cce_types::entity::EntityId;
+use cce_utils::token_estimation::TokenEstimator;
 
 use super::result::ChunkPath;
 
@@ -18,6 +19,8 @@ pub struct SingleChunkContext<'a> {
     /// Embedding-path keywords. The BM25 path recomputes keywords from
     /// content entity ids and ignores this field.
     pub keywords: &'a [String],
+    /// Estimator the assembled counts are measured under.
+    pub estimator: &'a TokenEstimator,
 }
 
 /// Unsplit chunk context.
@@ -38,6 +41,8 @@ pub struct UnsplitContext<'a> {
     pub keywords: Vec<String>,
     /// Cross-group parent name for BM25 title and keyword qualification.
     pub parent_qualifier: Option<String>,
+    /// Estimator the assembled token count is measured under.
+    pub estimator: &'a TokenEstimator,
     pub split_reason: super::boundary::SplitReason,
     pub related_groups: Vec<super::result::GroupRelation>,
 }

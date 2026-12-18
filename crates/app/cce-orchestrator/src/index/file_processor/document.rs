@@ -7,6 +7,19 @@ use cce_plugin::vocabulary::VocabularyStats;
 use cce_scanner::{FileContentPayload, FileEntry};
 use cce_types::{ContentRoute, LanguageInfo, OutputMode, ParsedFile};
 
+/// Artifacts of one group→convert→chunk pass over a persisted parsed file.
+///
+/// The grouping result and the quality counters describe the same run that
+/// produced the chunks; recovery callers must not recompute grouping
+/// separately or accept zeroed counters.
+pub(crate) struct ParsedFileChunks {
+    pub chunks: Vec<ChunkedResult>,
+    pub dropped_blank_segments: usize,
+    pub vocabulary: VocabularyStats,
+    pub template_truncations: cce_types::TemplateTruncationStats,
+    pub processing_result: ProcessingResult,
+}
+
 impl FileProcessor {
     /// Process document/content via the router, consulting `FormatParse`
     /// plugins when a registry is configured.
@@ -231,26 +244,31 @@ impl FileProcessor {
     /// This method skips parsing and directly processes the ParsedFile
     /// to generate ChunkedResults for embedding.
     ///
-    /// Uses LRU caching to avoid duplicate processing of the same file.
     /// Document-route files must go through [`FileProcessor::process_document_chunks`]
     /// instead; callers branch on `ParseResultWithChanges::content_route`.
+    /// Conversion runs under the converter's configured default mode;
+    /// callers that need a specific mode use
+    /// [`FileProcessor::process_parsed_file_with_mode`].
     pub async fn process_parsed_file(
         &mut self,
         parsed: &ParsedFile,
     ) -> Result<(Vec<ChunkedResult>, usize), OrchestratorError> {
-        let cache_key = self.chunk_cache_key(&parsed.path, &parsed.source, "ast");
+        let output = self.process_parsed_file_with_mode(parsed, None).await?;
+        Ok((output.chunks, output.dropped_blank_segments))
+    }
 
-        // Probe under a read lock so concurrent files sharing the cache do
-        // not serialize on an exclusive lock for what is usually a hit check.
-        // A lost race here only repeats deterministic work: the backfill
-        // below overwrites the same key with an identical value.
-        {
-            let cache = self.chunk_cache.read().await;
-            if let Some(cached) = cache.peek(&cache_key) {
-                return Ok(cached.clone());
-            }
-        }
-
+    /// Group, convert and chunk an already-parsed code file in one pass.
+    ///
+    /// The grouping result and the quality counters come from the same run
+    /// that produced the chunks, so recovery and drift-sweep callers never
+    /// pay for a second grouping pass or report the counters of a
+    /// different conversion. `output_mode` overrides the converter default
+    /// when present.
+    pub(crate) async fn process_parsed_file_with_mode(
+        &mut self,
+        parsed: &ParsedFile,
+        output_mode: Option<OutputMode>,
+    ) -> Result<ParsedFileChunks, OrchestratorError> {
         // Step 1: Pre-process entities
         let grouper_start = std::time::Instant::now();
         let processing_result = self.pre_processor.process(parsed);
@@ -265,12 +283,15 @@ impl FileProcessor {
         }
 
         // Step 2: Convert to natural language using entity groups
+        let request = output_mode.map(|mode| ConversionRequest {
+            force_mode: Some(mode),
+        });
         let group_conversions = self.convert_groups(
             &processing_result.groups,
             &parsed.path,
             &processing_result,
             &parsed.source,
-            None,
+            request.as_ref(),
         );
 
         // Step 3: Chunk the conversion results
@@ -305,11 +326,14 @@ impl FileProcessor {
 
         // Step 4: Enhance chunks with entity association info
         let dropped_blank_segments = chunks.dropped_blank_segments;
+        let vocabulary = chunks.vocabulary;
+        let template_truncations = chunks.template_truncations;
+        let file_category = FileCategory::determine(parsed);
         let enhanced_chunks: Vec<ChunkedResult> = chunks
             .chunks
             .into_iter()
             .map(|mut chunk| {
-                chunk.metadata.file_category = FileCategory::determine(parsed);
+                chunk.metadata.file_category = file_category;
                 // Find the corresponding group
                 if let Some(group) = processing_result
                     .groups
@@ -323,13 +347,13 @@ impl FileProcessor {
             })
             .collect();
 
-        // Update cache
-        {
-            let mut cache = self.chunk_cache.write().await;
-            cache.put(cache_key, (enhanced_chunks.clone(), dropped_blank_segments));
-        }
-
-        Ok((enhanced_chunks, dropped_blank_segments))
+        Ok(ParsedFileChunks {
+            chunks: enhanced_chunks,
+            dropped_blank_segments,
+            vocabulary,
+            template_truncations,
+            processing_result,
+        })
     }
 
     /// Rebuild downstream artifacts from a persisted parser result.
@@ -337,34 +361,53 @@ impl FileProcessor {
     /// This path deliberately skips `ParseCoordinator`, so checkpoint recovery
     /// can regenerate chunks and summaries without invoking tree-sitter again.
     /// `content_route` decides the chunking pipeline; recovery boundaries
-    /// derive it via [`ContentRoute::detect_from_path`]. `output_mode` is
-    /// forwarded to the document chunker so recovered files honor the same
+    /// derive it via [`ContentRoute::detect_from_path`]. `output_mode` selects
+    /// the conversion mode on both routes so recovered files honor the same
     /// backend selection as freshly processed batches.
+    ///
+    /// Syntax-error state is reported as absent: the persisted parsed file
+    /// does not carry parse diagnostics, so a recovered file cannot claim
+    /// the flag its fresh parse would have produced.
     pub async fn process_parsed_file_complete(
         &mut self,
         parsed: &ParsedFile,
         content_route: ContentRoute,
         output_mode: OutputMode,
     ) -> Result<CompleteFileProcessResult, OrchestratorError> {
-        let processing_result = self.pre_processor.process(parsed);
-        let (chunks, dropped_blank_segments) = if content_route.is_document() {
-            (
-                self.process_document_chunks(&parsed.path, &parsed.source, output_mode)
-                    .await?,
-                0,
-            )
-        } else {
-            self.process_parsed_file(parsed).await?
-        };
+        if content_route.is_document() {
+            let processing_result = self.pre_processor.process(parsed);
+            let chunking_config = self
+                .document_chunking_config
+                .as_ref()
+                .unwrap_or(&self.chunking_config);
+            let (chunks, _, document_degraded, vocabulary) =
+                self.process_doc(&parsed.source, &parsed.path, output_mode, chunking_config)?;
+            return Ok(CompleteFileProcessResult {
+                parsed_file: parsed.clone(),
+                chunks,
+                processing_result: Some(processing_result),
+                doc_summary: None,
+                dropped_blank_segments: 0,
+                vocabulary,
+                template_truncations: cce_types::TemplateTruncationStats::default(),
+                document_degraded,
+                has_syntax_errors: false,
+                syntax_diagnostics: Vec::new(),
+                syntax_diagnostic_tag: None,
+            });
+        }
 
+        let output = self
+            .process_parsed_file_with_mode(parsed, Some(output_mode))
+            .await?;
         Ok(CompleteFileProcessResult {
             parsed_file: parsed.clone(),
-            chunks,
-            processing_result: Some(processing_result),
+            chunks: output.chunks,
+            processing_result: Some(output.processing_result),
             doc_summary: None,
-            dropped_blank_segments,
-            vocabulary: cce_plugin::vocabulary::VocabularyStats::default(),
-            template_truncations: cce_types::TemplateTruncationStats::default(),
+            dropped_blank_segments: output.dropped_blank_segments,
+            vocabulary: output.vocabulary,
+            template_truncations: output.template_truncations,
             document_degraded: false,
             has_syntax_errors: false,
             syntax_diagnostics: Vec::new(),
@@ -455,6 +498,44 @@ mod tests {
                 .iter()
                 .all(|chunk| chunk.metadata.content_type.is_code()),
             "all chunks must be code-typed"
+        );
+    }
+
+    /// The complete recovery path must run one grouping pass whose result
+    /// matches the chunks, and must honor the requested output mode
+    /// instead of falling back to the converter default.
+    #[tokio::test]
+    async fn process_parsed_file_complete_honors_mode_and_shares_grouping() {
+        use cce_parser::ast_to_nl::chunker::ChunkPath;
+
+        let mut coordinator = cce_parser::parser::ParseCoordinator::new();
+        let parsed = coordinator
+            .parse(
+                "src/lib.rs",
+                "fn sample_main() {\n    println!(\"hi\");\n}\n",
+            )
+            .expect("rust should parse");
+
+        let mut processor = FileProcessor::new();
+        let complete = processor
+            .process_parsed_file_complete(&parsed, ContentRoute::Ast, OutputMode::Bm25)
+            .await
+            .expect("recovered chunks");
+        assert!(
+            !complete.chunks.is_empty()
+                && complete
+                    .chunks
+                    .iter()
+                    .all(|chunk| chunk.path == ChunkPath::Bm25),
+            "Bm25 mode must only produce Bm25 chunks, got {:?}",
+            complete.chunks.iter().map(|c| c.path).collect::<Vec<_>>()
+        );
+        let processing = complete
+            .processing_result
+            .expect("recovery must keep the grouping that produced the chunks");
+        assert!(
+            !processing.groups.is_empty(),
+            "recovered grouping must describe the parsed entities"
         );
     }
     /// The document pipeline must honor the caller's output mode so a

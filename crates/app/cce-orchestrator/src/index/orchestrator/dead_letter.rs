@@ -15,7 +15,7 @@ use std::path::Path;
 use cce_parser::ast_to_nl::chunker::{ChunkPath, ChunkedResult};
 use cce_storage_common::MetadataStorage;
 use cce_types::OutputMode;
-use cce_utils::token_estimation::{estimate_tokens, truncate_to_token_budget};
+use cce_utils::token_estimation::truncate_to_token_budget_with;
 
 use crate::error::OrchestratorError;
 use crate::index_state::ModuleType;
@@ -282,7 +282,11 @@ impl IndexOrchestrator {
             if chunk.path != ChunkPath::Embedding {
                 continue;
             }
-            let result = truncate_to_token_budget(&chunk.text, self.embed_input_token_limit);
+            let result = truncate_to_token_budget_with(
+                &chunk.text,
+                self.embed_input_token_limit,
+                &self.token_estimator,
+            );
             if !result.truncated {
                 continue;
             }
@@ -291,14 +295,14 @@ impl IndexOrchestrator {
                 chunk_id = %chunk.chunk_id,
                 limit = self.embed_input_token_limit,
                 from_tokens = result.original_estimate,
-                to_tokens = estimate_tokens(&result.text),
+                to_tokens = self.token_estimator.estimate_text(&result.text),
                 from_bytes = result.original_len,
                 to_bytes = result.final_len,
                 "dead-letter retry: truncated over-budget embedding chunk"
             );
             chunk.text = result.text;
             chunk.truncated = true;
-            chunk.token_count = estimate_tokens(&chunk.text);
+            chunk.token_count = self.token_estimator.estimate_text(&chunk.text);
             truncated += 1;
         }
         truncated

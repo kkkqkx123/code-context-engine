@@ -170,6 +170,21 @@ impl PipelineRouter {
         }
     }
 
+    /// Price every sub-pipeline's group token counts with the owning
+    /// model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.markdown = self.markdown.with_token_estimator(estimator.clone());
+        self.plain = self.plain.with_token_estimator(estimator.clone());
+        self.json = self.json.with_token_estimator(estimator.clone());
+        self.xml = self.xml.with_token_estimator(estimator.clone());
+        self.toml = self.toml.with_token_estimator(estimator.clone());
+        self.yaml = self.yaml.with_token_estimator(estimator);
+        self
+    }
+
     /// Get document type from file path.
     ///
     /// Pure delegation to the unified detection chain

@@ -30,6 +30,15 @@ pub fn cost(text: &str, path: ChunkPath) -> usize {
     unit(path).cost(text)
 }
 
+/// [`cost`] under an explicitly supplied estimator.
+pub fn cost_with(
+    text: &str,
+    path: ChunkPath,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
+) -> usize {
+    unit(path).cost_with(text, estimator)
+}
+
 /// Whether a line is a file-role decoration line.
 ///
 /// Matches the whole-line shape the chunker emits, not file content.
@@ -153,10 +162,11 @@ pub fn can_merge_with_ceiling(
     min_threshold: usize,
     ceiling: usize,
     same_unit: bool,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
 ) -> bool {
-    let prev_cost = cost(prev, path);
-    let next_cost = cost(next, path);
-    let combined = cost(&format!("{prev}{next}"), path);
+    let prev_cost = cost_with(prev, path, estimator);
+    let next_cost = cost_with(next, path, estimator);
+    let combined = cost_with(&format!("{prev}{next}"), path, estimator);
     if ceiling == 0 {
         return prev_cost < min_threshold || next_cost < min_threshold;
     }

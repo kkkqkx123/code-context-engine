@@ -8,9 +8,7 @@ use cce_utils::token_estimation::TokenEstimator;
 
 use crate::grouper::EntityGroup;
 
-use super::boundary::{
-    ChunkBoundary, ChunkSegment, NlEntityBoundary, can_merge_with_ceiling, cost,
-};
+use super::boundary::{ChunkBoundary, ChunkSegment, NlEntityBoundary, can_merge_with_ceiling};
 use super::chunk_builder::ChunkBuilder;
 use super::result::ChunkPath;
 use super::strategies;
@@ -202,8 +200,8 @@ impl TextSplitter {
         let emb_budget = config.budget(cce_types::ChunkPath::Embedding, false, 0);
         let bm25_budget = config.budget(cce_types::ChunkPath::Bm25, false, 0);
         Self {
+            estimator: config.token_estimator().clone(),
             config,
-            estimator: TokenEstimator::default(),
             emb_budget,
             bm25_budget,
         }
@@ -215,8 +213,8 @@ impl TextSplitter {
         bm25_budget: ChunkBudget,
     ) -> Self {
         Self {
+            estimator: config.token_estimator().clone(),
             config,
-            estimator: TokenEstimator::default(),
             emb_budget,
             bm25_budget,
         }
@@ -224,8 +222,8 @@ impl TextSplitter {
 
     fn budget(&self, path: ChunkPath) -> ChunkBudget {
         match path {
-            ChunkPath::Embedding => self.emb_budget,
-            ChunkPath::Bm25 => self.bm25_budget,
+            ChunkPath::Embedding => self.emb_budget.clone(),
+            ChunkPath::Bm25 => self.bm25_budget.clone(),
         }
     }
 
@@ -646,12 +644,14 @@ impl TextSplitter {
                     min_threshold,
                     effective_ceiling,
                     same_unit,
+                    &self.estimator,
                 );
                 if mergeable {
                     last.text.push_str(&segment.text);
                     last.boundary.end_byte = segment.boundary.end_byte;
                     last.boundary.end_line = segment.boundary.end_line;
-                    last.boundary.token_count = cost(&last.text, path);
+                    last.boundary.token_count =
+                        super::boundary::cost_with(&last.text, path, &self.estimator);
                     last.boundary.entity_ids.extend(segment.boundary.entity_ids);
                     continue;
                 }

@@ -20,7 +20,7 @@ use tracing::{debug, info};
 use crate::CheckpointManager;
 use crate::index::scan_file_store::ScanFileStore;
 use cce_metrics::ScannerMetrics;
-use cce_scanner::{FSScanner, FileEntry, ScanFailure, ScanOptions};
+use cce_scanner::{FSScanner, FileEntry, RetainedBytes, ScanFailure, ScanOptions};
 use cce_storage_common::metadb::{BatchCheckpointRecord, CheckpointRecord, CheckpointStatus};
 use cce_types::{OperationKind, StorageError};
 
@@ -55,6 +55,10 @@ pub struct FileIndexer {
     /// files that failed to process). Surfaced in the index result so a
     /// subtree lost to permissions is not invisible.
     scan_failures: Vec<ScanFailure>,
+    /// Bytes read during the scan, retained under the wave-aligned
+    /// budget for ready-form consumption by the processing phase.
+    /// Empty on recovery (no scan ran in this process).
+    retained_bytes: Arc<RetainedBytes>,
 }
 
 impl FileIndexer {
@@ -83,6 +87,9 @@ impl FileIndexer {
 
         // 1. Scan files
         let mut scanner = FSScanner::new();
+        if scan_options.retained_bytes_budget > 0 {
+            scanner = scanner.with_retained_bytes_budget(scan_options.retained_bytes_budget);
+        }
         if let Some(ref metrics) = scanner_metrics {
             scanner = scanner.with_scanner_metrics(metrics.clone());
         }
@@ -105,6 +112,9 @@ impl FileIndexer {
             )));
         }
         let scan_failures = report.failures;
+        let retained_bytes = scanner
+            .retained_bytes()
+            .unwrap_or_else(|| Arc::new(RetainedBytes::new(0)));
 
         info!(
             count = report.files_scanned,
@@ -183,6 +193,7 @@ impl FileIndexer {
             file_list_hash,
             checkpoint,
             scan_failures,
+            retained_bytes,
         })
     }
 
@@ -384,6 +395,9 @@ impl FileIndexer {
 
         // 1. Scan files
         let mut scanner = FSScanner::new();
+        if scan_options.retained_bytes_budget > 0 {
+            scanner = scanner.with_retained_bytes_budget(scan_options.retained_bytes_budget);
+        }
         if let Some(ref metrics) = scanner_metrics {
             scanner = scanner.with_scanner_metrics(metrics.clone());
         }
@@ -403,6 +417,9 @@ impl FileIndexer {
             )));
         }
         let scan_failures = report.failures;
+        let retained_bytes = scanner
+            .retained_bytes()
+            .unwrap_or_else(|| Arc::new(RetainedBytes::new(0)));
 
         // 2. Sort the manifest by path for deterministic batching.
         store.sort_by_path().map_err(RecoveryValidation::new)?;
@@ -432,6 +449,7 @@ impl FileIndexer {
             file_list_hash,
             checkpoint: existing_checkpoint,
             scan_failures,
+            retained_bytes,
         })
     }
 
@@ -517,6 +535,12 @@ impl FileIndexer {
     /// Paths the scanner skipped with an error during this run's scan.
     pub fn scan_failures(&self) -> &[ScanFailure] {
         &self.scan_failures
+    }
+
+    /// Bytes the scan read for fingerprinting, retained under the
+    /// wave-aligned budget for the processing phase.
+    pub fn retained_bytes(&self) -> &Arc<RetainedBytes> {
+        &self.retained_bytes
     }
 }
 

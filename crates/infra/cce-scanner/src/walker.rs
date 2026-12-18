@@ -64,6 +64,11 @@ pub struct ScanOptions {
     /// `0` or `1` disables parallel scanning, and a larger value builds a
     /// dedicated pool of that many threads.
     pub parallelism: Option<usize>,
+    /// Byte budget for retaining scan-read bytes for the processing
+    /// phase (see [`RetainedBytes`](crate::RetainedBytes)). Zero
+    /// disables retention; the full-index path aligns it with the
+    /// batch wave byte budget.
+    pub retained_bytes_budget: u64,
 }
 
 impl ScanOptions {
@@ -92,6 +97,7 @@ impl From<ScannerConfig> for ScanOptions {
             max_content_size: Some(config.default_max_content_size),
             max_file_size: config.max_file_size,
             parallelism: config.parallelism,
+            retained_bytes_budget: 0,
         }
     }
 }
@@ -191,6 +197,20 @@ impl FSScanner {
     pub fn with_plugin_registry(mut self, registry: Arc<cce_plugin::PluginRegistry>) -> Self {
         self.plugin_registry = Some(registry);
         self
+    }
+
+    /// Enable scan-byte retention under `budget` and return the shared
+    /// cache handle the processing phase consumes.
+    pub fn with_retained_bytes_budget(mut self, budget: u64) -> Self {
+        self.file_processor = self
+            .file_processor
+            .with_retained_bytes(Arc::new(crate::RetainedBytes::new(budget)));
+        self
+    }
+
+    /// The scan-retained bytes cache, when retention was enabled.
+    pub fn retained_bytes(&self) -> Option<Arc<crate::RetainedBytes>> {
+        self.file_processor.retained_bytes_handle()
     }
 
     /// Get a reference to the scanner metrics, if attached

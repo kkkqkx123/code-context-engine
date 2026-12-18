@@ -2,6 +2,9 @@
 //!
 //! This module provides configuration for AST to natural language conversion.
 
+use std::sync::Arc;
+
+use cce_utils::token_estimation::TokenEstimator;
 use serde::{Deserialize, Serialize};
 
 use crate::validation::{Validate, ValidationResult};
@@ -180,9 +183,6 @@ pub struct ChunkingConfig {
     /// Used for LLM embedding size limits
     #[serde(default = "default_max_tokens")]
     pub max_tokens: usize,
-    /// Overlap token count for embedding (default: 50)
-    #[serde(default = "default_overlap_tokens")]
-    pub overlap_tokens: usize,
 
     /// Maximum term count for BM25 (default: 150)
     /// Measured by the same tokenizer the keyword index uses, so CJK text is
@@ -193,9 +193,6 @@ pub struct ChunkingConfig {
     #[serde(default = "default_overlap_bm25_terms")]
     pub overlap_bm25_terms: usize,
 
-    /// Maximum overlap ratio (default: 0.2 = 20%)
-    #[serde(default = "default_max_overlap_ratio")]
-    pub max_overlap_ratio: f32,
     /// Minimum chunk token count (default: 150)
     #[serde(default = "default_min_chunk_tokens")]
     pub min_chunk_tokens: usize,
@@ -233,16 +230,30 @@ pub struct ChunkingConfig {
     /// The granularity of the terminology injection (default: chunk).
     #[serde(default)]
     pub glossary_scope: GlossaryScope,
+
+    /// Token estimator assembled from the embedding model's resolved
+    /// configuration. Runtime-only: never serialized, so one process can
+    /// host projects whose models resolve different tokenizers (or
+    /// coefficients) without the last assembly contaminating the others.
+    /// The coefficient default applies until assembly injects the
+    /// model's estimator.
+    #[serde(skip, default = "default_token_estimator")]
+    pub token_estimator: Arc<TokenEstimator>,
+
+    /// Fixed template/special-token overhead measured once at assembly
+    /// for the embedding path (the literal prefix/suffix the provider
+    /// wraps around each text). Zero without a resolved tokenizer,
+    /// matching the historical accounting.
+    #[serde(skip)]
+    pub template_overhead_tokens: usize,
 }
 
 impl Default for ChunkingConfig {
     fn default() -> Self {
         Self {
             max_tokens: default_max_tokens(),
-            overlap_tokens: default_overlap_tokens(),
             max_bm25_terms: default_max_bm25_terms(),
             overlap_bm25_terms: default_overlap_bm25_terms(),
-            max_overlap_ratio: default_max_overlap_ratio(),
             min_chunk_tokens: default_min_chunk_tokens(),
             min_chunk_bm25_terms: default_min_chunk_bm25_terms(),
             respect_boundaries: default_respect_boundaries(),
@@ -250,6 +261,8 @@ impl Default for ChunkingConfig {
             glossary_reserve_ratio: default_glossary_reserve_ratio(),
             glossary_max_entries: default_glossary_max_entries(),
             glossary_scope: GlossaryScope::default(),
+            token_estimator: default_token_estimator(),
+            template_overhead_tokens: 0,
         }
     }
 }
@@ -261,7 +274,7 @@ impl Default for ChunkingConfig {
 /// expansions, but it is never a permission to exceed the hard limit. The
 /// body limit additionally subtracts the decoration that will be appended
 /// after splitting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ChunkBudget {
     /// The unit all values are measured in.
     pub unit: ChunkUnit,
@@ -279,22 +292,29 @@ pub struct ChunkBudget {
     pub min_limit: usize,
     /// The largest combined cost a merge may produce.
     pub merge_limit: usize,
+    /// The estimator the token unit prices with. Carried from the
+    /// owning chunking configuration so fits checks count with the
+    /// same rule the splitter used.
+    pub token_estimator: Arc<TokenEstimator>,
 }
 
 impl ChunkBudget {
     /// Whether `text` fits the hard limit.
     pub fn fits_hard(&self, text: &str) -> bool {
-        self.unit.fits(text, self.hard_limit)
+        self.unit
+            .fits_with(text, self.hard_limit, &self.token_estimator)
     }
 
     /// Whether `text` fits the pre-injection limit.
     pub fn fits_pre_injection(&self, text: &str) -> bool {
-        self.unit.fits(text, self.pre_injection_limit)
+        self.unit
+            .fits_with(text, self.pre_injection_limit, &self.token_estimator)
     }
 
     /// Whether `text` fits the body limit.
     pub fn fits_body(&self, text: &str) -> bool {
-        self.unit.fits(text, self.body_limit)
+        self.unit
+            .fits_with(text, self.body_limit, &self.token_estimator)
     }
 }
 
@@ -315,9 +335,51 @@ impl ChunkingConfig {
         }
     }
 
-    /// Measure `text` in the path's unit.
+    /// The token estimator assembled for this configuration.
+    pub fn token_estimator(&self) -> &TokenEstimator {
+        &self.token_estimator
+    }
+
+    /// A shared handle to the assembled token estimator.
+    pub fn token_estimator_handle(&self) -> Arc<TokenEstimator> {
+        Arc::clone(&self.token_estimator)
+    }
+
+    /// Inject the estimator assembled from the embedding model, with
+    /// its measured template overhead. Assembly calls this once per
+    /// project configuration; unconfigured paths keep the coefficient
+    /// default and zero template overhead.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: Arc<TokenEstimator>,
+        template_overhead_tokens: usize,
+    ) -> Self {
+        self.token_estimator = estimator;
+        self.template_overhead_tokens = template_overhead_tokens;
+        self
+    }
+
+    /// Replace the assembled token estimator in place.
+    pub fn set_token_estimator(
+        &mut self,
+        estimator: Arc<TokenEstimator>,
+        template_overhead_tokens: usize,
+    ) {
+        self.token_estimator = estimator;
+        self.template_overhead_tokens = template_overhead_tokens;
+    }
+
+    /// Fixed template overhead charged to the embedding path budget.
+    pub fn template_overhead_tokens(&self) -> usize {
+        self.template_overhead_tokens
+    }
+
+    /// Measure `text` in the path's unit under the assembled estimator.
     pub fn cost(&self, text: &str, path: cce_types::ChunkPath) -> usize {
-        self.unit(path).cost(text)
+        match path {
+            cce_types::ChunkPath::Embedding => self.token_estimator.estimate_text(text),
+            cce_types::ChunkPath::Bm25 => ChunkUnit::Terms.cost(text),
+        }
     }
 
     /// The room one chunk reserves for domain terminology, in the unit of
@@ -400,6 +462,14 @@ impl ChunkingConfig {
         } else {
             reserve.min(limit.saturating_sub(1))
         };
+        // The embedding path additionally pays the model template
+        // overhead measured at assembly; the BM25 path has no provider
+        // template and keeps the caller-supplied decoration only.
+        let decoration_cost = decoration_cost
+            + match path {
+                cce_types::ChunkPath::Embedding => self.template_overhead_tokens,
+                cce_types::ChunkPath::Bm25 => 0,
+            };
         if limit == 0 {
             return ChunkBudget {
                 unit: self.unit(path),
@@ -410,6 +480,7 @@ impl ChunkingConfig {
                 body_limit: usize::MAX,
                 min_limit: 0,
                 merge_limit: usize::MAX,
+                token_estimator: Arc::clone(&self.token_estimator),
             };
         }
         let pre_injection_limit = limit.saturating_sub(capped);
@@ -437,6 +508,7 @@ impl ChunkingConfig {
             body_limit,
             min_limit,
             merge_limit,
+            token_estimator: Arc::clone(&self.token_estimator),
         }
     }
 
@@ -503,12 +575,6 @@ impl Validate for ChunkingConfig {
                 "must be greater than 0",
             ));
         }
-        if self.overlap_tokens >= self.max_tokens {
-            errors.push(ConfigValidationError::invalid_field(
-                "chunking.overlap_tokens",
-                "must be less than max_tokens",
-            ));
-        }
         if self.max_bm25_terms == 0 {
             errors.push(ConfigValidationError::invalid_field(
                 "chunking.max_bm25_terms",
@@ -519,14 +585,6 @@ impl Validate for ChunkingConfig {
             errors.push(ConfigValidationError::invalid_field(
                 "chunking.overlap_bm25_terms",
                 "must be less than max_bm25_terms",
-            ));
-        }
-        if self.max_overlap_ratio <= 0.0 || self.max_overlap_ratio > 1.0 {
-            errors.push(ConfigValidationError::out_of_range(
-                "chunking.max_overlap_ratio",
-                self.max_overlap_ratio.to_string(),
-                "0",
-                "1",
             ));
         }
         if self.min_chunk_tokens == 0 {
@@ -598,6 +656,10 @@ impl Validate for ChunkingConfig {
     }
 }
 
+fn default_token_estimator() -> Arc<TokenEstimator> {
+    Arc::new(TokenEstimator::default())
+}
+
 fn default_max_keywords() -> usize {
     10
 }
@@ -608,14 +670,6 @@ fn default_cross_group_merge_threshold() -> usize {
 
 fn default_max_tokens() -> usize {
     512
-}
-
-fn default_overlap_tokens() -> usize {
-    50
-}
-
-fn default_max_overlap_ratio() -> f32 {
-    0.2
 }
 
 fn default_min_chunk_tokens() -> usize {
@@ -690,13 +744,6 @@ mod tests {
         };
         assert!(invalid_chunking.validate_structured().is_err());
 
-        let invalid_overlap = ChunkingConfig {
-            overlap_tokens: 600,
-            max_tokens: 512,
-            ..Default::default()
-        };
-        assert!(invalid_overlap.validate_structured().is_err());
-
         let invalid_bm25_max = ChunkingConfig {
             max_bm25_terms: 0,
             ..Default::default()
@@ -742,9 +789,7 @@ mod tests {
             toml::from_str("max_bm25_terms = 200").expect("partial chunking table must parse");
         assert_eq!(chunking.max_bm25_terms, 200);
         assert_eq!(chunking.max_tokens, 512);
-        assert_eq!(chunking.overlap_tokens, 50);
         assert_eq!(chunking.overlap_bm25_terms, 5);
-        assert_eq!(chunking.max_overlap_ratio, 0.2);
         assert_eq!(chunking.min_chunk_tokens, 150);
         assert_eq!(chunking.min_chunk_bm25_terms, 45);
         assert!(chunking.respect_boundaries);
@@ -755,10 +800,8 @@ mod tests {
     fn test_documented_defaults_match_implementation() {
         let defaults = ChunkingConfig::default();
         assert_eq!(defaults.max_tokens, 512);
-        assert_eq!(defaults.overlap_tokens, 50);
         assert_eq!(defaults.max_bm25_terms, 150);
         assert_eq!(defaults.overlap_bm25_terms, 5);
-        assert_eq!(defaults.max_overlap_ratio, 0.2);
         assert_eq!(defaults.min_chunk_tokens, 150);
         assert_eq!(defaults.min_chunk_bm25_terms, 45);
         assert!(defaults.respect_boundaries);

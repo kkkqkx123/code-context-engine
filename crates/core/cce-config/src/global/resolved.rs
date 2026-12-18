@@ -33,7 +33,7 @@ pub struct ResolvedEmbeddingConfig {
     /// Hosts that bypass the provider proxy
     pub no_proxy: Vec<String>,
     /// Per-model token estimation overrides from the embedding model
-    /// config; installed process-wide at embedder assembly.
+    /// config; derived into an estimator instance at embedder assembly.
     pub token_estimation: Option<crate::modules::TokenEstimationConfig>,
 }
 

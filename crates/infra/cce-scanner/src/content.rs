@@ -6,7 +6,10 @@
 //! in the indexing layer, which would otherwise re-derive the scanner's hash
 //! domain.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use cce_types::error::ParseError;
 use cce_types::error::common::IoError;
@@ -68,6 +71,102 @@ pub async fn read_verified_utf8(
     decode_verified_bytes(&bytes, expected_hash, &display)
 }
 
+/// Bounded retention of bytes the scanner already read to hash.
+///
+/// Scanning a cold file reads its bytes once for the fingerprint;
+/// processing then re-reads them. Within a byte budget this cache keeps
+/// the hashed bytes keyed by path and scan hash so processing can
+/// consume the ready form instead of re-reading. The budget aligns with
+/// the caller's wave byte budget; once exhausted, files simply fall
+/// back to the on-demand read. Hits are counted so the saving is
+/// observable in stage metrics.
+#[derive(Debug)]
+pub struct RetainedBytes {
+    budget: u64,
+    entries: Mutex<HashMap<PathBuf, (String, Arc<Vec<u8>>)>>,
+    total_bytes: AtomicU64,
+    hits: AtomicU64,
+}
+
+impl RetainedBytes {
+    /// An empty cache retaining at most `budget` bytes (0 retains none).
+    pub fn new(budget: u64) -> Self {
+        Self {
+            budget,
+            entries: Mutex::new(HashMap::new()),
+            total_bytes: AtomicU64::new(0),
+            hits: AtomicU64::new(0),
+        }
+    }
+
+    /// The byte budget this cache retains under.
+    pub fn budget(&self) -> u64 {
+        self.budget
+    }
+
+    /// Retain `bytes` under `path`/`hash` while the budget allows.
+    /// Replacement of an existing entry reclaims the old size first.
+    pub fn retain(&self, path: &Path, hash: &str, bytes: Vec<u8>) {
+        let size = bytes.len() as u64;
+        if self.budget == 0 || size > self.budget {
+            return;
+        }
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = entries
+            .insert(path.to_path_buf(), (hash.to_string(), Arc::new(bytes)))
+            .map(|(_, old)| old.len() as u64)
+            .unwrap_or(0);
+        let total = self
+            .total_bytes
+            .fetch_add(size, Ordering::Relaxed)
+            .saturating_add(size)
+            .saturating_sub(previous);
+        if total > self.budget {
+            // Over budget: evict the just-inserted entry and restore the
+            // accounting so the bound holds by construction.
+            entries.remove(path);
+            self.total_bytes
+                .fetch_sub(size.saturating_sub(previous), Ordering::Relaxed);
+        }
+    }
+
+    /// Retained bytes for `path` when the stored scan hash still equals
+    /// `expected_hash`; a hit is counted on every successful lookup.
+    pub fn lookup(&self, path: &Path, expected_hash: &str) -> Option<Arc<Vec<u8>>> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (hash, bytes) = entries.get(path)?;
+        if hash != expected_hash {
+            return None;
+        }
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        Some(Arc::clone(bytes))
+    }
+
+    /// Successful lookups since creation.
+    pub fn hits(&self) -> u64 {
+        self.hits.load(Ordering::Relaxed)
+    }
+
+    /// Bytes currently retained.
+    pub fn retained_bytes(&self) -> u64 {
+        self.total_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Whether nothing is retained.
+    pub fn is_empty(&self) -> bool {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    }
+}
+
 /// Whether the on-disk raw bytes of `path` still match the scan-phase hash.
 ///
 /// Used where only the fingerprint comparison matters and decoding would be
@@ -90,6 +189,42 @@ pub async fn file_matches_scan_hash(path: &Path, expected: &str) -> bool {
 /// Thin wrapper that stats the file first; callers that already hold the
 /// fingerprint use [`read_verified_utf8_for_entry_with_hint`] instead.
 pub async fn read_verified_utf8_for_entry(entry: &FileEntry) -> Result<String, ParseError> {
+    read_verified_utf8_for_entry_with_retained(entry, None).await
+}
+
+/// [`read_verified_utf8_for_entry`] honoring scan-retained bytes.
+///
+/// A retained hit whose stored scan hash equals the entry hash and whose
+/// on-disk fingerprint (size + modification time) still matches the
+/// entry is consumed in the ready form: the bytes were hashed during
+/// the scan, so processing neither re-reads nor re-hashes. A fingerprint
+/// mismatch discards the retained copy and follows the current drift
+/// path, so a file edited after scanning still fails verification
+/// exactly as before.
+pub async fn read_verified_utf8_for_entry_with_retained(
+    entry: &FileEntry,
+    retained: Option<&RetainedBytes>,
+) -> Result<String, ParseError> {
+    if let (Some(retained), Some(expected_hash)) = (retained, entry.content_hash.as_deref())
+        && let Some(bytes) = retained.lookup(&entry.path, expected_hash)
+    {
+        let fresh = tokio::fs::metadata(&entry.path)
+            .await
+            .map(|metadata| {
+                let size_matches = metadata.len() == entry.size;
+                let mtime_matches = metadata
+                    .modified()
+                    .map(|modified| {
+                        chrono::DateTime::<chrono::Utc>::from(modified) == entry.modified
+                    })
+                    .unwrap_or(false);
+                size_matches && mtime_matches
+            })
+            .unwrap_or(false);
+        if fresh {
+            return decode_verified_bytes(&bytes, None, &entry.path.display().to_string());
+        }
+    }
     let path = &entry.path;
     let fresh = tokio::fs::metadata(path)
         .await
@@ -292,6 +427,57 @@ mod tests {
             .await
             .expect_err("drifted content must fail verification");
         assert!(matches!(error, ParseError::ContentChanged(_)));
+    }
+
+    /// Retained bytes whose scan hash and fingerprint still match are
+    /// consumed without touching the file again; a drifted fingerprint
+    /// discards them and reports drift through the normal path.
+    #[tokio::test]
+    async fn retained_bytes_skip_reread_and_expire_on_drift() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let path = dir.path().join("retained.txt");
+        let source = "retained scan bytes";
+        std::fs::write(&path, source).expect("write file");
+        let metadata = std::fs::metadata(&path).expect("stat file");
+        let hash = cce_utils::hash::calculate_hash(source.as_bytes());
+        let entry = FileEntry {
+            path: path.clone(),
+            relative_path: std::path::PathBuf::from("retained.txt"),
+            size: metadata.len(),
+            modified: metadata.modified().expect("mtime").into(),
+            content_hash: Some(hash.clone()),
+            language_info: None,
+        };
+        let retained = RetainedBytes::new(1 << 20);
+        retained.retain(&path, &hash, source.as_bytes().to_vec());
+
+        let content = read_verified_utf8_for_entry_with_retained(&entry, Some(&retained))
+            .await
+            .expect("retained bytes must decode");
+        assert_eq!(content, source);
+        assert_eq!(retained.hits(), 1);
+
+        // Drift: rewrite the file so size and mtime no longer match the
+        // entry fingerprint; the retained copy must not mask the change.
+        std::fs::write(&path, "changed after scan with different length!!").expect("rewrite file");
+        // Force a stale entry fingerprint independent of mtime granularity.
+        let mut drifted = entry.clone();
+        drifted.size = 1;
+        let error = read_verified_utf8_for_entry_with_retained(&drifted, Some(&retained))
+            .await
+            .expect_err("drifted retained entry must fail verification");
+        assert!(matches!(error, ParseError::ContentChanged(_)));
+    }
+
+    #[test]
+    fn retained_bytes_respect_budget() {
+        let retained = RetainedBytes::new(10);
+        retained.retain(Path::new("a.txt"), "h1", b"123456".to_vec());
+        retained.retain(Path::new("b.txt"), "h2", b"123456".to_vec());
+        assert_eq!(retained.retained_bytes(), 6);
+        assert!(retained.lookup(Path::new("a.txt"), "h1").is_some());
+        assert!(retained.lookup(Path::new("a.txt"), "stale").is_none());
+        assert!(retained.lookup(Path::new("b.txt"), "h2").is_none());
     }
 
     /// Non-UTF-8 files verify in the raw-byte domain before decoding; a GBK

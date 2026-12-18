@@ -218,7 +218,7 @@ impl EmbeddedParser {
             .unwrap_or_default();
 
         // Extract attributes
-        let attributes = self.extract_attributes(mat);
+        let attributes = self.extract_attributes(mat, source);
 
         // Create block
         let mut block = EmbeddedBlock::new(block_type, content, block_span, content_span)
@@ -243,21 +243,23 @@ impl EmbeddedParser {
     ///
     /// Note: This is a simplified version for embedded block attributes only.
     /// For detailed entity attribute extraction, use EntityExtractor::extract_attributes.
-    fn extract_attributes(&self, mat: &QueryMatch) -> HashMap<String, String> {
+    fn extract_attributes(&self, mat: &QueryMatch, source: &str) -> HashMap<String, String> {
         let mut attrs = HashMap::new();
 
         for capture in &mat.captures {
             if capture.name.contains(".attr") {
                 // Try to find corresponding value
-                let attr_name = &capture.text;
+                let attr_name = capture.text_from_source(source).to_string();
                 let value_capture = mat.captures.iter().find(|c| {
                     &*c.name == format!("{}.value", attr_name).as_str()
                         || c.name.ends_with(&format!(".{}_value", attr_name))
                 });
 
-                let value = value_capture.map(|c| c.text.clone()).unwrap_or_default();
+                let value = value_capture
+                    .map(|c| c.text_from_source(source).to_string())
+                    .unwrap_or_default();
 
-                attrs.insert(attr_name.clone(), value);
+                attrs.insert(attr_name, value);
             }
         }
 

@@ -401,12 +401,13 @@ fn test_single_function_chunk_claims_the_range_of_the_code_it_carries() {
         member_conversions: vec![],
     };
 
-    let emb_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding);
-    let bm25_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Bm25);
+    let emb_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding, &estimator);
+    let bm25_dec = ChunkBuilder::decoration_allowance(&group, ChunkPath::Bm25, &estimator);
     let body_cfg = base.clone();
     let emb_budget = base.budget(ChunkPath::Embedding, false, emb_dec);
     let bm25_budget = base.budget(ChunkPath::Bm25, false, bm25_dec);
-    let splitter = TextSplitter::with_budgets(body_cfg.clone(), emb_budget, bm25_budget);
+    let splitter =
+        TextSplitter::with_budgets(body_cfg.clone(), emb_budget.clone(), bm25_budget.clone());
     let infra = ChunkInfrastructure {
         config: &body_cfg,
         estimator: &estimator,
@@ -498,7 +499,11 @@ fn test_direct_like_block_between_body_and_pre_fits_hard() {
         "void TestMethod()".to_string(),
     )]);
     group.member_ids = SmallVec::from_vec(vec![EntityId(2)]);
-    let decoration = ChunkBuilder::decoration_allowance(&group, ChunkPath::Embedding);
+    let decoration = ChunkBuilder::decoration_allowance(
+        &group,
+        ChunkPath::Embedding,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     let budget = config.budget(ChunkPath::Embedding, false, decoration);
     assert!(budget.body_limit > 1 && budget.body_limit < budget.pre_injection_limit);
     let over = budget.body_limit.saturating_add(5);
@@ -648,10 +653,15 @@ fn test_repair_folds_parent_overflow_back_into_body() {
     let mut tracker = GroupTracker::new();
     tracker.register_identity(&parent);
     tracker.register_identity(&child);
-    let decoration = ChunkBuilder::decoration_allowance(&child, ChunkPath::Bm25);
+    let decoration = ChunkBuilder::decoration_allowance(
+        &child,
+        ChunkPath::Bm25,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     let emb_budget = config.budget_with_reserve(ChunkPath::Embedding, 0, 0);
     let bm25_budget = config.budget_with_reserve(ChunkPath::Bm25, 0, decoration);
-    let splitter = TextSplitter::with_budgets(config.clone(), emb_budget, bm25_budget);
+    let splitter =
+        TextSplitter::with_budgets(config.clone(), emb_budget.clone(), bm25_budget.clone());
     let estimator = TokenEstimator::default();
     let infra = ChunkInfrastructure {
         config: &config,
@@ -660,7 +670,7 @@ fn test_repair_folds_parent_overflow_back_into_body() {
         pre_injection_embedding: emb_budget.pre_injection_limit,
         pre_injection_bm25: bm25_budget.pre_injection_limit,
         emb_budget,
-        bm25_budget,
+        bm25_budget: bm25_budget.clone(),
         has_vocabulary: false,
     };
     let body = bm25_budget.body_limit;
@@ -779,6 +789,7 @@ fn test_measured_terminology_reserve_below_proportional_without_extra_truncation
                 path: ChunkPath::Embedding,
                 text: "parse_stts reads the table",
                 keywords: &[],
+                estimator: &cce_utils::token_estimation::TokenEstimator::default(),
             },
         )
     }];

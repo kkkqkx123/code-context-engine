@@ -30,9 +30,12 @@ pub(crate) fn is_call_like_line(line: &str) -> bool {
 /// up to [`EXCERPT_CALL_LINES`] call-shaped lines from the dropped middle
 /// as behaviour context. Each dropped run is replaced by its own marker
 /// line, so renderers stay honest about every cut.
-pub(crate) fn window_excerpt(code: &str, max_tokens: usize) -> Option<String> {
-    use cce_utils::token_estimation::TokenEstimator;
-    if TokenEstimator::estimate(code) <= max_tokens.max(1) {
+pub(crate) fn window_excerpt(
+    code: &str,
+    max_tokens: usize,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
+) -> Option<String> {
+    if estimator.estimate_text(code) <= max_tokens.max(1) {
         return None;
     }
     let lines: Vec<&str> = code.lines().collect();

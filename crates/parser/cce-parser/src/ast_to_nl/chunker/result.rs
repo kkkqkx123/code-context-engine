@@ -8,5 +8,5 @@ pub use cce_types::ChunkPath;
 pub use cce_types::ast_to_nl::split_reason::SplitReason;
 pub use cce_types::ast_to_nl::{
     ChunkContentType, ChunkMetadata, ChunkedResult, CodeSpecificMetadata, DocumentSpecificMetadata,
-    GroupRelation, GroupRelationType, OverlapRegion, OverlapType, SourceSpanKind,
+    GroupRelation, GroupRelationType, SourceSpanKind,
 };

@@ -348,10 +348,14 @@ impl QueryCoordinator {
             // shared dedup and single wrapping observe the final Top-N.
             if let Some(resolver) = planned_options.neighbour_resolver.as_ref()
                 && planned_options.global_config.annotation.expansion_enabled {
+                    let mut annotation_config =
+                        planned_options.global_config.annotation.clone();
+                    annotation_config
+                        .set_token_estimator(self.searcher.embedder.token_estimator());
                     crate::query::expansion::annotate_hits_with_resolver(
                         resolver,
                         &mut merged,
-                        &planned_options.global_config.annotation,
+                        &annotation_config,
                     )
                     .await;
                 }

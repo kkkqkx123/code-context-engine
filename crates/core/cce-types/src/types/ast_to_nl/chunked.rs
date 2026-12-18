@@ -174,12 +174,6 @@ pub struct CodeSpecificMetadata {
     pub modifiers: Vec<String>,
     /// Split reason
     pub split_reason: SplitReason,
-    /// Entity IDs in overlap region (for deduplication tracking)
-    #[serde(default)]
-    pub overlap_entities: Vec<EntityId>,
-    /// Whether this chunk contains overlap content
-    #[serde(default)]
-    pub has_overlap: bool,
     /// Whether this chunk is a fragment of a large entity
     #[serde(default)]
     pub is_fragment: bool,
@@ -273,13 +267,6 @@ pub struct ChunkedResult {
     pub start_byte: usize,
     pub end_byte: usize,
 
-    /// Previous overlap region
-    #[serde(default)]
-    pub prev_overlap: Option<OverlapRegion>,
-    /// Next overlap region
-    #[serde(default)]
-    pub next_overlap: Option<OverlapRegion>,
-
     /// Related groups for cross-group tracking
     #[serde(default)]
     pub related_groups: Vec<GroupRelation>,
@@ -301,37 +288,6 @@ pub struct ChunkedResult {
 
     /// Metadata
     pub metadata: ChunkMetadata,
-}
-
-/// Overlap region
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OverlapRegion {
-    /// Overlap text content
-    pub text: String,
-    /// Token count in overlap
-    pub token_count: usize,
-    /// Source chunk ID
-    pub source_chunk_id: String,
-    /// Overlap type
-    pub overlap_type: OverlapType,
-    /// Start byte position in source chunk
-    pub start_byte: usize,
-    /// End byte position in source chunk
-    pub end_byte: usize,
-}
-
-/// Overlap type
-///
-/// Note: Current implementation uses single-direction overlap (Previous only)
-/// to avoid content duplication between adjacent chunks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OverlapType {
-    /// Content from previous chunk's end (primary overlap type)
-    /// Each chunk stores overlap from the end of its predecessor
-    Previous,
-    /// Content from next chunk's start (reserved, not currently used)
-    /// Kept for backward compatibility and potential future use
-    Next,
 }
 
 /// Cross-group relation
@@ -509,14 +465,6 @@ impl ChunkMetadata {
     /// Get split reason (only for code chunks)
     pub fn split_reason(&self) -> Option<SplitReason> {
         self.code_metadata.as_ref().map(|m| m.split_reason)
-    }
-
-    /// Check if chunk has overlap (only for code chunks)
-    pub fn has_overlap(&self) -> bool {
-        self.code_metadata
-            .as_ref()
-            .map(|m| m.has_overlap)
-            .unwrap_or(false)
     }
 
     /// Check if chunk is a fragment (only for code chunks)
@@ -759,8 +707,6 @@ impl ChunkedResult {
             token_count: 0,
             start_byte: 0,
             end_byte: 0,
-            prev_overlap: None,
-            next_overlap: None,
             related_groups: Vec::new(),
             self_contained: false,
             truncated: false,
@@ -770,7 +716,7 @@ impl ChunkedResult {
         }
     }
 
-    /// Get pure text (without overlap)
+    /// Get the chunk text itself.
     pub fn pure_text(&self) -> &str {
         &self.text
     }

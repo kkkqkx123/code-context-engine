@@ -21,6 +21,7 @@ pub(crate) fn is_shadowed_require(
     dep_capture: &Capture,
     entities: &[Entity],
     language: &Language,
+    source: &str,
 ) -> bool {
     if !matches!(
         language,
@@ -38,7 +39,7 @@ pub(crate) fn is_shadowed_require(
     else {
         return false;
     };
-    if func.text != "require" {
+    if func.text_from_source(source) != "require" {
         return false;
     }
     let call_byte = func.start_byte;
@@ -80,13 +81,13 @@ pub(crate) fn is_shadowed_require(
 /// call query fires alongside the mixin dependency patterns. A mixin call
 /// takes a single constant (uppercase) argument; genuine same-named calls
 /// with other argument shapes are preserved.
-pub(crate) fn is_ruby_mixin_call(mat: &QueryMatch, language: &Language) -> bool {
+pub(crate) fn is_ruby_mixin_call(mat: &QueryMatch, language: &Language, source: &str) -> bool {
     if !matches!(language, Language::Ruby) {
         return false;
     }
     let Some(callee) = mat.captures.iter().find_map(|c| {
         (c.name.ends_with(".function.name") || c.name.ends_with(".method.name"))
-            .then_some(c.text.as_str())
+            .then_some(c.text_from_source(source))
     }) else {
         return false;
     };
@@ -97,7 +98,7 @@ pub(crate) fn is_ruby_mixin_call(mat: &QueryMatch, language: &Language) -> bool 
         .captures
         .iter()
         .find(|c| c.name.ends_with(".arguments"))
-        .map(|c| c.text.trim())
+        .map(|c| c.text_from_source(source).trim())
     else {
         return false;
     };
@@ -121,22 +122,22 @@ mod tests {
     use cce_types::entity::{EntityId, EntityKind};
 
     fn shadowed_fixture() -> (QueryMatch, Capture, Vec<Entity>) {
-        let dep = Capture {
-            name: Arc::from("dependency.require"),
-            text: "require".to_string(),
-            start_byte: 50,
-            end_byte: 57,
-            start_point: (0, 50),
-            end_point: (0, 57),
-        };
-        let func = Capture {
-            name: Arc::from("dependency.require.function"),
-            text: "require".to_string(),
-            start_byte: 50,
-            end_byte: 57,
-            start_point: (0, 50),
-            end_point: (0, 57),
-        };
+        let dep = Capture::synthetic(
+            Arc::from("dependency.require"),
+            "require",
+            50,
+            57,
+            (0, 50),
+            (0, 57),
+        );
+        let func = Capture::synthetic(
+            Arc::from("dependency.require.function"),
+            "require",
+            50,
+            57,
+            (0, 50),
+            (0, 57),
+        );
         let mat = QueryMatch {
             index: 0,
             pattern_index: 0,
@@ -162,10 +163,16 @@ mod tests {
             Language::Tsx,
         ] {
             assert!(
-                is_shadowed_require(&mat, &dep, &entities, &language),
+                is_shadowed_require(&mat, &dep, &entities, &language, ""),
                 "shadowed require must filter for {language:?}"
             );
         }
-        assert!(!is_shadowed_require(&mat, &dep, &entities, &Language::Rust));
+        assert!(!is_shadowed_require(
+            &mat,
+            &dep,
+            &entities,
+            &Language::Rust,
+            ""
+        ));
     }
 }

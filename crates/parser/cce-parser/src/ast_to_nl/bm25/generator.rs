@@ -82,10 +82,7 @@ impl Bm25Generator {
     }
 
     /// Extract keywords together with the count dropped by the cap.
-    pub fn extract_keywords_with_overflow(
-        &self,
-        entity: &GroupedEntity,
-    ) -> (Vec<String>, usize) {
+    pub fn extract_keywords_with_overflow(&self, entity: &GroupedEntity) -> (Vec<String>, usize) {
         if !entity.kind.is_named_semantic_entity() {
             return (Vec::new(), 0);
         }

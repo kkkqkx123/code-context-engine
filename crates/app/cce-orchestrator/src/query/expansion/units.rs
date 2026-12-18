@@ -22,8 +22,14 @@ pub(crate) fn snippet_unit(
     let ScoredEdge { relation, score } = edge;
     if relation.relation_type.is_call()
         && relation.span.is_available()
-        && let Some(unit) =
-            callsite_window_unit(project_root, cache, &parts, relation, score, shaping)
+        && let Some(unit) = callsite_window_unit(
+            project_root,
+            cache,
+            &parts,
+            relation,
+            score,
+            shaping.clone(),
+        )
     {
         return Some(unit);
     }
@@ -121,10 +127,11 @@ pub(crate) fn full_body_unit(
     // Oversized bodies become window excerpts; the whole-body fallback would
     // only crowd out the rest of the expansion budget or degrade entirely.
     // Excerpted bodies carry the marker so renderers stay honest about the cut.
-    let (code, excerpt) = match window_excerpt(&code, shaping.max_unit_tokens) {
-        Some(excerpt) => (excerpt, true),
-        None => (code, false),
-    };
+    let (code, excerpt) =
+        match window_excerpt(&code, shaping.max_unit_tokens, &shaping.token_estimator) {
+            Some(excerpt) => (excerpt, true),
+            None => (code, false),
+        };
     Some(
         ExpandedUnit::new(
             code,

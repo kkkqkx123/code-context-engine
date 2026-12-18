@@ -20,7 +20,7 @@ llm-suite-embedding = { version = "0.2.0", path = "../llm-suite/crates/llm-suite
 llm-suite-gateway = { version = "0.2.0", path = "../llm-suite/crates/llm-suite-gateway" }
 llm-suite-rerank = { version = "0.2.0", path = "../llm-suite/crates/llm-suite-rerank" }
 llm-suite-types = { version = "0.2.0", path = "../llm-suite/crates/llm-suite-types" }
-llm-suite-token = { version = "0.2.0", path = "../llm-suite/crates/llm-suite-token" }
+llm-suite-token = { version = "0.2.0", path = "../llm-suite/crates/llm-suite-token", features = ["tokenizer-tiktoken", "tokenizer-hf"] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }

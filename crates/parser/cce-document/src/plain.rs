@@ -60,6 +60,12 @@ impl PlainTextPipeline {
         }
     }
 
+    /// Price plain-text token counts with the owning model's estimator.
+    pub fn with_token_estimator(mut self, estimator: std::sync::Arc<TokenEstimator>) -> Self {
+        self.estimator = (*estimator).clone();
+        self
+    }
+
     /// Get file kind from path (handles extensionless Makefile/Dockerfile)
     fn get_kind(file_path: &str) -> PlainTextKind {
         PlainTextKind::from_path(file_path)

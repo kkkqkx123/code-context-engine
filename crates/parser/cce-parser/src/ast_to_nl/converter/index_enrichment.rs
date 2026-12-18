@@ -45,11 +45,19 @@ use topic_anchor::{insert_after_first_line, topic_anchor};
 ///
 /// The cleaners are borrowed from the converter, so the enricher stays
 /// cheap to build for every entity.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct IndexTextEnricher<'a> {
     bm25_cleaner: &'a Bm25TextCleaner,
     calls_prune_enabled: bool,
     lookup: Option<&'a EntityLookupIndex<'a>>,
+    token_estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+}
+
+impl<'a> IndexTextEnricher<'a> {
+    /// The token estimator this enricher recounts its appended context under.
+    pub(crate) fn token_estimator(&self) -> &cce_utils::token_estimation::TokenEstimator {
+        &self.token_estimator
+    }
 }
 
 /// Per-file entity span and file-documentation index.
@@ -245,11 +253,16 @@ impl ResolvedCallsIndex {
 
 impl<'a> IndexTextEnricher<'a> {
     #[cfg(test)]
-    pub fn new(bm25_cleaner: &'a Bm25TextCleaner, calls_prune_enabled: bool) -> Self {
+    pub fn new(
+        bm25_cleaner: &'a Bm25TextCleaner,
+        calls_prune_enabled: bool,
+        token_estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
         Self {
             bm25_cleaner,
             calls_prune_enabled,
             lookup: None,
+            token_estimator,
         }
     }
 
@@ -258,11 +271,13 @@ impl<'a> IndexTextEnricher<'a> {
         bm25_cleaner: &'a Bm25TextCleaner,
         calls_prune_enabled: bool,
         lookup: &'a EntityLookupIndex<'a>,
+        token_estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
     ) -> Self {
         Self {
             bm25_cleaner,
             calls_prune_enabled,
             lookup: Some(lookup),
+            token_estimator,
         }
     }
 
@@ -389,7 +404,11 @@ impl<'a> IndexTextEnricher<'a> {
                 let stripped = strip_syntax_noise(emb_source, profile);
                 let emb_cleaned = crate::ast_to_nl::common::filter_nl_noise(&stripped, profile);
 
-                conversion.append_index_context_raw_separate(&bm25_cleaned, &emb_cleaned);
+                conversion.append_index_context_raw_separate_with_estimator(
+                    &bm25_cleaned,
+                    &emb_cleaned,
+                    self.token_estimator(),
+                );
             } else if propositions.overflow {
                 let tail_raw = propositions
                     .tail
@@ -400,9 +419,17 @@ impl<'a> IndexTextEnricher<'a> {
                 let profile = NoiseProfile::for_language(language);
                 let stripped = strip_syntax_noise(&tail_raw, profile);
                 let emb_cleaned = crate::ast_to_nl::common::filter_nl_noise(&stripped, profile);
-                conversion.append_index_context_raw_separate(&bm25_cleaned, &emb_cleaned);
+                conversion.append_index_context_raw_separate_with_estimator(
+                    &bm25_cleaned,
+                    &emb_cleaned,
+                    self.token_estimator(),
+                );
             } else {
-                conversion.append_index_context_raw_separate(&bm25_cleaned, "");
+                conversion.append_index_context_raw_separate_with_estimator(
+                    &bm25_cleaned,
+                    "",
+                    self.token_estimator(),
+                );
             }
         }
 
@@ -753,7 +780,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("should produce text");
@@ -784,7 +815,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("should produce text");
@@ -821,7 +856,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("code facts should still produce text");
@@ -875,7 +914,11 @@ mod tests {
             stats: Default::default(),
         };
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("call fact should still produce text");
@@ -915,7 +958,11 @@ mod tests {
             stats: Default::default(),
         };
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let full = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("facts should produce text");
@@ -953,7 +1000,11 @@ mod tests {
             stats: Default::default(),
         };
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let full = enricher
             .build_extra_text(EntityId(1), &processing_result, &source, true)
             .expect("body fallback should produce text");
@@ -993,7 +1044,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("should produce text");
@@ -1043,7 +1098,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("should produce text");
@@ -1064,7 +1123,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher.build_extra_text(EntityId(1), &processing_result, "", true);
         assert!(result.is_none());
     }
@@ -1091,7 +1154,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher.build_extra_text(
             EntityId(1),
             &processing_result,
@@ -1139,7 +1206,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("should produce text");
@@ -1175,7 +1246,11 @@ mod tests {
         };
 
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let result = enricher
             .build_extra_text(EntityId(1), &processing_result, source, true)
             .expect("should produce text");
@@ -1209,7 +1284,11 @@ mod tests {
                 stats: Default::default(),
             };
             let bm25_cleaner = Bm25TextCleaner::new();
-            let enricher = IndexTextEnricher::new(&bm25_cleaner, enabled);
+            let enricher = IndexTextEnricher::new(
+                &bm25_cleaner,
+                enabled,
+                std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+            );
             let resolved_index =
                 super::ResolvedCallsIndex::from_processing_result(&processing_result);
             let stats = enricher.enrich_conversion(
@@ -1273,7 +1352,11 @@ mod tests {
             vec![],
         );
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let resolved_index = super::ResolvedCallsIndex::from_processing_result(&processing_result);
         enricher.enrich_conversion(
             &mut conversion,
@@ -1344,7 +1427,11 @@ mod tests {
             vec![],
         );
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let resolved_index = super::ResolvedCallsIndex::from_processing_result(&processing_result);
         enricher.enrich_conversion(
             &mut conversion,
@@ -1441,7 +1528,11 @@ mod tests {
         let source = "/**\n * Returns a builder.\n * See {@link Builder} for details.\n */\n@Override\npublic Builder builder() {\n    // fresh instance each call\n    return new Builder();\n}";
         let processing_result = processing_with_span(EntityId(1), source);
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let raw = enricher
             .build_raw_body_text(EntityId(1), &processing_result, source)
             .expect("method body slices");
@@ -1464,7 +1555,11 @@ mod tests {
         let source = "private static final int MAX = 500;";
         let processing_result = processing_with_span(EntityId(1), source);
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         assert!(
             enricher
                 .build_raw_body_text(EntityId(1), &processing_result, source)
@@ -1478,7 +1573,11 @@ mod tests {
         let source = "function foo()\n    -- leading comment\n    return 1\nend\n";
         let processing_result = processing_with_span(EntityId(1), source);
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         assert!(
             enricher
                 .build_raw_body_text(EntityId(1), &processing_result, source)
@@ -1505,7 +1604,11 @@ mod tests {
             vec![],
         );
         let bm25_cleaner = Bm25TextCleaner::new();
-        let enricher = IndexTextEnricher::new(&bm25_cleaner, true);
+        let enricher = IndexTextEnricher::new(
+            &bm25_cleaner,
+            true,
+            std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
+        );
         let resolved_index = super::ResolvedCallsIndex::from_processing_result(&processing_result);
         enricher.enrich_conversion(
             &mut conversion,

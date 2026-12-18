@@ -193,6 +193,16 @@ pub struct IndexStageTimings {
 
     pub relation_spool_entries: u64,
     pub relation_spool_bytes: u64,
+    /// Bytes the scan retained from its fingerprint reads for the
+    /// processing phase, under the wave-aligned budget.
+    pub scan_retained_bytes: u64,
+    /// Processing reads served from scan-retained bytes without a
+    /// filesystem re-read. Zero means every file was re-read.
+    pub scan_retained_hits: u64,
+    /// Encoded checkpoint payload bytes written this run; compared
+    /// against `relation_spool_bytes` it prices the checkpoint/spool
+    /// double-write.
+    pub checkpoint_encoded_bytes: u64,
     pub symbol_table_entries: u64,
     pub symbol_table_estimated_bytes: u64,
     /// Qualified keys persisted in the operation-local build store. Diagnostic

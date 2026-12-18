@@ -21,8 +21,8 @@ use cce_parser::grouper::{PreprocessingPipeline, ProcessingResult};
 use cce_parser::parser::ParseCoordinator;
 use cce_plugin::PluginRegistry;
 use cce_scanner::{
-    FileContentPayload, FileEntry, read_verified_payload, read_verified_utf8,
-    read_verified_utf8_for_entry,
+    FileContentPayload, FileEntry, RetainedBytes, read_verified_payload, read_verified_utf8,
+    read_verified_utf8_for_entry_with_retained,
 };
 use cce_types::error::ParseError;
 use cce_types::{ContentRoute, LanguageInfo, OutputMode, ParsedFile};
@@ -136,7 +136,14 @@ pub struct ChunkCacheStats {
 
 /// File processor for handling different file types
 pub struct FileProcessor {
+    /// Template coordinator: configuration mutations land here, and pool
+    /// members are cloned from it when the pool is empty.
     pub(crate) coordinator: Arc<Mutex<ParseCoordinator>>,
+    /// Idle coordinators available for checkout. Clones of this processor
+    /// share the pool, so concurrent file tasks reuse built components
+    /// instead of rebuilding them per file. Template mutations clear the
+    /// pool so no member keeps stale configuration.
+    pub(crate) coordinator_pool: Arc<Mutex<Vec<ParseCoordinator>>>,
     pub(crate) pre_processor: Arc<PreprocessingPipeline>,
     pub(crate) converter: Arc<AstToNlConverter>,
     pub(crate) chunker: Arc<GroupChunker>,
@@ -190,16 +197,9 @@ impl Default for FileProcessor {
 
 impl Clone for FileProcessor {
     fn clone(&self) -> Self {
-        let coordinator = self
-            .coordinator
-            .lock()
-            .unwrap_or_else(|poison| {
-                tracing::warn!("Parser coordinator mutex was poisoned; recovering guard");
-                poison.into_inner()
-            })
-            .clone();
         Self {
-            coordinator: Arc::new(Mutex::new(coordinator)),
+            coordinator: Arc::clone(&self.coordinator),
+            coordinator_pool: Arc::clone(&self.coordinator_pool),
             pre_processor: Arc::clone(&self.pre_processor),
             converter: Arc::clone(&self.converter),
             chunker: Arc::clone(&self.chunker),
@@ -226,6 +226,57 @@ impl FileProcessor {
     /// Default cache size
     pub(crate) const DEFAULT_CACHE_SIZE: usize = 100;
 
+    /// Run `parse` with a pooled coordinator, returning it to the pool.
+    ///
+    /// Checkout pops an idle coordinator or clones the template when the
+    /// pool is empty (bounded by the number of concurrent parses), so
+    /// the common path never rebuilds parser components. A poisoned lock
+    /// recovers its guard instead of failing the parse.
+    pub(crate) fn with_coordinator<R>(&self, parse: impl FnOnce(&mut ParseCoordinator) -> R) -> R {
+        let pooled = self
+            .coordinator_pool
+            .lock()
+            .unwrap_or_else(|poison| {
+                tracing::warn!("Coordinator pool mutex was poisoned; recovering guard");
+                poison.into_inner()
+            })
+            .pop();
+        let mut coordinator = match pooled {
+            Some(coordinator) => coordinator,
+            None => self
+                .coordinator
+                .lock()
+                .unwrap_or_else(|poison| {
+                    tracing::warn!("Parser coordinator mutex was poisoned; recovering guard");
+                    poison.into_inner()
+                })
+                .clone(),
+        };
+        let result = parse(&mut coordinator);
+        self.coordinator_pool
+            .lock()
+            .unwrap_or_else(|poison| {
+                tracing::warn!("Coordinator pool mutex was poisoned; recovering guard");
+                poison.into_inner()
+            })
+            .push(coordinator);
+        result
+    }
+
+    /// Drop every pooled coordinator.
+    ///
+    /// Called after the template coordinator's configuration changes so
+    /// the next checkout clones a member carrying the new configuration.
+    pub(crate) fn clear_coordinator_pool(&self) {
+        self.coordinator_pool
+            .lock()
+            .unwrap_or_else(|poison| {
+                tracing::warn!("Coordinator pool mutex was poisoned; recovering guard");
+                poison.into_inner()
+            })
+            .clear();
+    }
+
     /// Get a reference to the AST-to-NL converter
     pub fn converter(&self) -> &AstToNlConverter {
         &self.converter
@@ -249,6 +300,12 @@ impl FileProcessor {
         material.push_str(&self.pipeline_fingerprint);
         material.push('|');
         material.push_str(cce_parser::ast_to_nl::PIPELINE_VERSION);
+        // Token pricing is output-shaping: a tokenizer or coefficient
+        // change must drift-rebuild exactly like a converter change.
+        material.push('|');
+        material.push_str(&cce_utils::token_estimation::estimator_fingerprint(
+            self.chunking_config.token_estimator(),
+        ));
         if let Some(registry) = &self.plugin_registry {
             material.push('|');
             material.push_str(&registry.textgen_fingerprint());
@@ -389,14 +446,13 @@ impl FileProcessor {
                 self.process_doc(&content, relative_path, output_mode, chunking_config)?;
             Ok(RechunkOutcome::Rebuilt(chunks))
         } else {
-            let parsed = {
-                let mut coordinator = self.coordinator.lock().map_err(|_| {
-                    OrchestratorError::index("parse", "parser coordinator lock poisoned")
-                })?;
+            let parsed = self.with_coordinator(|coordinator| {
                 coordinator.parse_with_language_info(relative_path, &content, &language_info)
-            }?;
-            let (chunks, _) = self.process_parsed_file(&parsed).await?;
-            Ok(RechunkOutcome::Rebuilt(chunks))
+            })?;
+            let output = self
+                .process_parsed_file_with_mode(&parsed, Some(output_mode))
+                .await?;
+            Ok(RechunkOutcome::Rebuilt(output.chunks))
         }
     }
 
@@ -444,14 +500,13 @@ impl FileProcessor {
                 self.process_doc(&content, &relative_path, output_mode, chunking_config)?;
             Ok(Some(chunks))
         } else {
-            let parsed = {
-                let mut coordinator = self.coordinator.lock().map_err(|_| {
-                    OrchestratorError::index("parse", "parser coordinator lock poisoned")
-                })?;
+            let parsed = self.with_coordinator(|coordinator| {
                 coordinator.parse_with_language_info(&relative_path, &content, &language_info)
-            }?;
-            let (chunks, _) = self.process_parsed_file(&parsed).await?;
-            Ok(Some(chunks))
+            })?;
+            let output = self
+                .process_parsed_file_with_mode(&parsed, Some(output_mode))
+                .await?;
+            Ok(Some(output.chunks))
         }
     }
 
@@ -478,9 +533,19 @@ impl FileProcessor {
     pub(crate) async fn read_and_route(
         file_entry: &FileEntry,
     ) -> Result<(String, ContentRoute), OrchestratorError> {
+        Self::read_and_route_with_retained(file_entry, None).await
+    }
+
+    /// [`Self::read_and_route`] honoring scan-retained bytes: when the
+    /// scanner kept the hashed bytes and the entry fingerprint still
+    /// matches the file, processing consumes them without a re-read.
+    pub(crate) async fn read_and_route_with_retained(
+        file_entry: &FileEntry,
+        retained: Option<&RetainedBytes>,
+    ) -> Result<(String, ContentRoute), OrchestratorError> {
         // Reuse the scan-phase fingerprint when the file is unchanged
         // (encoding detection happens after the check).
-        let content = read_verified_utf8_for_entry(file_entry)
+        let content = read_verified_utf8_for_entry_with_retained(file_entry, retained)
             .await
             .map_err(OrchestratorError::Parse)?;
         let language_info = file_entry.language_info.as_ref().ok_or_else(|| {
@@ -575,11 +640,24 @@ impl FileProcessor {
     /// already does per file. The returned flag mirrors the batch loop's
     /// lossy-decode check.
     pub async fn process_entry_blocking(
-        mut self,
+        self,
         file_entry: FileEntry,
         output_mode: OutputMode,
     ) -> Result<(CompleteFileProcessResult, bool), OrchestratorError> {
-        let (content, route) = Self::read_and_route(&file_entry).await?;
+        self.process_entry_blocking_with_retained(file_entry, output_mode, None)
+            .await
+    }
+
+    /// [`Self::process_entry_blocking`] consuming scan-retained bytes
+    /// when the retained cache still matches the entry fingerprint.
+    pub async fn process_entry_blocking_with_retained(
+        mut self,
+        file_entry: FileEntry,
+        output_mode: OutputMode,
+        retained: Option<std::sync::Arc<RetainedBytes>>,
+    ) -> Result<(CompleteFileProcessResult, bool), OrchestratorError> {
+        let (content, route) =
+            Self::read_and_route_with_retained(&file_entry, retained.as_deref()).await?;
         let content_lossy = content.contains('\u{FFFD}');
         let blocking = if route.is_document() {
             tokio::task::spawn_blocking(move || {
@@ -784,5 +862,38 @@ mod tests {
         let stats = processor.cache_stats().await;
         assert_eq!(stats.capacity, 42);
         assert_eq!(stats.entries, 0);
+    }
+
+    /// Clones share one coordinator pool: a checkout on the clone reuses
+    /// the member the original returned instead of building new
+    /// components, and clearing drains the pool for the next checkout.
+    #[test]
+    fn coordinator_pool_reuses_members_across_clones() {
+        let processor = FileProcessor::new();
+        let clone = processor.clone();
+        assert!(Arc::ptr_eq(
+            &processor.coordinator_pool,
+            &clone.coordinator_pool
+        ));
+
+        processor.with_coordinator(|_| {});
+        assert_eq!(
+            processor.coordinator_pool.lock().expect("pool lock").len(),
+            1,
+            "the checked-out coordinator returns to the pool"
+        );
+
+        clone.with_coordinator(|_| {});
+        assert_eq!(
+            processor.coordinator_pool.lock().expect("pool lock").len(),
+            1,
+            "the clone reuses the pooled member instead of growing the pool"
+        );
+
+        clone.clear_coordinator_pool();
+        assert_eq!(
+            processor.coordinator_pool.lock().expect("pool lock").len(),
+            0
+        );
     }
 }

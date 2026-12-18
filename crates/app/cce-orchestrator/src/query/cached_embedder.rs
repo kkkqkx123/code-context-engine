@@ -62,6 +62,13 @@ impl<E: EmbeddingProvider> CachedEmbedder<E> {
     }
 }
 
+impl CachedEmbedder<cce_llm_client::OpenAICompatibleProvider> {
+    /// The token estimator the wrapped provider resolved.
+    pub fn token_estimator(&self) -> std::sync::Arc<cce_utils::token_estimation::TokenEstimator> {
+        self.inner.token_estimator()
+    }
+}
+
 impl<E: EmbeddingProvider> CachedEmbedder<E> {
     pub async fn embed(&self, texts: &[&str]) -> Result<EmbeddingResult, LlmError> {
         let owned: Vec<String> = texts.iter().map(|s| (*s).to_string()).collect();

@@ -11,10 +11,7 @@ use crate::summary::types::{FileSummary, GenerationDecision, SummaryOutcome};
 use cce_llm::{ChatConfig, ChatResult, LlmClient, Message};
 use cce_metrics::SummaryMetrics;
 use cce_types::ParsedFile;
-use cce_utils::{
-    normalize_whitespace,
-    token_estimation::{TokenEstimator, estimate_tokens},
-};
+use cce_utils::{normalize_whitespace, token_estimation::TokenEstimator};
 use std::sync::Arc;
 
 /// Model-enhanced summary generator
@@ -30,6 +27,7 @@ pub struct ModelEnhancedGenerator<C: LlmClient> {
     rule_generator: RuleBasedGenerator,
     config: SummaryConfig,
     metrics: Option<Arc<SummaryMetrics>>,
+    token_estimator: Arc<TokenEstimator>,
 }
 
 /// Component-level summary for hierarchical generation
@@ -51,6 +49,7 @@ impl<C: LlmClient> ModelEnhancedGenerator<C> {
             rule_generator: RuleBasedGenerator::new(),
             config: SummaryConfig::default(),
             metrics: None,
+            token_estimator: Arc::new(TokenEstimator::default()),
         }
     }
 
@@ -62,7 +61,18 @@ impl<C: LlmClient> ModelEnhancedGenerator<C> {
             rule_generator: RuleBasedGenerator::with_config(config.clone()),
             config,
             metrics: None,
+            token_estimator: Arc::new(TokenEstimator::default()),
         }
+    }
+
+    /// Price summary truncation with the owning model's estimator,
+    /// including inside the delegated rule-based generator.
+    pub fn with_token_estimator(mut self, estimator: Arc<TokenEstimator>) -> Self {
+        self.rule_generator = self
+            .rule_generator
+            .with_token_estimator(Arc::clone(&estimator));
+        self.token_estimator = estimator;
+        self
     }
 
     /// Set monitoring metrics
@@ -554,11 +564,12 @@ Folded code representation:
         summary.summary_text = summary_text;
 
         // Truncate if too long (using token-based truncation for language-agnostic behavior)
-        let estimated_tokens = estimate_tokens(&summary.summary_text);
+        let estimated_tokens = self.token_estimator.estimate_text(&summary.summary_text);
         if estimated_tokens > self.config.max_summary_length {
             let content_budget = self.config.max_summary_length.saturating_sub(1);
-            let split_point =
-                TokenEstimator::default().find_split_point(&summary.summary_text, content_budget);
+            let split_point = self
+                .token_estimator
+                .find_split_point(&summary.summary_text, content_budget);
             cce_utils::truncate_string_to_byte_len(&mut summary.summary_text, split_point);
             summary.summary_text.push_str("...");
         }

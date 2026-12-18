@@ -120,6 +120,7 @@ pub(crate) fn merge_two_chunks(
     a: &ChunkedResult,
     b: &ChunkedResult,
     combined_cost: usize,
+    estimator: &cce_utils::token_estimation::TokenEstimator,
 ) -> ChunkedResult {
     let raw_merged = format!("{}\n\n{}", a.text, b.text);
     let merged_text = if a.path == ChunkPath::Embedding {
@@ -128,7 +129,7 @@ pub(crate) fn merge_two_chunks(
         raw_merged
     };
     let token_count = if a.path == ChunkPath::Embedding {
-        cost(&merged_text, a.path)
+        estimator.estimate_text(&merged_text)
     } else {
         combined_cost
     };
@@ -205,16 +206,6 @@ pub(crate) fn merge_two_chunks(
     }
     dedup_preserving_order(&mut modifiers);
 
-    let mut overlap_entities = a
-        .metadata
-        .as_code()
-        .map(|m| m.overlap_entities.clone())
-        .unwrap_or_default();
-    if let Some(b_code) = b.metadata.as_code() {
-        overlap_entities.extend_from_slice(&b_code.overlap_entities);
-    }
-    dedup_preserving_order(&mut overlap_entities);
-
     let mut related_groups = a.related_groups.clone();
     for rel in &b.related_groups {
         let is_dup = related_groups
@@ -284,8 +275,6 @@ pub(crate) fn merge_two_chunks(
         entity_kind: a.metadata.entity_kind().unwrap_or_default(),
         modifiers,
         split_reason: SplitReason::MemberBoundary,
-        overlap_entities,
-        has_overlap: false,
         is_fragment: false,
         fragment_index: None,
         total_fragments: None,
@@ -306,8 +295,6 @@ pub(crate) fn merge_two_chunks(
         token_count,
         start_byte: a.start_byte,
         end_byte: b.end_byte,
-        prev_overlap: None,
-        next_overlap: None,
         related_groups,
         // Topic purity is conjunctive: the merged chunk stays self-contained
         // only when both sides were. A pure-topic chunk that absorbs a plain
@@ -379,8 +366,9 @@ pub(crate) fn merge_small_chunks_cross_group(
             let prev = &stack[len - 2];
 
             if merge_strategy::should_merge(prev, top, path, config) {
-                let combined = merge_strategy::combined_cost(prev, top, path);
-                let merged = merge_two_chunks(prev, top, combined);
+                let combined =
+                    merge_strategy::combined_cost(prev, top, path, config.token_estimator());
+                let merged = merge_two_chunks(prev, top, combined, config.token_estimator());
                 merged_ids.insert(merged.chunk_id.clone());
                 stack.pop();
                 stack.pop();

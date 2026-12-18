@@ -287,6 +287,7 @@ fn plugin_chunk_from_text(group: &EntityGroup, text: &str, path: ChunkPath) -> C
             path,
             text,
             keywords: &[],
+            estimator: &cce_utils::token_estimation::TokenEstimator::default(),
         },
     )
 }

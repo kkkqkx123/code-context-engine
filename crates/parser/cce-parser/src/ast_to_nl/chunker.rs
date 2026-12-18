@@ -4,7 +4,6 @@
 //! - Respects Group boundaries during splitting (never splits a group across chunks)
 //! - Optimal splitting strategy based on GroupType
 //! - Multi-level splitting fallback (members -> sentences -> paragraphs -> lines -> tokens)
-//! - Automatic overlap generation to maintain context continuity
 //! - Cross-Group relation tracking
 //! - Cross-group merging of undersized chunks (adjacent groups only; merged
 //!   groups are recorded in `ChunkMetadata::merged_group_ids`)
@@ -16,7 +15,7 @@
 //!
 //! - **Splitting Strategy**: How to divide text while preserving semantic meaning
 //! - **Token Management**: Enforcing token and word count limits
-//! - **Context Preservation**: Maintaining context through overlaps and header repetition
+//! - **Context Preservation**: Maintaining context through header repetition
 //! - **Metadata Generation**: Tracking fragment relationships and split reasons
 //!
 //! # Pipeline Position
@@ -99,7 +98,6 @@ pub mod config;
 pub mod header;
 pub mod header_chunk;
 pub mod limits;
-pub mod overlap;
 mod overview;
 pub mod result;
 pub mod single_path;
@@ -119,10 +117,9 @@ mod test;
 pub use boundary::{ChunkBoundary, NlEntityBoundary, SplitReason};
 pub use cce_config::modules::ChunkingConfig;
 pub use chunker::{ChunkOutput, GroupChunker};
-pub use overlap::OverlapManager;
 pub use result::{
     ChunkContentType, ChunkMetadata, ChunkPath, ChunkedResult, CodeSpecificMetadata, GroupRelation,
-    GroupRelationType, OverlapRegion, OverlapType, SourceSpanKind,
+    GroupRelationType, SourceSpanKind,
 };
 pub use splitter::TextSplitter;
 pub use strategies::tokens::split_by_tokens;

@@ -83,22 +83,8 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
         index: 0,
         pattern_index: 0,
         captures: vec![
-            Capture {
-                name: Arc::from("call.method.object"),
-                text: "this".to_string(),
-                start_byte: 0,
-                end_byte: 4,
-                start_point: (0, 0),
-                end_point: (0, 4),
-            },
-            Capture {
-                name: Arc::from("call.method.function"),
-                text: "method".to_string(),
-                start_byte: 5,
-                end_byte: 11,
-                start_point: (0, 5),
-                end_point: (0, 11),
-            },
+            Capture::new(Arc::from("call.method.object"), 0, 4, (0, 0), (0, 4)),
+            Capture::new(Arc::from("call.method.function"), 5, 11, (0, 5), (0, 11)),
         ],
     };
     // Create a minimal tree for AST-based name extraction.
@@ -123,22 +109,8 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
         index: 0,
         pattern_index: 0,
         captures: vec![
-            Capture {
-                name: Arc::from("call.method.object"),
-                text: "self".to_string(),
-                start_byte: 0,
-                end_byte: 4,
-                start_point: (0, 0),
-                end_point: (0, 4),
-            },
-            Capture {
-                name: Arc::from("call.method.function"),
-                text: "clone".to_string(),
-                start_byte: 5,
-                end_byte: 10,
-                start_point: (0, 5),
-                end_point: (0, 10),
-            },
+            Capture::new(Arc::from("call.method.object"), 0, 4, (0, 0), (0, 4)),
+            Capture::new(Arc::from("call.method.function"), 5, 10, (0, 5), (0, 10)),
         ],
     };
     let rust_source = "self.clone()";
@@ -156,7 +128,7 @@ fn test_build_full_callee_name_trivial_receiver_falls_back() {
         Some("self.clone"),
         "rust self.clone must be preserved"
     );
-    rust_self_mat.captures[0].text = "Self".to_string();
+    rust_self_mat.captures[0].synthetic_text = Some(std::sync::Arc::from("Self"));
     assert_eq!(
         relation_handlers::build_full_callee_name(
             &rust_self_mat,

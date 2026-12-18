@@ -33,6 +33,7 @@ use cce_types::ast_to_nl::options::OutputMode;
 /// TOML processing pipeline
 #[derive(Clone)]
 pub struct TomlPipeline {
+    estimator: cce_utils::token_estimation::TokenEstimator,
     summarizer: TomlSummarizer,
 }
 
@@ -40,8 +41,20 @@ impl TomlPipeline {
     /// Create a new TOML pipeline
     pub fn new() -> Self {
         Self {
+            estimator: cce_utils::token_estimation::TokenEstimator::default(),
             summarizer: TomlSummarizer::new(),
         }
+    }
+}
+
+impl TomlPipeline {
+    /// Price group token counts with the owning model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.estimator = (*estimator).clone();
+        self
     }
 }
 
@@ -65,7 +78,8 @@ impl TextPipeline for TomlPipeline {
         nodes: Vec<Self::ParsedNode>,
         file_path: &str,
     ) -> Result<Vec<Self::Group>, ParseError> {
-        let mut grouper = TomlGrouper::new();
+        let mut grouper =
+            TomlGrouper::new().with_token_estimator(std::sync::Arc::new(self.estimator.clone()));
         grouper.group(nodes, file_path)
     }
 

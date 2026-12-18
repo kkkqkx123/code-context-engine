@@ -24,7 +24,11 @@ fn test_generate_with_stats_counts_method_signature_overflow() {
     let (results, stats) = template.generate_with_stats(&group);
     assert_eq!(results, template.generate(&group));
     assert_eq!(stats.method_signatures, 15 - 12);
-    assert!(results[0].contains("Methods:"), "summary present: {}", results[0]);
+    assert!(
+        results[0].contains("Methods:"),
+        "summary present: {}",
+        results[0]
+    );
 }
 
 #[test]

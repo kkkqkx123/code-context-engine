@@ -52,6 +52,17 @@ impl GroupTemplateDispatcher {
         }
     }
 
+    /// Price template token decisions with the owning model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.regular_template =
+            std::mem::replace(&mut self.regular_template, RegularGroupTemplate::new())
+                .with_token_estimator(estimator);
+        self
+    }
+
     /// Dispatch an entity group to the appropriate template
     ///
     /// Returns a vector of descriptions where:

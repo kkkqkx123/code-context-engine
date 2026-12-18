@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::CheckpointManager;
-use cce_scanner::FileEntry;
+use cce_scanner::{FileEntry, RetainedBytes};
 use cce_types::error::ParseError;
 use cce_types::{OutputMode, ParsedFile};
 
@@ -26,6 +26,7 @@ impl IndexOrchestrator {
         recovered_parsed: &HashMap<String, ParsedFile>,
         checkpoint_manager: Option<Arc<CheckpointManager>>,
         operation_id: &str,
+        retained_bytes: &Arc<RetainedBytes>,
     ) -> BatchResult {
         let mut batch_result = BatchResult::default();
         let _batch_num = batch_idx + 1;
@@ -52,6 +53,7 @@ impl IndexOrchestrator {
             let file_checkpoint_manager = checkpoint_manager.clone();
             let file_operation_id = operation_id.to_string();
             let file_progress = progress.clone();
+            let file_retained = Arc::clone(retained_bytes);
             let file_semaphore = semaphore.clone();
             let handle_path = path_str.clone();
 
@@ -103,7 +105,11 @@ impl IndexOrchestrator {
                         // blocking pool, so CPU-heavy batches cannot starve
                         // progress reporting, checkpoints and storage IO.
                         let (complete, lossy) = processor
-                            .process_entry_blocking(file_entry_clone.clone(), output_mode)
+                            .process_entry_blocking_with_retained(
+                                file_entry_clone.clone(),
+                                output_mode,
+                                Some(file_retained),
+                            )
                             .await
                             .map_err(|error| (path_str.clone(), error))?;
                         content_lossy = lossy;

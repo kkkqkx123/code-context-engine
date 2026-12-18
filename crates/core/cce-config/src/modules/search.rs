@@ -808,6 +808,12 @@ pub struct RelationAnnotationConfig {
     /// written to the config file.
     #[serde(skip)]
     pub workspace_root: Option<std::path::PathBuf>,
+    /// Token estimator assembled from the embedding model at query
+    /// assembly. Runtime-only so annotation budgets price with the same
+    /// rule the index used; the coefficient default applies until
+    /// assembly stamps the model's estimator.
+    #[serde(skip, default = "default_annotation_token_estimator")]
+    pub token_estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
 }
 
 impl Default for RelationAnnotationConfig {
@@ -838,8 +844,14 @@ impl Default for RelationAnnotationConfig {
             callsite_context_lines: 1,
             max_expansion_unit_tokens: 512,
             workspace_root: None,
+            token_estimator: default_annotation_token_estimator(),
         }
     }
+}
+
+fn default_annotation_token_estimator()
+-> std::sync::Arc<cce_utils::token_estimation::TokenEstimator> {
+    std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default())
 }
 
 // ============================================================================
@@ -978,10 +990,18 @@ impl RelationAnnotationConfig {
         token_count <= self.max_annotated_length
     }
 
-    /// Estimate the token count of a text string using `TokenEstimator`.
+    /// Stamp the estimator assembled from the embedding model.
+    pub fn set_token_estimator(
+        &mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) {
+        self.token_estimator = estimator;
+    }
+
+    /// Estimate the token count of a text string with the assembled
+    /// estimator, matching index-side pricing.
     pub fn estimate_content_tokens(&self, text: &str) -> usize {
-        use cce_utils::token_estimation::TokenEstimator;
-        TokenEstimator::estimate(text)
+        self.token_estimator.estimate_text(text)
     }
 }
 

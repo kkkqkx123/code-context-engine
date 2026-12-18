@@ -433,8 +433,6 @@ fn test_include_summary_gates_metadata_section() {
             content_entity_names: vec![],
             content_entity_kinds: vec![],
             context_entity_ids: vec![],
-            overlap_entities: vec![],
-            has_overlap: false,
             is_fragment: false,
             fragment_index: None,
             total_fragments: None,

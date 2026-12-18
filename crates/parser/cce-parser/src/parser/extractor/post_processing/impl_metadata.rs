@@ -16,17 +16,17 @@ use cce_types::Entity;
 /// - entity.name set to "MyStruct"
 /// - metadata["impl_type"] stores full type "MyStruct<T>"
 /// - metadata["impl_for_type"] stores simple type name "MyStruct"
-pub fn extract_impl_block_metadata(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_impl_block_metadata(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let mut trait_name = None;
     let mut for_type_name = None;
 
     for capture in &mat.captures {
         let name = &capture.name;
         if name.contains("impl.trait") && name.ends_with(".name") {
-            trait_name = Some(capture.text.trim().to_string());
+            trait_name = Some(capture.text_from_source(source).trim().to_string());
         }
         if name.contains("impl.for.type") && name.ends_with(".name") {
-            for_type_name = Some(capture.text.trim().to_string());
+            for_type_name = Some(capture.text_from_source(source).trim().to_string());
         }
     }
 
@@ -43,7 +43,7 @@ pub fn extract_impl_block_metadata(mat: &QueryMatch, entity: &mut Entity) {
         for capture in &mat.captures {
             let name = &capture.name;
             if name.contains("impl.type") && name.ends_with(".name") {
-                let full_type = capture.text.trim().to_string();
+                let full_type = capture.text_from_source(source).trim().to_string();
                 let simple_name = extract_simple_name(&full_type);
                 entity.set_metadata("impl_type", full_type.clone());
                 entity.set_metadata("impl_for_type", simple_name.clone());

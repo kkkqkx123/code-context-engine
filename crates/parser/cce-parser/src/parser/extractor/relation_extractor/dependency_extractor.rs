@@ -27,6 +27,7 @@ pub(crate) fn process_dependency_match(
     file_id: Option<i64>,
     index: &EntityIndex,
     language: &Language,
+    source: &str,
 ) -> Option<Relation> {
     // Create span from capture
     let span = utils::create_span_from_capture(dep_capture);
@@ -36,7 +37,7 @@ pub(crate) fn process_dependency_match(
 
     if relation_type.is_structural() {
         let caller_id = index.find_structural_owner(dep_capture.start_byte)?;
-        let dst_name = normalize_callee_name(&dep_capture.text);
+        let dst_name = normalize_callee_name(dep_capture.text_from_source(source));
         Some(
             Relation::entity_relation(
                 caller_id.0 as i64,
@@ -49,7 +50,7 @@ pub(crate) fn process_dependency_match(
     } else {
         // For file-level dependencies, the caller is the file itself.
         let caller_id = file_id.unwrap_or(0);
-        let dst_name = normalize_callee_name(&dep_capture.text);
+        let dst_name = normalize_callee_name(dep_capture.text_from_source(source));
         if dst_name.is_empty() {
             return None;
         }
@@ -76,33 +77,36 @@ pub(crate) fn process_dependency_match(
 /// capture keeps the `use` category so relation typing is unchanged, and
 /// its span is the item span so per-site grouping stays precise.
 /// Returns `None` for matches without list-item captures.
-pub(crate) fn compose_rust_use_list_target(mat: &QueryMatch) -> Option<Capture> {
+pub(crate) fn compose_rust_use_list_target(mat: &QueryMatch, source: &str) -> Option<Capture> {
     let prefix = mat
         .captures
         .iter()
         .find(|c| &*c.name == "dependency.use.list.path")?;
     let named = |name: &str| mat.captures.iter().find(|c| &*c.name == name);
     let (item_text, item_capture) = named("dependency.use.list.item")
-        .map(|c| (c.text.clone(), c))
-        .or_else(|| named("dependency.use.list.item.path").map(|c| (c.text.clone(), c)))?;
+        .map(|c| (c.text_from_source(source).to_string(), c))
+        .or_else(|| {
+            named("dependency.use.list.item.path")
+                .map(|c| (c.text_from_source(source).to_string(), c))
+        })?;
     let mut target = if item_text == "self" {
-        prefix.text.clone()
+        prefix.text_from_source(source).to_string()
     } else {
-        format!("{}::{}", prefix.text, item_text)
+        format!("{}::{}", prefix.text_from_source(source), item_text)
     };
     // Nested two-level lists carry the outer prefix in a separate capture;
     // compose outward so `use outer::{inner::{item}}` yields the full path.
     if let Some(outer) = named("dependency.use.list2.outer") {
-        target = format!("{}::{}", outer.text, target);
+        target = format!("{}::{}", outer.text_from_source(source), target);
     }
-    Some(Capture {
-        name: Arc::from("dependency.use.list.item"),
-        text: target,
-        start_byte: item_capture.start_byte,
-        end_byte: item_capture.end_byte,
-        start_point: item_capture.start_point,
-        end_point: item_capture.end_point,
-    })
+    Some(Capture::synthetic(
+        Arc::from("dependency.use.list.item"),
+        &target,
+        item_capture.start_byte,
+        item_capture.end_byte,
+        item_capture.start_point,
+        item_capture.end_point,
+    ))
 }
 
 /// Remove dependency edges strictly contained in another dependency edge

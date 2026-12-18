@@ -129,7 +129,7 @@ pub(crate) fn extract_metadata(
     tree: &tree_sitter::Tree,
 ) {
     if entity.kind == EntityKind::Class {
-        let bases = capture_module::parser::extract_base_classes(mat);
+        let bases = capture_module::parser::extract_base_classes(mat, source);
         if !bases.is_empty() {
             entity.set_metadata("base_classes", bases.join(", "));
         }
@@ -148,13 +148,14 @@ pub(crate) fn extract_metadata(
     }
 
     if entity.kind == EntityKind::StyleProperty
-        && let Some(property_value) = capture_module::parser::extract_css_property_value(mat)
+        && let Some(property_value) =
+            capture_module::parser::extract_css_property_value(mat, source)
     {
         entity.set_metadata("property_value", property_value);
     }
 
     if entity.kind == EntityKind::TraitImpl || entity.kind == EntityKind::InherentImpl {
-        crate::parser::extractor::post_processing::extract_impl_block_metadata(mat, entity);
+        crate::parser::extractor::post_processing::extract_impl_block_metadata(mat, entity, source);
     }
 
     // Variable assignment type tracking
@@ -177,7 +178,7 @@ pub(crate) fn extract_metadata(
             }
         }
         if !entity.metadata.contains_key("type_annotation")
-            && let Some(captured) = find_type_annotation_capture(mat)
+            && let Some(captured) = find_type_annotation_capture(mat, source)
         {
             let trimmed = captured.trim();
             if !trimmed.is_empty() {
@@ -238,7 +239,8 @@ pub(crate) fn extract_metadata(
         && matches!(entity.kind, EntityKind::Function | EntityKind::Method)
         && entity.return_type.is_none()
         && let Some(body) = find_capture_by_name(&mat.captures, |name| name.ends_with(".body"))
-        && let Some(return_expr) = extract_last_return_expression(body.text_from_source(source), *language)
+        && let Some(return_expr) =
+            extract_last_return_expression(body.text_from_source(source), *language)
     {
         entity.set_metadata("return_body", return_expr);
     }
@@ -888,13 +890,16 @@ fn capture_text_over_field_siblings(
 /// Matches tree-sitter captures produced for annotated declarations across
 /// languages, e.g. Go/Python variable types as well as Kotlin property and
 /// C field types. Returns the raw captured text.
-fn find_type_annotation_capture(mat: &QueryMatch) -> Option<&str> {
+fn find_type_annotation_capture<'a>(
+    mat: &'a crate::tree_sitter_query::executor::QueryMatch,
+    source: &'a str,
+) -> Option<&'a str> {
     utils::find_capture_by_name(&mat.captures, |name| {
         (name.contains(".variable.") && name.ends_with(".type"))
             || name.ends_with(".property.type")
             || name.ends_with(".field.type")
     })
-    .map(|c| c.text.as_str())
+    .map(|c| c.text_from_source(source))
 }
 
 /// Record initializer-derived metadata (constructor call, generic call
@@ -1052,7 +1057,7 @@ pub(crate) fn extract_variable_assignment_metadata(
     // Go: @entity.variable.type on long-form `var` declarations
     // Python: @entity.variable.typed.type on annotated assignments
     // Kotlin/Scala/Dart/C: corresponding `.variable.*.type` captures
-    if let Some(type_text) = find_type_annotation_capture(mat) {
+    if let Some(type_text) = find_type_annotation_capture(mat, source) {
         let trimmed = type_text.trim();
         if !trimmed.is_empty() {
             entity.set_metadata("type_annotation", trimmed.to_string());
@@ -1248,7 +1253,7 @@ fn extract_csharp_variable_metadata(
             if let Some(name_capture) =
                 utils::find_capture_by_name(&mat.captures, |name| name.ends_with(".variable.name"))
             {
-                let name_text = name_capture.text.trim();
+                let name_text = name_capture.text_from_source(source_text).trim();
                 // Find the type portion: everything before the variable name
                 if let Some(pos) = source_text.find(name_text) {
                     let type_portion = source_text[..pos].trim();

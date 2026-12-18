@@ -207,7 +207,7 @@ impl super::AstToNlConverter {
         let embedding_text = Self::qualify_module_level(entity, file_path, &embedding_text);
         let keywords = self.bm25_generator.extract_keywords(entity);
 
-        ConversionResult::new(
+        ConversionResult::new_with_estimator(
             entity.id,
             entity.kind,
             entity.name.clone(),
@@ -215,6 +215,7 @@ impl super::AstToNlConverter {
             bm25_text,
             embedding_text,
             keywords,
+            self.token_estimator(),
         )
     }
 }

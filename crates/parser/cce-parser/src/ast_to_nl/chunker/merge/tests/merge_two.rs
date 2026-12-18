@@ -22,7 +22,12 @@ fn test_merge_two_chunks_preserves_identity() {
         Span::new(10, 20, 0, 0, 0, 0),
     );
 
-    let merged = merge_two_chunks(&a, &b, 110);
+    let merged = merge_two_chunks(
+        &a,
+        &b,
+        110,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(merged.chunk_id, "group_a_emb_0");
     assert_eq!(merged.source_group_id, "group_a");
@@ -70,7 +75,12 @@ fn test_merge_two_chunks_deduplicates_entities() {
         None,
     );
 
-    let merged = merge_two_chunks(&a, &b, 110);
+    let merged = merge_two_chunks(
+        &a,
+        &b,
+        110,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     let code = merged.metadata.as_code().unwrap();
     assert_eq!(
@@ -82,7 +92,6 @@ fn test_merge_two_chunks_deduplicates_entities() {
     assert_eq!(merged.bm25_keywords, vec!["hello", "world", "foo"]);
 
     assert_eq!(code.modifiers, vec!["pub", "unsafe"]);
-    assert_eq!(code.overlap_entities, vec![EntityId(100), EntityId(200)]);
 }
 
 #[test]
@@ -121,7 +130,12 @@ fn test_merge_two_chunks_source_span_exact() {
         None,
     );
 
-    let merged = merge_two_chunks(&a, &b, 110);
+    let merged = merge_two_chunks(
+        &a,
+        &b,
+        110,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(
         merged.metadata.source_span_kind,
@@ -171,7 +185,12 @@ fn test_merge_two_chunks_source_span_uses_chunk_ranges() {
         None,
     );
 
-    let merged = merge_two_chunks(&a, &b, 110);
+    let merged = merge_two_chunks(
+        &a,
+        &b,
+        110,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
 
     assert_eq!(
         merged.metadata.source_span_kind,
@@ -208,7 +227,12 @@ fn test_merge_two_chunks_propagates_truncated_flag() {
         vec![],
         Span::default(),
     );
-    let merged = super::merge_two_chunks(&first, &second, 11);
+    let merged = super::merge_two_chunks(
+        &first,
+        &second,
+        11,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    );
     assert!(
         merged.truncated,
         "merging a truncated side must keep the loss signal"

@@ -102,8 +102,12 @@ pub(crate) fn enforce_hard_limit(
                     hard = limit,
                     "chunk exceeds the hard limit; truncating tail to keep the file"
                 );
-                let truncated =
-                    cce_text::truncate_to_cost(&chunk.text, config.unit(chunk.path), cap);
+                let truncated = cce_text::truncate_to_cost_with(
+                    &chunk.text,
+                    config.unit(chunk.path),
+                    cap,
+                    config.token_estimator(),
+                );
                 chunk.text = truncated.to_string();
                 chunk.truncated = true;
             }

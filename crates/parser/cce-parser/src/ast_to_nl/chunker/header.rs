@@ -1,6 +1,5 @@
 use cce_types::ConversionResult;
 
-use super::boundary::cost;
 use super::config::ChunkingConfig;
 use super::result::ChunkPath;
 
@@ -51,7 +50,12 @@ impl<'a> HeaderHelper<'a> {
     }
 
     pub fn unit_count(&self, text: &str, path: ChunkPath) -> usize {
-        cost(text, path)
+        self.config.cost(text, path)
+    }
+
+    /// The estimator assembled into the owning chunking configuration.
+    pub fn token_estimator(&self) -> &cce_utils::token_estimation::TokenEstimator {
+        self.config.token_estimator()
     }
 
     /// Limit a repeated header to half of the hard chunk limit.
@@ -102,8 +106,12 @@ impl<'a> HeaderHelper<'a> {
             result = candidate;
         }
         if result.is_empty() {
-            let truncated =
-                cce_text::truncate_to_cost(preferred, super::boundary::unit(path), header_limit);
+            let truncated = cce_text::truncate_to_cost_with(
+                preferred,
+                super::boundary::unit(path),
+                header_limit,
+                self.config.token_estimator(),
+            );
             if truncated.is_empty() {
                 preferred
                     .chars()
@@ -199,7 +207,7 @@ impl<'a> HeaderHelper<'a> {
         // budget. Keeping the two values distinct lets `below_min` pack up
         // to the member maximum without ever pushing the combined text past
         // the path limit.
-        let separator_cost = cost("\n\n", path);
+        let separator_cost = self.config.cost("\n\n", path);
         let member_max_limit = first_budget.saturating_sub(separator_cost).max(1);
 
         let mut groups = Vec::new();

@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// Capture-name suffixes that carry PHP modifiers.
 const MODIFIER_SUFFIXES: &[&str] = &[".visibility", ".static", ".abstract", ".final", ".readonly"];
 
-pub fn extract_php_modifiers(mat: &QueryMatch, entity: &mut Entity) {
+pub fn extract_php_modifiers(mat: &QueryMatch, entity: &mut Entity, source: &str) {
     let mut found: Vec<String> = Vec::new();
     for capture in &mat.captures {
         if !MODIFIER_SUFFIXES
@@ -22,7 +22,7 @@ pub fn extract_php_modifiers(mat: &QueryMatch, entity: &mut Entity) {
         {
             continue;
         }
-        let modifier = capture.text.trim().to_lowercase();
+        let modifier = capture.text_from_source(source).trim().to_lowercase();
         if !modifier.is_empty() && !found.contains(&modifier) {
             found.push(modifier);
         }
@@ -61,14 +61,7 @@ mod tests {
     }
 
     fn make_capture(name: &str, text: &str) -> Capture {
-        Capture {
-            name: Arc::from(name),
-            text: text.to_string(),
-            start_byte: 0,
-            end_byte: text.len(),
-            start_point: (0, 0),
-            end_point: (0, 0),
-        }
+        Capture::synthetic(Arc::from(name), text, 0, text.len(), (0, 0), (0, 0))
     }
 
     #[test]
@@ -83,7 +76,7 @@ mod tests {
             pattern_index: 0,
             index: 0,
         };
-        extract_php_modifiers(&mat, &mut entity);
+        extract_php_modifiers(&mat, &mut entity, "");
         assert_eq!(entity.modifiers, vec!["public", "static"]);
     }
 
@@ -99,7 +92,7 @@ mod tests {
             pattern_index: 0,
             index: 0,
         };
-        extract_php_modifiers(&mat, &mut entity);
+        extract_php_modifiers(&mat, &mut entity, "");
         assert_eq!(entity.modifiers, vec!["abstract", "final"]);
     }
 
@@ -111,7 +104,7 @@ mod tests {
             pattern_index: 0,
             index: 0,
         };
-        extract_php_modifiers(&mat, &mut entity);
+        extract_php_modifiers(&mat, &mut entity, "");
         assert!(entity.modifiers.is_empty());
     }
 }

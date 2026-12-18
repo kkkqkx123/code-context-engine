@@ -20,22 +20,24 @@ pub struct QueryMatch {
     pub captures: Vec<Capture>,
 }
 
-/// Captures larger than this are returned with an empty `text`;
-/// consumers that need the content slice it from the source via
-/// [`Capture::text_from_source`]. Spans always stay complete, so
-/// span-driven consumers (behavior/control-flow re-extraction,
-/// signatures) are unaffected while a large file's query execution
-/// stops materializing every matched body verbatim.
-const MAX_MATERIALIZED_CAPTURE_BYTES: usize = 4096;
-
 /// Capture result
+///
+/// Carries only the capture name and its source span. Text is never
+/// materialized by the executor; consumers slice it from the source in
+/// scope via [`Capture::text_from_source`] and allocate only at the
+/// landing point (entity names, relation targets, signatures). The one
+/// exception is [`Capture::synthetic_text`]: synthesized captures whose
+/// text is not a source slice (composed `use` targets, handwritten test
+/// matches) carry their text there explicitly.
 #[derive(Debug, Clone)]
 pub struct Capture {
     /// Capture name (e.g., "@entity.function.name"). Interned per query
     /// execution so per-capture clones are reference-count bumps.
     pub name: Arc<str>,
-    /// Capture text
-    pub text: String,
+    /// Text of a synthesized capture whose content is not the source
+    /// slice at its span. Executor-produced captures always leave this
+    /// `None`.
+    pub synthetic_text: Option<Arc<str>>,
     /// Start byte position
     pub start_byte: usize,
     /// End byte position
@@ -47,17 +49,52 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// The capture text, slicing the source span when the executor did
-    /// not materialize it (see [`MAX_MATERIALIZED_CAPTURE_BYTES`]).
-    ///
-    /// Materialized captures return their stored text unchanged, so
-    /// callers holding synthetic matches keep working. An out-of-range
-    /// span against `source` yields an empty slice rather than a panic.
+    /// A capture produced directly from a query match: name and span
+    /// only, no text allocation.
+    pub fn new(
+        name: Arc<str>,
+        start_byte: usize,
+        end_byte: usize,
+        start_point: (usize, usize),
+        end_point: (usize, usize),
+    ) -> Self {
+        Self {
+            name,
+            synthetic_text: None,
+            start_byte,
+            end_byte,
+            start_point,
+            end_point,
+        }
+    }
+
+    /// A synthesized capture carrying `text` that is not necessarily
+    /// the source slice at its span (composed targets, test fixtures).
+    pub fn synthetic(
+        name: Arc<str>,
+        text: &str,
+        start_byte: usize,
+        end_byte: usize,
+        start_point: (usize, usize),
+        end_point: (usize, usize),
+    ) -> Self {
+        Self {
+            name,
+            synthetic_text: Some(Arc::from(text)),
+            start_byte,
+            end_byte,
+            start_point,
+            end_point,
+        }
+    }
+
+    /// The capture text: the synthetic override when present, else the
+    /// source slice at this capture's span. An out-of-range span
+    /// against `source` yields an empty slice rather than a panic.
     pub fn text_from_source<'a>(&'a self, source: &'a str) -> &'a str {
-        if self.text.is_empty() {
-            source.get(self.start_byte..self.end_byte).unwrap_or("")
-        } else {
-            &self.text
+        match &self.synthetic_text {
+            Some(text) => text,
+            None => source.get(self.start_byte..self.end_byte).unwrap_or(""),
         }
     }
 }
@@ -325,31 +362,16 @@ impl QueryExecutor {
                 let start_byte = node.start_byte();
                 let end_byte = node.end_byte();
 
-                // Materialize text only below the size threshold; large
-                // captures keep their span and consumers slice on demand.
-                let text = if end_byte - start_byte > MAX_MATERIALIZED_CAPTURE_BYTES {
-                    String::new()
-                } else {
-                    node.utf8_text(source.as_bytes())
-                        .map_err(|e| {
-                            TreeSitterQueryError::InvalidQuery(format!(
-                                "Failed to extract text: {}",
-                                e
-                            ))
-                        })?
-                        .to_string()
-                };
                 let start_point = (node.start_position().row, node.start_position().column);
                 let end_point = (node.end_position().row, node.end_position().column);
 
-                captures.push(Capture {
-                    name: capture_name,
-                    text,
+                captures.push(Capture::new(
+                    capture_name,
                     start_byte,
                     end_byte,
                     start_point,
                     end_point,
-                });
+                ));
             }
 
             results.push(QueryMatch {
@@ -427,11 +449,15 @@ impl QueryExecutor {
     ///
     /// * `Some(String)` - Text of the first matching capture
     /// * `None` - If no capture matches the name
-    pub fn extract_capture_text(matches: &[QueryMatch], capture_name: &str) -> Option<String> {
+    pub fn extract_capture_text(
+        matches: &[QueryMatch],
+        capture_name: &str,
+        source: &str,
+    ) -> Option<String> {
         for mat in matches {
             for capture in &mat.captures {
                 if &*capture.name == capture_name {
-                    return Some(capture.text.clone());
+                    return Some(capture.text_from_source(source).to_string());
                 }
             }
         }
@@ -450,13 +476,17 @@ impl QueryExecutor {
     /// # Returns
     ///
     /// * `Vec<String>` - List of texts from all matching captures
-    pub fn extract_all_capture_texts(matches: &[QueryMatch], capture_name: &str) -> Vec<String> {
+    pub fn extract_all_capture_texts(
+        matches: &[QueryMatch],
+        capture_name: &str,
+        source: &str,
+    ) -> Vec<String> {
         let mut texts = Vec::new();
 
         for mat in matches {
             for capture in &mat.captures {
                 if &*capture.name == capture_name {
-                    texts.push(capture.text.clone());
+                    texts.push(capture.text_from_source(source).to_string());
                 }
             }
         }
@@ -636,6 +666,8 @@ int main() {
 
     #[test]
     fn test_large_capture_text_is_not_materialized() {
+        // Executor captures never carry text; slicing the source span
+        // reproduces any capture, large or small.
         let executor = QueryExecutor::new();
         let mut ast_parser = AstParser::new();
         let mut code = String::from("fn big() -> i32 {\n    let mut value = 0;\n");
@@ -643,7 +675,7 @@ int main() {
             code.push_str(&format!("    value += {};\n", i));
         }
         code.push_str("    value\n}\nfn small() {}");
-        assert!(code.len() > MAX_MATERIALIZED_CAPTURE_BYTES);
+        assert!(code.len() > 4096);
 
         let tree = ast_parser
             .parse_with_tree(&code, &Language::Rust)
@@ -653,30 +685,30 @@ int main() {
             .execute_entity_query(&tree, &code, &Language::Rust)
             .expect("Failed to execute entity query");
 
-        let mut saw_large_unmaterialized = false;
-        let mut saw_small_materialized = false;
+        let mut saw_large = false;
+        let mut saw_small = false;
         for mat in &matches {
             for capture in &mat.captures {
+                assert!(
+                    capture.synthetic_text.is_none(),
+                    "executor capture {:?} must not carry text",
+                    capture.name
+                );
                 let span_len = capture.end_byte - capture.start_byte;
-                if span_len > MAX_MATERIALIZED_CAPTURE_BYTES {
-                    assert!(
-                        capture.text.is_empty(),
-                        "large capture {:?} must not materialize text",
-                        capture.name
-                    );
+                if span_len > 4096 {
                     assert_eq!(
                         capture.text_from_source(&code),
                         &code[capture.start_byte..capture.end_byte],
-                        "span slice must reproduce the skipped text"
+                        "span slice must reproduce the large capture text"
                     );
-                    saw_large_unmaterialized = true;
-                } else if capture.text == "small" {
-                    saw_small_materialized = true;
+                    saw_large = true;
+                } else if capture.text_from_source(&code) == "small" {
+                    saw_small = true;
                 }
             }
         }
-        assert!(saw_large_unmaterialized, "fixture must yield a large capture");
-        assert!(saw_small_materialized, "small captures stay materialized");
+        assert!(saw_large, "fixture must yield a large capture");
+        assert!(saw_small, "small captures slice to their text");
     }
 
     #[test]
@@ -684,20 +716,20 @@ int main() {
         let matches = vec![QueryMatch {
             index: 0,
             pattern_index: 0,
-            captures: vec![Capture {
-                name: Arc::from("@entity.function.name"),
-                text: "main".to_string(),
-                start_byte: 0,
-                end_byte: 4,
-                start_point: (0, 0),
-                end_point: (0, 4),
-            }],
+            captures: vec![Capture::synthetic(
+                Arc::from("@entity.function.name"),
+                "main",
+                0,
+                4,
+                (0, 0),
+                (0, 4),
+            )],
         }];
 
-        let text = QueryExecutor::extract_capture_text(&matches, "@entity.function.name");
+        let text = QueryExecutor::extract_capture_text(&matches, "@entity.function.name", "main");
         assert_eq!(text, Some("main".to_string()));
 
-        let text = QueryExecutor::extract_capture_text(&matches, "@nonexistent");
+        let text = QueryExecutor::extract_capture_text(&matches, "@nonexistent", "main");
         assert_eq!(text, None);
     }
 
@@ -707,30 +739,30 @@ int main() {
             QueryMatch {
                 index: 0,
                 pattern_index: 0,
-                captures: vec![Capture {
-                    name: Arc::from("@entity.function.name"),
-                    text: "foo".to_string(),
-                    start_byte: 0,
-                    end_byte: 3,
-                    start_point: (0, 0),
-                    end_point: (0, 3),
-                }],
+                captures: vec![Capture::synthetic(
+                    Arc::from("@entity.function.name"),
+                    "foo",
+                    0,
+                    3,
+                    (0, 0),
+                    (0, 3),
+                )],
             },
             QueryMatch {
                 index: 1,
                 pattern_index: 0,
-                captures: vec![Capture {
-                    name: Arc::from("@entity.function.name"),
-                    text: "bar".to_string(),
-                    start_byte: 10,
-                    end_byte: 13,
-                    start_point: (2, 0),
-                    end_point: (2, 3),
-                }],
+                captures: vec![Capture::synthetic(
+                    Arc::from("@entity.function.name"),
+                    "bar",
+                    10,
+                    13,
+                    (2, 0),
+                    (2, 3),
+                )],
             },
         ];
 
-        let texts = QueryExecutor::extract_all_capture_texts(&matches, "@entity.function.name");
+        let texts = QueryExecutor::extract_all_capture_texts(&matches, "@entity.function.name", "");
         assert_eq!(texts.len(), 2);
         assert!(texts.contains(&"foo".to_string()));
         assert!(texts.contains(&"bar".to_string()));

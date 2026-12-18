@@ -37,14 +37,14 @@ mod tests {
 
     fn test_match(name: &str, text: &str) -> QueryMatch {
         QueryMatch {
-            captures: vec![Capture {
-                name: Arc::from(name),
-                text: text.to_string(),
-                start_byte: 0,
-                end_byte: text.len(),
-                start_point: (0, 0),
-                end_point: (0, 0),
-            }],
+            captures: vec![Capture::synthetic(
+                Arc::from(name),
+                text,
+                0,
+                text.len(),
+                (0, 0),
+                (0, 0),
+            )],
             pattern_index: 0,
             index: 0,
         }

@@ -147,6 +147,7 @@ impl super::AstToNlConverter {
                             &self.bm25_cleaner,
                             self.config.enable_calls_prune,
                             &lookup_index,
+                            self.config.chunking.token_estimator_handle(),
                         );
                         let plugin = super::index_enrichment::PluginSupport {
                             bare: bare.as_deref(),
@@ -284,6 +285,7 @@ impl super::AstToNlConverter {
                     &self.bm25_cleaner,
                     self.config.enable_calls_prune,
                     &lookup_index,
+                    self.config.chunking.token_estimator_handle(),
                 );
                 let plugin = super::index_enrichment::PluginSupport {
                     bare: bare.as_deref(),
@@ -1026,14 +1028,15 @@ impl super::AstToNlConverter {
                     bm25_text,
                     keywords,
                 ),
-                OutputMode::Embedding => ConversionResult::embedding_only(
+                OutputMode::Embedding => ConversionResult::embedding_only_with_estimator(
                     header.id,
                     header.kind,
                     header.name.clone(),
                     file_path.to_string(),
                     embedding_text,
+                    self.token_estimator(),
                 ),
-                OutputMode::Both => ConversionResult::new(
+                OutputMode::Both => ConversionResult::new_with_estimator(
                     header.id,
                     header.kind,
                     header.name.clone(),
@@ -1041,6 +1044,7 @@ impl super::AstToNlConverter {
                     bm25_text,
                     embedding_text,
                     keywords,
+                    self.token_estimator(),
                 ),
             };
 
@@ -1531,7 +1535,7 @@ impl super::AstToNlConverter {
 
         match (bm25_text, embedding_text) {
             (Some(bm25), Some(embedding)) => {
-                let result = ConversionResult::new(
+                let result = ConversionResult::new_with_estimator(
                     header.id,
                     header.kind,
                     header.name.clone(),
@@ -1539,6 +1543,7 @@ impl super::AstToNlConverter {
                     self.bm25_cleaner.clean(&bm25),
                     self.embedding_cleaner.clean(&embedding),
                     Vec::new(),
+                    self.token_estimator(),
                 );
                 Some(vec![result])
             }

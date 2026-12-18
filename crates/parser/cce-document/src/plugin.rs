@@ -29,8 +29,8 @@ impl PluginDocumentPipeline {
     /// Create a new pipeline for the given chunking config.
     pub fn new(config: ChunkingConfig) -> Self {
         Self {
+            estimator: config.token_estimator().clone(),
             config,
-            estimator: TokenEstimator::default(),
         }
     }
 

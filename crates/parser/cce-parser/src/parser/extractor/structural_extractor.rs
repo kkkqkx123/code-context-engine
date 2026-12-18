@@ -94,10 +94,24 @@ impl StructuralExtractor {
         for mat in &matches {
             let start = mat.captures.first().map(|c| c.start_byte).unwrap_or(0);
             let owner = utils::find_smallest_containing(&owner_spans, start);
-            self.process_contains(mat, &mut context, &mut entities_out, &mut relations, owner);
-            self.process_template_refs(mat, &mut context, &mut entities_out, &mut relations, owner);
-            self.process_component_usage(mat, &mut relations, owner);
-            self.process_event_callbacks(mat, &mut relations, owner);
+            self.process_contains(
+                mat,
+                source,
+                &mut context,
+                &mut entities_out,
+                &mut relations,
+                owner,
+            );
+            self.process_template_refs(
+                mat,
+                source,
+                &mut context,
+                &mut entities_out,
+                &mut relations,
+                owner,
+            );
+            self.process_component_usage(mat, source, &mut relations, owner);
+            self.process_event_callbacks(mat, source, &mut relations, owner);
         }
 
         Ok((entities_out, relations))
@@ -110,6 +124,7 @@ impl StructuralExtractor {
     fn process_contains(
         &self,
         mat: &QueryMatch,
+        source: &str,
         _context: &mut ExtractionContext,
         _entities: &mut Vec<Entity>,
         relations: &mut Vec<Relation>,
@@ -140,19 +155,19 @@ impl StructuralExtractor {
             let container = container_capture.unwrap_or(parent);
             let span = utils::create_span_from_capture(container);
             relations.push(make_relation(
-                parent.text.clone(),
+                parent.text_from_source(source).to_string(),
                 RelationType::ElementContains,
                 span,
             ));
             relations.push(make_relation(
-                child.text.clone(),
+                child.text_from_source(source).to_string(),
                 RelationType::ElementContains,
                 span,
             ));
         } else if let Some(container) = container_capture {
             let span = utils::create_span_from_capture(container);
             relations.push(make_relation(
-                container.text.clone(),
+                container.text_from_source(source).to_string(),
                 RelationType::ElementContains,
                 span,
             ));
@@ -164,7 +179,11 @@ impl StructuralExtractor {
 
         if let Some(at) = at_rule {
             let span = utils::create_span_from_capture(at);
-            relations.push(make_relation(at.text.clone(), RelationType::Contains, span));
+            relations.push(make_relation(
+                at.text_from_source(source).to_string(),
+                RelationType::Contains,
+                span,
+            ));
         }
     }
 
@@ -172,6 +191,7 @@ impl StructuralExtractor {
     fn process_template_refs(
         &self,
         mat: &QueryMatch,
+        source: &str,
         context: &mut ExtractionContext,
         entities: &mut Vec<Entity>,
         relations: &mut Vec<Relation>,
@@ -190,7 +210,7 @@ impl StructuralExtractor {
             let entity = Entity::new(
                 context.next_entity_id(),
                 EntityKind::Variable,
-                value.text.clone(),
+                value.text_from_source(source).to_string(),
                 utils::create_span_from_capture(value),
             );
             entities.push(entity);
@@ -206,13 +226,13 @@ impl StructuralExtractor {
             let relation = match owner {
                 Some(id) => Relation::new(
                     id,
-                    RelationTarget::unresolved(r.text.clone()),
+                    RelationTarget::unresolved(r.text_from_source(source).to_string()),
                     RelationType::TemplateReference,
                     span,
                 ),
                 None => Relation::file_relation(
                     0,
-                    RelationTarget::unresolved(r.text.clone()),
+                    RelationTarget::unresolved(r.text_from_source(source).to_string()),
                     RelationType::TemplateReference,
                     span,
                 ),
@@ -225,6 +245,7 @@ impl StructuralExtractor {
     fn process_component_usage(
         &self,
         mat: &QueryMatch,
+        source: &str,
         relations: &mut Vec<Relation>,
         owner: Option<EntityId>,
     ) {
@@ -237,13 +258,13 @@ impl StructuralExtractor {
             let relation = match owner {
                 Some(id) => Relation::new(
                     id,
-                    RelationTarget::unresolved(name.text.clone()),
+                    RelationTarget::unresolved(name.text_from_source(source).to_string()),
                     RelationType::ConstructorCall,
                     span,
                 ),
                 None => Relation::file_relation(
                     0,
-                    RelationTarget::unresolved(name.text.clone()),
+                    RelationTarget::unresolved(name.text_from_source(source).to_string()),
                     RelationType::ConstructorCall,
                     span,
                 ),
@@ -256,6 +277,7 @@ impl StructuralExtractor {
     fn process_event_callbacks(
         &self,
         mat: &QueryMatch,
+        source: &str,
         relations: &mut Vec<Relation>,
         owner: Option<EntityId>,
     ) {
@@ -269,13 +291,13 @@ impl StructuralExtractor {
             let relation = match owner {
                 Some(id) => Relation::new(
                     id,
-                    RelationTarget::unresolved(event.text.clone()),
+                    RelationTarget::unresolved(event.text_from_source(source).to_string()),
                     RelationType::EventCallback,
                     span,
                 ),
                 None => Relation::file_relation(
                     0,
-                    RelationTarget::unresolved(event.text.clone()),
+                    RelationTarget::unresolved(event.text_from_source(source).to_string()),
                     RelationType::EventCallback,
                     span,
                 ),

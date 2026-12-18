@@ -15,7 +15,7 @@ use crate::query::types::content_reference::{
 };
 use cce_storage_common::metadb::ChunkRecord;
 use cce_storage_common::source::{SourceFileCache, read_source_lines_cached};
-use cce_utils::token_estimation::estimate_tokens;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Fetch chunk records by chunk IDs through the backend-neutral
 /// [`MetadataStorage`] contract, resolving the full epoch view.
@@ -55,7 +55,13 @@ pub async fn get_chunk_records_from_store(
 /// full state with no content.
 pub fn downgrade_empty_bodies(results: &mut Vec<SearchResult>) {
     let empty: HashMap<String, ChunkRecord> = HashMap::new();
-    enrich_results(results, &empty, None, usize::MAX);
+    enrich_results(
+        results,
+        &empty,
+        None,
+        usize::MAX,
+        &TokenEstimator::default(),
+    );
 }
 
 /// Resolve a project root directory through the relation store.
@@ -84,6 +90,7 @@ pub fn enrich_results(
     chunk_records: &HashMap<String, ChunkRecord>,
     project_root: Option<&std::path::Path>,
     max_content_tokens: usize,
+    estimator: &TokenEstimator,
 ) {
     let mut cache = SourceFileCache::new();
     for result in results.iter_mut() {
@@ -93,6 +100,7 @@ pub fn enrich_results(
             project_root,
             &mut cache,
             max_content_tokens,
+            estimator,
         );
     }
     dedup_file_references(results);
@@ -154,6 +162,7 @@ fn materialize(
     project_root: Option<&std::path::Path>,
     cache: &mut SourceFileCache,
     max_content_tokens: usize,
+    estimator: &TokenEstimator,
 ) {
     let Some(chunk) = chunk_records.get(&result.id) else {
         if result.content.is_empty() {
@@ -262,7 +271,7 @@ fn materialize(
         );
         return;
     };
-    let group_tokens = estimate_tokens(&group_body);
+    let group_tokens = estimator.estimate_text(&group_body);
     if group_tokens <= max_content_tokens {
         result.content_state = ContentState::Full;
         result.content = group_body;
@@ -278,7 +287,7 @@ fn materialize(
         );
         if let Some(chunk_body) = chunk_body
             && !chunk_body.trim().is_empty()
-            && estimate_tokens(&chunk_body) <= max_content_tokens
+            && estimator.estimate_text(&chunk_body) <= max_content_tokens
         {
             result.start_line = to_one_based_line(chunk.start_line);
             result.end_line = to_one_based_line(chunk.end_line);

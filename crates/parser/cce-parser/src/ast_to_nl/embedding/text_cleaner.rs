@@ -7,7 +7,9 @@
 //! creates malformed text and makes implementation strategies indistinguishable.
 
 use cce_utils::text::{floor_char_boundary, normalize_whitespace_preserving_newlines};
-use cce_utils::token_estimation::{TokenEstimator, estimate_tokens};
+use std::sync::Arc;
+
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Find the nearest trim point before `max_byte`.
 /// Searches backward for sentence/clause/word boundaries within an 80-char window.
@@ -44,12 +46,19 @@ pub(crate) fn find_trim_point(text: &str, max_byte: usize) -> usize {
 #[derive(Default)]
 pub struct EmbeddingTextCleaner {
     max_docstring_ratio: Option<f64>,
+    token_estimator: Arc<TokenEstimator>,
 }
 
 impl EmbeddingTextCleaner {
     /// Create a new embedding text cleaner
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Price docstring trimming with the owning model's estimator.
+    pub fn with_token_estimator(mut self, estimator: Arc<TokenEstimator>) -> Self {
+        self.token_estimator = estimator;
+        self
     }
 
     /// Set the maximum docstring ratio for trimming.
@@ -116,18 +125,20 @@ impl EmbeddingTextCleaner {
 
     /// Trim docstring to fit within max_ratio of total tokens.
     fn trim_docstring(&self, text: &str, max_ratio: f64, entity_end_lines: &[usize]) -> String {
-        let total = estimate_tokens(text);
+        let total = self.token_estimator.estimate_text(text);
         // Only trim substantial texts where docstring actually crowds out code.
         if total < Self::MIN_TRIMMABLE_TOKENS {
             return text.to_string();
         }
         let (docstring, code) = self.split_at_docstring_boundary(text, entity_end_lines);
-        let doc_tokens = estimate_tokens(docstring);
+        let doc_tokens = self.token_estimator.estimate_text(docstring);
         if total == 0 || doc_tokens as f64 / total as f64 <= max_ratio {
             return text.to_string();
         }
         let max_doc = (total as f64 * max_ratio) as usize;
-        let byte_pos = TokenEstimator::default().find_split_point(docstring, max_doc.max(1));
+        let byte_pos = self
+            .token_estimator
+            .find_split_point(docstring, max_doc.max(1));
         let split_point = find_trim_point(docstring, byte_pos);
         let trimmed_doc = docstring.get(..split_point).unwrap_or(
             docstring

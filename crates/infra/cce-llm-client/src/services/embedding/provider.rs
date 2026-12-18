@@ -9,8 +9,6 @@ use crate::config::EmbeddingConfig;
 use crate::services::embedding::handler::{EmbeddingRequestHandler, SuiteEmbeddingTransport};
 use cce_llm::{EmbeddingResult, LlmError};
 use cce_metrics::{EmbeddingErrorType, EmbeddingMetrics};
-use cce_utils::token_estimation::estimate_tokens;
-
 use llm_suite_embedding::EmbeddingProvider as SuiteEmbeddingProvider;
 
 /// OpenAI-compatible API embedder
@@ -102,7 +100,10 @@ impl<P: SuiteEmbeddingProvider> OpenAICompatibleProvider<P> {
         }
 
         let start_time = Instant::now();
-        let token_count: usize = texts.iter().map(|t| estimate_tokens(t)).sum();
+        let token_count: usize = texts
+            .iter()
+            .map(|t| self.handler.transport().token_estimator().estimate_text(t))
+            .sum();
         let result = self.handler.embed(texts, &self.embed_config).await;
 
         match result {
@@ -128,6 +129,18 @@ impl<P: SuiteEmbeddingProvider> OpenAICompatibleProvider<P> {
     pub fn with_metrics(mut self, metrics: Arc<EmbeddingMetrics>) -> Self {
         self.metrics = Some(metrics);
         self
+    }
+
+    /// The token estimator this provider's model resolved. Orchestrator
+    /// assembly injects it into the chunking configuration so index
+    /// pricing follows this model.
+    pub fn token_estimator(&self) -> Arc<llm_suite_token::estimation::TokenEstimator> {
+        Arc::clone(self.handler.transport().token_estimator())
+    }
+
+    /// Fixed provider-template overhead measured for this model.
+    pub fn template_overhead_tokens(&self) -> usize {
+        self.handler.transport().template_overhead_tokens()
     }
 
     /// Check if the embedding provider is healthy

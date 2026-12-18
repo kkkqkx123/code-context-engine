@@ -3,7 +3,7 @@ use cce_types::entity::EntityId;
 
 use crate::grouper::types::EntityGroup;
 
-use super::super::boundary::{ChunkBoundary, SplitReason};
+use super::super::boundary::{ChunkBoundary, SplitReason, cost};
 use super::super::result::ChunkPath;
 use super::super::strategy::SplitStrategy;
 use super::*;
@@ -593,7 +593,7 @@ fn test_single_piece_between_body_and_pre_injection_subdivided() {
     let mut bm25_budget = config.budget(ChunkPath::Bm25, false, 0);
     bm25_budget.body_limit = 50;
     let emb_budget = config.budget(ChunkPath::Embedding, false, 0);
-    let splitter = TextSplitter::with_budgets(config, emb_budget, bm25_budget);
+    let splitter = TextSplitter::with_budgets(config, emb_budget.clone(), bm25_budget.clone());
     let text = words(140);
     let boundaries = splitter
         .split_range_at(
@@ -632,7 +632,7 @@ fn test_single_piece_over_pre_injection_subdivided() {
     let mut bm25_budget = config.budget(ChunkPath::Bm25, false, 0);
     bm25_budget.body_limit = 50;
     let emb_budget = config.budget(ChunkPath::Embedding, false, 0);
-    let splitter = TextSplitter::with_budgets(config, emb_budget, bm25_budget);
+    let splitter = TextSplitter::with_budgets(config, emb_budget.clone(), bm25_budget.clone());
     let text = words(200);
     let boundaries = splitter
         .split_range_at(
@@ -1018,9 +1018,10 @@ fn test_call_related_neighbours_merge_up_to_pre_injection() {
         body_limit: 1000,
         min_limit: 60,
         merge_limit: 100,
+        token_estimator: std::sync::Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
     };
     let emb_budget = config.budget(cce_types::ChunkPath::Embedding, false, 0);
-    let splitter = TextSplitter::with_budgets(config, emb_budget, bm25_budget);
+    let splitter = TextSplitter::with_budgets(config, emb_budget.clone(), bm25_budget.clone());
     let mut caller = GroupedEntity::new(
         EntityId(1),
         EntityKind::Method,

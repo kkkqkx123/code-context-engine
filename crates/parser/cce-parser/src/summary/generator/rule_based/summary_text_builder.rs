@@ -1,7 +1,6 @@
 use cce_types::entity::GroupedEntity;
 use cce_types::{EntityKind, ParsedFile};
 use cce_utils::normalize_whitespace;
-use cce_utils::token_estimation::{TokenEstimator, estimate_tokens};
 
 use crate::ast_to_nl::clean_comment_content;
 use crate::grouper::ProcessingResult;
@@ -217,13 +216,13 @@ impl super::RuleBasedGenerator {
     ) -> String {
         let mut remaining = self.config.max_summary_length;
 
-        let doc_text = Self::truncate_to_max_length(&doc, remaining * 3 / 10);
-        remaining = remaining.saturating_sub(estimate_tokens(&doc_text));
+        let doc_text = self.truncate_to_max_length(&doc, remaining * 3 / 10);
+        remaining = remaining.saturating_sub(self.token_estimator.estimate_text(&doc_text));
 
-        let structure_text = Self::truncate_to_max_length(&structure, remaining * 5 / 10);
-        remaining = remaining.saturating_sub(estimate_tokens(&structure_text));
+        let structure_text = self.truncate_to_max_length(&structure, remaining * 5 / 10);
+        remaining = remaining.saturating_sub(self.token_estimator.estimate_text(&structure_text));
 
-        let tail_text = Self::truncate_to_max_length(&tail.join("\n"), remaining);
+        let tail_text = self.truncate_to_max_length(&tail.join("\n"), remaining);
 
         let mut parts = Vec::new();
         if !doc_text.is_empty() {
@@ -303,10 +302,12 @@ impl super::RuleBasedGenerator {
     }
 
     /// Truncate text to max token length
-    pub(crate) fn truncate_to_max_length(text: &str, max_summary_length: usize) -> String {
-        let estimated_tokens = estimate_tokens(text);
+    pub(crate) fn truncate_to_max_length(&self, text: &str, max_summary_length: usize) -> String {
+        let estimated_tokens = self.token_estimator.estimate_text(text);
         if estimated_tokens > max_summary_length {
-            let split_point = TokenEstimator::default().find_split_point(text, max_summary_length);
+            let split_point = self
+                .token_estimator
+                .find_split_point(text, max_summary_length);
             if split_point > 3 {
                 let truncate_at =
                     cce_utils::floor_char_boundary(text, split_point.saturating_sub(3));

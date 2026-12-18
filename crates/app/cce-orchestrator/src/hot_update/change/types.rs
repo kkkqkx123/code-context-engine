@@ -12,7 +12,19 @@ use cce_types::ContentRoute;
 use cce_types::entity::{Entity, EntityId, ParsedFile};
 
 /// File change type
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
 pub enum FileChangeType {
     /// New file added
     Added,

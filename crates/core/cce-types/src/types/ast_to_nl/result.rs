@@ -233,9 +233,30 @@ impl ConversionResult {
         embedding_text: String,
         keywords: Vec<String>,
     ) -> Self {
-        use cce_utils::token_estimation::estimate_tokens;
+        Self::new_with_estimator(
+            entity_id,
+            kind,
+            name,
+            file_path,
+            bm25_text,
+            embedding_text,
+            keywords,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        )
+    }
 
-        let embedding_tokens = estimate_tokens(&embedding_text);
+    /// [`Self::new`] counting embedding tokens with `estimator`.
+    pub fn new_with_estimator(
+        entity_id: crate::types::entity::EntityId,
+        kind: crate::types::entity::EntityKind,
+        name: String,
+        file_path: String,
+        bm25_text: String,
+        embedding_text: String,
+        keywords: Vec<String>,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
+    ) -> Self {
+        let embedding_tokens = estimator.estimate_text(&embedding_text);
         let bm25_word_count = Self::count_words(&bm25_text);
 
         Self {
@@ -297,9 +318,26 @@ impl ConversionResult {
         file_path: String,
         embedding_text: String,
     ) -> Self {
-        use cce_utils::token_estimation::estimate_tokens;
+        Self::embedding_only_with_estimator(
+            entity_id,
+            kind,
+            name,
+            file_path,
+            embedding_text,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        )
+    }
 
-        let embedding_tokens = estimate_tokens(&embedding_text);
+    /// [`Self::embedding_only`] counting with `estimator`.
+    pub fn embedding_only_with_estimator(
+        entity_id: crate::types::entity::EntityId,
+        kind: crate::types::entity::EntityKind,
+        name: String,
+        file_path: String,
+        embedding_text: String,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
+    ) -> Self {
+        let embedding_tokens = estimator.estimate_text(&embedding_text);
 
         Self {
             entity_id,
@@ -363,8 +401,21 @@ impl ConversionResult {
     /// cannot match in one chunk. The tokenizer treats newlines as
     /// separators, so the indexed token stream is unchanged.
     pub fn append_index_context_raw_separate(&mut self, bm25_extra: &str, emb_extra: &str) {
-        use cce_utils::token_estimation::estimate_tokens;
+        self.append_index_context_raw_separate_with_estimator(
+            bm25_extra,
+            emb_extra,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
+    }
 
+    /// [`Self::append_index_context_raw_separate`] recounting with
+    /// `estimator`.
+    pub fn append_index_context_raw_separate_with_estimator(
+        &mut self,
+        bm25_extra: &str,
+        emb_extra: &str,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
+    ) {
         let bm25_extra = bm25_extra.trim();
         if !bm25_extra.is_empty()
             && let Some(text) = self.bm25_text.as_mut()
@@ -384,7 +435,7 @@ impl ConversionResult {
                 text.push('\n');
             }
             text.push_str(emb_extra);
-            self.embedding_tokens = Some(estimate_tokens(text));
+            self.embedding_tokens = Some(estimator.estimate_text(text));
         }
     }
 

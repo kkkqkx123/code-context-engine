@@ -79,6 +79,7 @@ fn scan_opts(root: &Path, heavy_filter: bool) -> ScanOptions {
         max_content_size: Some(1 << 20),
         max_file_size: Some(1 << 22),
         parallelism: None,
+        retained_bytes_budget: 0,
     };
     if heavy_filter {
         // Standing in for a plugin FileFilter decision: a large pattern set

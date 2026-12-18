@@ -109,6 +109,8 @@ pub(crate) fn collect_files(spec: &SummarySpec) -> (Vec<PathBuf>, Vec<String>) {
             max_content_size: None,
             max_file_size: None,
             parallelism: None,
+
+            retained_bytes_budget: 0,
         };
         let mut scanner = FSScanner::new();
         match scanner.scan(&options) {

@@ -343,6 +343,11 @@ impl IndexOrchestrator {
             ctx.stages.export_spool_entries = spool.entry_count() as u64;
             ctx.stages.export_spool_bytes = spool.encoded_bytes();
         }
+        ctx.stages.scan_retained_bytes = ctx.file_indexer.retained_bytes().retained_bytes();
+        ctx.stages.scan_retained_hits = ctx.file_indexer.retained_bytes().hits();
+        if let Some(cm) = &self.checkpoint_manager {
+            ctx.stages.checkpoint_encoded_bytes = cm.encoded_checkpoint_bytes();
+        }
         let export_started = Instant::now();
         if ctx.all_batches_completed
             && ctx

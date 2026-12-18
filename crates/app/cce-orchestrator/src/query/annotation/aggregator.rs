@@ -41,8 +41,14 @@ pub struct AggregatedSegment {
 
 impl AggregatedSegment {
     /// Create a new aggregated segment
-    pub fn new(file_path: String, start_line: u32, end_line: u32, code: String) -> Self {
-        let body_tokens = TokenEstimator::estimate(&code);
+    pub fn new(
+        file_path: String,
+        start_line: u32,
+        end_line: u32,
+        code: String,
+        estimator: &TokenEstimator,
+    ) -> Self {
+        let body_tokens = estimator.estimate_text(&code);
         Self {
             file_path,
             start_line,
@@ -57,8 +63,8 @@ impl AggregatedSegment {
     }
 
     /// Create from a single unit, inheriting its score
-    pub fn from_unit(unit: ExpandedUnit) -> Self {
-        let body_tokens = TokenEstimator::estimate(&unit.code);
+    pub fn from_unit(unit: ExpandedUnit, estimator: &TokenEstimator) -> Self {
+        let body_tokens = estimator.estimate_text(&unit.code);
         Self {
             file_path: unit.file_path.clone(),
             start_line: unit.start_line,
@@ -90,8 +96,8 @@ impl AggregatedSegment {
 
     /// Downgrade the segment to a path-and-range reference in place,
     /// recording the body magnitude for the reference line.
-    pub fn downgrade_to_reference(&mut self, reason: DowngradeReason) {
-        self.body_tokens = TokenEstimator::estimate(&self.code);
+    pub fn downgrade_to_reference(&mut self, reason: DowngradeReason, estimator: &TokenEstimator) {
+        self.body_tokens = estimator.estimate_text(&self.code);
         self.code.clear();
         self.source_units.clear();
         self.reference = Some(reason);
@@ -137,7 +143,7 @@ impl SegmentAggregator {
             // Return as-is if merging is disabled
             return units
                 .into_iter()
-                .map(AggregatedSegment::from_unit)
+                .map(|unit| AggregatedSegment::from_unit(unit, &self.config.token_estimator))
                 .collect();
         }
 
@@ -173,7 +179,8 @@ impl SegmentAggregator {
         }
 
         let mut result = Vec::new();
-        let mut current = AggregatedSegment::from_unit(units[0].clone());
+        let mut current =
+            AggregatedSegment::from_unit(units[0].clone(), &self.config.token_estimator);
 
         for unit in units.into_iter().skip(1) {
             // Check if this unit is adjacent to current segment
@@ -201,7 +208,7 @@ impl SegmentAggregator {
                     omitted_end,
                 );
                 current.score = current.score.max(unit.score);
-                current.body_tokens = TokenEstimator::estimate(&current.code);
+                current.body_tokens = self.config.token_estimator.estimate_text(&current.code);
 
                 // Optimization: Clear unit code to save memory as it's now in current.code
                 let mut slim_unit = unit;
@@ -210,7 +217,7 @@ impl SegmentAggregator {
             } else {
                 // Not adjacent: push current and start new
                 result.push(current);
-                current = AggregatedSegment::from_unit(unit);
+                current = AggregatedSegment::from_unit(unit, &self.config.token_estimator);
             }
         }
 
@@ -393,7 +400,7 @@ mod tests {
     #[test]
     fn test_aggregated_segment_from_unit() {
         let unit = create_test_unit("src/a.rs", 1, 3, "foo");
-        let segment = AggregatedSegment::from_unit(unit);
+        let segment = AggregatedSegment::from_unit(unit, &TokenEstimator::default());
 
         assert_eq!(segment.file_path, "src/a.rs");
         assert_eq!(segment.start_line, 1);
@@ -407,15 +414,21 @@ mod tests {
 
     #[test]
     fn test_reference_segment_never_merges() {
-        let mut segment = AggregatedSegment::from_unit(create_test_unit("src/a.rs", 1, 3, "foo"));
-        segment.downgrade_to_reference(DowngradeReason::FileMissing);
+        let mut segment = AggregatedSegment::from_unit(
+            create_test_unit("src/a.rs", 1, 3, "foo"),
+            &TokenEstimator::default(),
+        );
+        segment.downgrade_to_reference(DowngradeReason::FileMissing, &TokenEstimator::default());
 
         assert!(segment.is_reference());
         assert!(segment.code.is_empty());
         assert!(segment.body_tokens > 0);
 
         // A marked expansion segment also opts out of merging.
-        let mut marked = AggregatedSegment::from_unit(create_test_unit("src/a.rs", 6, 8, "bar"));
+        let mut marked = AggregatedSegment::from_unit(
+            create_test_unit("src/a.rs", 6, 8, "bar"),
+            &TokenEstimator::default(),
+        );
         marked.marker = Some("// [calls] bar".to_string());
         assert!(marked.has_relation());
     }

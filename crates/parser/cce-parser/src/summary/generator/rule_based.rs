@@ -26,6 +26,9 @@ pub struct RuleBasedGenerator {
     config: SummaryConfig,
     /// Monitoring metrics (optional)
     metrics: Option<Arc<SummaryMetrics>>,
+    /// Token estimator assembled from the embedding model; summary
+    /// length budgets price with the same rule as chunk budgets.
+    token_estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
 }
 
 impl RuleBasedGenerator {
@@ -34,6 +37,7 @@ impl RuleBasedGenerator {
         Self {
             config: SummaryConfig::default(),
             metrics: None,
+            token_estimator: Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
         }
     }
 
@@ -42,7 +46,17 @@ impl RuleBasedGenerator {
         Self {
             config,
             metrics: None,
+            token_estimator: Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
         }
+    }
+
+    /// Price summary length budgets with the owning model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.token_estimator = estimator;
+        self
     }
 
     /// Set monitoring metrics

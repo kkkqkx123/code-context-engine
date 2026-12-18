@@ -34,8 +34,8 @@ macro_rules! chunker_boilerplate {
         impl $chunker {
             pub fn new(config: ChunkingConfig) -> Self {
                 Self {
+                    estimator: config.token_estimator().clone(),
                     config,
-                    estimator: TokenEstimator::new(1.0, 0.25),
                     merging_config: MergingConfig::default(),
                 }
             }
@@ -56,8 +56,8 @@ macro_rules! chunker_boilerplate {
         impl $chunker {
             pub fn new(config: ChunkingConfig) -> Self {
                 Self {
+                    estimator: config.token_estimator().clone(),
                     config,
-                    estimator: TokenEstimator::default(),
                     merging_config: MergingConfig {
                         enable_smart_merging: true,
                         min_chunk_tokens: 20,
@@ -288,8 +288,6 @@ pub fn two_tier_chunking(p: TwoTierParams<'_>) -> Vec<ChunkedResult> {
                 token_count,
                 start_byte: source_span.start_byte,
                 end_byte: source_span.end_byte,
-                prev_overlap: None,
-                next_overlap: None,
                 related_groups: Vec::new(),
                 self_contained: false,
                 truncated: false,
@@ -326,8 +324,6 @@ pub fn two_tier_chunking(p: TwoTierParams<'_>) -> Vec<ChunkedResult> {
                 token_count: term_count,
                 start_byte: source_span.start_byte,
                 end_byte: source_span.end_byte,
-                prev_overlap: None,
-                next_overlap: None,
                 related_groups: Vec::new(),
                 self_contained: false,
                 truncated: false,

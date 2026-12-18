@@ -30,7 +30,9 @@ use crate::grouper::types::{EntityGroup, GroupType};
 use crate::parser::extractor::utils::summarize_provenance_source;
 use cce_types::entity::{EntityKind, meta_keys};
 use cce_utils::normalize_whitespace;
-use cce_utils::token_estimation::estimate_tokens;
+use std::sync::Arc;
+
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Docstring token count above which the generator emits a separate full
 /// documentation segment; the group description then omits the docstring so
@@ -51,11 +53,21 @@ const MAX_METHOD_SIGNATURES: usize = 12;
 ///
 /// Generates descriptions for regular entities without detected patterns.
 /// Handles classes, structs, functions, modules, traits, and enums.
-pub struct RegularGroupTemplate;
+pub struct RegularGroupTemplate {
+    token_estimator: Arc<TokenEstimator>,
+}
 
 impl RegularGroupTemplate {
     pub fn new() -> Self {
-        Self
+        Self {
+            token_estimator: Arc::new(TokenEstimator::default()),
+        }
+    }
+
+    /// Price the long-docstring filter with the owning model's estimator.
+    pub fn with_token_estimator(mut self, estimator: Arc<TokenEstimator>) -> Self {
+        self.token_estimator = estimator;
+        self
     }
 }
 
@@ -199,7 +211,7 @@ impl RegularGroupTemplate {
             .header
             .as_ref()
             .and_then(|h| Self::clean_doc_comment(h.doc_comment.as_deref(), profile))
-            .filter(|doc| estimate_tokens(doc) <= LONG_DOC_THRESHOLD);
+            .filter(|doc| self.token_estimator.estimate_text(doc) <= LONG_DOC_THRESHOLD);
         if let Some(doc) = doc
             && !Self::is_text_duplicate(&desc, &doc)
         {

@@ -47,6 +47,18 @@ impl JsonPipeline {
     }
 }
 
+impl JsonPipeline {
+    /// Price group token counts with the owning model's estimator.
+    pub fn with_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.grouper = std::mem::replace(&mut self.grouper, JsonGrouper::new())
+            .with_token_estimator(estimator);
+        self
+    }
+}
+
 impl Default for JsonPipeline {
     fn default() -> Self {
         Self::new()

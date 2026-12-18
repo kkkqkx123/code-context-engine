@@ -217,7 +217,7 @@ impl EntityExtractor {
                         let key = (entity.span.start_byte, entity.span.end_byte);
                         pending_multiple.entry(key).or_default().push((
                             name_cap.start_byte,
-                            name_cap.text.trim().to_string(),
+                            name_cap.text_from_source(source).trim().to_string(),
                             entity,
                         ));
                     }
@@ -242,7 +242,7 @@ impl EntityExtractor {
                         .iter()
                         .filter(|c| crate::tree_sitter_query::capture::is_name_capture(&c.name))
                         .filter(|c| {
-                            let name = c.text.trim();
+                            let name = c.text_from_source(source).trim();
                             !name.is_empty() && name != "_"
                         })
                         .collect();
@@ -250,10 +250,12 @@ impl EntityExtractor {
                         continue;
                     }
                     let first = real_names.remove(0);
-                    entity.name = utils::truncate_entity_name(first.text.trim().to_string());
+                    entity.name = utils::truncate_entity_name(
+                        first.text_from_source(source).trim().to_string(),
+                    );
                     entity.span = utils::create_span_from_capture(first);
                     for cap in real_names {
-                        let sibling_name = cap.text.trim();
+                        let sibling_name = cap.text_from_source(source).trim();
                         let mut sibling = entity.clone();
                         sibling.id = context.next_entity_id();
                         sibling.name = utils::truncate_entity_name(sibling_name.to_string());
@@ -544,7 +546,7 @@ impl EntityExtractor {
                 });
             if let Some(pair) = pair {
                 kind = cce_types::EntityKind::Accessor;
-                descriptor_role = Some(name_capture.text.clone());
+                descriptor_role = Some(name_capture.text_from_source(source).to_string());
                 // Pair-method captures span the whole object literal, so
                 // sibling accessors in one descriptor would share one span
                 // and collapse in same-span dedup. Narrow to the pair.
@@ -592,17 +594,22 @@ impl EntityExtractor {
                 .captures
                 .iter()
                 .filter(|c| crate::tree_sitter_query::capture::is_name_capture(&c.name))
-                .map(|c| c.text.trim().to_string())
+                .map(|c| c.text_from_source(source).trim().to_string())
                 .filter(|t| !t.is_empty())
                 .collect();
             let joined = if names.is_empty() {
-                name_capture.text.clone()
+                name_capture.text_from_source(source).to_string()
             } else {
                 names.join(", ")
             };
             Entity::new(id, kind, joined, span)
         } else {
-            Entity::new(id, kind, name_capture.text.clone(), span)
+            Entity::new(
+                id,
+                kind,
+                name_capture.text_from_source(source).to_string(),
+                span,
+            )
         };
         entity.subtype = subtype;
         if let Some(span) = descriptor_span {
@@ -672,7 +679,8 @@ impl EntityExtractor {
         // Capture-level extraction
         entity.signature = capture_module::parser::extract_signature(mat, source);
         entity.parameters = capture_module::parser::extract_parameters(mat, language, source);
-        let param_defaults = capture_module::parser::extract_parameter_defaults(mat, language, source);
+        let param_defaults =
+            capture_module::parser::extract_parameter_defaults(mat, language, source);
         if !param_defaults.is_empty()
             && let Ok(encoded) = serde_json::to_string(&param_defaults)
         {
@@ -692,7 +700,7 @@ impl EntityExtractor {
                 .and_then(metadata::normalize_js_return_expression);
         }
         entity.doc_comment = capture_module::parser::extract_doc_comment(mat, source);
-        entity.attributes = capture_module::parser::extract_attributes(mat);
+        entity.attributes = capture_module::parser::extract_attributes(mat, source);
 
         // Extract language-specific metadata from captures
         metadata::extract_metadata(mat, &mut entity, language, source, tree);

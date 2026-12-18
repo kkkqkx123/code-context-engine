@@ -41,7 +41,12 @@ pub fn split_by_tokens_in_range(
 
     while current_pos < range.end {
         let remaining = &text[current_pos..range.end];
-        let prefix = cce_text::truncate_to_cost(remaining, config.unit(path), limit);
+        let prefix = cce_text::truncate_to_cost_with(
+            remaining,
+            config.unit(path),
+            limit,
+            config.token_estimator(),
+        );
         let mut safe_end = current_pos + prefix.len();
         if safe_end <= current_pos {
             safe_end = remaining

@@ -35,6 +35,12 @@ impl XmlGrouper {
         }
     }
 
+    /// Price group token counts with the owning model's estimator.
+    pub fn with_token_estimator(mut self, estimator: std::sync::Arc<TokenEstimator>) -> Self {
+        self.estimator = (*estimator).clone();
+        self
+    }
+
     /// Set minimum children for separate grouping
     pub fn with_min_children(mut self, min: usize) -> Self {
         self.min_children = min;
@@ -349,11 +355,11 @@ impl XmlGrouper {
                 current_word_count + member_words > self.max_bm25_terms
                     && !current_members.is_empty()
             } else if self.max_tokens > 0 {
-                let member_tokens = cce_text::ChunkUnit::Tokens.cost(&member_bm25);
+                let member_tokens = self.estimator.estimate_text(&member_bm25);
                 let current_tokens: usize = current_members
                     .iter()
                     .map(|m: &crate::xml::types::XmlNode| {
-                        cce_text::ChunkUnit::Tokens.cost(&m.to_bm25_text())
+                        self.estimator.estimate_text(&m.to_bm25_text())
                     })
                     .sum();
                 current_tokens + member_tokens > self.max_tokens && !current_members.is_empty()

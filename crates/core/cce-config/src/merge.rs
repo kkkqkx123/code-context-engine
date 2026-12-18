@@ -549,17 +549,11 @@ impl Mergeable for ChunkingConfig {
         if let Some(value) = patch.max_tokens {
             self.max_tokens = value;
         }
-        if let Some(value) = patch.overlap_tokens {
-            self.overlap_tokens = value;
-        }
         if let Some(value) = patch.max_bm25_terms {
             self.max_bm25_terms = value;
         }
         if let Some(value) = patch.overlap_bm25_terms {
             self.overlap_bm25_terms = value;
-        }
-        if let Some(value) = patch.max_overlap_ratio {
-            self.max_overlap_ratio = value;
         }
         if let Some(value) = patch.min_chunk_tokens {
             self.min_chunk_tokens = value;
