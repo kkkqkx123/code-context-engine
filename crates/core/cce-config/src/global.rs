@@ -603,6 +603,28 @@ impl Validate for AppConfig {
             }
         }
 
+        for (model_key, model) in &self.llm.embedding_models {
+            if let Some(token_estimation) = &model.token_estimation
+                && let Err(reason) = token_estimation.validate()
+            {
+                errors.push(ConfigValidationError::invalid_field(
+                    format!("llm.embedding_models.{model_key}.token_estimation"),
+                    reason,
+                ));
+            }
+        }
+
+        for (model_key, model) in &self.llm.chat_models {
+            if let Some(token_estimation) = &model.token_estimation
+                && let Err(reason) = token_estimation.validate()
+            {
+                errors.push(ConfigValidationError::invalid_field(
+                    format!("llm.chat_models.{model_key}.token_estimation"),
+                    reason,
+                ));
+            }
+        }
+
         if self.logger.output == LogOutput::File && self.logger.file.is_none() {
             errors.push(ConfigValidationError::invalid_field(
                 "logger.file",

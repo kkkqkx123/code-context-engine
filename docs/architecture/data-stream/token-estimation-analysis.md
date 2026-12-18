@@ -2,290 +2,84 @@
 
 ## 概述
 
-Token 估算是系统中的一个工具，用于在无法直接调用 LLM Tokenizer 的情况下快速估算文本的 token 数量。这对于控制分块大小、管理 Embedding 批处理以及确保文本不超出模型 token 限制至关重要。
+Token 估算用于为无法直接调用远端 LLM tokenizer 的场景提供本地计数口径：控制分块大小、管理 Embedding 批处理、约束摘要与注解长度、执行死信截断，以及聊天请求的本地用量估算。核心实现统一收敛在 llm-suite-token 子模块，主仓只做配置、装配与注入，不再维护第二套系数逻辑。
 
-## TokenEstimator 工具
+## 估算核心
 
-**位置**：`crates/cce_core/src/utils/token_estimation.rs`
+### 系数启发式
 
-### 核心实现
+`TokenEstimator` 的默认规则按字符类别计价：
 
-```rust
-pub struct TokenEstimator {
-    /// CJK 字符的 token 系数 (每个 CJK 字符 ≈ 1 token)
-    pub cjk_factor: f32,
-    /// Latin 字符的 token 系数 (每个 Latin 字符 ≈ 0.25 token, ~4 字符/token)
-    pub latin_factor: f32,
-}
+| 字符类别 | 默认权重 |
+|----------|----------|
+| CJK 字符 | 1.0 |
+| ASCII 字母与数字 | 0.25 |
+| ASCII 标点与符号 | 1.0 |
+| ASCII 空白（含换行、制表、`\r`） | 0.2 |
+| 其他 ASCII 控制字符 | 0 |
+| 其他 Unicode（emoji 等） | 1.0 |
 
-// 默认配置
-static DEFAULT_ESTIMATOR: TokenEstimator = TokenEstimator {
-    cjk_factor: 1.0,    // 每个 CJK 字符计为 1 token
-    latin_factor: 0.25, // 每 4 个 Latin 字符计为 1 token
-};
+ASCII 快路径与混合文本路径共用同一套逐字符规则，控制字符与 CRLF 在两条路径下结果一致。整文估算对累计权重统一取整。
 
-// 代码专用估算器 (Latin factor更高以补偿代码中特殊符号和长标识符)
-pub const CODE_LATIN_FACTOR: f32 = 0.35;
+### 真实 tokenizer
 
-static CODE_ESTIMATOR: TokenEstimator = TokenEstimator {
-    cjk_factor: 1.0,
-    latin_factor: CODE_LATIN_FACTOR,
-};
-```
+配置可显式选择 `tiktoken`（o200k/cl100k/p50k/r50k 编码）或 `hf`（本地 tokenizer 文件），`auto` 与 `heuristic` 当前都回退到系数估算。存在真实 tokenizer 时优先使用其编码计数：
 
-### 关键方法
+- `encode_len` 返回文本 token 数。
+- `encode_token_ends` 返回每个 token 结束的字节偏移，支持按 token 边界精确切分；后端无法提供时回退到系数逐字符累计。
+- tokenizer 解析带缓存；显式配置且无法解析时在装配阶段快速失败，不会静默降级。
 
-| 方法 | 用途 |
+### 前缀权重接口
+
+estimator 暴露累计启发式权重查询，返回每个字符边界前未取整的累计权重。cce-text 的预算前缀表直接使用该接口，表末取整结果与整文估算严格一致，不再复制逐字符权重分支。
+
+### 分割点
+
+`find_split_point` 在限制内优先使用真实 token 边界；无 tokenizer 时按系数累计，并尽量停在换行或空格等安全位置。
+
+## 配置与装配
+
+- 配置类型只在 llm-suite-types 定义一份，cce-config 直接复用并按配置路径导出；embedding 与 chat 模型都可配置可选的 `token_estimation`。
+- 全局配置校验与装配入口都会调用配置校验：负系数、非有限值、非法 tokenizer 组合（例如 `auto` 搭配 `encoding` 或 `path`）都会被拒绝。
+- `token_estimator_from_config` 是 embedding 与 chat 共用的装配入口：先校验，再对显式 `tiktoken`/`hf` 做受检解析，最后构造实例 estimator；未配置时返回系数默认实例。
+- 实例 estimator 随模型句柄与配置实例传递，不依赖进程级全局状态，多项目多模型共存时互不污染。
+- tokenizer 特性（tiktoken 与 hf 后端）由 cce-utils 显式声明，作为 estimator 类型的拥有方保证任意依赖链都能解析配置。
+
+### 注入链路
+
+- **Embedding 索引**：embedder 装配时解析 estimator 并测量 provider 模板固定开销；`IndexOrchestrator::with_embedder` 把二者注入分块配置、文件处理器、文档管线、摘要生成器与死信截断。
+- **查询侧**：`CachedEmbedder` 透传 estimator；关系注解、结果补全与聚合裁剪统一使用同一实例。
+- **文档管线**：各格式管线持有 estimator 计算分组与分块 token 数。
+- **摘要生成**：优先使用聊天模型配置派生的 estimator；未配置聊天 estimator 时回退到项目（embedding）estimator。
+- **聊天请求**：聊天 profile 与请求携带模型的 `token_estimation`，使网关与客户端本地估算按聊天模型配置执行。
+- **Embedding 批处理**：按 `max_item_tokens` 与 `max_batch_tokens` 用实例 estimator 切批。
+- **文件折叠**：折叠结果与裁剪循环统一使用所属 `FileFolder` 的 estimator；无模型上下文的文件折叠工具固定使用系数默认并保持内部一致。
+
+## 双计量单位
+
+分块预算区分 `Tokens` 与 `Terms`：embedding 路径按 estimator 计 token；BM25 路径按关键词分词器的实际 position 数计词项，完全不依赖 token estimator。两类预算在预算结构层统一做截断与合并，但计价口径互不混用。
+
+## 指纹与漂移
+
+- `estimator_fingerprint` 覆盖全部系数位模式、固定开销与 tokenizer 身份。
+- `chunking_fingerprint`（续跑进度标记）与 `pipeline_fingerprint`（项目漂移检测）都纳入 estimator 指纹与模板开销；tokenizer、系数或 provider 模板变化都会触发重新分块。
+- estimator 与模板开销在配置结构中不参与常规序列化，由指纹与运行时注入单独传递。
+
+## 遗留接口与已知限制
+
+- llm-suite-token 仍保留进程级全局 estimator 槽与静态 `estimate` 入口作为共享库遗留接口；主仓只使用实例 estimator，不再安装或读取全局槽。
+- `auto` 到具体模型/编码的映射尚未实现，当前等价于 `heuristic`。
+- 真实 tokenizer 的成本偏高：tiktoken 结束偏移需逐 rank 解码，分块循环对剩余文本重复编码；后续可按文本生命周期复用编码结果。
+- `cce_utils::estimate_tokens` 固定使用系数默认，仅面向离线与无模型上下文的工具路径。
+
+## 关键文件
+
+| 模块 | 位置 |
 |------|------|
-| `estimate(text)` | 使用默认系数估算 token 数 |
-| `estimate_with_config(text)` | 使用自定义系数估算 |
-| `estimate_with_ratio(text, chars_per_token)` | 使用固定比例估算 |
-| `fits_within(text, max_tokens)` | 检查文本是否在限制内 |
-| `find_split_point(text, max_tokens)` | 找到安全的分割点 (按换行/空格) |
-| `estimate_code_tokens(text)` | 使用代码专用系数(CODE_LATIN_FACTOR=0.35)估算代码文件 token 数 |
-
-### 估算策略
-
-1. **纯 ASCII 文本**：使用字符数除以拉丁系数
-2. **混合文本 (ASCII + CJK)**：
-   - 空格/制表符/换行: 0.5 token
-   - CJK 字符: 1 token (可配置)
-   - Latin 字符: 0.25 token (可配置)
-   - 其他 Unicode (emoji, 符号): 1 token
-3. **分割点查找**：在 token 限制内，优先在换行或空格处分割
-4. **代码文件**：使用 CODE_ESTIMATOR (latin_factor=0.35)，对代码中的特殊符号、长标识符使用更高的系数
-
-## 需要 Token 估算的处理步骤
-
-### 1. Embedding 批处理创建 (LLM Client)
-
-**位置**：`crates/cce_infrastructure/src/llm/services/embedding/handler.rs`
-
-**目的**：
-- 动态计算每批文本的 token 总数
-- 确保单批不超过模型的 max_tokens 限制
-- 根据 token 数调整批大小
-
-**实现要点**：
-```rust
-fn build_batches(texts: &[&str], max_tokens_per_batch: usize) -> Vec<Vec<&str>> {
-    let mut batches = Vec::new();
-    let mut current_batch = Vec::new();
-    let mut current_tokens = 0;
-
-    for text in texts {
-        let text_tokens = estimate_tokens(text);  // ← Token 估算点
-        if current_tokens + text_tokens > max_tokens_per_batch {
-            batches.push(std::mem::take(&mut current_batch));
-            current_tokens = 0;
-        }
-        current_batch.push(text);
-        current_tokens += text_tokens;
-    }
-    if !current_batch.is_empty() {
-        batches.push(current_batch);
-    }
-    batches
-}
-```
-
-**默认模型限制**：
-| 模型 | Max Tokens | 备注 |
-|------|-----------|------|
-| text-embedding-3-small | 8192 | 默认 |
-| text-embedding-3-large | 8192 |  |
-| nomic-embed-text-v1.5 | 8192 |  |
-| bge-m3 | 8192 |  |
-
-### 2. 文本分块处理 (Chunker)
-
-**位置**：`crates/cce_parser/src/ast_to_nl/chunker/chunker.rs`
-
-**目的**：
-- 确保每个块不超过 `max_chunk_size` (token 数)
-- 在语义边界 (函数/类/段落) 分割
-- 控制块之间的重叠 token 数
-
-**配置参数**：
-```rust
-// crates/cce_core/src/config/modules/chunking.rs (通过 ChunkingConfig)
-pub struct ChunkingConfig {
-    pub max_chunk_size: usize,   // 最大块 token 数 (默认: 512)
-    pub overlap_size: usize,     // 重叠 token 数 (默认: 64)
-    pub min_chunk_size: usize,   // 最小块 token 数 (默认: 128)
-}
-```
-
-**分割策略**：
-1. **成员级分割**: 按类/模块成员分割
-2. **句子级分割**: 按句子边界分割
-3. **段落级分割**: 按段落边界分割
-4. **行级分割**: 按行边界分割
-5. **Token 级分割**: 最后手段，强制在 token 边界分割
-
-### 3. Embedding 预处理 (Preprocessor)
-
-**位置**：`crates/cce_infrastructure/src/llm/services/embedding/preprocessor.rs`
-
-**目的**：
-- 为特定 embedding 模型添加前缀/模板
-- 预处理后需要重新估算 token 数
-- 确保处理后的文本不超出限制
-
-**预处理类型**：
-
-| 预处理器 | 说明 | Token 影响 |
-|---------|------|-----------|
-| `NoopPreprocessor` | 不处理 | 0 |
-| `PrefixPreprocessor` | 添加固定前缀 | ~2 tokens |
-| `TemplatePreprocessor` | 模板替换 `{text}` | 模板长度决定 |
-| `NomicPreprocessor` | 添加任务类型前缀 | ~2-4 tokens |
-| `StellaPreprocessor` | 添加指令模板 | ~20 tokens |
-| `ChainedPreprocessor` | 链式组合多个预处理器 | 各步骤之和 |
-
-**示例**：
-```rust
-// Nomic 示例: search_document 任务
-let preprocessor = NomicPreprocessor::new(NomicTaskType::SearchDocument);
-// 原始: "function description"
-// 处理后: "search_document: function description"
-// Token 增加: ~3 tokens
-
-// Stella 示例: S2P 任务
-let preprocessor = StellaPreprocessor::s2p();
-// 原始: "machine learning"
-// 处理后: "Instruct: Given a web search query, retrieve relevant passages that answer the query.\nQuery: machine learning"
-// Token 增加: ~20 tokens
-```
-
-### 4. Chat Completion 请求 (LLM Client)
-
-**位置**：`crates/cce_infrastructure/src/llm/services/chat/handler.rs`
-
-**目的**：
-- 估算请求的总 token 数 (prompt + max_tokens)
-- 用于限流和成本控制
-- 防止超出上下文窗口
-
-## Token 估算在数据流中的位置
-
-### 完整索引流程
-
-```
-源文件
-    │
-    ▼
-ParseCoordinator  ── 无需 Token 估算
-    │
-    ▼
-FileProcessor
-  ├── PreProcessor (分组)        ── 无需 Token 估算
-  ├── AstToNlConverter (转换)    ── 无需 Token 估算
-  ├── Chunker                    ── Token 估算点 #1
-  │     └── 使用 estimate_tokens() 控制块大小
-  └── 增强元数据                 ── 无需 Token 估算
-    │
-    ▼
-StorageCoordinator
-  ├── BM25 存储                  ── 无需 Token 估算
-  ├── SQLite 存储                ── 无需 Token 估算
-  └── Qdrant 存储                ── Token 估算点 #2
-        └── 在 Embedding 批处理中使用 estimate_tokens() 控制批次大小
-```
-
-### 热更新流程
-
-```
-文件系统事件
-    │
-    ▼
-HotUpdateCoordinator
-  └── Processors:
-        ├── ContextProcessor      ── Token 估算点 #1 (分块)
-        ├── EmbeddingProcessor    ── Token 估算点 #2 (批处理)
-        ├── Bm25Processor         ── 无需 Token 估算
-        ├── RelationProcessor     ── 无需 Token 估算
-        └── SummaryProcessor      ── Token 估算点 #3 (LLM 请求)
-```
-
-## Token 估算配置参数汇总
-
-| 参数 | 默认值 | 说明 | 配置位置 |
-|------|--------|------|---------|
-| `max_chunk_size` | 512 | 最大块 token 数 | ChunkingConfig |
-| `overlap_size` | 64 | 块间重叠 token 数 | ChunkingConfig |
-| `min_chunk_size` | 128 | 最小块 token 数 | ChunkingConfig |
-| `max_tokens_per_batch` | 8192 | 每批最大 token 数 | EmbedderConfig |
-| `batch_max_tokens` | 4096 | 单 Embedding 请求的 max_tokens | EmbeddingProvider |
-| `token_estimation_factor` | 0.25/1.0 (通用) / 0.35/1.0 (代码) | Latin/CJK token 估算系数，代码路径使用 CODE_LATIN_FACTOR=0.35 | TokenEstimator (硬编码) |
-
-## Token 估算性能考虑
-
-### 估算速度
-
-- **ASCII 快速路径**：纯 ASCII 文本直接计算 `len / 4`，极快
-- **混合路径**：逐字符遍历，对非 ASCII 文本较慢
-- **批量估算**：建议批量处理，减少重复解析开销
-
-### 估算精度
-
-- **估算 vs 实际**：
-  - Latin 文本：偏差约 ±5% (取决于具体 LLM Tokenizer)
-  - CJK 文本：偏差约 ±10% (不同 Tokenizer 对 CJK 的处理差异)
-  - 混合文本：偏差约 ±8%
-  - 代码文本：偏差约 ±8% (取决于语言密度，如 Rust generics vs Go)
-
-- **安全建议**：估算值不应超过实际限制的 90%，为预处理等留出余量
-
-### 内存影响
-
-- 估算操作是纯计算，无额外内存分配
-- `find_split_point` 按字符迭代，无需拷贝
-- 批量估算通常小于 1ms/100KB 文本
-
-## 最佳实践建议
-
-### 1. 批处理大小调优
-
-- 设置 `max_tokens_per_batch` 为模型限制的 80%
-- 动态调整批大小：token 数达到限制即创建新批
-- 大文本 (超过 max_tokens) 应提前分割
-
-### 2. Token 限制设置
-
-```
-max_chunk_size = 512  (默认值) 适用于大多数代码场景
-max_chunk_size = 256  (代码文件较短时，提高精确度)
-max_chunk_size = 1024 (需要更多上下文时，如大型类注释)
-```
-
-### 3. 预处理 Token 开销
-
-```rust
-// 预处理后需要重新估算 token 数
-fn estimate_with_preprocessing(text: &str, preprocessor: &dyn TextPreprocessor) -> usize {
-    let processed = preprocessor.process(text);
-    estimate_tokens(&processed)
-}
-```
-
-### 4. 监控与调优
-
-- 使用日志记录估算 vs 实际 token 数的差异
-- 定期校准系数以获得更好的精度
-- 对不同的模型使用不同的系数 (如 GPT-4 vs Claude vs Nomic)
-
-## 相关源文件
-
-| 文件 | 作用 |
-|------|------|
-| `cce_core/src/utils/token_estimation.rs` | Token 估算核心工具 |
-| `cce_parser/src/ast_to_nl/chunker/splitter.rs` | 分块分割器 (使用 find_split_point) |
-| `cce_infrastructure/src/llm/services/embedding/handler.rs` | Embedding 批处理 (使用 estimate_tokens) |
-| `cce_infrastructure/src/llm/services/embedding/preprocessor.rs` | 文本预处理 (影响 token 数) |
-| `cce_core/src/config/modules/embedder.rs` | Embedding 配置 |
-| `cce_core/src/config/modules/ast_to_nl.rs` | 分块配置 |
-
-## 总结
-
-Token 估算是系统中的一个关键工具，在分块和嵌入批处理两个核心环节发挥作用。通过快速、近似的 token 计算，系统能够在无法访问真实 Tokenizer 的情况下有效控制文本长度，确保下游处理不会超出模型限制。估算精度虽然不如真实 Tokenizer，但在设计上留有足够的安全余量，足以满足实际使用需求。
+| 估算核心、系数与 tokenizer 后端 | `crates/infra/llm-suite/crates/llm-suite-token/src/` |
+| 配置类型与校验 | `crates/infra/llm-suite/crates/llm-suite-types/src/llm/token_estimation.rs` |
+| 配置导出与全局校验 | `crates/core/cce-config/src/modules/llm_models.rs`、`global.rs` |
+| 装配与共享构造入口 | `crates/infra/cce-llm-client/src/suite.rs`、`services/embedding/handler.rs`、`factory.rs` |
+| 预算与前缀成本表 | `crates/core/cce-text/src/budget.rs` |
+| 索引与查询注入 | `crates/app/cce-orchestrator/src/index/`、`query/` |
+| 指纹 | `crates/core/cce-utils/src/token_estimation.rs`、`crates/app/cce-orchestrator/src/index/file_processor.rs` |

@@ -41,6 +41,8 @@ pub fn build_chat_client(
         })?;
 
     let profile_id = ensure_chat_profile(model_key, &resolved, &connection)?;
+    let token_estimator =
+        crate::suite::token_estimator_from_config(resolved.token_estimation.as_ref(), "chat")?;
 
     let config = ChatConfig {
         model: resolved.model.clone(),
@@ -57,9 +59,11 @@ pub fn build_chat_client(
         "LLM chat client initialized for Chat",
     );
 
+    let client = SuiteChatClient::new(profile_id).with_token_estimation(resolved.token_estimation);
     Ok(ChatClientHandle {
-        client: Arc::new(SuiteChatClient::new(profile_id)),
+        client: Arc::new(client),
         config,
+        token_estimator,
     })
 }
 
@@ -70,6 +74,9 @@ pub struct ChatClientHandle {
     pub client: Arc<SuiteChatClient>,
     /// Chat call parameters (model, temperature, max tokens, ...).
     pub config: ChatConfig,
+    /// Token estimator derived from the chat model's token estimation
+    /// configuration, used for summary length decisions.
+    pub token_estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
 }
 
 /// Builds a generative rerank provider for a registered rerank model.

@@ -30,7 +30,7 @@
 //! ```
 
 use cce_types::{Entity, EntityKind, ParsedFile};
-use cce_utils::token_estimation::estimate_tokens;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Represents a folded section of code
 #[derive(Debug, Clone)]
@@ -95,10 +95,9 @@ pub struct FoldedContent {
 }
 
 impl FoldedContent {
-    /// Create new folded content
-    pub fn new(content: String, sections: Vec<FoldedSection>) -> Self {
-        // Use precise token estimation supporting mixed-language text
-        let estimated_tokens = estimate_tokens(&content);
+    /// Create new folded content priced with the owning estimator.
+    pub fn new(content: String, sections: Vec<FoldedSection>, estimator: &TokenEstimator) -> Self {
+        let estimated_tokens = estimator.estimate_text(&content);
 
         Self {
             content,
@@ -232,7 +231,7 @@ impl FileFolder {
         let section_lines = self.format_section_lines(&sections);
         let content = Self::assemble_content(&prefix_lines, &section_lines);
 
-        let mut folded = FoldedContent::new(content, sections);
+        let mut folded = FoldedContent::new(content, sections, self.token_estimator.as_ref());
 
         // Apply token limit if exceeded
         if folded.estimated_tokens > self.config.max_tokens {
@@ -701,6 +700,16 @@ mod tests {
         file.add_entity(create_test_entity(2, EntityKind::Struct, "User", 25));
 
         file
+    }
+
+    #[test]
+    fn folded_content_prices_with_supplied_estimator() {
+        let estimator = TokenEstimator::new(1.0, 1.0);
+        let folded = FoldedContent::new("abcdef".to_string(), Vec::new(), &estimator);
+        assert_eq!(folded.estimated_tokens, 6);
+        let default_folded =
+            FoldedContent::new("abcdef".to_string(), Vec::new(), &TokenEstimator::default());
+        assert_eq!(default_folded.estimated_tokens, 2);
     }
 
     #[test]

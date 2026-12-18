@@ -72,11 +72,14 @@ pub(crate) fn build_summary_generator(
     metrics_registry: Option<&Arc<MetricsRegistry>>,
 ) -> Result<Arc<dyn SummaryGenerator>, EngineError> {
     if let Some(handle) = build_chat_handle(config, metrics_registry)? {
-        return Ok(Arc::new(ModelEnhancedGenerator::with_config(
-            handle.client,
-            handle.config,
-            config.summary.clone(),
-        )));
+        return Ok(Arc::new(
+            ModelEnhancedGenerator::with_config(
+                handle.client,
+                handle.config,
+                config.summary.clone(),
+            )
+            .with_token_estimator(Arc::clone(&handle.token_estimator)),
+        ));
     }
     Ok(Arc::new(RuleBasedGenerator::with_config(
         config.summary.clone(),

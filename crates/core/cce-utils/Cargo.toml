@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-llm-suite-token = { version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-token" }
+llm-suite-token = { version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-token", features = ["tokenizer-tiktoken", "tokenizer-hf"] }
 encoding_rs = { workspace = true }
 encoding-guess = { path = "../../encoding-guess" }
 sha2 = { workspace = true }

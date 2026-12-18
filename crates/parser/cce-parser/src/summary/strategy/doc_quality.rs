@@ -3,7 +3,8 @@
 //! Evaluates the quality and completeness of documentation comments
 //! to adjust summary generation strategies accordingly.
 
-use cce_utils::{clean_comment_markers, estimate_tokens};
+use cce_utils::clean_comment_markers;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Quality assessment result for a documentation comment
 #[derive(Debug, Clone, Default)]
@@ -25,6 +26,16 @@ impl DocCommentQuality {
     /// Using tokens instead of characters for language-agnostic evaluation
     const DETAILED_TOKEN_THRESHOLD: usize = 25;
 
+    /// Evaluate the quality of a documentation comment with the coefficient
+    /// default estimator.
+    ///
+    /// Prefer [`Self::evaluate_with_estimator`] when the caller owns an
+    /// estimator assembled from the model configuration.
+    #[cfg(test)]
+    pub fn evaluate(doc: &str) -> Self {
+        Self::evaluate_with_estimator(doc, &TokenEstimator::default())
+    }
+
     /// Evaluate the quality of a documentation comment
     ///
     /// This method:
@@ -32,7 +43,7 @@ impl DocCommentQuality {
     /// 2. Estimates token count for language-agnostic length evaluation
     /// 3. Checks for structured documentation patterns
     /// 4. Applies bonuses for valuable content (examples, params) and penalties for TODO/FIXME
-    pub fn evaluate(doc: &str) -> Self {
+    pub fn evaluate_with_estimator(doc: &str, estimator: &TokenEstimator) -> Self {
         if doc.is_empty() {
             return Self::default();
         }
@@ -45,7 +56,7 @@ impl DocCommentQuality {
         }
 
         // Step 2: Use token estimation for language-agnostic length evaluation
-        let length = estimate_tokens(&cleaned_doc);
+        let length = estimator.estimate_text(&cleaned_doc);
         let is_detailed = length >= Self::DETAILED_TOKEN_THRESHOLD;
 
         // Check for parameter documentation

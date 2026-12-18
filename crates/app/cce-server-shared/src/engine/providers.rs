@@ -282,8 +282,11 @@ impl super::CodeContextEngine {
         // Wire the model-enhanced summary generator when a chat model is
         // configured and the strategy requires it.
         if let Some(handle) = build_chat_handle(config, Some(&self.metrics_registry))? {
-            orchestrator_builder =
-                orchestrator_builder.with_llm_client(handle.client, handle.config);
+            orchestrator_builder = orchestrator_builder.with_llm_client(
+                handle.client,
+                handle.config,
+                handle.token_estimator,
+            );
         }
 
         // Load plugins from project configuration

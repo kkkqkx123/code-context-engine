@@ -64,6 +64,7 @@ impl IndexOrchestrator {
             embed_input_token_limit: default_embed_input_token_limit(),
             token_estimator: Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
             template_overhead_tokens: 0,
+            summary_token_estimator: None,
         })
     }
 
@@ -274,9 +275,11 @@ impl IndexOrchestrator {
         mut self,
         llm_client: Arc<SuiteChatClient>,
         chat_config: ChatConfig,
+        token_estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
     ) -> Self {
         self.llm_client = Some(llm_client);
         self.chat_config = Some(chat_config);
+        self.summary_token_estimator = Some(token_estimator);
         // Rebuild strategies that can use the newly available model client.
         if let Some(config) = self.summary_config.clone()
             && matches!(
@@ -295,6 +298,10 @@ impl IndexOrchestrator {
             .metrics_registry
             .as_ref()
             .map(|registry| SummaryMetrics::new(registry, self.project_id));
+        let estimator = self
+            .summary_token_estimator
+            .as_ref()
+            .unwrap_or(&self.token_estimator);
 
         if matches!(
             config.strategy,
@@ -303,7 +310,7 @@ impl IndexOrchestrator {
         {
             let mut generator =
                 ModelEnhancedGenerator::with_config(client.clone(), chat_cfg.clone(), config)
-                    .with_token_estimator(Arc::clone(&self.token_estimator));
+                    .with_token_estimator(Arc::clone(estimator));
 
             if let Some(metrics) = summary_metrics.as_ref().cloned() {
                 generator = generator.with_metrics(metrics);
@@ -311,8 +318,8 @@ impl IndexOrchestrator {
 
             return Box::new(generator);
         }
-        let mut generator = RuleBasedGenerator::with_config(config)
-            .with_token_estimator(Arc::clone(&self.token_estimator));
+        let mut generator =
+            RuleBasedGenerator::with_config(config).with_token_estimator(Arc::clone(estimator));
         if let Some(metrics) = summary_metrics {
             generator = generator.with_metrics(metrics);
         }

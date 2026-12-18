@@ -533,6 +533,62 @@ fn test_merge_qdrant_partial_patch_preserves_base() {
     ));
 }
 
+#[test]
+fn test_validate_rejects_invalid_token_estimation() {
+    let mut config = config_with_provider_and_models();
+    config
+        .llm
+        .embedding_models
+        .get_mut("emb-model")
+        .expect("embedding model")
+        .token_estimation = Some(crate::modules::TokenEstimationConfig {
+        cjk_factor: Some(-1.0),
+        ..Default::default()
+    });
+    assert!(
+        config.validate_structured().is_err(),
+        "negative coefficients must be rejected"
+    );
+
+    config
+        .llm
+        .embedding_models
+        .get_mut("emb-model")
+        .expect("embedding model")
+        .token_estimation = Some(crate::modules::TokenEstimationConfig {
+        tokenizer: Some(crate::modules::TokenizerSpec {
+            kind: crate::modules::TokenizerKind::Auto,
+            encoding: Some(crate::modules::TiktokenEncoding::O200kBase),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert!(
+        config.validate_structured().is_err(),
+        "invalid tokenizer combinations must be rejected"
+    );
+
+    config
+        .llm
+        .embedding_models
+        .get_mut("emb-model")
+        .expect("embedding model")
+        .token_estimation = None;
+    config
+        .llm
+        .chat_models
+        .get_mut("chat-model")
+        .expect("chat model")
+        .token_estimation = Some(crate::modules::TokenEstimationConfig {
+        latin_factor: Some(f32::NAN),
+        ..Default::default()
+    });
+    assert!(
+        config.validate_structured().is_err(),
+        "non-finite chat model coefficients must be rejected"
+    );
+}
+
 fn config_with_provider_and_models() -> AppConfig {
     let mut config = AppConfig::default();
     config.llm.providers.insert(

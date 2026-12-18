@@ -6,7 +6,7 @@
 //! into [`LlmError`] so existing callers keep their error handling.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use cce_config::global::{ResolvedChatConfig, ResolvedEmbeddingConfig, ResolvedLlmConnection};
 use cce_config::modules::ServiceType;
@@ -366,7 +366,6 @@ fn compat_from_config(
 ) -> llm_suite_types::llm::ProviderCompat {
     llm_suite_types::llm::ProviderCompat {
         supports_developer_role: config.supports_developer_role,
-        supports_strict_mode: config.supports_strict_mode,
         supports_mid_convo_system_messages: config.supports_mid_convo_system_messages,
         supports_long_cache_retention: config.supports_long_cache_retention,
         supports_cache_control_on_tools: None,
@@ -410,7 +409,6 @@ pub fn provider_definition(
         name: None,
         description: None,
         base_url: Some(connection.base_url.clone()),
-        auth_type: None,
         auth: None,
         default_headers: metadata_from_headers(&connection.extra_headers),
         format: llm_suite_types::llm::LlmFormat::OpenaiChat,
@@ -420,26 +418,14 @@ pub fn provider_definition(
         proxy: connection.proxy_url.clone(),
         no_proxy: no_proxy_for(&connection.no_proxy),
         rate_limit: rate_limit_for(connection.rate_limit),
-        compat: {
-            if let Some(config) = connection.compat.as_ref() {
-                let converted = compat_from_config(config);
-                if converted.is_empty() {
-                    None
-                } else {
-                    Some(converted)
-                }
+        compat: connection.compat.as_ref().and_then(|config| {
+            let converted = compat_from_config(config);
+            if converted.is_empty() {
+                None
             } else {
-                let detected = llm_suite_types::llm::ProviderCompat::detect(
-                    Some(&connection.base_url),
-                    &llm_suite_types::llm::LlmFormat::OpenaiChat,
-                );
-                if detected.is_empty() {
-                    None
-                } else {
-                    Some(detected)
-                }
+                Some(converted)
             }
-        },
+        }),
         identity: connection.identity.as_ref().map(identity_from_config),
         transport: connection.transport.as_ref().map(transport_from_config),
         ws: None,
@@ -473,18 +459,16 @@ pub fn chat_profile(
             &connection.base_url,
             &connection.endpoint_path,
         )),
-        parameters: None,
+        request_limits: None,
         generation: None,
         supported_thinking_levels: Vec::new(),
         timeout: Some(connection.timeout_secs),
         max_retries: Some(connection.max_retries),
         retry_delay: Some(connection.retry_delay_ms),
-        headers: None,
+        headers: metadata_from_headers(&connection.extra_headers),
         metadata: None,
         tool_call_protocol: None,
-        auth_type: None,
         auth: None,
-        custom_headers: metadata_from_headers(&connection.extra_headers),
         custom_body: None,
         custom_body_enabled: None,
         query_params: metadata_from_params(&connection.extra_params),
@@ -500,8 +484,41 @@ pub fn chat_profile(
         transport: None,
         ws: None,
         env: None,
-        token_estimation: None,
+        token_estimation: resolved.token_estimation.clone(),
     }
+}
+
+/// Builds an instance estimator from an optional per-model token estimation
+/// configuration.
+///
+/// Invalid coefficients or tokenizer combinations fail fast; explicitly
+/// requested local tokenizers are checked before the estimator is returned.
+/// `label` names the model kind (`embedding` / `chat`) in error messages.
+pub fn token_estimator_from_config(
+    config: Option<&cce_config::modules::TokenEstimationConfig>,
+    label: &str,
+) -> Result<Arc<llm_suite_token::estimation::TokenEstimator>, LlmError> {
+    let Some(config) = config else {
+        return Ok(Arc::new(
+            llm_suite_token::estimation::TokenEstimator::default(),
+        ));
+    };
+    config
+        .validate()
+        .map_err(|error| LlmError::config(format!("invalid {label} token_estimation: {error}")))?;
+    if let Some(spec) = &config.tokenizer {
+        use llm_suite_types::llm::TokenizerKind;
+        if matches!(spec.kind, TokenizerKind::Tiktoken | TokenizerKind::Hf) {
+            llm_suite_token::resolve_tokenizer_checked(Some(spec)).map_err(|error| {
+                LlmError::config(format!(
+                    "configured {label} tokenizer cannot be resolved: {error}"
+                ))
+            })?;
+        }
+    }
+    Ok(Arc::new(
+        llm_suite_token::estimation::TokenEstimator::from_config(config),
+    ))
 }
 
 /// Registers the chat profile on the global gateway and returns its id.
@@ -746,6 +763,7 @@ fn generation_params(config: &ChatConfig) -> llm_suite_types::llm::LlmGeneration
 #[derive(Debug, Clone)]
 pub struct SuiteChatClient {
     profile_id: String,
+    token_estimation: Option<llm_suite_types::llm::TokenEstimationConfig>,
 }
 
 impl SuiteChatClient {
@@ -753,7 +771,18 @@ impl SuiteChatClient {
     pub fn new(profile_id: impl Into<String>) -> Self {
         Self {
             profile_id: profile_id.into(),
+            token_estimation: None,
         }
+    }
+
+    /// Attaches the chat model's token estimation configuration so local
+    /// request sizing follows the same rule as the gateway.
+    pub fn with_token_estimation(
+        mut self,
+        token_estimation: Option<cce_config::modules::TokenEstimationConfig>,
+    ) -> Self {
+        self.token_estimation = token_estimation;
+        self
     }
 
     /// Returns the bound gateway profile id.
@@ -779,22 +808,18 @@ impl LlmClient for SuiteChatClient {
                     )
                 })
                 .collect(),
-            parameters: None,
+            request_limits: None,
             generation: Some(generation_params(config)),
             tools: None,
             tool_call_protocol: None,
             locked_tool_call_protocol: None,
-            violation_policy: None,
             execution_id: None,
             stream: None,
             dead_loop_detection: None,
-            protocol_auto_converted: None,
             timeout_ms: config.timeout_ms,
             prompt_caching: None,
+            token_estimation: self.token_estimation.clone(),
             cached_content: None,
-            token_estimation: None,
-            max_retries: config.max_retries,
-            retry_delay_ms: config.retry_delay_ms,
             extra_headers: metadata_from_headers(&config.extra_headers),
             conversation: None,
         };
@@ -939,6 +964,36 @@ mod tests {
     }
 
     #[test]
+    fn token_estimator_from_config_rejects_invalid_settings() {
+        let negative = cce_config::modules::TokenEstimationConfig {
+            cjk_factor: Some(-1.0),
+            ..Default::default()
+        };
+        assert!(token_estimator_from_config(Some(&negative), "chat").is_err());
+
+        let bad_spec = cce_config::modules::TokenEstimationConfig {
+            tokenizer: Some(cce_config::modules::TokenizerSpec {
+                kind: cce_config::modules::TokenizerKind::Auto,
+                encoding: Some(cce_config::modules::TiktokenEncoding::O200kBase),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(token_estimator_from_config(Some(&bad_spec), "chat").is_err());
+    }
+
+    #[test]
+    fn chat_client_retains_token_estimation_config() {
+        let token_estimation = cce_config::modules::TokenEstimationConfig {
+            latin_factor: Some(0.3),
+            ..Default::default()
+        };
+        let client = SuiteChatClient::new("cce-chat-m")
+            .with_token_estimation(Some(token_estimation.clone()));
+        assert_eq!(client.token_estimation, Some(token_estimation));
+    }
+
+    #[test]
     fn chat_profile_uses_full_endpoint_and_bypass() {
         let resolved = ResolvedChatConfig {
             provider_id: "acme".to_string(),
@@ -957,6 +1012,7 @@ mod tests {
             max_tokens: 100,
             top_p: 1.0,
             max_input_tokens: 1000,
+            token_estimation: None,
         };
         let profile = chat_profile("m", &resolved, &connection());
         assert_eq!(

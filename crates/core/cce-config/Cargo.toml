@@ -12,6 +12,7 @@ cce-metrics = { version = "0.1.0", path = "../cce-metrics" }
 cce-types = { version = "0.1.0", path = "../cce-types" }
 cce-utils = { version = "0.1.0", path = "../cce-utils" }
 cce-text = { version = "0.1.0", path = "../cce-text" }
+llm-suite-types = { version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-types" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

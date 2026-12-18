@@ -186,6 +186,7 @@ impl<C: LlmClient> ModelEnhancedGenerator<C> {
             parsed_file,
             processing_result,
             &self.config,
+            &self.token_estimator,
         );
 
         match strategy {

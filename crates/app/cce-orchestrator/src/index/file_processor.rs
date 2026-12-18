@@ -287,7 +287,14 @@ impl FileProcessor {
     /// per-file progress markers so a chunking-config change between a crash
     /// and its resume invalidates previously-completed work.
     pub fn chunking_fingerprint(&self) -> String {
-        cce_utils::hash::hash_serializable(&self.chunking_config)
+        let mut material = cce_utils::hash::hash_serializable(&self.chunking_config);
+        material.push('|');
+        material.push_str(&cce_utils::token_estimation::estimator_fingerprint(
+            self.chunking_config.token_estimator(),
+        ));
+        material.push('|');
+        material.push_str(&self.chunking_config.template_overhead_tokens().to_string());
+        cce_utils::hash::calculate_hash(material.as_bytes())
     }
 
     /// Fingerprint of the full AST-to-NL pipeline configuration.
@@ -306,6 +313,10 @@ impl FileProcessor {
         material.push_str(&cce_utils::token_estimation::estimator_fingerprint(
             self.chunking_config.token_estimator(),
         ));
+        // The provider template shifts the per-chunk body budget, so a
+        // template change must drift-rebuild alongside estimator changes.
+        material.push('|');
+        material.push_str(&self.chunking_config.template_overhead_tokens().to_string());
         if let Some(registry) = &self.plugin_registry {
             material.push('|');
             material.push_str(&registry.textgen_fingerprint());
@@ -715,6 +726,41 @@ impl FileProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprints_track_estimator_and_template_overhead() {
+        let base = FileProcessor::new().with_token_estimator(
+            Arc::new(cce_utils::token_estimation::TokenEstimator::new(1.0, 0.25)),
+            0,
+        );
+        let same = FileProcessor::new().with_token_estimator(
+            Arc::new(cce_utils::token_estimation::TokenEstimator::new(1.0, 0.25)),
+            0,
+        );
+        let different_coeff = FileProcessor::new().with_token_estimator(
+            Arc::new(cce_utils::token_estimation::TokenEstimator::new(1.0, 0.5)),
+            0,
+        );
+        let different_overhead = FileProcessor::new().with_token_estimator(
+            Arc::new(cce_utils::token_estimation::TokenEstimator::new(1.0, 0.25)),
+            12,
+        );
+
+        assert_eq!(base.chunking_fingerprint(), same.chunking_fingerprint());
+        assert_eq!(base.pipeline_fingerprint(), same.pipeline_fingerprint());
+        assert_ne!(
+            base.chunking_fingerprint(),
+            different_coeff.chunking_fingerprint()
+        );
+        assert_ne!(
+            base.chunking_fingerprint(),
+            different_overhead.chunking_fingerprint()
+        );
+        assert_ne!(
+            base.pipeline_fingerprint(),
+            different_overhead.pipeline_fingerprint()
+        );
+    }
 
     /// The sweep fallback must only serve files whose on-disk bytes still
     /// hash to the recorded content hash.

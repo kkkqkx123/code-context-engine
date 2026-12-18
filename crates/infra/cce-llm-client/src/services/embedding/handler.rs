@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::config::EmbeddingConfig;
-use crate::suite::{embedding_resilience, full_endpoint_url, map_embedding_error, query_string};
+use crate::suite::{
+    embedding_resilience, full_endpoint_url, map_embedding_error, query_string,
+    token_estimator_from_config,
+};
 use cce_config::global::ResolvedEmbeddingConfig;
 use cce_llm::{EmbeddingResult, EmbeddingTiming, LlmError};
 use futures::stream::{self, StreamExt};
@@ -42,25 +45,7 @@ pub struct SuiteEmbeddingTransport<P = llm_suite_embedding::OpenAICompatibleProv
 pub fn token_estimator_from_resolved(
     resolved: &ResolvedEmbeddingConfig,
 ) -> Result<Arc<llm_suite_token::estimation::TokenEstimator>, LlmError> {
-    let Some(token_estimation) = &resolved.token_estimation else {
-        return Ok(Arc::new(
-            llm_suite_token::estimation::TokenEstimator::default(),
-        ));
-    };
-    let suite = suite_token_estimation(token_estimation);
-    if let Some(spec) = &suite.tokenizer {
-        use llm_suite_types::llm::TokenizerKind;
-        if matches!(spec.kind, TokenizerKind::Tiktoken | TokenizerKind::Hf) {
-            llm_suite_token::resolve_tokenizer_checked(Some(spec)).map_err(|error| {
-                LlmError::config(format!(
-                    "configured embedding tokenizer cannot be resolved: {error}"
-                ))
-            })?;
-        }
-    }
-    Ok(Arc::new(
-        llm_suite_token::estimation::TokenEstimator::from_config(&suite),
-    ))
+    token_estimator_from_config(resolved.token_estimation.as_ref(), "embedding")
 }
 
 /// Measure the fixed literal overhead the provider template wraps
@@ -137,46 +122,6 @@ fn stella_template(task_type: &str) -> &'static str {
         _ => {
             "Instruct: Given a web search query, retrieve relevant passages that answer the query.\nQuery: {text}"
         }
-    }
-}
-
-fn suite_token_estimation(
-    cfg: &cce_config::modules::TokenEstimationConfig,
-) -> llm_suite_types::llm::TokenEstimationConfig {
-    use llm_suite_types::llm::{TiktokenEncoding as SuiteEncoding, TokenizerKind as SuiteKind};
-    let tokenizer = cfg
-        .tokenizer
-        .as_ref()
-        .map(|spec| llm_suite_types::llm::TokenizerSpec {
-            kind: match spec.kind {
-                cce_config::modules::TokenizerKind::Auto => SuiteKind::Auto,
-                cce_config::modules::TokenizerKind::Heuristic => SuiteKind::Heuristic,
-                cce_config::modules::TokenizerKind::Tiktoken => SuiteKind::Tiktoken,
-                cce_config::modules::TokenizerKind::Hf => SuiteKind::Hf,
-            },
-            encoding: spec.encoding.map(|encoding| match encoding {
-                cce_config::modules::TiktokenEncoding::O200kBase => SuiteEncoding::O200kBase,
-                cce_config::modules::TiktokenEncoding::Cl100kBase => SuiteEncoding::Cl100kBase,
-                cce_config::modules::TiktokenEncoding::P50kBase => SuiteEncoding::P50kBase,
-                cce_config::modules::TiktokenEncoding::P50kEdit => SuiteEncoding::P50kEdit,
-                cce_config::modules::TiktokenEncoding::R50kBase => SuiteEncoding::R50kBase,
-            }),
-            path: spec.path.clone(),
-            add_special_tokens: spec.add_special_tokens,
-        });
-    llm_suite_types::llm::TokenEstimationConfig {
-        cjk_factor: cfg.cjk_factor,
-        latin_factor: cfg.latin_factor,
-        symbol_factor: cfg.symbol_factor,
-        whitespace_factor: cfg.whitespace_factor,
-        other_unicode_factor: cfg.other_unicode_factor,
-        message_overhead: cfg.message_overhead,
-        tool_overhead: cfg.tool_overhead,
-        image_pixels_per_token: cfg.image_pixels_per_token,
-        image_base_tokens: cfg.image_base_tokens,
-        remote_image_tokens: cfg.remote_image_tokens,
-        attachment_overhead: cfg.attachment_overhead,
-        tokenizer,
     }
 }
 

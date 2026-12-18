@@ -93,6 +93,8 @@ pub struct ResolvedChatConfig {
     pub max_tokens: u32,
     pub top_p: f32,
     pub max_input_tokens: usize,
+    /// Optional token estimation overrides for local chat request sizing.
+    pub token_estimation: Option<crate::modules::TokenEstimationConfig>,
 }
 
 impl AppConfig {
@@ -283,6 +285,7 @@ impl AppConfig {
             max_tokens: model.max_tokens,
             top_p: model.top_p,
             max_input_tokens: model.max_input_tokens,
+            token_estimation: model.token_estimation.clone(),
         })
     }
 }

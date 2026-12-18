@@ -58,64 +58,24 @@ impl ChunkUnit {
     }
 }
 
-/// The longest prefix of `text` whose cost does not exceed `limit`.
-///
-/// The returned slice is always aligned to a character boundary. An empty
-/// prefix is returned when even the first character exceeds the limit; the
-/// caller decides whether that is a configuration error.
-/// Per-character token-estimate weights mirroring the heuristic in
-/// `estimate_tokens` with the estimator's own coefficients (ASCII fast
-/// path and mixed-text path have different control-character handling;
-/// both are replicated here so prefix costs computed from the table
-/// match whole-text estimates under the same estimator).
-fn char_token_weight(ch: char, ascii_only: bool, estimator: &TokenEstimator) -> f32 {
-    if ascii_only {
-        if ch == ' ' || ch == '\t' || ch == '\n' {
-            estimator.whitespace_factor
-        } else if ch.is_ascii_punctuation() {
-            estimator.symbol_factor
-        } else {
-            estimator.latin_factor
-        }
-    } else if ch == ' ' || ch == '\t' || ch == '\n' {
-        estimator.whitespace_factor
-    } else if ch.is_ascii() {
-        if ch.is_ascii_whitespace() || ch.is_ascii_control() {
-            0.0
-        } else if ch.is_ascii_punctuation() {
-            estimator.symbol_factor
-        } else {
-            estimator.latin_factor
-        }
-    } else if TokenEstimator::is_cjk(ch) {
-        estimator.cjk_factor
-    } else {
-        estimator.other_unicode_factor
-    }
-}
-
 /// Char-boundary byte offsets plus cumulative token weights per char:
 /// `cum[k]` is the unrounded estimated cost of the first `k` chars.
 ///
 /// The table follows the supplied estimator: with a resolved tokenizer
 /// the cumulative cost counts tokens whose end offset falls at or before
-/// each char end; otherwise the estimator's coefficients weight each
-/// char.
+/// each char end; otherwise the estimator's own cumulative heuristic
+/// weights price each char, so table boundaries and whole-text estimates
+/// share one rule.
 fn token_cost_table(text: &str, estimator: &TokenEstimator) -> (Vec<usize>, Vec<f32>) {
     if let Some(ends) = estimator.token_ends(text) {
         if !ends.is_empty() {
             return tokenizer_cost_table(text, &ends);
         }
     }
-    let ascii_only = text.is_ascii();
-    let mut bounds = Vec::with_capacity(text.len() + 1);
-    let mut cum = Vec::with_capacity(text.len() + 1);
+    let cum = estimator.cumulative_heuristic_weights(text);
+    let mut bounds = Vec::with_capacity(cum.len());
     bounds.push(0);
-    cum.push(0.0f32);
-    let mut acc = 0.0f32;
     for (_, ch) in text.char_indices() {
-        acc += char_token_weight(ch, ascii_only, estimator);
-        cum.push(acc);
         bounds.push(bounds.last().copied().unwrap_or(0) + ch.len_utf8());
     }
     (bounds, cum)
@@ -819,6 +779,25 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn heuristic_prefix_table_matches_whole_text_estimate() {
+        for text in [
+            "fn a()\r\n{\r\n    let x = \"媒体\";\r\n}\r\n",
+            "a\r\nb\tc",
+            "plain ascii code with (symbols) -> 42;\n",
+        ] {
+            let estimator = TokenEstimator::new(1.0, 0.25);
+            let (bounds, cum) = token_cost_table(text, &estimator);
+            assert_eq!(bounds.len(), cum.len());
+            assert_eq!(bounds.last().copied(), Some(text.len()));
+            assert_eq!(
+                cum.last().copied().unwrap_or(0.0).round() as usize,
+                estimator.estimate_text(text),
+                "prefix table must agree with whole-text estimate: {text:?}"
+            );
         }
     }
 

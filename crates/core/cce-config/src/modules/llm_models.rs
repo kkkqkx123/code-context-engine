@@ -363,78 +363,19 @@ pub struct EmbeddingModelConfig {
     /// from this configuration and injected into chunk budgets,
     /// summary generation, and query annotation, so every pricing
     /// surface counts with the same rule the embedding provider uses.
+    ///
+    /// `tokenizer.kind = "auto"` currently falls back to the coefficient
+    /// heuristic: no model-name to tokenizer mapping is defined yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_estimation: Option<TokenEstimationConfig>,
 }
 
-/// Local tokenizer backend selected for an embedding model.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TokenizerKind {
-    #[default]
-    Auto,
-    Heuristic,
-    Tiktoken,
-    Hf,
-}
-
-/// OpenAI BPE encoding supported by the local tiktoken backend.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TiktokenEncoding {
-    O200kBase,
-    Cl100kBase,
-    P50kBase,
-    P50kEdit,
-    R50kBase,
-}
-
-/// Local tokenizer selection for an embedding model.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TokenizerSpec {
-    /// Backend selector. Defaults to `auto`.
-    #[serde(default)]
-    pub kind: TokenizerKind,
-    /// Required for `kind = "tiktoken"`; the model default is used by `auto`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub encoding: Option<TiktokenEncoding>,
-    /// Required for `kind = "hf"`; must be a local regular file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<std::path::PathBuf>,
-    /// Whether the HF tokenizer counts its own special tokens (default: false).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add_special_tokens: Option<bool>,
-}
-
-/// Per-model token estimation overrides (mirrors the llm-suite profile
-/// shape so TOML configuration is identical on both sides).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct TokenEstimationConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cjk_factor: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latin_factor: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symbol_factor: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub whitespace_factor: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub other_unicode_factor: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_overhead: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_overhead: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_pixels_per_token: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_base_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_image_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attachment_overhead: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokenizer: Option<TokenizerSpec>,
-}
+/// Token estimation configuration types are defined once in llm-suite-types
+/// so the host and the shared LLM toolbox validate and deserialize the same
+/// shape; re-exported here for configuration paths.
+pub use llm_suite_types::llm::{
+    TiktokenEncoding, TokenEstimationConfig, TokenizerKind, TokenizerSpec,
+};
 
 impl Default for EmbeddingModelConfig {
     fn default() -> Self {
@@ -487,6 +428,15 @@ pub struct ChatModelConfig {
     /// Extra parameters (provider-specific)
     #[serde(default)]
     pub extra_params: HashMap<String, serde_json::Value>,
+
+    /// Per-model token estimation overrides used for local request sizing and
+    /// summary length decisions. Omitted falls back to the coefficient
+    /// heuristic.
+    ///
+    /// `tokenizer.kind = "auto"` currently falls back to the coefficient
+    /// heuristic: no model-name to tokenizer mapping is defined yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_estimation: Option<TokenEstimationConfig>,
 }
 
 impl Default for ChatModelConfig {
@@ -500,6 +450,7 @@ impl Default for ChatModelConfig {
             max_input_tokens: default_max_input_tokens(),
             proxy_url: None,
             extra_params: HashMap::new(),
+            token_estimation: None,
         }
     }
 }

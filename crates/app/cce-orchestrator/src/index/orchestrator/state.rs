@@ -89,6 +89,11 @@ pub struct IndexOrchestrator {
     pub(crate) token_estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
     /// Provider template overhead measured under `token_estimator`.
     pub(crate) template_overhead_tokens: usize,
+    /// Token estimator assembled from the chat model. Summary generation
+    /// prefers it over the embedding estimator because summary limits are
+    /// expressed in the chat model's token units; absent falls back to
+    /// `token_estimator`.
+    pub(crate) summary_token_estimator: Option<Arc<cce_utils::token_estimation::TokenEstimator>>,
 }
 
 pub(crate) struct FullIndexContext {

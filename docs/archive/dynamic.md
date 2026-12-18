@@ -236,6 +236,20 @@ without leaking transport generics through the gateway.
 
 **Status:** Necessary — transport-independent streaming return type.
 
+### llm-suite Tokenizer Backends
+
+**Files:**
+- `crates/infra/llm-suite/crates/llm-suite-token/src/estimation.rs` (`Option<Arc<dyn Tokenizer>>`)
+- `crates/infra/llm-suite/crates/llm-suite-token/src/tokenizer.rs` (`HashMap<String, Arc<dyn Tokenizer>>` cache)
+
+The estimator selects a local tokenizer backend at runtime from per-model
+configuration (tiktoken or a HuggingFace tokenizer file), and resolved
+tokenizers are cached by spec id. Both backends are optional Cargo features, so
+an enum would couple every host and the shared cache to all feature-gated
+backend types; the trait object keeps feature combinations independent.
+
+**Status:** Necessary — runtime-selectable, feature-gated tokenizer backends with shared cache.
+
 
 
 ### Tool port injections (cce-tools)

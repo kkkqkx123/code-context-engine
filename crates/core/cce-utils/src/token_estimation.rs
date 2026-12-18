@@ -8,10 +8,11 @@ pub use llm_suite_token::estimation::{SYMBOL_FACTOR, TokenEstimator};
 
 /// Estimate tokens with the coefficient-default estimator.
 ///
-/// Retained for callers without a resolved embedding model. Paths that
-/// own a model configuration count with their assembled estimator
-/// instance instead of any process-wide state, so two projects with
-/// different tokenizers in one process never contaminate each other.
+/// Retained for offline and model-less tool callers that have no estimator
+/// assembled from a model configuration. This always uses the coefficient
+/// heuristic and never consults process-wide state; production paths that
+/// own a model configuration must count with their injected estimator
+/// instance instead.
 pub fn estimate_tokens(text: &str) -> usize {
     TokenEstimator::default().estimate_text(text)
 }
