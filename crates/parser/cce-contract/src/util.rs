@@ -192,17 +192,18 @@ pub fn scan_annotations(clean: &str) -> Vec<AnnotationSpan> {
         while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
             cursor += 1;
         }
-        if cursor < bytes.len() && bytes[cursor] == b'(' {
-            if let Some(close) = find_matching(clean, cursor, b'(', b')') {
-                out.push(AnnotationSpan {
-                    name,
-                    start,
-                    end: close + 1,
-                    args: Some(clean[cursor..=close].to_string()),
-                });
-                index = close + 1;
-                continue;
-            }
+        if cursor < bytes.len()
+            && bytes[cursor] == b'('
+            && let Some(close) = find_matching(clean, cursor, b'(', b')')
+        {
+            out.push(AnnotationSpan {
+                name,
+                start,
+                end: close + 1,
+                args: Some(clean[cursor..=close].to_string()),
+            });
+            index = close + 1;
+            continue;
         }
         out.push(AnnotationSpan {
             name,

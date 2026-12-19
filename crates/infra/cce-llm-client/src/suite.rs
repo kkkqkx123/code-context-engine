@@ -366,7 +366,6 @@ fn compat_from_config(
 ) -> llm_suite_types::llm::ProviderCompat {
     llm_suite_types::llm::ProviderCompat {
         supports_developer_role: config.supports_developer_role,
-        supports_strict_mode: config.supports_strict_mode,
         supports_mid_convo_system_messages: config.supports_mid_convo_system_messages,
         supports_long_cache_retention: config.supports_long_cache_retention,
         supports_cache_control_on_tools: None,
@@ -410,7 +409,6 @@ pub fn provider_definition(
         name: None,
         description: None,
         base_url: Some(connection.base_url.clone()),
-        auth_type: None,
         auth: None,
         default_headers: metadata_from_headers(&connection.extra_headers),
         format: llm_suite_types::llm::LlmFormat::OpenaiChat,
@@ -429,15 +427,9 @@ pub fn provider_definition(
                     Some(converted)
                 }
             } else {
-                let detected = llm_suite_types::llm::ProviderCompat::detect(
-                    Some(&connection.base_url),
-                    &llm_suite_types::llm::LlmFormat::OpenaiChat,
-                );
-                if detected.is_empty() {
-                    None
-                } else {
-                    Some(detected)
-                }
+                // No explicit compat config: keep the codec defaults. The
+                // old base-URL-based detection API no longer exists.
+                None
             }
         },
         identity: connection.identity.as_ref().map(identity_from_config),
@@ -473,18 +465,16 @@ pub fn chat_profile(
             &connection.base_url,
             &connection.endpoint_path,
         )),
-        parameters: None,
+        request_limits: None,
         generation: None,
         supported_thinking_levels: Vec::new(),
         timeout: Some(connection.timeout_secs),
         max_retries: Some(connection.max_retries),
         retry_delay: Some(connection.retry_delay_ms),
-        headers: None,
+        headers: metadata_from_headers(&connection.extra_headers),
         metadata: None,
         tool_call_protocol: None,
-        auth_type: None,
         auth: None,
-        custom_headers: metadata_from_headers(&connection.extra_headers),
         custom_body: None,
         custom_body_enabled: None,
         query_params: metadata_from_params(&connection.extra_params),
@@ -770,6 +760,7 @@ impl LlmClient for SuiteChatClient {
     ) -> Result<ChatResult, LlmError> {
         let request = llm_suite_types::llm::LlmRequest {
             profile_id: self.profile_id.clone(),
+            request_limits: None,
             messages: messages
                 .iter()
                 .map(|message| {
@@ -779,22 +770,17 @@ impl LlmClient for SuiteChatClient {
                     )
                 })
                 .collect(),
-            parameters: None,
             generation: Some(generation_params(config)),
             tools: None,
             tool_call_protocol: None,
             locked_tool_call_protocol: None,
-            violation_policy: None,
             execution_id: None,
             stream: None,
             dead_loop_detection: None,
-            protocol_auto_converted: None,
             timeout_ms: config.timeout_ms,
             prompt_caching: None,
             cached_content: None,
             token_estimation: None,
-            max_retries: config.max_retries,
-            retry_delay_ms: config.retry_delay_ms,
             extra_headers: metadata_from_headers(&config.extra_headers),
             conversation: None,
         };

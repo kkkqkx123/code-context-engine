@@ -278,7 +278,6 @@ impl RustExtractor {
         }
     }
 
-
     /// Export record for one `pub` item declaration, when the node is one.
     fn pub_item_export(
         &self,
@@ -317,11 +316,7 @@ impl RustExtractor {
     }
 
     /// Re-export records for one `pub use` declaration (empty otherwise).
-    fn pub_use_exports(
-        &self,
-        node: &tree_sitter::Node,
-        source: &str,
-    ) -> Vec<StandardizedExport> {
+    fn pub_use_exports(&self, node: &tree_sitter::Node, source: &str) -> Vec<StandardizedExport> {
         let mut exports = Vec::new();
         let is_pub = node
             .children(&mut node.walk())
@@ -467,7 +462,13 @@ impl SymbolExtractor for RustExtractor {
         let mut exports = Vec::new();
         let root_node = tree.root_node();
 
-        for kind in ["function_item", "struct_item", "enum_item", "trait_item", "type_item"] {
+        for kind in [
+            "function_item",
+            "struct_item",
+            "enum_item",
+            "trait_item",
+            "type_item",
+        ] {
             for node in find_descendants_by_kind(&root_node, kind) {
                 if let Some(export) = self.pub_item_export(&node, source) {
                     exports.push(export);

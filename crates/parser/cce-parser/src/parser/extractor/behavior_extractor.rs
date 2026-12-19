@@ -369,7 +369,10 @@ fn demo(input: Option<i32>) -> Result<i32, ()> {
             code.push_str(&format!("    value += {}_MARKER;\n", i));
         }
         code.push_str("    value\n}\n");
-        assert!(code.len() > 4096, "fixture must exceed the capture threshold");
+        assert!(
+            code.len() > 4096,
+            "fixture must exceed the capture threshold"
+        );
 
         let tree = parser
             .parse_with_tree(&code, &Language::Rust)

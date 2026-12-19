@@ -169,13 +169,15 @@ mod tests {
         // several same-name candidates exist and no call-site shape is
         // available to pick a winner, so the collapsed-slot last-writer-wins
         // answer is no longer reachable.
-        assert!(resolve_single_call_binding(
-            &propagator,
-            Language::Kotlin,
-            "combine(x, y)",
-            &mut |_| None,
-        )
-        .is_none());
+        assert!(
+            resolve_single_call_binding(
+                &propagator,
+                Language::Kotlin,
+                "combine(x, y)",
+                &mut |_| None,
+            )
+            .is_none()
+        );
     }
 
     /// Same-name generic identity overloads across files must refine each

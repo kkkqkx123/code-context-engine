@@ -806,4 +806,55 @@ mod tests {
         assert_eq!(defaults.min_chunk_bm25_terms, 45);
         assert!(defaults.respect_boundaries);
     }
+
+    /// Two configurations carrying different estimators in one process
+    /// must keep pricing with their own estimator instance, in any call
+    /// order: no shared counting state may leak between them.
+    #[test]
+    fn coexisting_chunking_configs_keep_own_token_pricing() {
+        let text = "hello world this is a longer piece of code";
+        let dense = ChunkingConfig::default()
+            .with_token_estimator(Arc::new(TokenEstimator::new(1.0, 1.0)), 0);
+        let sparse = ChunkingConfig::default()
+            .with_token_estimator(Arc::new(TokenEstimator::new(1.0, 0.05)), 0);
+        // Interleave pricing in both orders; each configuration must
+        // agree with its own estimator every time.
+        for _ in 0..2 {
+            assert_eq!(
+                dense.cost(text, cce_types::ChunkPath::Embedding),
+                TokenEstimator::new(1.0, 1.0).estimate_text(text)
+            );
+            assert_eq!(
+                sparse.cost(text, cce_types::ChunkPath::Embedding),
+                TokenEstimator::new(1.0, 0.05).estimate_text(text)
+            );
+        }
+        let dense_cost = dense.cost(text, cce_types::ChunkPath::Embedding);
+        let sparse_cost = sparse.cost(text, cce_types::ChunkPath::Embedding);
+        assert!(
+            dense_cost > sparse_cost,
+            "dense estimator must price above sparse: {dense_cost} vs {sparse_cost}"
+        );
+        // The same tight limit fits under the sparse estimator's config
+        // but not under the dense one: budgets follow the carrying
+        // configuration, never a process-wide rule.
+        let tight_dense = ChunkingConfig {
+            max_tokens: sparse_cost,
+            ..dense.clone()
+        };
+        assert!(
+            !tight_dense
+                .budget(cce_types::ChunkPath::Embedding, false, 0)
+                .fits_hard(text)
+        );
+        let roomy_sparse = ChunkingConfig {
+            max_tokens: dense_cost,
+            ..sparse.clone()
+        };
+        assert!(
+            roomy_sparse
+                .budget(cce_types::ChunkPath::Embedding, false, 0)
+                .fits_hard(text)
+        );
+    }
 }

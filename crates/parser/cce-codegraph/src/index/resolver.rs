@@ -1523,25 +1523,26 @@ impl RelationResolver {
         // Grouped receiver-target index built once per file: entities are
         // visited in entity order within each name group, so the first
         // resolvable target wins exactly like the linear scan it replaces.
-        let targets: Vec<&String> = match cache.and_then(|cache| cache.receiver_targets_for(receiver_name)) {
-            Some(group) => group.iter().collect(),
-            None => parsed
-                .entities
-                .iter()
-                .filter(|entity| {
-                    entity.name == receiver_name
-                        && entity.kind == cce_types::entity::EntityKind::Variable
-                        && (entity.metadata.contains_key("call_target")
-                            || entity.metadata.contains_key("constructor_type"))
-                })
-                .filter_map(|entity| {
-                    entity
-                        .metadata
-                        .get("call_target")
-                        .or_else(|| entity.metadata.get("constructor_type"))
-                })
-                .collect(),
-        };
+        let targets: Vec<&String> =
+            match cache.and_then(|cache| cache.receiver_targets_for(receiver_name)) {
+                Some(group) => group.iter().collect(),
+                None => parsed
+                    .entities
+                    .iter()
+                    .filter(|entity| {
+                        entity.name == receiver_name
+                            && entity.kind == cce_types::entity::EntityKind::Variable
+                            && (entity.metadata.contains_key("call_target")
+                                || entity.metadata.contains_key("constructor_type"))
+                    })
+                    .filter_map(|entity| {
+                        entity
+                            .metadata
+                            .get("call_target")
+                            .or_else(|| entity.metadata.get("constructor_type"))
+                    })
+                    .collect(),
+            };
         for target in targets {
             let chain = crate::type_inference::cross_file::parse_call_chain(target);
             if chain.len() > 1 && chain.len() <= MAX_CHAIN_DEPTH {
@@ -1702,8 +1703,7 @@ impl RelationResolver {
                 // Stored targets may carry an argument list (`foo(a)`);
                 // compare against the stripped callee name.
                 let stripped = crate::type_inference::cross_file::split_call_target(target).0;
-                if stripped.rsplit(['.', ':', '/']).next().unwrap_or(&stripped)
-                    == dst_simple
+                if stripped.rsplit(['.', ':', '/']).next().unwrap_or(&stripped) == dst_simple
                     && let Some(ctx) = symbol_table.get_type_inference_context(&parsed.path)
                     && let Some(binding) = ctx.get_variable_type(&entity.name)
                     && !binding.type_name.is_empty()
@@ -2143,7 +2143,9 @@ impl RelationResolver {
             return Some(return_type);
         }
         self.lookup_inferred_receiver_type(receiver_name, &parsed.path, symbol_table, parsed, cache)
-            .or_else(|| self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table, cache))
+            .or_else(|| {
+                self.lookup_cross_file_receiver_type(receiver_name, parsed, symbol_table, cache)
+            })
             .or_else(|| {
                 // Fallback to entity_index lookup
                 let _ = entity_index;

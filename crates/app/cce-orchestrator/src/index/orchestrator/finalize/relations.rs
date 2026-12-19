@@ -694,8 +694,8 @@ impl IndexOrchestrator {
                                 // non-fatal: the next hot update falls back
                                 // to full reparsing.
                                 if let Some(spool) = ctx.relation_spool.as_mut()
-                                    && let Err(error) = spool
-                                        .retain_as_parse_cache(publication.relation_epoch)
+                                    && let Err(error) =
+                                        spool.retain_as_parse_cache(publication.relation_epoch)
                                 {
                                     tracing::warn!(
                                         epoch = publication.relation_epoch,

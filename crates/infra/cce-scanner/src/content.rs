@@ -80,10 +80,12 @@ pub async fn read_verified_utf8(
 /// the caller's wave byte budget; once exhausted, files simply fall
 /// back to the on-demand read. Hits are counted so the saving is
 /// observable in stage metrics.
+type RetainedEntries = HashMap<PathBuf, (String, Arc<Vec<u8>>)>;
+
 #[derive(Debug)]
 pub struct RetainedBytes {
     budget: u64,
-    entries: Mutex<HashMap<PathBuf, (String, Arc<Vec<u8>>)>>,
+    entries: Mutex<RetainedEntries>,
     total_bytes: AtomicU64,
     hits: AtomicU64,
 }

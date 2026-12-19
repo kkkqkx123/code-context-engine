@@ -105,7 +105,7 @@ impl CommunityOptions {
 
     fn sanitized_hub_percentile(self) -> Option<f64> {
         match self.hub_percentile {
-            Some(value) if value.is_finite() && value >= 0.0 && value < 100.0 => Some(value),
+            Some(value) if value.is_finite() && (0.0..100.0).contains(&value) => Some(value),
             _ => None,
         }
     }
@@ -430,7 +430,7 @@ pub fn remap_to_previous(
             (old, members)
         })
         .collect();
-    remapped.sort_by(|left, right| left.0.cmp(&right.0));
+    remapped.sort_by_key(|left| left.0);
     remapped.into_iter().map(|(_, group)| group).collect()
 }
 
@@ -728,10 +728,9 @@ fn multilevel_groups(
     groups
 }
 
-fn build_indexed_graph(
-    nodes: &[EntityId],
-    edges: &[(EntityId, EntityId, f32)],
-) -> (Vec<Vec<(usize, f64)>>, Vec<f64>, f64) {
+type IndexedGraph = (Vec<Vec<(usize, f64)>>, Vec<f64>, f64);
+
+fn build_indexed_graph(nodes: &[EntityId], edges: &[(EntityId, EntityId, f32)]) -> IndexedGraph {
     let mut position: HashMap<EntityId, usize> = HashMap::with_capacity(nodes.len());
     for (index, node) in nodes.iter().enumerate() {
         position.insert(*node, index);
@@ -962,10 +961,7 @@ fn compact_labels(assignment: &[usize]) -> Vec<usize> {
     compacted
 }
 
-fn aggregate_to_super(
-    compact: &[usize],
-    adjacency: &[Vec<(usize, f64)>],
-) -> (Vec<Vec<(usize, f64)>>, Vec<f64>, f64) {
+fn aggregate_to_super(compact: &[usize], adjacency: &[Vec<(usize, f64)>]) -> IndexedGraph {
     let mut max_community = 0usize;
     for community in compact {
         if *community > max_community {

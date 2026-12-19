@@ -63,8 +63,8 @@ impl ChunkUnit {
 /// The returned slice is always aligned to a character boundary. An empty
 /// prefix is returned when even the first character exceeds the limit; the
 /// caller decides whether that is a configuration error.
-/// Per-character token-estimate weights mirroring the heuristic in
-/// `estimate_tokens` with the estimator's own coefficients (ASCII fast
+/// Per-character token-estimate weights mirroring the estimator's
+/// heuristic counting with its own coefficients (ASCII fast
 /// path and mixed-text path have different control-character handling;
 /// both are replicated here so prefix costs computed from the table
 /// match whole-text estimates under the same estimator).
@@ -102,10 +102,10 @@ fn char_token_weight(ch: char, ascii_only: bool, estimator: &TokenEstimator) -> 
 /// each char end; otherwise the estimator's coefficients weight each
 /// char.
 fn token_cost_table(text: &str, estimator: &TokenEstimator) -> (Vec<usize>, Vec<f32>) {
-    if let Some(ends) = estimator.token_ends(text) {
-        if !ends.is_empty() {
-            return tokenizer_cost_table(text, &ends);
-        }
+    if let Some(ends) = estimator.token_ends(text)
+        && !ends.is_empty()
+    {
+        return tokenizer_cost_table(text, &ends);
     }
     let ascii_only = text.is_ascii();
     let mut bounds = Vec::with_capacity(text.len() + 1);
@@ -281,7 +281,7 @@ pub fn truncate_to_cost_with<'a>(
         // Retreat by interval ends while the real prefix is over the
         // limit; each step is one verification segmentation.
         while best > 0 && position_count(&text[..best]) > limit {
-            best = match prev_position_end(&positions, best) {
+            best = match prev_position_end(positions, best) {
                 Some(prev) if prev < best => {
                     let candidate = include_trailing_whitespace(text, prev);
                     if candidate < best {
@@ -296,7 +296,7 @@ pub fn truncate_to_cost_with<'a>(
         // Advance by interval ends while the next whole token still
         // fits; the first overshoot stops the walk.
         while best < text.len() {
-            let Some(next) = next_position_end(&positions, best) else {
+            let Some(next) = next_position_end(positions, best) else {
                 break;
             };
             let candidate = include_trailing_whitespace(text, next);

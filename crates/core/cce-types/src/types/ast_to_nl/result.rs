@@ -246,6 +246,7 @@ impl ConversionResult {
     }
 
     /// [`Self::new`] counting embedding tokens with `estimator`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_estimator(
         entity_id: crate::types::entity::EntityId,
         kind: crate::types::entity::EntityKind,
@@ -682,7 +683,7 @@ mod tests {
 
     #[test]
     fn test_token_caching() {
-        use cce_utils::token_estimation::estimate_tokens;
+        use cce_utils::token_estimation::TokenEstimator;
 
         // Test bm25_only - should only have word count, no tokens
         let bm25_text = "This is a test description for BM25";
@@ -708,7 +709,7 @@ mod tests {
             "test.rs".to_string(),
             embedding_text.to_string(),
         );
-        let expected_tokens = estimate_tokens(embedding_text);
+        let expected_tokens = TokenEstimator::default().estimate_text(embedding_text);
         assert_eq!(result.embedding_tokens, Some(expected_tokens));
         assert!(result.bm25_word_count.is_none());
 
@@ -727,13 +728,13 @@ mod tests {
         // Embedding path: token count only
         assert_eq!(
             result.embedding_tokens,
-            Some(estimate_tokens(embedding_text))
+            Some(TokenEstimator::default().estimate_text(embedding_text))
         );
     }
 
     #[test]
     fn test_append_index_context_raw_preserves_code_symbols() {
-        use cce_utils::token_estimation::estimate_tokens;
+        use cce_utils::token_estimation::TokenEstimator;
 
         let mut result = ConversionResult::new(
             EntityId(1),
@@ -779,7 +780,7 @@ mod tests {
         );
         assert_eq!(
             result.embedding_tokens,
-            Some(estimate_tokens(embedding_text))
+            Some(TokenEstimator::default().estimate_text(embedding_text))
         );
     }
 }

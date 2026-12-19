@@ -29,6 +29,7 @@ pub fn split_selector_list(raw: &str, lowercase: bool) -> BTreeSet<String> {
 ///
 /// Selector limits are clamped downstream by the package-wide truncation
 /// caps, so an oversized request degrades to a truncated flag.
+#[allow(clippy::too_many_arguments)]
 pub fn build_selection(
     sections: Option<String>,
     module_prefix: Option<String>,

@@ -222,9 +222,11 @@ fn run_once(
     );
     let (_bm25_dir, bm25) = make_bm25();
     let (_vector_dir, vector) = make_vector();
-    let mut batch = cce_config::BatchConfig::default();
-    batch.batch_stage_overlap = overlap;
-    batch.embedding_microbatch_concurrency = 1;
+    let batch = cce_config::BatchConfig {
+        batch_stage_overlap: overlap,
+        embedding_microbatch_concurrency: 1,
+        ..Default::default()
+    };
     let mut orchestrator = IndexOrchestrator::with_batch_config(1, batch)
         .expect("orchestrator")
         .with_metadata_store(make_metadata(rt))

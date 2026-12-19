@@ -29,14 +29,13 @@ fn chain_step_return_binding(
     method_name: &str,
     args: &[String],
 ) -> Option<TypeBinding> {
-    if !args.is_empty() {
-        if let Some(winner) =
+    if !args.is_empty()
+        && let Some(winner) =
             propagator.resolve_overload_by_name(method_name, args, language, &mut |arg| {
                 infer_arg_shape(ctx, language, arg)
             })
-        {
-            return Some(winner);
-        }
+    {
+        return Some(winner);
     }
     propagator.get_return_type_by_name(method_name)
 }
@@ -190,15 +189,13 @@ pub fn propagate_variable_types(
                                 if let Some(var_binding) = ctx.get_variable_type(&step.method_name)
                                 {
                                     current_binding = Some(var_binding.clone());
-                                } else if let Some(binding) =
-                                    chain_step_return_binding(
-                                        propagator,
-                                        ctx,
-                                        language,
-                                        &step.method_name,
-                                        &step.args,
-                                    )
-                                {
+                                } else if let Some(binding) = chain_step_return_binding(
+                                    propagator,
+                                    ctx,
+                                    language,
+                                    &step.method_name,
+                                    &step.args,
+                                ) {
                                     current_binding = Some(binding.clone());
                                 } else if let Some(binding) =
                                     propagator.get_field_type_by_name(&step.method_name)
@@ -240,15 +237,13 @@ pub fn propagate_variable_types(
                                         propagator.get_field_type_by_name(&step.method_name)
                                     {
                                         current_binding = Some(binding.clone());
-                                    } else if let Some(binding) =
-                                        chain_step_return_binding(
-                                            propagator,
-                                            ctx,
-                                            language,
-                                            &step.method_name,
-                                            &step.args,
-                                        )
-                                    {
+                                    } else if let Some(binding) = chain_step_return_binding(
+                                        propagator,
+                                        ctx,
+                                        language,
+                                        &step.method_name,
+                                        &step.args,
+                                    ) {
                                         current_binding = Some(binding.clone());
                                     } else {
                                         fully_resolved = false;

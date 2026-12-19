@@ -191,7 +191,12 @@ impl CrossFilePropagator {
     /// previous entries are removed first so the call is idempotent.
     /// Returns whether any existing return binding actually changed (or a
     /// new one appeared), so write-back rounds can detect a fixpoint.
-    pub fn insert_file(&self, file_path: &str, ctx: &ScopedTypeContext, entities: &[Entity]) -> bool {
+    pub fn insert_file(
+        &self,
+        file_path: &str,
+        ctx: &ScopedTypeContext,
+        entities: &[Entity],
+    ) -> bool {
         let normalized = normalize_project_path(file_path);
         let mut changed = false;
         // A fresh file needs no removal. Rebuilding collapsed name indexes
@@ -454,7 +459,7 @@ impl CrossFilePropagator {
             return candidates;
         };
         for arity in arities.iter() {
-            let Some(ids) = self.name_to_ids.get(&(name.to_string(), arity.clone())) else {
+            let Some(ids) = self.name_to_ids.get(&(name.to_string(), *arity)) else {
                 continue;
             };
             for entity_id in ids.iter() {
@@ -470,7 +475,7 @@ impl CrossFilePropagator {
                     entity_id: *entity_id,
                     return_binding: return_binding.clone(),
                     param_bindings,
-                    arity: arity.clone(),
+                    arity: *arity,
                 });
             }
         }

@@ -35,7 +35,7 @@ pub use process::{
 };
 
 pub mod token_estimation;
-pub use token_estimation::{TokenEstimator, estimate_tokens};
+pub use token_estimation::TokenEstimator;
 
 pub mod glob;
 pub use glob::Glob;

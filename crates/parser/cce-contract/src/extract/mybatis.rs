@@ -61,12 +61,12 @@ pub fn extract(source: &str, file: &str, batch: &mut FactBatch) {
     for captures in RESULT_MAP.captures_iter(source) {
         if let Some(attrs) = captures.get(1) {
             for attribute in ATTRIBUTE.captures_iter(attrs.as_str()) {
-                if attribute.get(1).map(|m| m.as_str()) == Some("type") {
-                    if let Some(raw) = attribute.get(2) {
-                        let (base, _) = split_generics(raw.as_str());
-                        if !base.is_empty() {
-                            result_map_types.push(base);
-                        }
+                if attribute.get(1).map(|m| m.as_str()) == Some("type")
+                    && let Some(raw) = attribute.get(2)
+                {
+                    let (base, _) = split_generics(raw.as_str());
+                    if !base.is_empty() {
+                        result_map_types.push(base);
                     }
                 }
             }
@@ -207,13 +207,8 @@ fn classify_access(operation: &str, keyword: &str, locked: bool) -> &'static str
                 "read"
             }
         }
-        "delete" => {
-            if keyword == "from" {
-                "write"
-            } else {
-                "read"
-            }
-        }
+        "delete" if keyword == "from" => "write",
+        "delete" => "read",
         _ => "read",
     }
 }

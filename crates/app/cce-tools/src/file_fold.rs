@@ -14,7 +14,7 @@ use thiserror::Error;
 use cce_parser::parser::coordinator::ParseCoordinator;
 use cce_parser::summary::{FileFolder, FoldMode as ParserFoldMode};
 use cce_types::language::{Language, LanguageInfo};
-use cce_utils::token_estimation::estimate_tokens;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Default fold budget when the caller omits `max_tokens`.
 pub const DEFAULT_FOLD_MAX_TOKENS: usize = 2000;
@@ -142,7 +142,7 @@ impl FileFoldTool {
             .unwrap_or(DEFAULT_FOLD_MAX_TOKENS)
             .clamp(1, MAX_FOLD_MAX_TOKENS);
         let mode = request.mode.unwrap_or_default();
-        let original_tokens = estimate_tokens(&request.text);
+        let original_tokens = TokenEstimator::default().estimate_text(&request.text);
         let language = Self::resolve_language(&request);
 
         if request.text.is_empty() {
@@ -232,7 +232,7 @@ impl FileFoldTool {
         original_tokens: usize,
     ) -> FileFoldResponse {
         let truncated = truncate_to_budget(text, budget);
-        let folded_tokens = estimate_tokens(&truncated);
+        let folded_tokens = TokenEstimator::default().estimate_text(&truncated);
         FileFoldResponse {
             folded_text: truncated,
             language: language.to_string(),
@@ -478,7 +478,7 @@ impl FileFoldTool {
 
 /// Truncate text so its token estimate fits the budget.
 fn truncate_to_budget(text: &str, budget: usize) -> String {
-    if estimate_tokens(text) <= budget {
+    if TokenEstimator::default().estimate_text(text) <= budget {
         return text.to_string();
     }
     let chars: Vec<char> = text.chars().collect();
@@ -487,7 +487,7 @@ fn truncate_to_budget(text: &str, budget: usize) -> String {
     while low < high {
         let mid = (low + high).div_ceil(2);
         let candidate: String = chars[..mid].iter().collect();
-        if estimate_tokens(&candidate) <= budget {
+        if TokenEstimator::default().estimate_text(&candidate) <= budget {
             low = mid;
         } else {
             high = mid - 1;

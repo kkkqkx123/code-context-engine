@@ -65,11 +65,7 @@ impl ExtractionContext {
         let config = ExtractionConfig::default();
         // tsconfig discovery is only meaningful for the JS import family.
         let ts_aliases = if is_js_family(language) {
-            TsconfigAliases::discover(
-                file_path
-                    .parent()
-                    .unwrap_or(Path::new(".")),
-            )
+            TsconfigAliases::discover(file_path.parent().unwrap_or(Path::new(".")))
         } else {
             None
         };
@@ -104,8 +100,10 @@ impl ExtractionContext {
                 // project-local path, not a relative navigation.
                 if let Some(aliases) = &self.ts_aliases
                     && !Self::is_relative_specifier(relative_path, language)
-                    && let Some(resolved) =
-                        aliases.resolve(relative_path, Path::new(&self.project_root.to_string_lossy().replace('\\', "/")))
+                    && let Some(resolved) = aliases.resolve(
+                        relative_path,
+                        Path::new(&self.project_root.to_string_lossy().replace('\\', "/")),
+                    )
                 {
                     return Some(resolved);
                 }
@@ -151,7 +149,10 @@ impl ExtractionContext {
             && !import_path.starts_with('.')
             && let Some(aliases) = &self.ts_aliases
             && aliases
-                .resolve(import_path, Path::new(&self.project_root.to_string_lossy().replace('\\', "/")))
+                .resolve(
+                    import_path,
+                    Path::new(&self.project_root.to_string_lossy().replace('\\', "/")),
+                )
                 .is_some()
         {
             return true;
@@ -724,16 +725,16 @@ impl ModulePathResolver {
                 // directory and compute the module path from there, so the
                 // `src` prefix does not leak into the module path. Files
                 // without a marker chain fall back to the path logic.
-                if let Some(top_package_dir) = Self::python_top_package_dir(&abs) {
-                    if let Ok(relative) = abs.strip_prefix(&top_package_dir) {
-                        let text = relative.to_string_lossy().replace('\\', "/");
-                        let module = text
-                            .trim_end_matches(".py")
-                            .trim_end_matches("/__init__")
-                            .replace('/', ".");
-                        if !module.is_empty() {
-                            return Some(module);
-                        }
+                if let Some(top_package_dir) = Self::python_top_package_dir(&abs)
+                    && let Ok(relative) = abs.strip_prefix(&top_package_dir)
+                {
+                    let text = relative.to_string_lossy().replace('\\', "/");
+                    let module = text
+                        .trim_end_matches(".py")
+                        .trim_end_matches("/__init__")
+                        .replace('/', ".");
+                    if !module.is_empty() {
+                        return Some(module);
                     }
                 }
             }
@@ -744,7 +745,8 @@ impl ModulePathResolver {
 
     /// Declared package/crate/module name owning a file, when the
     /// project's manifests declare one below the root.
-    pub fn package_name(&self, file_path: &Path, language: Language) -> Option<String> {        let abs = self.absolute(file_path);
+    pub fn package_name(&self, file_path: &Path, language: Language) -> Option<String> {
+        let abs = self.absolute(file_path);
         match language {
             Language::Rust => self.nearest_cargo_crate(&abs).map(|(_, name)| name),
             Language::Go => self.nearest_go_module(&abs).map(|(_, name)| name),
@@ -753,15 +755,14 @@ impl ModulePathResolver {
                 // nearest Maven POM or Gradle settings file; a manifest
                 // without one falls back to the path logic.
                 for dir in self.ancestors(&abs) {
-                    if dir.join("pom.xml").is_file() {
-                        if let Some(name) = read_pom_artifact_id(&dir.join("pom.xml")) {
-                            return Some(name);
-                        }
+                    if dir.join("pom.xml").is_file()
+                        && let Some(name) = read_pom_artifact_id(&dir.join("pom.xml"))
+                    {
+                        return Some(name);
                     }
                     for settings in ["settings.gradle", "settings.gradle.kts"] {
                         if dir.join(settings).is_file()
-                            && let Some(name) =
-                                read_gradle_root_project_name(&dir.join(settings))
+                            && let Some(name) = read_gradle_root_project_name(&dir.join(settings))
                         {
                             return Some(name);
                         }

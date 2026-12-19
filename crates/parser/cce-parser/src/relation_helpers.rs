@@ -426,7 +426,8 @@ mod tests {
 
         let separate_table = extract_imports_with_registry(&tree, source, &language, None, "")
             .expect("separate import extraction succeeds");
-        let separate_reexports = extract_reexports_with_registry(&tree, source, &language, None, "");
+        let separate_reexports =
+            extract_reexports_with_registry(&tree, source, &language, None, "");
 
         let (combined_result, combined_reexports) =
             extract_imports_and_reexports_with_registry(&tree, source, &language, None, "");

@@ -53,8 +53,7 @@ impl XmlPipeline {
         mut self,
         estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
     ) -> Self {
-        self.grouper =
-            std::mem::replace(&mut self.grouper, XmlGrouper::new()).with_token_estimator(estimator);
+        self.grouper = std::mem::take(&mut self.grouper).with_token_estimator(estimator);
         self
     }
 }

@@ -6,16 +6,6 @@
 
 pub use llm_suite_token::estimation::{SYMBOL_FACTOR, TokenEstimator};
 
-/// Estimate tokens with the coefficient-default estimator.
-///
-/// Retained for callers without a resolved embedding model. Paths that
-/// own a model configuration count with their assembled estimator
-/// instance instead of any process-wide state, so two projects with
-/// different tokenizers in one process never contaminate each other.
-pub fn estimate_tokens(text: &str) -> usize {
-    TokenEstimator::default().estimate_text(text)
-}
-
 /// Deterministic fingerprint of an estimator's counting rule: every
 /// coefficient bit pattern, the fixed overheads, and the resolved
 /// tokenizer identity (absent for the coefficient heuristic).
@@ -172,13 +162,13 @@ mod tests {
 
     #[test]
     fn test_empty_text() {
-        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(TokenEstimator::default().estimate_text(""), 0);
     }
 
     #[test]
     fn test_ascii_text() {
         let text = "Hello World";
-        let tokens = estimate_tokens(text);
+        let tokens = TokenEstimator::default().estimate_text(text);
         assert!((2..=4).contains(&tokens), "tokens: {}", tokens);
     }
 

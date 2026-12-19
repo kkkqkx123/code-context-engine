@@ -156,10 +156,7 @@ mod tests {
     #[test]
     fn test_extract_keywords_with_overflow_counts_dropped() {
         // `findAt` yields two keyword forms; a cap of 1 drops one.
-        let config = Bm25GeneratorConfig {
-            max_keywords: 1,
-            ..Default::default()
-        };
+        let config = Bm25GeneratorConfig { max_keywords: 1 };
         let generator = Bm25Generator::with_config(&config);
         let entity = GroupedEntity {
             id: EntityId(1),

@@ -3,7 +3,8 @@
 //! Evaluates the quality and completeness of documentation comments
 //! to adjust summary generation strategies accordingly.
 
-use cce_utils::{clean_comment_markers, estimate_tokens};
+use cce_utils::clean_comment_markers;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Quality assessment result for a documentation comment
 #[derive(Debug, Clone, Default)]
@@ -45,7 +46,7 @@ impl DocCommentQuality {
         }
 
         // Step 2: Use token estimation for language-agnostic length evaluation
-        let length = estimate_tokens(&cleaned_doc);
+        let length = TokenEstimator::default().estimate_text(&cleaned_doc);
         let is_detailed = length >= Self::DETAILED_TOKEN_THRESHOLD;
 
         // Check for parameter documentation

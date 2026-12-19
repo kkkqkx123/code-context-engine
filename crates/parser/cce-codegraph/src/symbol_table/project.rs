@@ -734,7 +734,11 @@ impl ProjectSymbolTable {
     }
 
     /// Get an overload set for a given owner and method.
-    pub fn get_overload_set(&self, owner_type: &str, method_name: &str) -> Option<Arc<OverloadSet>> {
+    pub fn get_overload_set(
+        &self,
+        owner_type: &str,
+        method_name: &str,
+    ) -> Option<Arc<OverloadSet>> {
         self.ensure_overload_sets();
         self.overload_sets
             .get(&(owner_type.to_string(), method_name.to_string()))

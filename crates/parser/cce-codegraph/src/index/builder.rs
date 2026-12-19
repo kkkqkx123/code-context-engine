@@ -883,11 +883,7 @@ impl DiskRelationBuilder {
     }
 
     /// Apply a prepared file's registration inputs to the build store.
-    pub fn apply_file_entities(
-        &self,
-        file: &cce_types::ParsedFile,
-        prepared: PreparedFileCore,
-    ) {
+    pub fn apply_file_entities(&self, file: &cce_types::ParsedFile, prepared: PreparedFileCore) {
         self.make_file_processor()
             .apply_prepared_file_core(file, prepared);
     }

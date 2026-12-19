@@ -139,8 +139,8 @@ fn main() {
                     let etoks = cce_text::MixedTokenizer::new()
                         .tokenize(&bench.embedding.texts[i])
                         .len();
-                    let est =
-                        cce_utils::token_estimation::estimate_tokens(&bench.embedding.texts[i]);
+                    let est = cce_utils::token_estimation::TokenEstimator::default()
+                        .estimate_text(&bench.embedding.texts[i]);
                     let hit = c.start_line <= b && c.end_line >= a;
                     let ranges: Vec<String> = c
                         .source_ranges

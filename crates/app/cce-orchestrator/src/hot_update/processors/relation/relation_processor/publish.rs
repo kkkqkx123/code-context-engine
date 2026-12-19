@@ -64,10 +64,8 @@ impl RelationUpdateProcessor {
         // Dependents parsed during any attempt, keyed by project-relative
         // path: the map outlives the retry loop so a CAS conflict reuses the
         // already-parsed files (re-validated by hash) instead of reparsing.
-        let mut reparsed_dependents: HashMap<
-            String,
-            (cce_types::ParsedFile, Option<String>),
-        > = HashMap::new();
+        let mut reparsed_dependents: HashMap<String, (cce_types::ParsedFile, Option<String>)> =
+            HashMap::new();
 
         for attempt in 0..MAX_RETRIES {
             if attempt > 0 {
@@ -210,8 +208,7 @@ impl RelationUpdateProcessor {
             // Unchanged dependents left by the last full build load from the
             // retained parse input cache (hash-validated) instead of being
             // reparsed either.
-            let parse_cache =
-                crate::index::ParseInputCache::open_newest(&project_root, project_id);
+            let parse_cache = crate::index::ParseInputCache::open_newest(&project_root, project_id);
             let mut reusable: Vec<(String, cce_types::ParsedFile)> = Vec::new();
             let mut cache_hits: Vec<(String, cce_types::ParsedFile, String)> = Vec::new();
             let mut to_parse: Vec<String> = Vec::new();
@@ -347,8 +344,7 @@ impl RelationUpdateProcessor {
             for result in results {
                 match result {
                     Ok((dependent, parsed, content_hash)) => {
-                        reparsed_dependents
-                            .insert(dependent, (parsed.clone(), content_hash));
+                        reparsed_dependents.insert(dependent, (parsed.clone(), content_hash));
                         parsed_files.push(parsed);
                     }
                     Err(e) => return Err(e),

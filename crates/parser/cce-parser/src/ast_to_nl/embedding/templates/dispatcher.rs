@@ -58,8 +58,7 @@ impl GroupTemplateDispatcher {
         estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
     ) -> Self {
         self.regular_template =
-            std::mem::replace(&mut self.regular_template, RegularGroupTemplate::new())
-                .with_token_estimator(estimator);
+            std::mem::take(&mut self.regular_template).with_token_estimator(estimator);
         self
     }
 

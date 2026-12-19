@@ -75,7 +75,7 @@ pub fn trim_allocator_pages() -> bool {
         // and is async-signal-safe to call from worker threads between
         // batches. Documented in `docs/archive/unsafe.md`.
         let trimmed = unsafe { libc::malloc_trim(0) };
-        return trimmed != 0;
+        trimmed != 0
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -100,7 +100,7 @@ pub fn filesystem_available_bytes(path: &std::path::Path) -> std::io::Result<u64
     if result != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+    Ok(stat.f_bavail * stat.f_frsize)
 }
 
 /// Total physical memory in bytes from `/proc/meminfo`.

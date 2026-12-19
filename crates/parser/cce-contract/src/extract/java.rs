@@ -148,17 +148,17 @@ pub fn extract(source: &str, file: &str, config: &SemanticConfig, batch: &mut Fa
             FactPayload::Type(fact),
         ));
 
-        if class_has_mapping(&class_annotations) {
-            if let Some(route) = route_fact(name, "", true, &class_annotations, config) {
-                batch.push(SemanticFact::new(
-                    format!("route:{file}:{name}::class"),
-                    FactKind::Route,
-                    file,
-                    index.span(whole.start(), open_brace),
-                    Confidence::Extracted,
-                    FactPayload::Route(route),
-                ));
-            }
+        if class_has_mapping(&class_annotations)
+            && let Some(route) = route_fact(name, "", true, &class_annotations, config)
+        {
+            batch.push(SemanticFact::new(
+                format!("route:{file}:{name}::class"),
+                FactKind::Route,
+                file,
+                index.span(whole.start(), open_brace),
+                Confidence::Extracted,
+                FactPayload::Route(route),
+            ));
         }
 
         let class_depth = enclosing_brace_depth(&clean, open_brace);
@@ -209,6 +209,7 @@ fn parse_super_types(header: &str) -> Vec<String> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_methods(
     clean: &str,
     file: &str,
@@ -255,24 +256,23 @@ fn extract_methods(
             .unwrap_or(whole.end());
         let span: Span = index.span(whole.start(), end);
         let mut emitted = false;
-        if class_has_mapping(&method_annotations) {
-            if let Some(mut route) =
+        if class_has_mapping(&method_annotations)
+            && let Some(mut route) =
                 route_fact(owner, method_name, false, &method_annotations, config)
-            {
-                route.request_type = request_body_type(&clean[name_match.end()..open_brace]);
-                route.response_type = found
-                    .get(1)
-                    .and_then(|return_type| contract_type_name(return_type.as_str()));
-                batch.push(SemanticFact::new(
-                    format!("route:{file}:{owner}::{method_name}"),
-                    FactKind::Route,
-                    file,
-                    span,
-                    Confidence::Extracted,
-                    FactPayload::Route(route),
-                ));
-                emitted = true;
-            }
+        {
+            route.request_type = request_body_type(&clean[name_match.end()..open_brace]);
+            route.response_type = found
+                .get(1)
+                .and_then(|return_type| contract_type_name(return_type.as_str()));
+            batch.push(SemanticFact::new(
+                format!("route:{file}:{owner}::{method_name}"),
+                FactKind::Route,
+                file,
+                span,
+                Confidence::Extracted,
+                FactPayload::Route(route),
+            ));
+            emitted = true;
         }
         let body = &clean[open_brace..end.max(open_brace)];
         let channels = channel_facts(owner, method_name, &method_annotations, body);
@@ -284,7 +284,7 @@ fn extract_methods(
                 ),
                 FactKind::Channel,
                 file,
-                span.clone(),
+                span,
                 Confidence::Extracted,
                 FactPayload::Channel(channel),
             ));
@@ -339,18 +339,18 @@ fn channel_facts(
         }
     }
     for pattern in [&*MQ_EXCHANGE_SEND, &*MQ_TOPIC_SEND] {
-        if let Some(captures) = pattern.captures(body) {
-            if let Some(key) = captures.get(1) {
-                let key = key.as_str().trim();
-                if !key.is_empty() {
-                    out.push(ChannelFact {
-                        channel_kind: "mq".to_string(),
-                        key: key.to_string(),
-                        owner: owner.to_string(),
-                        method: method.to_string(),
-                        detail: Some("publish".to_string()),
-                    });
-                }
+        if let Some(captures) = pattern.captures(body)
+            && let Some(key) = captures.get(1)
+        {
+            let key = key.as_str().trim();
+            if !key.is_empty() {
+                out.push(ChannelFact {
+                    channel_kind: "mq".to_string(),
+                    key: key.to_string(),
+                    owner: owner.to_string(),
+                    method: method.to_string(),
+                    detail: Some("publish".to_string()),
+                });
             }
         }
     }
@@ -431,6 +431,7 @@ fn contract_type_name(raw: &str) -> Option<String> {
     Some(simple.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_fields(
     clean: &str,
     file: &str,

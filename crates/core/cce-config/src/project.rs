@@ -987,13 +987,14 @@ impl Validate for ProjectRelationPatch {
                 "must be greater than 0",
             ));
         }
-        if let Some(semantic) = &self.semantic {
-            if semantic.enabled != Some(false) && semantic.max_facts_per_file == Some(0) {
-                errors.push(ConfigValidationError::invalid_field(
-                    "semantic.max_facts_per_file",
-                    "must be greater than 0 when semantic extraction is enabled",
-                ));
-            }
+        if let Some(semantic) = &self.semantic
+            && semantic.enabled != Some(false)
+            && semantic.max_facts_per_file == Some(0)
+        {
+            errors.push(ConfigValidationError::invalid_field(
+                "semantic.max_facts_per_file",
+                "must be greater than 0 when semantic extraction is enabled",
+            ));
         }
         if let Some(0) = self.max_call_depth
             && self.index.as_ref().and_then(|index| index.enabled) != Some(false)

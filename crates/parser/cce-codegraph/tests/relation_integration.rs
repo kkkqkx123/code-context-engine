@@ -310,7 +310,11 @@ fn test_local_edge_clone_filter_matches_cross_file_semantics() {
         create_entity(2, EntityKind::Variable, "value", 0, 10),
     ];
 
-    let raw_relations = vec![make_raw_relation(0, "value.clone", RelationType::DirectCall)];
+    let raw_relations = vec![make_raw_relation(
+        0,
+        "value.clone",
+        RelationType::DirectCall,
+    )];
 
     let parsed = make_parsed_file(
         Language::Rust,

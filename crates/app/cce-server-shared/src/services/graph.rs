@@ -197,7 +197,7 @@ impl CommunityOptionsSpec {
                 1.0
             },
             hub_percentile: match self.hub_percentile {
-                Some(value) if value.is_finite() && value >= 0.0 && value < 100.0 => Some(value),
+                Some(value) if value.is_finite() && (0.0..100.0).contains(&value) => Some(value),
                 _ => None,
             },
             ..GraphCommunityOptions::default()

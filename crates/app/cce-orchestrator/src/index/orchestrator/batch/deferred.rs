@@ -20,6 +20,7 @@ use crate::index::orchestrator::batch::result::{BatchAction, BatchResult, classi
 use crate::index_state::{IndexPhase, ModuleType, ModuleUpdateState, TrackerFailure};
 
 impl IndexOrchestrator {
+    #[allow(clippy::too_many_arguments)]
     async fn commit_deferred_writes(
         &self,
         ctx: &mut FullIndexContext,

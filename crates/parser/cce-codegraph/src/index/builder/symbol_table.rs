@@ -413,7 +413,8 @@ impl<'a> SymbolBuildSession<'a> {
 
         let package = self.package_for(project_symbols, file);
         for ((normalized_file, entity_id), info) in overload_entries {
-            self.overload_infos.insert((normalized_file, entity_id), info);
+            self.overload_infos
+                .insert((normalized_file, entity_id), info);
         }
 
         if let Some(store) = &self.local_symbols {
@@ -570,10 +571,7 @@ impl SymbolTableBuilder {
     /// so the resolution pass can reuse the index instead of rebuilding it;
     /// misses (hot-update sparse builds and side paths without a view) fall
     /// back to on-the-fly construction.
-    pub fn persisted_type_index(
-        &self,
-        path: &str,
-    ) -> Option<crate::symbol_table::TypeMemberIndex> {
+    pub fn persisted_type_index(&self, path: &str) -> Option<crate::symbol_table::TypeMemberIndex> {
         self.build_view
             .as_ref()
             .and_then(|view| view.module_type_index(path))

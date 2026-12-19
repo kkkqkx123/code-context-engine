@@ -30,7 +30,7 @@
 //! ```
 
 use cce_types::{Entity, EntityKind, ParsedFile};
-use cce_utils::token_estimation::estimate_tokens;
+use cce_utils::token_estimation::TokenEstimator;
 
 /// Represents a folded section of code
 #[derive(Debug, Clone)]
@@ -96,9 +96,10 @@ pub struct FoldedContent {
 
 impl FoldedContent {
     /// Create new folded content
-    pub fn new(content: String, sections: Vec<FoldedSection>) -> Self {
-        // Use precise token estimation supporting mixed-language text
-        let estimated_tokens = estimate_tokens(&content);
+    pub fn new(content: String, sections: Vec<FoldedSection>, estimator: &TokenEstimator) -> Self {
+        // Price with the folder's assembled estimator so folding
+        // decisions and the reported estimate share one counting rule.
+        let estimated_tokens = estimator.estimate_text(&content);
 
         Self {
             content,
@@ -232,7 +233,7 @@ impl FileFolder {
         let section_lines = self.format_section_lines(&sections);
         let content = Self::assemble_content(&prefix_lines, &section_lines);
 
-        let mut folded = FoldedContent::new(content, sections);
+        let mut folded = FoldedContent::new(content, sections, &self.token_estimator);
 
         // Apply token limit if exceeded
         if folded.estimated_tokens > self.config.max_tokens {

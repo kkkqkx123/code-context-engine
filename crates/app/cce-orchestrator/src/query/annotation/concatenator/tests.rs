@@ -151,11 +151,11 @@ fn standalone_cost(code: &str, name: &str, rel: &str, path: &str) -> usize {
     } else {
         format!("<unit rel=\"{rel}\" location=\"{path}:1-3\">")
     };
-    TokenEstimator::estimate(code)
+    TokenEstimator::default().estimate_text(code)
         + 1
-        + TokenEstimator::estimate(&open)
+        + TokenEstimator::default().estimate_text(&open)
         + 1
-        + TokenEstimator::estimate("</unit>")
+        + TokenEstimator::default().estimate_text("</unit>")
         + 1
 }
 
@@ -216,12 +216,12 @@ async fn test_oversized_segment_becomes_reference() {
         "src/huge.rs",
         1,
         200,
-        TokenEstimator::estimate(&huge_code),
+        TokenEstimator::default().estimate_text(&huge_code),
         DowngradeReason::OverLimit,
     );
     // Reference segments render no file tag in the single-file estimate;
     // selection counts the tag only.
-    let primary_reference_cost = TokenEstimator::estimate(&primary_reference) + 1;
+    let primary_reference_cost = TokenEstimator::default().estimate_text(&primary_reference) + 1;
     let limit = tiny_cost + primary_reference_cost + 2;
 
     let config = RelationAnnotationConfig {
@@ -310,7 +310,7 @@ async fn test_omitted_size_counts_markers() {
     let end = tail.find('"').expect("magnitude end");
     let omitted: usize = tail[..end].trim().parse().expect("magnitude number");
     // The reported magnitude covers code plus fragment tags.
-    assert!(omitted > TokenEstimator::estimate(low_code));
+    assert!(omitted > TokenEstimator::default().estimate_text(low_code));
 }
 
 #[tokio::test]
@@ -440,11 +440,12 @@ async fn test_xml_style_omitted_tag() {
     let primary_code = "fn main() {}";
     // Mirror of the XML cost keeps the budget tight so the
     // expansion is dropped and reported through the omission tag.
-    let budget = TokenEstimator::estimate(primary_code)
+    let budget = TokenEstimator::default().estimate_text(primary_code)
         + 1
-        + TokenEstimator::estimate("<unit name=\"main\" location=\"src/main.rs:1-1\">")
+        + TokenEstimator::default()
+            .estimate_text("<unit name=\"main\" location=\"src/main.rs:1-1\">")
         + 1
-        + TokenEstimator::estimate("</unit>")
+        + TokenEstimator::default().estimate_text("</unit>")
         + 1;
     let config = RelationAnnotationConfig {
         max_annotated_length: budget,

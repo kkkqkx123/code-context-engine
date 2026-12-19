@@ -398,7 +398,7 @@ fn wiki_path_within_respects_component_boundaries() {
 
 #[test]
 fn manifest_language_stats_follow_selection_not_payload_switch() {
-    let languages = vec!["rust", "rust", "typescript"];
+    let languages = ["rust", "rust", "typescript"];
     let stats = count_selected_languages(languages.iter().copied());
     assert_eq!(stats.get("rust"), Some(&2));
     assert_eq!(stats.get("typescript"), Some(&1));
