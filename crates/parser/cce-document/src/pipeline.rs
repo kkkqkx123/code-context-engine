@@ -522,9 +522,10 @@ fn inject_terminology(
         per_entity,
         config.glossary_max_entries,
         InjectionLimits {
-            bm25: config.limit(ChunkPath::Bm25),
-            embedding: config.limit(ChunkPath::Embedding),
+            bm25: config.content_hard_limit(ChunkPath::Bm25),
+            embedding: config.content_hard_limit(ChunkPath::Embedding),
         },
+        config.token_estimator(),
     );
     // `GlossaryScope::Entity` is meaningless without entity ids, but the
     // configuration still carries the scope. Documents always expand per
@@ -541,7 +542,7 @@ fn enforce_document_hard_limit(
     has_vocabulary: bool,
 ) -> Result<(), ParseError> {
     for chunk in chunks {
-        let limit = config.limit(chunk.path);
+        let limit = config.content_hard_limit(chunk.path);
         let actual = config.cost(&chunk.text, chunk.path);
         if limit > 0 && actual > limit {
             let reserve = if has_vocabulary {

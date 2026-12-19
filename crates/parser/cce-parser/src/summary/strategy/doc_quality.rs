@@ -33,7 +33,9 @@ impl DocCommentQuality {
     /// 2. Estimates token count for language-agnostic length evaluation
     /// 3. Checks for structured documentation patterns
     /// 4. Applies bonuses for valuable content (examples, params) and penalties for TODO/FIXME
-    pub fn evaluate(doc: &str) -> Self {
+    /// Evaluate the quality of a documentation comment with an explicit
+    /// estimator so session pricing follows the owning model.
+    pub fn evaluate_with(doc: &str, estimator: &TokenEstimator) -> Self {
         if doc.is_empty() {
             return Self::default();
         }
@@ -46,7 +48,7 @@ impl DocCommentQuality {
         }
 
         // Step 2: Use token estimation for language-agnostic length evaluation
-        let length = TokenEstimator::default().estimate_text(&cleaned_doc);
+        let length = estimator.estimate_text(&cleaned_doc);
         let is_detailed = length >= Self::DETAILED_TOKEN_THRESHOLD;
 
         // Check for parameter documentation
@@ -182,7 +184,7 @@ mod tests {
 
     #[test]
     fn test_evaluate_empty() {
-        let quality = DocCommentQuality::evaluate("");
+        let quality = DocCommentQuality::evaluate_with("", &TokenEstimator::default());
         assert_eq!(quality.quality_score, 0.0);
         assert!(!quality.is_detailed);
     }
@@ -190,7 +192,7 @@ mod tests {
     #[test]
     fn test_evaluate_simple() {
         let doc = "Returns the sum of two numbers.";
-        let quality = DocCommentQuality::evaluate(doc);
+        let quality = DocCommentQuality::evaluate_with(doc, &TokenEstimator::default());
         assert!(!quality.is_detailed);
         assert!(quality.quality_score > 0.0);
     }
@@ -215,7 +217,7 @@ let result = checked_add(5, 3);
 assert_eq!(result, Some(8));
 ```
 "#;
-        let quality = DocCommentQuality::evaluate(doc);
+        let quality = DocCommentQuality::evaluate_with(doc, &TokenEstimator::default());
         assert!(quality.is_detailed);
         assert!(quality.has_param_docs);
         assert!(quality.has_return_doc);
@@ -236,7 +238,7 @@ FIXME: Handle edge cases
 * `a` - First number
 * `b` - Second number
 "#;
-        let quality = DocCommentQuality::evaluate(doc);
+        let quality = DocCommentQuality::evaluate_with(doc, &TokenEstimator::default());
         assert!(quality.is_detailed);
         assert!(quality.has_param_docs);
         assert!(quality.has_todo_fixme);
@@ -253,7 +255,7 @@ FIXME: Handle edge cases
 let x = my_function(42);
 ```
 "#;
-        let quality = DocCommentQuality::evaluate(doc);
+        let quality = DocCommentQuality::evaluate_with(doc, &TokenEstimator::default());
         assert!(!quality.is_detailed); // Too short
         // has_examples assertion removed - examples still used for score calculation
         // Examples give good bonus even for short docs

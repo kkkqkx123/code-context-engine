@@ -173,9 +173,14 @@ impl ImportanceDecision {
     ///
     /// Returns aggregate quality statistics including coverage ratio and quality scores.
     ///
+    /// Calculate documentation quality with an explicit token estimator.
+    ///
     /// Note: documentation_ratio is calculated as (well_documented_entities / total_public_entities),
     /// not just among entities that have documentation.
-    fn calculate_documentation_quality(parsed_file: &ParsedFile) -> AggregateQuality {
+    fn calculate_documentation_quality_with(
+        parsed_file: &ParsedFile,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
+    ) -> AggregateQuality {
         use crate::summary::strategy::categorization::is_entity_public;
 
         let public_entities: Vec<_> = parsed_file
@@ -196,7 +201,7 @@ impl ImportanceDecision {
         let qualities: Vec<DocCommentQuality> = public_entities
             .iter()
             .filter_map(|e| e.doc_comment.as_ref())
-            .map(|doc| DocCommentQuality::evaluate(doc))
+            .map(|doc| DocCommentQuality::evaluate_with(doc, estimator))
             .collect();
 
         // Calculate aggregate with awareness of total public entities
@@ -221,6 +226,22 @@ impl ImportanceDecision {
         processing_result: &ProcessingResult,
         config: &SummaryConfig,
     ) -> GenerationDecision {
+        Self::determine_generation_strategy_with_estimator(
+            parsed_file,
+            processing_result,
+            config,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        )
+    }
+
+    /// Determine generation strategy pricing documentation quality with an
+    /// explicit token estimator.
+    pub fn determine_generation_strategy_with_estimator(
+        parsed_file: &ParsedFile,
+        processing_result: &ProcessingResult,
+        config: &SummaryConfig,
+        estimator: &cce_utils::token_estimation::TokenEstimator,
+    ) -> GenerationDecision {
         match config.strategy {
             SummaryStrategy::RuleBased => GenerationDecision::RuleOnly,
             SummaryStrategy::Minimal => GenerationDecision::RuleOnly,
@@ -232,7 +253,8 @@ impl ImportanceDecision {
                 }
 
                 // Calculate documentation quality (new approach)
-                let doc_quality = Self::calculate_documentation_quality(parsed_file);
+                let doc_quality =
+                    Self::calculate_documentation_quality_with(parsed_file, estimator);
 
                 // High quality documentation coverage - use rule-based
                 // This considers both coverage ratio AND quality score
@@ -396,7 +418,10 @@ mod tests {
             parsed_file.add_entity(entity);
         }
 
-        let quality = ImportanceDecision::calculate_documentation_quality(&parsed_file);
+        let quality = ImportanceDecision::calculate_documentation_quality_with(
+            &parsed_file,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        );
 
         // Should track total public entities
         assert_eq!(quality.total_entities, 10);

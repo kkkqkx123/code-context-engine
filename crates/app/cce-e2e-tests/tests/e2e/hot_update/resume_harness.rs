@@ -1297,8 +1297,7 @@ impl HotUpdateHarness {
     /// default-configured file processor).
     pub fn bm25_marker_for_content(&self, content: &[u8]) -> String {
         use cce_orchestrator::hot_update::progress::module_input_fingerprint;
-        let chunking_config = AstToNlConfig::default().chunking.clone();
-        let chunking_fp = hash_serializable(&chunking_config);
+        let chunking_fp = AstToNlConfig::default().chunking.fingerprint();
         module_input_fingerprint(&chunking_fp, &cce_utils::hash::calculate_hash(content))
     }
 
@@ -1306,8 +1305,7 @@ impl HotUpdateHarness {
     /// BM25 marker: chunking configuration + content hash).
     pub fn embedding_marker_for_content(&self, content: &[u8]) -> String {
         use cce_orchestrator::hot_update::progress::module_input_fingerprint;
-        let chunking_config = AstToNlConfig::default().chunking.clone();
-        let chunking_fp = hash_serializable(&chunking_config);
+        let chunking_fp = AstToNlConfig::default().chunking.fingerprint();
         module_input_fingerprint(&chunking_fp, &cce_utils::hash::calculate_hash(content))
     }
 

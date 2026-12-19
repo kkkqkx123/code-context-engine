@@ -6,12 +6,14 @@
 //! injection must use the same unit as the limit they are checked against,
 //! otherwise a text can pass one check and fail the other.
 
+use std::sync::LazyLock;
+
 use cce_utils::token_estimation::TokenEstimator;
 
 /// Coefficient estimator used by the no-config entry points. Paths that
 /// own a resolved embedding model pass their estimator explicitly through
 /// the `*_with` variants instead of reading process-wide state.
-static DEFAULT_ESTIMATOR: TokenEstimator = TokenEstimator::new(1.0, 0.25);
+static DEFAULT_ESTIMATOR: LazyLock<TokenEstimator> = LazyLock::new(TokenEstimator::default);
 
 use crate::segment::{segment_text, shared_jieba};
 
@@ -263,7 +265,9 @@ pub fn truncate_to_cost_with<'a>(
     let mut best = match unit {
         ChunkUnit::Tokens => {
             let (bounds, cum) = token_cost_table(text, estimator);
-            let fit_chars = cum.partition_point(|&c| c.round() as usize <= limit);
+            let fit_chars = cum
+                .partition_point(|&c| c.round() as usize <= limit)
+                .saturating_sub(1);
             bounds[fit_chars.min(bounds.len() - 1)]
         }
         ChunkUnit::Terms => {
@@ -319,8 +323,10 @@ pub fn truncate_to_cost_with<'a>(
         return &text[..best];
     }
 
-    // Tokens: the table already follows the same estimator, so the
-    // char-wise correction only absorbs rounding at the boundary.
+    // Tokens: the table proposal lands on the last fitting char
+    // boundary; verification absorbs f32 grouping differences between
+    // the per-char table and whole-text estimation (and tokenizer
+    // rounding at the final partial token).
     while best > 0 && unit.cost_with(&text[..best], estimator) > limit {
         best = prev_char_boundary(text, best);
     }
@@ -434,7 +440,8 @@ pub fn suffix_start_for_cost_with(
         return start;
     }
 
-    // Tokens: boundary correction under the same estimator.
+    // Tokens: boundary correction under the same estimator; suffix
+    // subtraction can differ from a standalone f32 accumulation.
     while start < text.len() && unit.cost_with(&text[start..], estimator) > limit {
         start = next_char_boundary(text, start);
     }
@@ -491,7 +498,9 @@ pub fn split_to_fit_with(
             while start_char < n_chars {
                 let base = cum[start_char];
                 let mut end_char = start_char
-                    + cum[start_char..].partition_point(|&c| (c - base).round() as usize <= limit);
+                    + cum[start_char..]
+                        .partition_point(|&c| (c - base).round() as usize <= limit)
+                        .saturating_sub(1);
                 if end_char <= start_char {
                     end_char = start_char + 1;
                 }
@@ -511,7 +520,10 @@ pub fn split_to_fit_with(
                     end = next;
                 }
                 ranges.push((start, end));
-                start_char = text[..end].chars().count();
+                end_char = bounds
+                    .binary_search(&end)
+                    .unwrap_or_else(|_| text[..end].chars().count());
+                start_char = end_char;
             }
         }
         ChunkUnit::Terms => {

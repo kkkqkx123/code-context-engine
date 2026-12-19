@@ -47,6 +47,11 @@ pub fn token_estimator_from_resolved(
             llm_suite_token::estimation::TokenEstimator::default(),
         ));
     };
+    token_estimation.validate_fields().map_err(|reason| {
+        LlmError::config(format!(
+            "invalid embedding token estimation configuration: {reason}"
+        ))
+    })?;
     let suite = suite_token_estimation(token_estimation);
     if let Some(spec) = &suite.tokenizer {
         use llm_suite_types::llm::TokenizerKind;
@@ -67,16 +72,13 @@ pub fn token_estimator_from_resolved(
 /// around each embedded text, under the resolved estimator.
 ///
 /// Only literal segments count; variable template segments are the
-/// text itself. Without a resolved tokenizer the overhead is zero,
-/// matching the historical accounting where local encoding knew
-/// nothing of the remote template.
+/// text itself. The overhead is charged under the coefficient heuristic
+/// as well, because the provider adds the same literal prefix/template
+/// regardless of how the text length was counted.
 pub fn template_overhead_tokens(
     resolved: &ResolvedEmbeddingConfig,
     estimator: &llm_suite_token::estimation::TokenEstimator,
 ) -> usize {
-    if estimator.tokenizer_id().is_none() {
-        return 0;
-    }
     use llm_suite_embedding::PreprocessorConfig;
     match suite_preprocessor(&resolved.preprocessor) {
         PreprocessorConfig::None => 0,
@@ -465,9 +467,14 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
         let mut batches: Vec<Vec<&str>> = Vec::new();
         let mut current_batch: Vec<&str> = Vec::new();
         let mut current_tokens = 0usize;
+        let template_overhead = self.inner.template_overhead_tokens;
 
         for text in texts {
-            let tokens = self.inner.token_estimator.estimate_text(text);
+            let tokens = self
+                .inner
+                .token_estimator
+                .estimate_text(text)
+                .saturating_add(template_overhead);
 
             if tokens > config.max_item_tokens && config.max_item_tokens > 0 {
                 return Err(LlmError::token_limit_exceeded(
@@ -549,6 +556,70 @@ mod tests {
         assert!(
             error.to_string().contains("tokenizer"),
             "error names the tokenizer failure: {error}"
+        );
+    }
+
+    #[test]
+    fn from_resolved_rejects_invalid_token_estimation_coefficients() {
+        let mut resolved = test_resolved();
+        resolved.token_estimation = Some(cce_config::modules::TokenEstimationConfig {
+            latin_factor: Some(f32::NAN),
+            ..Default::default()
+        });
+        let error = SuiteEmbeddingTransport::from_resolved(&resolved)
+            .err()
+            .expect("invalid coefficients must fail assembly");
+        assert!(
+            error.to_string().contains("latin_factor"),
+            "error names the invalid coefficient: {error}"
+        );
+    }
+
+    #[test]
+    fn template_overhead_is_charged_under_the_heuristic() {
+        let mut resolved = test_resolved();
+        resolved.preprocessor = cce_config::PreprocessorConfig::Prefix {
+            prefix: "search_document: ".to_string(),
+        };
+        let estimator = token_estimator_from_resolved(&resolved).expect("estimator");
+        let overhead = template_overhead_tokens(&resolved, &estimator);
+        assert!(
+            overhead > 0,
+            "literal prefix must be charged under heuristic"
+        );
+
+        let text = "hello world";
+        let content = estimator.estimate_text(text);
+        let too_tight = EmbeddingConfig {
+            max_item_tokens: content + overhead - 1,
+            ..Default::default()
+        };
+        let handler = EmbeddingRequestHandler::new(
+            SuiteEmbeddingTransport::from_resolved(&resolved).expect("transport"),
+        );
+        assert!(matches!(
+            handler.create_batches(&[text], &too_tight),
+            Err(LlmError::TokenLimitExceeded(_, _))
+        ));
+        let exact = EmbeddingConfig {
+            max_item_tokens: content + overhead,
+            ..Default::default()
+        };
+        assert!(handler.create_batches(&[text], &exact).is_ok());
+
+        let batch_limit = content * 2 + 1;
+        let batch_config = EmbeddingConfig {
+            max_item_tokens: content + overhead,
+            max_batch_tokens: batch_limit,
+            ..Default::default()
+        };
+        let batches = handler
+            .create_batches(&[text, text], &batch_config)
+            .expect("batches");
+        assert_eq!(
+            batches.len(),
+            2,
+            "template overhead must be counted against the batch budget"
         );
     }
 

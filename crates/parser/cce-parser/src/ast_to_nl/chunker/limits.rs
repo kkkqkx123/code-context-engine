@@ -32,7 +32,7 @@ pub(crate) fn enforce_pre_injection_limit(
         return Ok(chunks);
     }
     for chunk in &chunks {
-        let actual = budget.unit.cost(&chunk.text);
+        let actual = budget.unit.cost_with(&chunk.text, &budget.token_estimator);
         if actual > budget.pre_injection_limit
             && (budget.hard_limit == 0 || actual <= budget.hard_limit)
         {
@@ -79,7 +79,7 @@ pub(crate) fn enforce_hard_limit(
     file_path: &str,
 ) -> Result<(), ParseError> {
     for chunk in chunks {
-        let limit = config.limit(chunk.path);
+        let limit = config.content_hard_limit(chunk.path);
         let actual = config.cost(&chunk.text, chunk.path);
         if limit > 0 && actual > limit {
             let single_bm25 = chunk.path == ChunkPath::Bm25

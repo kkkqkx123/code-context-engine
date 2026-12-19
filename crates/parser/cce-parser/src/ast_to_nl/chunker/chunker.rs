@@ -400,9 +400,10 @@ impl GroupChunker {
             per_entity,
             self.config.glossary_max_entries,
             InjectionLimits {
-                bm25: self.config.limit(ChunkPath::Bm25),
-                embedding: self.config.limit(ChunkPath::Embedding),
+                bm25: self.config.content_hard_limit(ChunkPath::Bm25),
+                embedding: self.config.content_hard_limit(ChunkPath::Embedding),
             },
+            self.config.token_estimator(),
         )
     }
 

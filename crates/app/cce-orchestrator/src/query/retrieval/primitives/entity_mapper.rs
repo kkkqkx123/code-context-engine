@@ -53,15 +53,9 @@ pub async fn get_chunk_records_from_store(
 /// Enrichment without a relation store cannot materialize content; hits with
 /// an empty body become file-level or range references instead of keeping a
 /// full state with no content.
-pub fn downgrade_empty_bodies(results: &mut Vec<SearchResult>) {
+pub fn downgrade_empty_bodies(results: &mut Vec<SearchResult>, estimator: &TokenEstimator) {
     let empty: HashMap<String, ChunkRecord> = HashMap::new();
-    enrich_results(
-        results,
-        &empty,
-        None,
-        usize::MAX,
-        &TokenEstimator::default(),
-    );
+    enrich_results(results, &empty, None, usize::MAX, estimator);
 }
 
 /// Resolve a project root directory through the relation store.

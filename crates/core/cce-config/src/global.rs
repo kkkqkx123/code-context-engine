@@ -602,6 +602,16 @@ impl Validate for AppConfig {
                 )));
             }
         }
+        for (model_name, model) in &self.llm.embedding_models {
+            if let Some(token_estimation) = &model.token_estimation {
+                if let Err(reason) = token_estimation.validate_fields() {
+                    errors.push(ConfigValidationError::invalid_field(
+                        format!("llm.embedding_models.{model_name}.token_estimation"),
+                        reason,
+                    ));
+                }
+            }
+        }
 
         if self.logger.output == LogOutput::File && self.logger.file.is_none() {
             errors.push(ConfigValidationError::invalid_field(

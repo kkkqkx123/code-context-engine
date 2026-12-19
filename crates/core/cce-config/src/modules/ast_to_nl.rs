@@ -327,11 +327,39 @@ impl ChunkingConfig {
         }
     }
 
+    /// Fingerprint of the chunking configuration and its token estimator.
+    ///
+    /// Hot-update progress markers fold this value so either a chunking
+    /// setting or a tokenizer/coefficient change invalidates completed work.
+    pub fn fingerprint(&self) -> String {
+        let mut material = cce_utils::hash::hash_serializable(self);
+        material.push('|');
+        material.push_str(&cce_utils::token_estimation::estimator_fingerprint(
+            self.token_estimator(),
+        ));
+        cce_utils::hash::calculate_hash(material.as_bytes())
+    }
+
     /// The configured hard limit for `path`.
     pub fn limit(&self, path: cce_types::ChunkPath) -> usize {
         match path {
             cce_types::ChunkPath::Bm25 => self.max_bm25_terms,
             cce_types::ChunkPath::Embedding => self.max_tokens,
+        }
+    }
+
+    /// The hard limit for chunk content after reserving the embedding
+    /// provider's fixed template overhead. Zero keeps the limit disabled.
+    pub fn content_hard_limit(&self, path: cce_types::ChunkPath) -> usize {
+        let limit = self.limit(path);
+        if limit == 0 {
+            return 0;
+        }
+        match path {
+            cce_types::ChunkPath::Bm25 => limit,
+            cce_types::ChunkPath::Embedding => {
+                limit.saturating_sub(self.template_overhead_tokens).max(1)
+            }
         }
     }
 
@@ -395,7 +423,7 @@ impl ChunkingConfig {
 
     /// The limit a chunk must satisfy before terminology injection.
     pub fn pre_injection_limit(&self, path: cce_types::ChunkPath, has_vocabulary: bool) -> usize {
-        let limit = self.limit(path);
+        let limit = self.content_hard_limit(path);
         if limit == 0 {
             return usize::MAX;
         }
@@ -419,7 +447,7 @@ impl ChunkingConfig {
         path: cce_types::ChunkPath,
         reserve: usize,
     ) -> usize {
-        let limit = self.limit(path);
+        let limit = self.content_hard_limit(path);
         if limit == 0 {
             return usize::MAX;
         }
@@ -456,20 +484,12 @@ impl ChunkingConfig {
         reserve: usize,
         decoration_cost: usize,
     ) -> ChunkBudget {
-        let limit = self.limit(path);
+        let limit = self.content_hard_limit(path);
         let capped = if limit == 0 {
             0
         } else {
             reserve.min(limit.saturating_sub(1))
         };
-        // The embedding path additionally pays the model template
-        // overhead measured at assembly; the BM25 path has no provider
-        // template and keeps the caller-supplied decoration only.
-        let decoration_cost = decoration_cost
-            + match path {
-                cce_types::ChunkPath::Embedding => self.template_overhead_tokens,
-                cce_types::ChunkPath::Bm25 => 0,
-            };
         if limit == 0 {
             return ChunkBudget {
                 unit: self.unit(path),
@@ -805,6 +825,36 @@ mod tests {
         assert_eq!(defaults.min_chunk_tokens, 150);
         assert_eq!(defaults.min_chunk_bm25_terms, 45);
         assert!(defaults.respect_boundaries);
+    }
+
+    /// The embedding provider template overhead is carved out of the
+    /// hard limit, so provider input (content plus template) stays
+    /// within the configured model budget.
+    #[test]
+    fn template_overhead_reduces_embedding_content_limit() {
+        let estimator = Arc::new(TokenEstimator::new(1.0, 0.25));
+        let config = ChunkingConfig {
+            max_tokens: 100,
+            max_bm25_terms: 80,
+            ..Default::default()
+        }
+        .with_token_estimator(estimator, 7);
+        assert_eq!(config.limit(cce_types::ChunkPath::Embedding), 100);
+        assert_eq!(
+            config.content_hard_limit(cce_types::ChunkPath::Embedding),
+            93
+        );
+        assert_eq!(config.content_hard_limit(cce_types::ChunkPath::Bm25), 80);
+        assert_eq!(
+            config.pre_injection_limit(cce_types::ChunkPath::Embedding, false),
+            93
+        );
+        let budget = config.budget(cce_types::ChunkPath::Embedding, false, 0);
+        assert_eq!(budget.hard_limit, 93);
+        assert_eq!(budget.body_limit, 93);
+        let reserved = config.budget_with_reserve(cce_types::ChunkPath::Embedding, 10, 5);
+        assert_eq!(reserved.pre_injection_limit, 83);
+        assert_eq!(reserved.body_limit, 78);
     }
 
     /// Two configurations carrying different estimators in one process

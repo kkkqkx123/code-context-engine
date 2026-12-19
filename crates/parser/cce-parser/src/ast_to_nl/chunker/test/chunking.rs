@@ -799,9 +799,10 @@ fn test_measured_terminology_reserve_below_proportional_without_extra_truncation
         false,
         config.glossary_max_entries,
         InjectionLimits {
-            bm25: config.limit(ChunkPath::Bm25),
-            embedding: config.limit(ChunkPath::Embedding),
+            bm25: config.content_hard_limit(ChunkPath::Bm25),
+            embedding: config.content_hard_limit(ChunkPath::Embedding),
         },
+        config.token_estimator(),
     );
     assert_eq!(stats.injected, 1);
     assert_eq!(

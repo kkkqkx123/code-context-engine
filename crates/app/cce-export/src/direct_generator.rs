@@ -134,6 +134,7 @@ impl DirectExportGenerator {
             &index,
             InjectionStyle::Embedding,
             &budget,
+            &cce_utils::token_estimation::TokenEstimator::default(),
             &mut ExpandedTerms::default(),
         );
         Some(injection.text)

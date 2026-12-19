@@ -368,6 +368,9 @@ pub struct EmbeddingModelConfig {
 }
 
 /// Local tokenizer backend selected for an embedding model.
+///
+/// `Auto` keeps the llm-suite profile shape; this host has no model-default
+/// tokenizer mapping, so `Auto` prices with the coefficient heuristic.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenizerKind {
@@ -395,7 +398,7 @@ pub struct TokenizerSpec {
     /// Backend selector. Defaults to `auto`.
     #[serde(default)]
     pub kind: TokenizerKind,
-    /// Required for `kind = "tiktoken"`; the model default is used by `auto`.
+    /// Required for `kind = "tiktoken"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<TiktokenEncoding>,
     /// Required for `kind = "hf"`; must be a local regular file.
@@ -404,6 +407,63 @@ pub struct TokenizerSpec {
     /// Whether the HF tokenizer counts its own special tokens (default: false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add_special_tokens: Option<bool>,
+}
+
+impl TokenizerSpec {
+    /// Reject combinations that cannot be resolved or would silently ignore
+    /// user intent.
+    pub fn validate_fields(&self) -> Result<(), String> {
+        match self.kind {
+            TokenizerKind::Tiktoken => {
+                if self.encoding.is_none() {
+                    return Err(
+                        "tokenizer.encoding is required when kind = \"tiktoken\"".to_string()
+                    );
+                }
+                if self.path.is_some() {
+                    return Err("tokenizer.path is only valid when kind = \"hf\"".to_string());
+                }
+                if self.add_special_tokens.is_some() {
+                    return Err(
+                        "tokenizer.add_special_tokens is only valid when kind = \"hf\"".to_string(),
+                    );
+                }
+            }
+            TokenizerKind::Hf => {
+                let Some(path) = self.path.as_ref() else {
+                    return Err("tokenizer.path is required when kind = \"hf\"".to_string());
+                };
+                if path.as_os_str().is_empty() {
+                    return Err("tokenizer.path must not be empty".to_string());
+                }
+                let display = path.to_string_lossy();
+                if display.starts_with("http://") || display.starts_with("https://") {
+                    return Err("tokenizer.path must be a local file, not a URL".to_string());
+                }
+                if self.encoding.is_some() {
+                    return Err(
+                        "tokenizer.encoding is only valid when kind = \"tiktoken\"".to_string()
+                    );
+                }
+            }
+            TokenizerKind::Auto | TokenizerKind::Heuristic => {
+                if self.encoding.is_some() {
+                    return Err(
+                        "tokenizer.encoding is only valid when kind = \"tiktoken\"".to_string()
+                    );
+                }
+                if self.path.is_some() {
+                    return Err("tokenizer.path is only valid when kind = \"hf\"".to_string());
+                }
+                if self.add_special_tokens.is_some() {
+                    return Err(
+                        "tokenizer.add_special_tokens is only valid when kind = \"hf\"".to_string(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Per-model token estimation overrides (mirrors the llm-suite profile
@@ -434,6 +494,36 @@ pub struct TokenEstimationConfig {
     pub attachment_overhead: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokenizer: Option<TokenizerSpec>,
+}
+
+impl TokenEstimationConfig {
+    /// Validate coefficient ranges and tokenizer selector combinations
+    /// before assembly derives an estimator from this profile.
+    pub fn validate_fields(&self) -> Result<(), String> {
+        let factors = [
+            ("cjk_factor", self.cjk_factor),
+            ("latin_factor", self.latin_factor),
+            ("symbol_factor", self.symbol_factor),
+            ("whitespace_factor", self.whitespace_factor),
+            ("other_unicode_factor", self.other_unicode_factor),
+        ];
+        for (name, value) in factors {
+            if let Some(value) = value {
+                if !value.is_finite() || value < 0.0 {
+                    return Err(format!("{name} must be a finite non-negative number"));
+                }
+            }
+        }
+        if let Some(value) = self.image_pixels_per_token {
+            if !value.is_finite() || value <= 0.0 {
+                return Err("image_pixels_per_token must be a finite positive number".to_string());
+            }
+        }
+        if let Some(tokenizer) = &self.tokenizer {
+            tokenizer.validate_fields()?;
+        }
+        Ok(())
+    }
 }
 
 impl Default for EmbeddingModelConfig {
@@ -619,6 +709,70 @@ pub struct LlmHttpTransportConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_estimation_validation_rejects_invalid_profiles() {
+        let negative = TokenEstimationConfig {
+            latin_factor: Some(-0.5),
+            ..Default::default()
+        };
+        assert!(negative.validate_fields().is_err());
+
+        let nan = TokenEstimationConfig {
+            cjk_factor: Some(f32::NAN),
+            ..Default::default()
+        };
+        assert!(nan.validate_fields().is_err());
+
+        let zero_pixels = TokenEstimationConfig {
+            image_pixels_per_token: Some(0.0),
+            ..Default::default()
+        };
+        assert!(zero_pixels.validate_fields().is_err());
+
+        let missing_encoding = TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Tiktoken,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(missing_encoding.validate_fields().is_err());
+
+        let hf_url = TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Hf,
+                path: Some(std::path::PathBuf::from(
+                    "https://example.com/tokenizer.json",
+                )),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(hf_url.validate_fields().is_err());
+
+        let stray_field = TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Auto,
+                encoding: Some(TiktokenEncoding::Cl100kBase),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(stray_field.validate_fields().is_err());
+
+        let valid = TokenEstimationConfig {
+            cjk_factor: Some(1.0),
+            latin_factor: Some(0.25),
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Tiktoken,
+                encoding: Some(TiktokenEncoding::Cl100kBase),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(valid.validate_fields().is_ok());
+    }
 
     #[test]
     fn test_provider_validate_allows_empty_api_keys() {

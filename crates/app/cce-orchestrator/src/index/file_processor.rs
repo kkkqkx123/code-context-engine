@@ -287,7 +287,7 @@ impl FileProcessor {
     /// per-file progress markers so a chunking-config change between a crash
     /// and its resume invalidates previously-completed work.
     pub fn chunking_fingerprint(&self) -> String {
-        cce_utils::hash::hash_serializable(&self.chunking_config)
+        self.chunking_config.fingerprint()
     }
 
     /// Fingerprint of the full AST-to-NL pipeline configuration.
@@ -686,8 +686,12 @@ impl FileProcessor {
         source.hash(&mut hasher);
         let source_hash = hasher.finish();
         format!(
-            "{}:{}:{}:{}",
-            self.project_id, path, mode_label, source_hash
+            "{}:{}:{}:{}:{}",
+            self.project_id,
+            path,
+            mode_label,
+            source_hash,
+            self.pipeline_fingerprint()
         )
     }
 
@@ -715,6 +719,27 @@ impl FileProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimator_change_invalidates_chunking_fingerprint_and_cache_key() {
+        let sparse = FileProcessor::new()
+            .with_project_id(7)
+            .with_token_estimator(
+                Arc::new(cce_utils::token_estimation::TokenEstimator::new(1.0, 0.25)),
+                0,
+            );
+        let dense = FileProcessor::new()
+            .with_project_id(7)
+            .with_token_estimator(
+                Arc::new(cce_utils::token_estimation::TokenEstimator::new(1.0, 1.0)),
+                0,
+            );
+        assert_ne!(sparse.chunking_fingerprint(), dense.chunking_fingerprint());
+        assert_ne!(
+            sparse.chunk_cache_key("src/main.rs", "fn main() {}", "both"),
+            dense.chunk_cache_key("src/main.rs", "fn main() {}", "both")
+        );
+    }
 
     /// The sweep fallback must only serve files whose on-disk bytes still
     /// hash to the recorded content hash.

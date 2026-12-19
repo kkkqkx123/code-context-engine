@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use cce_text::ChunkUnit;
 use cce_types::plugin::VocabularyMatch;
 use cce_types::{ChunkPath, ChunkedResult};
+use cce_utils::token_estimation::TokenEstimator;
 
 use super::split_identifier_segments;
 
@@ -184,6 +185,7 @@ pub fn inject(
     index: &TerminologyIndex,
     style: InjectionStyle,
     budget: &InjectionBudget,
+    estimator: &TokenEstimator,
     expanded: &mut ExpandedTerms,
 ) -> Injection {
     if index.is_empty() || text.is_empty() {
@@ -239,7 +241,9 @@ pub fn inject(
                 format!("{separator}{}", render(&fresh[..count], style)),
             ));
             let candidate = apply(text, &candidate_insertions);
-            if budget.max_total != 0 && budget.unit.cost(&candidate) > budget.max_total {
+            if budget.max_total != 0
+                && budget.unit.cost_with(&candidate, estimator) > budget.max_total
+            {
                 break;
             }
             fitted = count;
@@ -278,6 +282,7 @@ pub fn inject_chunks(
     per_entity: bool,
     max_entries: usize,
     limits: InjectionLimits,
+    estimator: &TokenEstimator,
 ) -> VocabularyStats {
     let mut stats = VocabularyStats::default();
     let index = TerminologyIndex::new(&vocabulary.matches());
@@ -306,16 +311,24 @@ pub fn inject_chunks(
             max_total: limits.for_path(chunk.path),
             unit,
         };
-        let injection = inject(&chunk.text, &index, style, &budget, &mut expanded);
+        let injection = inject(
+            &chunk.text,
+            &index,
+            style,
+            &budget,
+            estimator,
+            &mut expanded,
+        );
         stats.injected += injection.injected;
         stats.truncated += injection.truncated;
         if injection.injected == 0 {
             continue;
         }
         chunk.text = injection.text;
-        chunk.token_count = unit.cost(&chunk.text);
+        chunk.token_count = unit.cost_with(&chunk.text, estimator);
         if chunk.metadata.bm25_word_count.is_some() {
-            chunk.metadata.bm25_word_count = Some(ChunkUnit::Terms.cost(&chunk.text));
+            chunk.metadata.bm25_word_count =
+                Some(ChunkUnit::Terms.cost_with(&chunk.text, estimator));
         }
     }
     stats
@@ -534,7 +547,14 @@ mod tests {
         style: InjectionStyle,
         budget: &InjectionBudget,
     ) -> Injection {
-        inject(text, index, style, budget, &mut ExpandedTerms::default())
+        inject(
+            text,
+            index,
+            style,
+            budget,
+            &TokenEstimator::default(),
+            &mut ExpandedTerms::default(),
+        )
     }
 
     fn budget(max_entries: usize, max_total: usize) -> InjectionBudget {
@@ -651,6 +671,42 @@ mod tests {
         assert_eq!(injection.injected, 0);
         assert_eq!(injection.truncated, 1);
         assert!(ChunkUnit::Tokens.cost(&injection.text) <= limit);
+    }
+
+    #[test]
+    fn the_budget_prices_with_the_supplied_estimator() {
+        let index = index(&[("stts", "decoding time to sample box")]);
+        let text = "stts opens the table";
+        let sparse = TokenEstimator::new(1.0, 0.25);
+        let dense = TokenEstimator::new(1.0, 1.0);
+        let sparse_cost = sparse.estimate_text(text);
+        let dense_cost = dense.estimate_text(text);
+        assert!(dense_cost > sparse_cost);
+        // The base text fits under both, while the injected expansion
+        // fits only when priced by the sparse estimator.
+        let limit = dense_cost + 2;
+        let mut expanded = ExpandedTerms::default();
+        let dense_injection = inject(
+            text,
+            &index,
+            InjectionStyle::Embedding,
+            &budget(4, limit),
+            &dense,
+            &mut expanded,
+        );
+        assert_eq!(dense_injection.injected, 0);
+        assert_eq!(dense_injection.truncated, 1);
+        let mut expanded = ExpandedTerms::default();
+        let sparse_injection = inject(
+            text,
+            &index,
+            InjectionStyle::Embedding,
+            &budget(4, limit),
+            &sparse,
+            &mut expanded,
+        );
+        assert_eq!(sparse_injection.injected, 1);
+        assert!(sparse.estimate_text(&sparse_injection.text) <= limit);
     }
 
     #[test]
@@ -797,11 +853,13 @@ mod tests {
     fn an_already_expanded_term_is_left_alone() {
         let index = index(&[("stts", "decoding time to sample box")]);
         let mut expanded = ExpandedTerms::default();
+        let estimator = TokenEstimator::default();
         let first = inject(
             "stts opens the table",
             &index,
             InjectionStyle::Embedding,
             &budget(4, 100),
+            &estimator,
             &mut expanded,
         );
         let second = inject(
@@ -809,6 +867,7 @@ mod tests {
             &index,
             InjectionStyle::Embedding,
             &budget(4, 100),
+            &estimator,
             &mut expanded,
         );
         assert_eq!(first.injected, 1);

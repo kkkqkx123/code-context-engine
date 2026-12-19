@@ -662,8 +662,9 @@ impl Searcher {
         if results.is_empty() {
             return;
         }
+        let estimator = self.embedder.token_estimator();
         let Some(store) = &self.metadata_store else {
-            crate::query::retrieval::primitives::downgrade_empty_bodies(results);
+            crate::query::retrieval::primitives::downgrade_empty_bodies(results, &estimator);
             return;
         };
         let point_ids: Vec<String> = results.iter().map(|r| r.id.clone()).collect();
@@ -671,12 +672,16 @@ impl Searcher {
             match get_chunk_records_from_store(store, &point_ids, project_id, query_filter).await {
                 Ok(Some(records)) => records,
                 Ok(None) => {
-                    crate::query::retrieval::primitives::downgrade_empty_bodies(results);
+                    crate::query::retrieval::primitives::downgrade_empty_bodies(
+                        results, &estimator,
+                    );
                     return;
                 }
                 Err(e) => {
                     tracing::warn!("Chunk enrichment failed: {e}");
-                    crate::query::retrieval::primitives::downgrade_empty_bodies(results);
+                    crate::query::retrieval::primitives::downgrade_empty_bodies(
+                        results, &estimator,
+                    );
                     return;
                 }
             };
@@ -686,7 +691,7 @@ impl Searcher {
             &records,
             project_root.as_deref(),
             max_content_tokens,
-            &self.embedder.token_estimator(),
+            &estimator,
         );
     }
 }
