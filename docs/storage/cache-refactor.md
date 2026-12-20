@@ -1,5 +1,7 @@
 # 缓存架构重构方案
 
+> **归档声明**：本文描述的是历史方案，其中"三层缓存冗余（内存 FileCache + CacheRepository + FileRepository）"的现状已不再成立。当前实现以 SQLite 元数据库中记录的内容哈希为**唯一变更事实源**，内存扫描复用仅是纯读优化、不参与变更判定。请以 `crates/app/cce-orchestrator/src/hot_update/change_detector.rs` 与 `docs/app/orchestrator/hot_update/architecture.md` 为准。原文保留供追溯设计演进，不作为现状依据。
+
 ## 1. 现状分析
 
 ### 1.1 当前架构

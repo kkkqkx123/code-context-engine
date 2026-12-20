@@ -62,6 +62,26 @@ UpdateProcessor 系列（下游处理）
 
 `coordinator/temp_db.rs`：临时数据库隔离变更中间态，最终结果一次性原子发布到正式存储，发布失败不影响线上的已索引状态。
 
+## 全扫节奏与变更判定口径
+
+系统有两条变更入口，各自有独立的"强制全扫"节奏，二者共享同一套变更判定语义，但节奏取值不同，原因如下：
+
+| 入口 | 强制全扫节奏 | 取值依据 |
+|---|---|---|
+| 本地热更新（`ChangeDetector::scan_entries`） | 每 10 次扫描强制重算一次 hash（`change_detector.rs` 的 `FULL_SCAN_INTERVAL`） | 本地由文件系统事件驱动，扫描触发密集，用次数即可快速封住 mtime 粒度窗口 |
+| Gateway 轮询（`watch_loop`） | 满 60 轮轮询或距上次全扫 300 秒，先到者为准（`cce-gateway/src/watch.rs` 的 `FULL_SCAN_EVERY_POLLS` 与 `FULL_SCAN_INTERVAL`） | 轮询间隔可调（默认 5s，大目录自适应 10/30s），固定轮数对应的墙钟时间会随间隔漂移，故额外加一道时间上限兜底 |
+
+两者都必须强制全扫，是因为增量扫描用 `(size, mtime)` 复用上次的内容 hash 以省去重读，而 mtime 只有秒级粒度：一个文件在同一秒内被修改两次且大小不变时，仅凭 size+mtime 会漏检。周期性全扫重算 hash，把这个漏检窗口封在上表节奏之内。
+
+需要强调两条不变量，改动任一入口时都不得破坏：
+
+1. hash 复用只是纯读优化，**永不参与变更判定**；判定始终用内容 hash 比对。
+2. 任一批处理部分失败时**不推进 baseline / epoch**，让未应用的变更在下一轮被重新检出。
+
+变更判定的共享实现位于 `crates/infra/cce-ingest-transfer/src/lib.rs` 的 `fingerprints_match`，本地与 gateway 两侧都委托给它，避免口径漂移。Fingerprint 四层语义的术语表见 `docs/analysis/file-watch-fingerprint-analysis.md` §3。
+
+调参时需同步的位置清单：本地 `change_detector.rs`（N=10）、gateway `watch.rs`（60 轮 / 300s）、事件风暴降级 `mode_switch.rs`（`ModeSwitchConfig`）。三者分属不同 crate 与部署形态，当前以本表为单一文档来源，不引入跨 crate 的配置对象。
+
 ## 恢复演练
 
 崩溃/中断后的恢复工作流验证见 `docs/tests/hot_update_recovery_workflow.md`。

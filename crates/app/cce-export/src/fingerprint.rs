@@ -31,11 +31,24 @@ pub fn summary_content_fingerprint(
     }
 }
 
+/// Explicit version marker for the render-fingerprint input layout.
+///
+/// Bump this whenever the set, order or meaning of the inputs below changes.
+/// It makes every fingerprint persisted under an older layout disagree with a
+/// freshly recomputed one, so recovery re-exports those documents instead of
+/// reusing content rendered under a different input contract. Persisted
+/// fingerprints carry no backward-compatibility guarantee.
+const RENDER_FINGERPRINT_SCHEMA: &str = "render-fingerprint-v1";
+
 /// Compute the render fingerprint that pins an exported document to the
 /// inputs it was rendered from.
 ///
 /// The returned value is persisted alongside `export_path`; recovery compares
 /// the recomputed fingerprint with the stored one before skipping re-export.
+///
+/// This is a rendering-layer fingerprint: it aggregates configuration, the
+/// relation epoch, the summary and the source content, and is distinct from
+/// the per-file fingerprint that detects whether a file changed.
 ///
 /// Uses the stable SHA-256 hash shared across the codebase: the fingerprint is
 /// persisted and compared across process restarts, so it must not depend on an
@@ -49,15 +62,17 @@ pub fn render_fingerprint(
     content_hash: &str,
 ) -> String {
     let mut buf = Vec::with_capacity(
-        export_config_fingerprint.len()
+        RENDER_FINGERPRINT_SCHEMA.len()
+            + export_config_fingerprint.len()
             + ast_to_nl_fingerprint.len()
             + grouper_fingerprint.len()
             + relation_epoch.to_string().len()
             + summary_content_fingerprint.len()
             + content_hash.len()
-            + 6,
+            + 7,
     );
     for part in [
+        RENDER_FINGERPRINT_SCHEMA,
         export_config_fingerprint,
         ast_to_nl_fingerprint,
         grouper_fingerprint,
@@ -105,5 +120,18 @@ mod tests {
         assert_ne!(base, render_fingerprint("a", "b", "c", 1, "S", "h"));
         assert_ne!(base, render_fingerprint("a", "b", "c", 1, "s", "H"));
         assert_eq!(base, render_fingerprint("a", "b", "c", 1, "s", "h"));
+    }
+
+    #[test]
+    fn render_fingerprint_binds_schema_version() {
+        // A fingerprint persisted under any other schema version must not
+        // match, so recovery re-exports rather than skipping a stale document.
+        let current = render_fingerprint("a", "b", "c", 1, "s", "h");
+        let mut legacy_buf = Vec::new();
+        for part in ["render-fingerprint-v0", "a", "b", "c", "1", "s", "h"] {
+            legacy_buf.extend_from_slice(part.as_bytes());
+            legacy_buf.push(0xff);
+        }
+        assert_ne!(current, calculate_hash(&legacy_buf));
     }
 }

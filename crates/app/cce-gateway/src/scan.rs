@@ -80,6 +80,10 @@ pub struct ScannedFile {
 ///
 /// The full-content hash stays authoritative. Size and modification time make
 /// hash-less entries comparable and keep the idempotence key explicit.
+///
+/// This is a file-level fingerprint: it answers whether one local file has
+/// changed since the previous scan. It never decides when to wake the watcher;
+/// it only judges change once a scan has been triggered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BaselineFingerprint {
     /// File size in bytes at baseline time.

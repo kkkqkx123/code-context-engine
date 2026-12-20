@@ -22,6 +22,10 @@ use crate::hot_update::processors::relation_support::{
 };
 
 impl RelationUpdateProcessor {
+    /// Symbol-scope fingerprint over the files whose symbols candidate
+    /// resolution may consult. Unlike the per-file change fingerprint, this
+    /// summarizes stable symbol keys in a dependency closure and bounds the
+    /// cost of incremental relation rebuilds.
     pub(crate) fn stable_symbol_fingerprint<V: RelationIndexView>(
         index: &V,
         fingerprint_files: &HashSet<String>,
