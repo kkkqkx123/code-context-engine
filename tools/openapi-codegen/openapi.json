@@ -7812,9 +7812,15 @@
           "database",
           "embedder",
           "config",
-          "project_count"
+          "project_count",
+          "config_version"
         ],
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Monotonic generation of the active global configuration."
+          },
           "config": {
             "description": "Full active global configuration snapshot (read-only, free-form)"
           },
@@ -13709,6 +13715,10 @@
             "type": "boolean",
             "description": "Whether watch is active"
           },
+          "mode": {
+            "$ref": "#/components/schemas/WatchMode",
+            "description": "Current runtime mode of the watch coordinator"
+          },
           "data_epoch": {
             "type": [
               "integer",
@@ -14440,6 +14450,17 @@
             }
           }
         }
+      },
+      "WatchMode": {
+        "type": "string",
+        "description": "Runtime mode reported by the watch coordinator.",
+        "enum": [
+          "stopped",
+          "file_watch",
+          "periodic_scan",
+          "paused",
+          "error"
+        ]
       }
     }
   },

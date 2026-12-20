@@ -2064,6 +2064,8 @@ export interface components {
         ConfigInfoResponse: {
             /** @description Full active global configuration snapshot (read-only, free-form) */
             config: unknown;
+            /** @description Monotonic generation of the active global configuration. */
+            config_version: number;
             /** @description Active database configuration (free-form) */
             database: unknown;
             /** @description Active embedder configuration (free-form) */
@@ -4136,9 +4138,13 @@ export interface components {
             supply_mode?: string | null;
         };
         /** @description Watch status */
+        /** @description Runtime mode reported by the watch coordinator. */
+        WatchMode: "stopped" | "file_watch" | "periodic_scan" | "paused" | "error";
         WatchStatus: {
             /** @description Whether watch is active */
             active: boolean;
+            /** @description Current runtime mode of the watch coordinator */
+            mode?: WatchMode;
             /**
              * Format: int64
              * @description Active data generation epoch from the durable manifest.

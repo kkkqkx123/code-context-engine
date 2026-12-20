@@ -22,6 +22,8 @@ pub struct ConfigReloadResponse {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ConfigInfoResponse {
     pub initialized: bool,
+    /// Monotonic generation of the active global configuration.
+    pub config_version: u64,
     /// Active database configuration (free-form)
     pub database: serde_json::Value,
     /// Active embedder configuration (free-form)

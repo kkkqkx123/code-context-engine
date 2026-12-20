@@ -53,6 +53,7 @@ pub async fn execute_info_with_client(client: &Client, verbose: bool) -> Result<
     match client.config_info().await {
         Ok(response) => {
             println!("  Initialized: {}", response.initialized);
+            println!("  Config version: {}", response.config_version);
             println!("  Project count: {}", response.project_count);
             println!(
                 "  Database: {}",

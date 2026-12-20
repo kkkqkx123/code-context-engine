@@ -101,8 +101,15 @@ pub async fn handle_config_info() -> ApiResult<ConfigInfoResponse> {
         (json!(null), json!(null), json!(null), 0)
     };
 
+    let config_version = if initialized {
+        Settings::global_version()
+    } else {
+        0
+    };
+
     ApiResult::Success(ConfigInfoResponse {
         initialized,
+        config_version,
         database,
         embedder,
         config: full_config,

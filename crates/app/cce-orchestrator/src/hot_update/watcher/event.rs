@@ -181,6 +181,7 @@ impl WatchEvent {
             Self::FileChanged(path) => Some(FileEvent::modified(path.clone())),
             Self::FileDeleted(path) => Some(FileEvent::deleted(path.clone())),
             Self::FileRenamed { from, to } => Some(FileEvent::renamed(from.clone(), to.clone())),
+            Self::ConfigChanged(path) => Some(FileEvent::config_modified(path.clone())),
             _ => None,
         }
     }
@@ -467,5 +468,36 @@ impl WatchStats {
             started_at: None,
             stopped_at: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Config changes must flow through the shared conversion entry as a
+    /// `ConfigModified` event so callers can classify them without a second
+    /// match on the internal watch event.
+    #[test]
+    fn config_change_converts_to_config_modified_file_event() {
+        let watch_event = WatchEvent::ConfigChanged(PathBuf::from("config.toml"));
+        let file_event = watch_event
+            .to_file_event()
+            .expect("config change has a file event");
+
+        assert_eq!(file_event.path, PathBuf::from("config.toml"));
+        assert!(file_event.event_type.is_config_modify());
+    }
+
+    /// Directory events and the catch-all remain non-file events so the
+    /// coordinator can route them without fabricating paths.
+    #[test]
+    fn non_file_events_have_no_file_event() {
+        assert!(
+            WatchEvent::DirCreated(PathBuf::from("src"))
+                .to_file_event()
+                .is_none()
+        );
+        assert!(WatchEvent::Any.to_file_event().is_none());
     }
 }

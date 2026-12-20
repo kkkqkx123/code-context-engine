@@ -989,6 +989,7 @@ export const mockMetricsHistory: AggregatedMetric[] = [
 
 export const mockWatchStatus: WatchStatus = {
 	active: true,
+	mode: 'file_watch',
 	events_processed: 23,
 	watched_dirs: ['/home/user/projects/code-context-engine/src'],
 	started_at: '2024-03-20T14:30:00Z',
@@ -1000,6 +1001,7 @@ export const mockWatchStatus: WatchStatus = {
 
 export const mockConfigInfo: ConfigInfoResponse = {
 	initialized: true,
+	config_version: 1,
 	config: {},
 	database: {
 		vector_backend: 'local',

@@ -470,11 +470,11 @@ impl SnapshotArtifactBuilder {
         Ok(())
     }
 
-    pub fn push_relation(&mut self, mut relation: CanonicalRelation) -> Result<(), StorageError> {
+    pub fn push_relation(&mut self, relation: CanonicalRelation) -> Result<(), StorageError> {
         let json = serde_json::to_string(&relation).map_err(serde_error)?;
         // The volatile runtime symbol never participates in a fingerprint.
-        relation.callee_symbol = None;
-        let fingerprint_json = serde_json::to_string(&relation).map_err(serde_error)?;
+        let fingerprint_json =
+            serde_json::to_string(&relation.fingerprint_view()).map_err(serde_error)?;
         self.relation_sort.push(
             relation_sort_key(&relation).into_bytes(),
             fingerprint_json.into_bytes(),

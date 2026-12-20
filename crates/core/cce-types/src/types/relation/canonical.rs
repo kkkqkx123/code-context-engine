@@ -437,6 +437,20 @@ pub struct CanonicalRelation {
     pub cfg_condition: Option<String>,
 }
 
+impl CanonicalRelation {
+    /// Return a fingerprint-stable view of this relation.
+    ///
+    /// The runtime `callee_symbol` carries a symbol id that differs between
+    /// build paths (streamed vs complete). It is cleared here so equivalent
+    /// snapshots hash identically, while the original relation keeps the
+    /// value for persistence and query-time use.
+    pub fn fingerprint_view(&self) -> Self {
+        let mut view = self.clone();
+        view.callee_symbol = None;
+        view
+    }
+}
+
 /// Upper bound on persisted owner/receiver type strings.
 pub const MAX_PERSISTED_TYPE_LEN: usize = 256;
 
@@ -666,9 +680,9 @@ pub fn fingerprint_from_components(components: &FingerprintComponents) -> String
     let mut dependencies = components.dependencies.to_vec();
     sort_components(&mut files, &mut entities, &mut relations, &mut dependencies);
     // callee_symbol carries a volatile runtime symbol_id that differs between
-    // build paths (streamed vs complete); exclude it from the fingerprint.
+    // build paths (streamed vs complete); exclude it via the shared view.
     for relation in relations.iter_mut() {
-        relation.callee_symbol = None;
+        *relation = relation.fingerprint_view();
     }
     let payload = FingerprintPayload {
         schema_version: components.schema_version,
@@ -1061,6 +1075,69 @@ mod tests {
         assert!(!json.contains("overload_signature"));
         let parsed: CanonicalRelation = serde_json::from_str(&json).expect("legacy shape loads");
         assert_eq!(parsed.overload_signature, None);
+    }
+
+    /// The runtime callee symbol id varies between streamed and complete
+    /// build paths. The shared fingerprint view must strip it so equivalent
+    /// relations hash identically, without mutating the original object.
+    #[test]
+    fn fingerprint_view_strips_volatile_callee_symbol() {
+        use super::super::resolved::{RelationSymbolLocation, RelationSymbolRecord};
+
+        let symbol = |id: u64| RelationSymbolRecord {
+            symbol_id: id,
+            entity_id: None,
+            name: "callee".to_string(),
+            kind: EntityKind::Function,
+            location: RelationSymbolLocation {
+                file_path: "./src/lib.rs".to_string(),
+                package_path: None,
+                module_path: None,
+                span: Span::default(),
+            },
+            source_module: None,
+        };
+        let base = CanonicalRelation {
+            caller: StableSymbolKey::new("./src/lib.rs", "run", EntityKind::Function, "run()"),
+            target: CanonicalRelationTarget::Unresolved {
+                reason: UnresolvedReason::SymbolNotFound,
+            },
+            raw_target: "callee".to_string(),
+            relation_type: RelationType::DirectCall,
+            span: Span::default(),
+            stdlib_category: None,
+            overload_signature: None,
+            callee_symbol: Some(symbol(1)),
+            owner_type: None,
+            call_context: Default::default(),
+            call_frequency: 1,
+            cfg_condition: None,
+        };
+        let mut other = base.clone();
+        other.callee_symbol = Some(symbol(999));
+
+        assert_eq!(
+            serde_json::to_string(&base.fingerprint_view()).expect("serialize base view"),
+            serde_json::to_string(&other.fingerprint_view()).expect("serialize other view"),
+            "fingerprint views must ignore the volatile symbol id"
+        );
+        assert_eq!(
+            base.callee_symbol
+                .as_ref()
+                .expect("base keeps its symbol")
+                .symbol_id,
+            1,
+            "fingerprint_view must not mutate the original relation"
+        );
+        assert_ne!(
+            base.callee_symbol.as_ref().expect("base symbol").symbol_id,
+            other
+                .callee_symbol
+                .as_ref()
+                .expect("other symbol")
+                .symbol_id,
+            "the two source relations must actually differ"
+        );
     }
 
     /// The component-level fingerprint must be byte-identical to the

@@ -1,6 +1,6 @@
 //! Watch panel: server-side directory watch for the active project.
 
-use cce_api::models::WatchStatusResponse;
+use cce_api::models::{WatchMode, WatchStatusResponse};
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -171,11 +171,33 @@ impl WatchView {
                     },
                     cx,
                 ));
+                let mode_key = match status.mode {
+                    WatchMode::Stopped => "watch.mode.stopped",
+                    WatchMode::FileWatch => "watch.mode.fileWatch",
+                    WatchMode::PeriodicScan => "watch.mode.periodicScan",
+                    WatchMode::Paused => "watch.mode.paused",
+                    WatchMode::Error => "watch.mode.error",
+                };
+                block = block.child(stat_line(t("watch.mode", locale), t(mode_key, locale), cx));
                 block = block.child(stat_line(
                     t("watch.events", locale),
                     status.events_processed.to_string(),
                     cx,
                 ));
+                if let Some(epoch) = status.relation_epoch {
+                    block = block.child(stat_line(
+                        t("watch.relationEpoch", locale),
+                        epoch.to_string(),
+                        cx,
+                    ));
+                }
+                if let Some(epoch) = status.data_epoch {
+                    block = block.child(stat_line(
+                        t("watch.dataEpoch", locale),
+                        epoch.to_string(),
+                        cx,
+                    ));
+                }
                 if let Some(started) = &status.started_at {
                     block =
                         block.child(stat_line(t("watch.startedAt", locale), started.clone(), cx));

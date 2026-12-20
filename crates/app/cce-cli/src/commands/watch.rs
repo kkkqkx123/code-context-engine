@@ -62,7 +62,14 @@ pub async fn execute_with_client(
                     let status = &response.status;
                     println!("Watch status:");
                     println!("  Active:            {}", status.active);
+                    println!("  Mode:              {}", status.mode.as_str());
                     println!("  Events processed:  {}", status.events_processed);
+                    if let Some(epoch) = status.relation_epoch {
+                        println!("  Relation epoch:    {}", epoch);
+                    }
+                    if let Some(epoch) = status.data_epoch {
+                        println!("  Data epoch:        {}", epoch);
+                    }
                     if let Some(ref started_at) = status.started_at {
                         println!("  Started at:        {}", started_at);
                     }

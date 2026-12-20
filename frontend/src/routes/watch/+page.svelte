@@ -15,6 +15,13 @@
 	let extensions = $state('ts,js,tsx,jsx,rs,py,go');
 	let debounceMs = $state(1000);
 
+	const knownModes = ['stopped', 'file_watch', 'periodic_scan', 'paused', 'error'];
+
+	function modeLabel(mode: string | undefined): string {
+		const value = mode && knownModes.includes(mode) ? mode : 'unknown';
+		return value === 'unknown' ? t('watch.modeUnknown') : t(`watch.mode.${value}`);
+	}
+
 	onMount(() => {
 		void watchStore.loadStatus();
 	});
@@ -135,6 +142,12 @@
 								: t('watch.inactive')}
 							variant={watchStore.isWatching ? 'success' : 'inactive'}
 						/>
+						<Badge
+							label={modeLabel(watchStore.status.mode)}
+							variant={watchStore.status.mode === 'periodic_scan' || watchStore.status.mode === 'error'
+								? 'warning'
+								: 'info'}
+						/>
 					</div>
 					<div class="status-info">
 						<span class="info-item"
@@ -165,14 +178,10 @@
 								})}</span
 							>
 						{/if}
-						{#if (watchStore.status as unknown as { data_epoch?: number | null }).data_epoch !== undefined && (watchStore.status as unknown as { data_epoch?: number | null }).data_epoch !== null}
+						{#if watchStore.status.data_epoch !== undefined && watchStore.status.data_epoch !== null}
 							<span class="info-item"
 								>{t('watch.dataEpoch', {
-									epoch: (
-										watchStore.status as unknown as {
-											data_epoch?: number | null;
-										}
-									).data_epoch,
+									epoch: watchStore.status.data_epoch,
 								})}</span
 							>
 						{/if}
