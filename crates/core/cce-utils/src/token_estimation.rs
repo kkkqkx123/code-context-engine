@@ -40,6 +40,27 @@ pub fn estimator_fingerprint(estimator: &TokenEstimator) -> String {
     crate::hash::calculate_hash(material.as_bytes())
 }
 
+/// Conservative share of a token budget kept under the coefficient
+/// heuristic, applied at the budget layer (admission limits and chunk
+/// content limits) rather than inside the estimator: heuristic counts
+/// can understate a real tokenizer, so budgets keep a margin instead
+/// of trusting the point estimate exactly at the limit. A resolved
+/// real tokenizer needs no margin.
+pub const HEURISTIC_SAFETY_NUM: usize = 9;
+pub const HEURISTIC_SAFETY_DEN: usize = 10;
+
+/// The effective budget for `limit` under `estimator`: unchanged with a
+/// resolved tokenizer, scaled down (ceiling) under the heuristic.
+/// A zero limit keeps its disabled meaning.
+pub fn effective_token_limit(limit: usize, estimator: &TokenEstimator) -> usize {
+    if limit == 0 || estimator.tokenizer_id().is_some() {
+        return limit;
+    }
+    limit
+        .saturating_mul(HEURISTIC_SAFETY_NUM)
+        .div_ceil(HEURISTIC_SAFETY_DEN)
+}
+
 /// Proportional cut applied per truncation round (80% = 4/5 of current length)
 const TRUNCATE_RATIO_NUM: usize = 4;
 const TRUNCATE_RATIO_DEN: usize = 5;

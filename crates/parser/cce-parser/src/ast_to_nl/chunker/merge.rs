@@ -14,6 +14,7 @@ use cce_types::Span;
 use cce_types::entity::EntityId;
 
 use super::boundary::{SplitReason, cost};
+#[cfg(test)]
 use super::config::ChunkingConfig;
 use super::result::{
     ChunkMetadata, ChunkPath, ChunkedResult, CodeSpecificMetadata, SourceSpanKind,
@@ -338,10 +339,29 @@ pub(crate) fn merge_two_chunks(
 ///
 /// Uses a stack-based approach to enable chain merging: after merging two chunks,
 /// the resulting chunk is checked against the next chunk for further merging.
+#[cfg(test)]
 pub(crate) fn merge_small_chunks_cross_group(
-    mut chunks: Vec<ChunkedResult>,
+    chunks: Vec<ChunkedResult>,
     group_spans: &HashMap<String, Span>,
     config: &ChunkingConfig,
+) -> Vec<ChunkedResult> {
+    let path = chunks
+        .first()
+        .map(|chunk| chunk.path)
+        .unwrap_or(ChunkPath::Embedding);
+    let budget = config.budget(path, false, 0);
+    merge_small_chunks_cross_group_with_budget(chunks, group_spans, &budget)
+}
+
+/// Cross-group merge against the budget derived by the caller from the
+/// original configuration. Passing the budget directly keeps the
+/// content hard limit, measured reserve, and estimator priced exactly
+/// once, instead of re-deriving them from a config whose limits were
+/// already rewritten to derived values.
+pub(crate) fn merge_small_chunks_cross_group_with_budget(
+    mut chunks: Vec<ChunkedResult>,
+    group_spans: &HashMap<String, Span>,
+    budget: &cce_config::modules::ChunkBudget,
 ) -> Vec<ChunkedResult> {
     if chunks.len() <= 1 {
         return chunks;
@@ -365,10 +385,10 @@ pub(crate) fn merge_small_chunks_cross_group(
             let top = &stack[len - 1];
             let prev = &stack[len - 2];
 
-            if merge_strategy::should_merge(prev, top, path, config) {
+            if merge_strategy::should_merge_with_budget(prev, top, path, budget) {
                 let combined =
-                    merge_strategy::combined_cost(prev, top, path, config.token_estimator());
-                let merged = merge_two_chunks(prev, top, combined, config.token_estimator());
+                    merge_strategy::combined_cost(prev, top, path, &budget.token_estimator);
+                let merged = merge_two_chunks(prev, top, combined, &budget.token_estimator);
                 merged_ids.insert(merged.chunk_id.clone());
                 stack.pop();
                 stack.pop();

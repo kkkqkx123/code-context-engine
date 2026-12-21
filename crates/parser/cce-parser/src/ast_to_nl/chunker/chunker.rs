@@ -230,7 +230,7 @@ impl GroupChunker {
         costs.sort_unstable_by(|a, b| b.cmp(a));
         let take = self.config.glossary_max_entries.max(1).min(costs.len());
         let sum: usize = costs.iter().take(take).sum();
-        let limit = self.config.limit(path);
+        let limit = self.config.content_hard_limit(path);
         if limit == 0 {
             0
         } else {
@@ -293,7 +293,7 @@ impl GroupChunker {
                 costs.sort_unstable_by(|a, b| b.cmp(a));
                 let take = self.config.glossary_max_entries.max(1).min(costs.len());
                 let sum: usize = costs.iter().take(take).sum();
-                let limit = self.config.limit(path);
+                let limit = self.config.content_hard_limit(path);
                 let capped = if limit == 0 {
                     0
                 } else {
@@ -785,24 +785,26 @@ impl GroupChunker {
             bm25_chunks.into_iter().map(|c| c.into_inner()).collect();
         let (emb_merge_reserve, bm25_merge_reserve) =
             self.batch_measured_reserves(group_conversions, file_path, language.as_deref());
-        let mut merge_config = self.config.clone();
-        if self.config.limit(ChunkPath::Embedding) > 0 {
-            merge_config.max_tokens = self
-                .config
-                .pre_injection_limit_with_reserve(ChunkPath::Embedding, emb_merge_reserve);
-        }
-        if self.config.limit(ChunkPath::Bm25) > 0 {
-            merge_config.max_bm25_terms = self
-                .config
-                .pre_injection_limit_with_reserve(ChunkPath::Bm25, bm25_merge_reserve);
-        }
-        let merged_emb_chunks = super::merge::merge_small_chunks_cross_group(
+        // Budgets are derived once from the original configuration
+        // (content hard limit minus the measured reserve) and passed
+        // directly, so merge decisions do not re-derive the safety
+        // margin or template overhead from already-derived limits.
+        let emb_merge_budget =
+            self.config
+                .budget_with_reserve(ChunkPath::Embedding, emb_merge_reserve, 0);
+        let bm25_merge_budget =
+            self.config
+                .budget_with_reserve(ChunkPath::Bm25, bm25_merge_reserve, 0);
+        let merged_emb_chunks = super::merge::merge_small_chunks_cross_group_with_budget(
             emb_chunks_inner,
             &group_spans,
-            &merge_config,
+            &emb_merge_budget,
         );
-        let merged_bm25_chunks =
-            super::merge::merge_small_chunks_cross_group(bm25_inner, &group_spans, &merge_config);
+        let merged_bm25_chunks = super::merge::merge_small_chunks_cross_group_with_budget(
+            bm25_inner,
+            &group_spans,
+            &bm25_merge_budget,
+        );
 
         let mut emb_results: Vec<ChunkedResult> = merged_emb_chunks;
         let mut bm25_results: Vec<ChunkedResult> = merged_bm25_chunks;
@@ -894,7 +896,7 @@ fn restore_trailing_file_roles(chunks: &mut [ChunkedResult], config: &ChunkingCo
         }
         let file_path = chunk.metadata.file_path.clone();
         let normalized = super::boundary::ensure_single_trailing_file_role(&chunk.text, &file_path);
-        let hard = config.limit(ChunkPath::Embedding);
+        let hard = config.content_hard_limit(ChunkPath::Embedding);
         if hard == 0 || config.cost(&normalized, ChunkPath::Embedding) <= hard {
             chunk.text = normalized;
         } else if let Some(role) = super::boundary::file_role_for_file(&file_path) {

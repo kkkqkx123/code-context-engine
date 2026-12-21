@@ -65,35 +65,11 @@ impl ChunkUnit {
 /// The returned slice is always aligned to a character boundary. An empty
 /// prefix is returned when even the first character exceeds the limit; the
 /// caller decides whether that is a configuration error.
-/// Per-character token-estimate weights mirroring the estimator's
-/// heuristic counting with its own coefficients (ASCII fast
-/// path and mixed-text path have different control-character handling;
-/// both are replicated here so prefix costs computed from the table
-/// match whole-text estimates under the same estimator).
+/// Per-character token-estimate weight under the estimator's own
+/// heuristic classification, so prefix costs computed from the table
+/// match whole-text estimates under the same estimator by construction.
 fn char_token_weight(ch: char, ascii_only: bool, estimator: &TokenEstimator) -> f32 {
-    if ascii_only {
-        if ch == ' ' || ch == '\t' || ch == '\n' {
-            estimator.whitespace_factor
-        } else if ch.is_ascii_punctuation() {
-            estimator.symbol_factor
-        } else {
-            estimator.latin_factor
-        }
-    } else if ch == ' ' || ch == '\t' || ch == '\n' {
-        estimator.whitespace_factor
-    } else if ch.is_ascii() {
-        if ch.is_ascii_whitespace() || ch.is_ascii_control() {
-            0.0
-        } else if ch.is_ascii_punctuation() {
-            estimator.symbol_factor
-        } else {
-            estimator.latin_factor
-        }
-    } else if TokenEstimator::is_cjk(ch) {
-        estimator.cjk_factor
-    } else {
-        estimator.other_unicode_factor
-    }
+    estimator.heuristic_char_weight(ch, ascii_only)
 }
 
 /// Char-boundary byte offsets plus cumulative token weights per char:

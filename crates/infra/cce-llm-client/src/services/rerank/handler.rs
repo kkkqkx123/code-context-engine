@@ -145,6 +145,7 @@ mod tests {
                 reranked_candidates: reranked,
                 prompt_tokens: 100,
                 total_tokens: 150,
+                prompt_tokens_estimated: false,
                 elapsed_ms: 50,
             })
         }

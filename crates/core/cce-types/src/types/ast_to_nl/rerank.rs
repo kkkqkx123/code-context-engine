@@ -62,6 +62,12 @@ pub struct RerankResult {
     /// Total number of tokens
     #[serde(default)]
     pub total_tokens: u64,
+    /// Whether `prompt_tokens` is a caller-side local estimate filled
+    /// in because the upstream reported none, rather than a provider
+    /// reported count. For cross-encoder adapters the estimate is the
+    /// sum of the per-candidate pair costs, not a single prompt.
+    #[serde(default)]
+    pub prompt_tokens_estimated: bool,
     /// Rearrangement time (milliseconds)
     #[serde(default)]
     pub elapsed_ms: u64,
@@ -74,6 +80,7 @@ impl RerankResult {
             reranked_candidates,
             prompt_tokens: 0,
             total_tokens: 0,
+            prompt_tokens_estimated: false,
             elapsed_ms: 0,
         }
     }

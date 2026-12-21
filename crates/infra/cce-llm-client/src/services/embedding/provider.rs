@@ -100,10 +100,10 @@ impl<P: SuiteEmbeddingProvider> OpenAICompatibleProvider<P> {
         }
 
         let start_time = Instant::now();
-        let result = self.handler.embed(texts, &self.embed_config).await;
-        // Admission priced every text once (including template
-        // overhead); metrics reuse that charge instead of re-estimating.
-        let token_count = self.handler.last_estimated_tokens();
+        // Admission priced every text once on the final sent text;
+        // metrics reuse this call's own charge instead of re-estimating
+        // or reading shared last-call state.
+        let (result, token_count) = self.handler.embed_counted(texts, &self.embed_config).await;
 
         match result {
             Ok(embedding_result) => {

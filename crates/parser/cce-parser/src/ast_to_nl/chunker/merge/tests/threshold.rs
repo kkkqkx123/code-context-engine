@@ -191,3 +191,52 @@ fn test_merge_combines_related_groups() {
         "b has no relations, a's must survive"
     );
 }
+
+#[test]
+fn test_cross_group_merge_budget_is_not_scaled_twice() {
+    // The caller derives the merge budget once from the original
+    // configuration: content hard limit 461 (heuristic margin on 512,
+    // no template overhead). Re-deriving from a config already carrying
+    // that derived limit would scale again to 415 and reject this pair;
+    // passing the budget directly must merge it.
+    let config = ChunkingConfig {
+        min_chunk_tokens: 150,
+        max_tokens: 512,
+        ..Default::default()
+    };
+    let budget = config.budget_with_reserve(ChunkPath::Embedding, 0, 0);
+    assert_eq!(budget.hard_limit, 461);
+    assert_eq!(budget.merge_limit, 461);
+    let group_spans = HashMap::from([
+        ("g1".to_string(), Span::new(0, 10, 0, 0, 0, 0)),
+        ("g2".to_string(), Span::new(10, 20, 0, 0, 0, 0)),
+    ]);
+    let small = "hello world foo bar baz qux ".repeat(15);
+    let large = "hello world foo bar baz qux ".repeat(50);
+    let chunks = vec![
+        make_test_chunk(
+            "g1_emb_0",
+            "g1",
+            ChunkPath::Embedding,
+            &small,
+            101,
+            vec![EntityId(1)],
+            Span::new(0, 10, 0, 0, 0, 0),
+        ),
+        make_test_chunk(
+            "g2_emb_0",
+            "g2",
+            ChunkPath::Embedding,
+            &large,
+            335,
+            vec![EntityId(2)],
+            Span::new(10, 20, 0, 0, 0, 0),
+        ),
+    ];
+    let result = merge_small_chunks_cross_group_with_budget(chunks, &group_spans, &budget);
+    assert_eq!(
+        result.len(),
+        1,
+        "combined cost about 436 fits the single-derived 461 ceiling"
+    );
+}

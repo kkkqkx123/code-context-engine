@@ -30,6 +30,10 @@ pub struct SuiteEmbeddingTransport<P = llm_suite_embedding::OpenAICompatibleProv
     token_estimator: Arc<llm_suite_token::estimation::TokenEstimator>,
     /// Fixed provider-template overhead measured under the estimator.
     template_overhead_tokens: usize,
+    /// The provider preprocessor exactly as sent upstream, so batch
+    /// admission can price the final text instead of summing a content
+    /// estimate and a separate literal-overhead estimate.
+    preprocessor: llm_suite_embedding::PreprocessorImpl,
 }
 
 /// Derive the token estimator for a resolved embedding model.
@@ -129,27 +133,10 @@ pub(crate) fn with_auto_tokenizer(
     effective
 }
 
-/// Conservative share of a token budget applied when counting with the
-/// coefficient heuristic: heuristic counts can understate a real
-/// tokenizer, so admission and chunk budgets keep a margin instead of
-/// trusting the point estimate exactly at the limit.
-const HEURISTIC_SAFETY_NUM: usize = 9;
-const HEURISTIC_SAFETY_DEN: usize = 10;
-
-/// The effective budget for `limit` under `estimator`: unchanged with a
-/// resolved tokenizer, scaled down (ceiling) under the heuristic.
-/// A zero limit keeps its disabled meaning.
-pub fn effective_token_limit(
-    limit: usize,
-    estimator: &llm_suite_token::estimation::TokenEstimator,
-) -> usize {
-    if limit == 0 || estimator.tokenizer_id().is_some() {
-        return limit;
-    }
-    limit
-        .saturating_mul(HEURISTIC_SAFETY_NUM)
-        .div_ceil(HEURISTIC_SAFETY_DEN)
-}
+/// The effective budget under an estimator (heuristic safety margin
+/// applied at the budget layer); the single definition lives with the
+/// estimator so admission, chunking, and rerank scale identically.
+pub use cce_utils::token_estimation::effective_token_limit;
 
 /// Measure the fixed literal overhead the provider template wraps
 /// around each embedded text, under the resolved estimator.
@@ -274,13 +261,15 @@ impl SuiteEmbeddingTransport<llm_suite_embedding::OpenAICompatibleProvider> {
         // models coexist in one process.
         let token_estimator = token_estimator_from_resolved(resolved)?;
         let template_overhead_tokens = template_overhead_tokens(resolved, &token_estimator);
+        let preprocessor_config = suite_preprocessor(&resolved.preprocessor);
+        let preprocessor = llm_suite_embedding::PreprocessorImpl::from_config(&preprocessor_config);
         let mut config = llm_suite_embedding::EmbeddingConfig::new(
             full_endpoint_url(&resolved.base_url, &resolved.endpoint_path),
             resolved.model.clone(),
         )
         .with_dimension(resolved.vector_dimension)
         .with_timeout(resolved.timeout_secs)
-        .with_preprocessor(suite_preprocessor(&resolved.preprocessor));
+        .with_preprocessor(preprocessor_config);
         if let Some(request_dimensions) = resolved.request_dimensions {
             config = config.with_request_dimensions(request_dimensions);
         }
@@ -308,6 +297,7 @@ impl SuiteEmbeddingTransport<llm_suite_embedding::OpenAICompatibleProvider> {
             first_call_ms: AtomicU64::new(0),
             token_estimator,
             template_overhead_tokens,
+            preprocessor,
         })
     }
 }
@@ -384,6 +374,7 @@ impl<P: EmbeddingProvider> SuiteEmbeddingTransport<P> {
             first_call_ms: AtomicU64::new(0),
             token_estimator: Arc::new(llm_suite_token::estimation::TokenEstimator::default()),
             template_overhead_tokens: 0,
+            preprocessor: llm_suite_embedding::PreprocessorImpl::None,
         }
     }
 
@@ -421,9 +412,9 @@ pub struct EmbeddingRequestHandler<P = llm_suite_embedding::OpenAICompatibleProv
     inner: SuiteEmbeddingTransport<P>,
     /// Timing of the most recent completed request.
     timing: Mutex<EmbeddingTiming>,
-    /// Local token estimate (including template overhead) charged for
-    /// the most recent `embed` call; shared with metrics so admission
-    /// and accounting price each text exactly once.
+    /// Local token estimate charged for the most recent `embed` call,
+    /// retained as a diagnostic only; callers needing this call's own
+    /// charge use `embed_counted`, which returns it directly.
     estimated_tokens: Mutex<usize>,
 }
 
@@ -466,24 +457,39 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = EmbeddingTiming::default();
     }
 
-    /// Generate embeddings with batching
+    /// Generate embeddings with batching.
     pub async fn embed(
         &self,
         texts: &[&str],
         config: &EmbeddingConfig,
     ) -> Result<EmbeddingResult, LlmError> {
+        self.embed_counted(texts, config).await.0
+    }
+
+    /// Generate embeddings and return this call's own priced token
+    /// total alongside the result, so metrics attribution never reads
+    /// state another concurrent call may have overwritten.
+    pub async fn embed_counted(
+        &self,
+        texts: &[&str],
+        config: &EmbeddingConfig,
+    ) -> (Result<EmbeddingResult, LlmError>, usize) {
         if texts.is_empty() {
-            return Ok(EmbeddingResult::default());
+            return (Ok(EmbeddingResult::default()), 0);
         }
 
         let costs = self.costs_for(texts);
+        let estimated_tokens: usize = costs.iter().sum();
         *self
             .estimated_tokens
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = costs.iter().sum();
-        let batches = self.create_batches_with_costs(texts, &costs, config)?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = estimated_tokens;
+        let batches = match self.create_batches_with_costs(texts, &costs, config) {
+            Ok(batches) => batches,
+            Err(error) => return (Err(error), estimated_tokens),
+        };
         if batches.is_empty() {
-            return Ok(EmbeddingResult::default());
+            return (Ok(EmbeddingResult::default()), estimated_tokens);
         }
 
         self.reset_timing();
@@ -495,7 +501,10 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
             let mut total_tokens = 0u64;
             for batch in &batches {
                 let owned: Vec<String> = batch.iter().map(|text| (*text).to_string()).collect();
-                let (result, batch_timing) = self.inner.embed_batch_timed(owned).await?;
+                let (result, batch_timing) = match self.inner.embed_batch_timed(owned).await {
+                    Ok(outcome) => outcome,
+                    Err(error) => return (Err(error), estimated_tokens),
+                };
                 timing.provider_ms += batch_timing.provider_ms;
                 timing.first_call_ms += batch_timing.first_call_ms;
                 timing.overhead_ms += batch_timing.overhead_ms;
@@ -507,12 +516,15 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
                 .timing
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = timing;
-            self.warn_on_estimate_deviation(total_prompt_tokens);
-            return Ok(EmbeddingResult {
-                embeddings: all_embeddings,
-                prompt_tokens: total_prompt_tokens,
-                total_tokens,
-            });
+            self.warn_on_estimate_deviation(estimated_tokens, total_prompt_tokens);
+            return (
+                Ok(EmbeddingResult {
+                    embeddings: all_embeddings,
+                    prompt_tokens: total_prompt_tokens,
+                    total_tokens,
+                }),
+                estimated_tokens,
+            );
         }
 
         let owned_batches: Vec<(usize, Vec<String>)> = batches
@@ -535,7 +547,10 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
         let mut total_prompt_tokens = 0u64;
         let mut total_tokens = 0u64;
         for (_, result) in ordered {
-            let (result, batch_timing) = result?;
+            let (result, batch_timing) = match result {
+                Ok(outcome) => outcome,
+                Err(error) => return (Err(error), estimated_tokens),
+            };
             timing.provider_ms += batch_timing.provider_ms;
             timing.first_call_ms += batch_timing.first_call_ms;
             timing.overhead_ms += batch_timing.overhead_ms;
@@ -547,26 +562,29 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
             .timing
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = timing;
-        self.warn_on_estimate_deviation(total_prompt_tokens);
+        self.warn_on_estimate_deviation(estimated_tokens, total_prompt_tokens);
 
-        Ok(EmbeddingResult {
-            embeddings: all_embeddings,
-            prompt_tokens: total_prompt_tokens,
-            total_tokens,
-        })
+        (
+            Ok(EmbeddingResult {
+                embeddings: all_embeddings,
+                prompt_tokens: total_prompt_tokens,
+                total_tokens,
+            }),
+            estimated_tokens,
+        )
     }
 
-    /// Per-text token costs including the fixed template overhead,
-    /// priced once and shared by admission and metrics.
+    /// Per-text token costs priced on the final text exactly as the
+    /// provider sends it upstream (preprocessor applied), so boundary
+    /// token merges between template literals and content are counted
+    /// the way the server counts them. Priced once, shared by admission
+    /// and metrics.
     fn costs_for(&self, texts: &[&str]) -> Vec<usize> {
-        let template_overhead = self.inner.template_overhead_tokens;
         texts
             .iter()
             .map(|text| {
-                self.inner
-                    .token_estimator
-                    .estimate_text(text)
-                    .saturating_add(template_overhead)
+                let prepared = self.inner.preprocessor.preprocess(text);
+                self.inner.token_estimator.estimate_text(&prepared)
             })
             .collect()
     }
@@ -575,8 +593,8 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
     /// prompt tokens and the local estimate (heuristic counts can
     /// drift from the model's real tokenizer). Observation only: the
     /// estimate is never recalibrated from the response.
-    fn warn_on_estimate_deviation(&self, prompt_tokens: u64) {
-        let estimated = self.last_estimated_tokens() as u64;
+    fn warn_on_estimate_deviation(&self, estimated_tokens: usize, prompt_tokens: u64) {
+        let estimated = estimated_tokens as u64;
         if estimated == 0 || prompt_tokens == 0 {
             return;
         }
@@ -743,8 +761,17 @@ mod tests {
 
         let text = "hello world";
         let content = estimator.estimate_text(text);
+        // Admission prices the final sent text (prefix applied), so the
+        // charged cost is the prefixed encoding, not content plus a
+        // separately summed overhead.
+        let priced = estimator.estimate_text(&format!("search_document: {text}"));
+        assert!(
+            priced > content,
+            "literal prefix must be charged in the priced text"
+        );
+        assert!(overhead > 0);
         let too_tight = EmbeddingConfig {
-            max_item_tokens: content + overhead - 1,
+            max_item_tokens: priced - 1,
             ..Default::default()
         };
         let handler = EmbeddingRequestHandler::new(
@@ -755,14 +782,14 @@ mod tests {
             Err(LlmError::TokenLimitExceeded(_, _))
         ));
         let exact = EmbeddingConfig {
-            max_item_tokens: content + overhead,
+            max_item_tokens: priced,
             ..Default::default()
         };
         assert!(handler.create_batches(&[text], &exact).is_ok());
 
-        let batch_limit = content * 2 + 1;
+        let batch_limit = priced * 2 - 1;
         let batch_config = EmbeddingConfig {
-            max_item_tokens: content + overhead,
+            max_item_tokens: priced,
             max_batch_tokens: batch_limit,
             ..Default::default()
         };

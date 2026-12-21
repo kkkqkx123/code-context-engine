@@ -368,13 +368,10 @@ impl ChunkingConfig {
         match path {
             cce_types::ChunkPath::Bm25 => limit,
             cce_types::ChunkPath::Embedding => {
-                let scaled = if self.token_estimator.tokenizer_id().is_some() {
-                    limit
-                } else {
-                    limit
-                        .saturating_mul(HEURISTIC_SAFETY_NUM)
-                        .div_ceil(HEURISTIC_SAFETY_DEN)
-                };
+                let scaled = cce_utils::token_estimation::effective_token_limit(
+                    limit,
+                    &self.token_estimator,
+                );
                 scaled.saturating_sub(self.template_overhead_tokens).max(1)
             }
         }
@@ -696,12 +693,6 @@ impl Validate for ChunkingConfig {
 fn default_token_estimator() -> Arc<TokenEstimator> {
     Arc::new(TokenEstimator::default())
 }
-
-/// Share of the embedding budget kept under the coefficient heuristic
-/// (see `ChunkingConfig::content_hard_limit`). Mirrors the admission
-/// margin in the embedding handler so both layers scale identically.
-const HEURISTIC_SAFETY_NUM: usize = 9;
-const HEURISTIC_SAFETY_DEN: usize = 10;
 
 fn default_max_keywords() -> usize {
     10
