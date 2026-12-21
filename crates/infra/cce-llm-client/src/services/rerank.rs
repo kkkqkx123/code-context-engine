@@ -11,7 +11,9 @@ pub use cce_config::modules::search::RerankFusionStrategy;
 pub use cce_llm::{RerankRequest, RerankRuntimeConfig};
 pub use cce_types::{RerankCandidate, RerankResult, RerankedCandidate};
 pub use handler::RerankRequestHandler;
-pub use provider::{CohereRerankProvider, DelegatingRerankProvider, GenerativeRerankProvider};
+pub use provider::{
+    CohereRerankProvider, DelegatingRerankProvider, GenerativeRerankProvider, RerankTokenBudget,
+};
 
 /// Rerank handler used by the production generative LLM provider.
 pub type GenerativeRerankRequestHandler = RerankRequestHandler<GenerativeRerankProvider>;

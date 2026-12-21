@@ -4,7 +4,8 @@ use cce_config::modules::ChunkingConfig;
 use cce_utils::text::floor_char_boundary;
 use cce_utils::token_estimation::TokenEstimator;
 
-use super::super::boundary::{ChunkBoundary, SplitReason, cost};
+use super::super::boundary::unit;
+use super::super::boundary::{ChunkBoundary, SplitReason, cost_with};
 use super::super::result::ChunkPath;
 
 pub fn split_by_tokens(
@@ -34,7 +35,7 @@ pub fn split_by_tokens_in_range(
         if current_pos < range.end {
             boundaries.push(
                 ChunkBoundary::new(current_pos, range.end, SplitReason::HardLimit)
-                    .with_token_count(cost(&text[current_pos..range.end], path)),
+                    .with_token_count(cost_with(&text[current_pos..range.end], path, estimator)),
             );
         }
         return boundaries;
@@ -42,12 +43,24 @@ pub fn split_by_tokens_in_range(
 
     while current_pos < range.end {
         let remaining = &text[current_pos..range.end];
-        let prefix = cce_text::truncate_to_cost_with(
-            remaining,
-            super::super::boundary::unit(path),
-            limit,
-            estimator,
-        );
+        // Window the exact pricing to a bounded prefix: the first
+        // `limit` tokens cannot need more bytes than this generous
+        // bound (whitespace is the sparsest heuristic token), so a
+        // mega-sized entity encodes O(window) per segment instead of
+        // re-encoding the whole remaining suffix every segment. The
+        // prefix is priced exactly within the window; segments stay
+        // within the limit regardless of where the window ends.
+        let window_len = if unit(path) == cce_text::ChunkUnit::Tokens {
+            let bound = limit
+                .saturating_mul(16)
+                .saturating_add(4096)
+                .min(remaining.len());
+            floor_char_boundary(remaining, bound)
+        } else {
+            remaining.len()
+        };
+        let prefix =
+            cce_text::truncate_to_cost_with(&remaining[..window_len], unit(path), limit, estimator);
         let mut safe_end = current_pos + prefix.len();
         if safe_end <= current_pos {
             // The limit is smaller than one character in this unit. Emit one
@@ -68,7 +81,7 @@ pub fn split_by_tokens_in_range(
 
         boundaries.push(
             ChunkBoundary::new(current_pos, safe_end, SplitReason::HardLimit)
-                .with_token_count(cost(&text[current_pos..safe_end], path)),
+                .with_token_count(cost_with(&text[current_pos..safe_end], path, estimator)),
         );
         current_pos = safe_end;
     }

@@ -3,7 +3,16 @@ use cce_types::entity::EntityId;
 
 use crate::grouper::types::EntityGroup;
 
-use super::super::boundary::{ChunkBoundary, SplitReason, cost};
+use super::super::boundary::{ChunkBoundary, SplitReason, cost_with};
+
+/// Default-estimator pricing for assertions in this module.
+fn cost(text: &str, path: ChunkPath) -> usize {
+    cost_with(
+        text,
+        path,
+        &cce_utils::token_estimation::TokenEstimator::default(),
+    )
+}
 use super::super::result::ChunkPath;
 use super::super::strategy::SplitStrategy;
 use super::*;

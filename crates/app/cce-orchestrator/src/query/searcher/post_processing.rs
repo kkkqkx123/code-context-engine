@@ -180,10 +180,13 @@ impl Searcher {
     ) -> Vec<SearchResult> {
         use crate::query::annotation::{RelationAnnotator, SearchResultInput};
 
-        // Annotation budgets price with the same estimator the index
-        // used: stamp the embedder's estimator onto the config clone.
+        // Annotation budgets price with the chat-derived estimator
+        // when one was attached at assembly; the embedder's estimator
+        // prices indexing, not result consumption.
         let mut stamped_config = config.clone();
-        stamped_config.set_token_estimator(self.embedder.token_estimator());
+        if let Some(estimator) = &self.annotation_token_estimator {
+            stamped_config.set_token_estimator(std::sync::Arc::clone(estimator));
+        }
         let config = &stamped_config;
 
         if let (Some(resolver), true) = (

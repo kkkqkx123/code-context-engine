@@ -525,6 +525,18 @@ impl super::CodeContextEngine {
         .with_shared_cache(self.get_query_cache(project_id).await)
         .with_retry_queue(self.get_retry_queue(project_id).await);
 
+        // Annotation budgets price with the default chat model's
+        // estimator when one is configured; never the embedder's.
+        if let Some(chat_key) = config.llm.defaults.chat.clone()
+            && let Some(chat_model) = config.llm.chat_models.get(&chat_key)
+            && let Ok(estimator) = cce_llm_client::token_estimator_from_token_estimation(
+                chat_model.token_estimation.as_ref(),
+                Some(&chat_model.model),
+            )
+        {
+            builder = builder.with_annotation_token_estimator(estimator);
+        }
+
         // Create rerank handler if enabled
         if let Some(handler) = build_rerank_handler(config, &self.metrics_registry)? {
             builder = builder.with_rerank(handler);

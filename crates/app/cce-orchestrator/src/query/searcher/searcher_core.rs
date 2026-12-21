@@ -83,6 +83,10 @@ pub struct Searcher {
     /// Shared query result cache. Clones share the underlying store,
     /// so every searcher handed the same instance populates one cache.
     pub(crate) cache: crate::query::cache::QueryCache,
+    /// Estimator for annotation budgets, derived from the chat model
+    /// the results are consumed by. `None` keeps annotation config's
+    /// own default; the embedder's estimator never stamps it.
+    pub(crate) annotation_token_estimator: Option<Arc<cce_utils::token_estimation::TokenEstimator>>,
 }
 
 /// Expand multi-entity results into single-entity results for entity-level fusion.

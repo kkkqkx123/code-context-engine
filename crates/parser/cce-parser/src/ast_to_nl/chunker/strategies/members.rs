@@ -5,7 +5,7 @@ use cce_types::entity::EntityId;
 
 use crate::grouper::EntityGroup;
 
-use super::super::boundary::{ChunkBoundary, NlEntityBoundary, SplitReason, cost};
+use super::super::boundary::{ChunkBoundary, NlEntityBoundary, SplitReason, cost_with};
 use super::super::result::ChunkPath;
 use super::trailing::extend_or_push_trailing;
 
@@ -70,7 +70,7 @@ pub fn split_by_members_with_nl(
             .unwrap_or(end);
 
         let entity_text = &text[start_byte..end_byte];
-        let entity_cost = cost(entity_text, path);
+        let entity_cost = cost_with(entity_text, path, config.token_estimator());
 
         if entity_cost > limit {
             if !chunk_entities.is_empty() {
@@ -91,7 +91,11 @@ pub fn split_by_members_with_nl(
             };
             boundaries.push(
                 ChunkBoundary::new(piece_start, next_start, SplitReason::MemberBoundary)
-                    .with_token_count(cost(&text[piece_start..next_start], path))
+                    .with_token_count(cost_with(
+                        &text[piece_start..next_start],
+                        path,
+                        config.token_estimator(),
+                    ))
                     .with_entity_ids(vec![span.entity_id]),
             );
             chunk_start = next_start;
@@ -148,6 +152,7 @@ pub fn split_by_members_with_nl(
             end,
             path,
             SplitReason::MemberBoundary,
+            config.token_estimator(),
         );
     }
 

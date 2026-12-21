@@ -42,30 +42,113 @@ pub struct SuiteEmbeddingTransport<P = llm_suite_embedding::OpenAICompatibleProv
 pub fn token_estimator_from_resolved(
     resolved: &ResolvedEmbeddingConfig,
 ) -> Result<Arc<llm_suite_token::estimation::TokenEstimator>, LlmError> {
-    let Some(token_estimation) = &resolved.token_estimation else {
-        return Ok(Arc::new(
-            llm_suite_token::estimation::TokenEstimator::default(),
-        ));
+    token_estimator_from_token_estimation(resolved.token_estimation.as_ref(), Some(&resolved.model))
+}
+
+/// Derive the estimator for any model-kind configuration (embedding,
+/// chat, rerank share this single derivation so every pricing surface
+/// counts with the same rule). `model_name` only feeds the `auto`
+/// tokenizer mapping for model families with a known public encoding.
+pub fn token_estimator_from_token_estimation(
+    token_estimation: Option<&cce_config::modules::TokenEstimationConfig>,
+    model_name: Option<&str>,
+) -> Result<Arc<llm_suite_token::estimation::TokenEstimator>, LlmError> {
+    let Some(token_estimation) = token_estimation else {
+        let estimator = Arc::new(llm_suite_token::estimation::TokenEstimator::default());
+        tracing::info!(model = ?model_name, tokenizer = "heuristic", "resolved token estimator");
+        return Ok(estimator);
     };
     token_estimation.validate_fields().map_err(|reason| {
-        LlmError::config(format!(
-            "invalid embedding token estimation configuration: {reason}"
-        ))
+        LlmError::config(format!("invalid token estimation configuration: {reason}"))
     })?;
-    let suite = suite_token_estimation(token_estimation);
+    let effective = with_auto_tokenizer(token_estimation, model_name);
+    let suite = suite_token_estimation(&effective);
     if let Some(spec) = &suite.tokenizer {
         use llm_suite_types::llm::TokenizerKind;
         if matches!(spec.kind, TokenizerKind::Tiktoken | TokenizerKind::Hf) {
             llm_suite_token::resolve_tokenizer_checked(Some(spec)).map_err(|error| {
-                LlmError::config(format!(
-                    "configured embedding tokenizer cannot be resolved: {error}"
-                ))
+                LlmError::config(format!("configured tokenizer cannot be resolved: {error}"))
             })?;
         }
     }
-    Ok(Arc::new(
-        llm_suite_token::estimation::TokenEstimator::from_config(&suite),
-    ))
+    let estimator = Arc::new(llm_suite_token::estimation::TokenEstimator::from_config(
+        &suite,
+    ));
+    tracing::info!(
+        model = ?model_name,
+        tokenizer = estimator.tokenizer_id().unwrap_or("heuristic"),
+        "resolved token estimator"
+    );
+    Ok(estimator)
+}
+
+/// Map `auto` to a concrete tiktoken encoding for model families whose
+/// public encoding is known. Unmapped models keep the coefficient
+/// heuristic; the mapping never invents a tokenizer for HF models,
+/// which require an explicit local `tokenizer.json` path.
+pub(crate) fn with_auto_tokenizer(
+    config: &cce_config::modules::TokenEstimationConfig,
+    model_name: Option<&str>,
+) -> cce_config::modules::TokenEstimationConfig {
+    use cce_config::modules::{TiktokenEncoding, TokenizerKind, TokenizerSpec};
+    let Some(spec) = &config.tokenizer else {
+        return config.clone();
+    };
+    if spec.kind != TokenizerKind::Auto {
+        return config.clone();
+    }
+    let Some(model) = model_name else {
+        return config.clone();
+    };
+    let lower = model.to_lowercase();
+    let encoding = if lower.contains("text-embedding-3") || lower.contains("text-embedding-ada-002")
+    {
+        Some(TiktokenEncoding::Cl100kBase)
+    } else if lower.contains("gpt-4o")
+        || lower.contains("chatgpt-4o")
+        || lower.contains("o1-")
+        || lower.contains("o3-")
+        || lower.contains("o4-")
+    {
+        Some(TiktokenEncoding::O200kBase)
+    } else if lower.contains("gpt-4") || lower.contains("gpt-3.5") {
+        Some(TiktokenEncoding::Cl100kBase)
+    } else {
+        None
+    };
+    let Some(encoding) = encoding else {
+        return config.clone();
+    };
+    let mut effective = config.clone();
+    effective.tokenizer = Some(TokenizerSpec {
+        kind: TokenizerKind::Tiktoken,
+        encoding: Some(encoding),
+        path: None,
+        add_special_tokens: None,
+    });
+    effective
+}
+
+/// Conservative share of a token budget applied when counting with the
+/// coefficient heuristic: heuristic counts can understate a real
+/// tokenizer, so admission and chunk budgets keep a margin instead of
+/// trusting the point estimate exactly at the limit.
+const HEURISTIC_SAFETY_NUM: usize = 9;
+const HEURISTIC_SAFETY_DEN: usize = 10;
+
+/// The effective budget for `limit` under `estimator`: unchanged with a
+/// resolved tokenizer, scaled down (ceiling) under the heuristic.
+/// A zero limit keeps its disabled meaning.
+pub fn effective_token_limit(
+    limit: usize,
+    estimator: &llm_suite_token::estimation::TokenEstimator,
+) -> usize {
+    if limit == 0 || estimator.tokenizer_id().is_some() {
+        return limit;
+    }
+    limit
+        .saturating_mul(HEURISTIC_SAFETY_NUM)
+        .div_ceil(HEURISTIC_SAFETY_DEN)
 }
 
 /// Measure the fixed literal overhead the provider template wraps
@@ -142,7 +225,7 @@ fn stella_template(task_type: &str) -> &'static str {
     }
 }
 
-fn suite_token_estimation(
+pub(crate) fn suite_token_estimation(
     cfg: &cce_config::modules::TokenEstimationConfig,
 ) -> llm_suite_types::llm::TokenEstimationConfig {
     use llm_suite_types::llm::{TiktokenEncoding as SuiteEncoding, TokenizerKind as SuiteKind};
@@ -338,6 +421,10 @@ pub struct EmbeddingRequestHandler<P = llm_suite_embedding::OpenAICompatibleProv
     inner: SuiteEmbeddingTransport<P>,
     /// Timing of the most recent completed request.
     timing: Mutex<EmbeddingTiming>,
+    /// Local token estimate (including template overhead) charged for
+    /// the most recent `embed` call; shared with metrics so admission
+    /// and accounting price each text exactly once.
+    estimated_tokens: Mutex<usize>,
 }
 
 impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
@@ -346,6 +433,7 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
         Self {
             inner: transport,
             timing: Mutex::new(EmbeddingTiming::default()),
+            estimated_tokens: Mutex::new(0),
         }
     }
 
@@ -358,6 +446,14 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
     pub fn last_timing(&self) -> EmbeddingTiming {
         *self
             .timing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Local token estimate charged for the most recent request.
+    pub fn last_estimated_tokens(&self) -> usize {
+        *self
+            .estimated_tokens
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -380,7 +476,12 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
             return Ok(EmbeddingResult::default());
         }
 
-        let batches = self.create_batches(texts, config)?;
+        let costs = self.costs_for(texts);
+        *self
+            .estimated_tokens
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = costs.iter().sum();
+        let batches = self.create_batches_with_costs(texts, &costs, config)?;
         if batches.is_empty() {
             return Ok(EmbeddingResult::default());
         }
@@ -406,6 +507,7 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
                 .timing
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = timing;
+            self.warn_on_estimate_deviation(total_prompt_tokens);
             return Ok(EmbeddingResult {
                 embeddings: all_embeddings,
                 prompt_tokens: total_prompt_tokens,
@@ -445,6 +547,7 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
             .timing
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = timing;
+        self.warn_on_estimate_deviation(total_prompt_tokens);
 
         Ok(EmbeddingResult {
             embeddings: all_embeddings,
@@ -453,10 +556,57 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
         })
     }
 
-    /// Create batches based on token limits.
+    /// Per-text token costs including the fixed template overhead,
+    /// priced once and shared by admission and metrics.
+    fn costs_for(&self, texts: &[&str]) -> Vec<usize> {
+        let template_overhead = self.inner.template_overhead_tokens;
+        texts
+            .iter()
+            .map(|text| {
+                self.inner
+                    .token_estimator
+                    .estimate_text(text)
+                    .saturating_add(template_overhead)
+            })
+            .collect()
+    }
+
+    /// Surface systematic divergence between the provider's reported
+    /// prompt tokens and the local estimate (heuristic counts can
+    /// drift from the model's real tokenizer). Observation only: the
+    /// estimate is never recalibrated from the response.
+    fn warn_on_estimate_deviation(&self, prompt_tokens: u64) {
+        let estimated = self.last_estimated_tokens() as u64;
+        if estimated == 0 || prompt_tokens == 0 {
+            return;
+        }
+        let ratio = prompt_tokens as f64 / estimated as f64;
+        if !(0.8..=1.25).contains(&ratio) {
+            tracing::warn!(
+                estimated_tokens = estimated,
+                prompt_tokens,
+                ratio,
+                "provider token count diverges from local estimate"
+            );
+        }
+    }
+
+    /// Create batches based on token limits (test entry point; the
+    /// production path prices once via `costs_for`).
+    #[cfg(test)]
     fn create_batches<'a>(
         &self,
         texts: &[&'a str],
+        config: &EmbeddingConfig,
+    ) -> Result<Vec<Vec<&'a str>>, LlmError> {
+        let costs = self.costs_for(texts);
+        self.create_batches_with_costs(texts, &costs, config)
+    }
+
+    fn create_batches_with_costs<'a>(
+        &self,
+        texts: &[&'a str],
+        costs: &[usize],
         config: &EmbeddingConfig,
     ) -> Result<Vec<Vec<&'a str>>, LlmError> {
         if config.max_batch_tokens == 0 {
@@ -464,26 +614,19 @@ impl<P: EmbeddingProvider> EmbeddingRequestHandler<P> {
                 "max_batch_tokens must be greater than zero",
             ));
         }
+        let estimator = &self.inner.token_estimator;
+        let max_item_tokens = effective_token_limit(config.max_item_tokens, estimator);
+        let max_batch_tokens = effective_token_limit(config.max_batch_tokens, estimator);
         let mut batches: Vec<Vec<&str>> = Vec::new();
         let mut current_batch: Vec<&str> = Vec::new();
         let mut current_tokens = 0usize;
-        let template_overhead = self.inner.template_overhead_tokens;
 
-        for text in texts {
-            let tokens = self
-                .inner
-                .token_estimator
-                .estimate_text(text)
-                .saturating_add(template_overhead);
-
-            if tokens > config.max_item_tokens && config.max_item_tokens > 0 {
-                return Err(LlmError::token_limit_exceeded(
-                    tokens,
-                    config.max_item_tokens,
-                ));
+        for (text, &tokens) in texts.iter().zip(costs.iter()) {
+            if tokens > max_item_tokens && max_item_tokens > 0 {
+                return Err(LlmError::token_limit_exceeded(tokens, max_item_tokens));
             }
 
-            if current_tokens + tokens > config.max_batch_tokens && !current_batch.is_empty() {
+            if current_tokens + tokens > max_batch_tokens && !current_batch.is_empty() {
                 batches.push(std::mem::take(&mut current_batch));
                 current_tokens = 0;
             }
@@ -578,6 +721,16 @@ mod tests {
     #[test]
     fn template_overhead_is_charged_under_the_heuristic() {
         let mut resolved = test_resolved();
+        // A real tokenizer keeps the safety margin at 1.0 so the exact
+        // boundary arithmetic below stays meaningful.
+        resolved.token_estimation = Some(cce_config::modules::TokenEstimationConfig {
+            tokenizer: Some(cce_config::modules::TokenizerSpec {
+                kind: cce_config::modules::TokenizerKind::Tiktoken,
+                encoding: Some(cce_config::modules::TiktokenEncoding::O200kBase),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
         resolved.preprocessor = cce_config::PreprocessorConfig::Prefix {
             prefix: "search_document: ".to_string(),
         };

@@ -508,16 +508,16 @@ impl TokenEstimationConfig {
             ("other_unicode_factor", self.other_unicode_factor),
         ];
         for (name, value) in factors {
-            if let Some(value) = value {
-                if !value.is_finite() || value < 0.0 {
-                    return Err(format!("{name} must be a finite non-negative number"));
-                }
+            if let Some(value) = value
+                && (!value.is_finite() || value < 0.0)
+            {
+                return Err(format!("{name} must be a finite non-negative number"));
             }
         }
-        if let Some(value) = self.image_pixels_per_token {
-            if !value.is_finite() || value <= 0.0 {
-                return Err("image_pixels_per_token must be a finite positive number".to_string());
-            }
+        if let Some(value) = self.image_pixels_per_token
+            && (!value.is_finite() || value <= 0.0)
+        {
+            return Err("image_pixels_per_token must be a finite positive number".to_string());
         }
         if let Some(tokenizer) = &self.tokenizer {
             tokenizer.validate_fields()?;
@@ -577,6 +577,12 @@ pub struct ChatModelConfig {
     /// Extra parameters (provider-specific)
     #[serde(default)]
     pub extra_params: HashMap<String, serde_json::Value>,
+
+    /// Per-model token estimation overrides. Mirrors the embedding
+    /// model's field so chat-side token budgets (including search
+    /// result annotation) can price with the owning model's rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_estimation: Option<TokenEstimationConfig>,
 }
 
 impl Default for ChatModelConfig {
@@ -590,6 +596,7 @@ impl Default for ChatModelConfig {
             max_input_tokens: default_max_input_tokens(),
             proxy_url: None,
             extra_params: HashMap::new(),
+            token_estimation: None,
         }
     }
 }
@@ -613,10 +620,12 @@ pub enum RerankMode {
 
 /// Rerank model configuration
 ///
-/// Holds only the model resolution contract (`provider_id` + `model` + `mode`).
-/// Runtime rerank parameters (candidates, temperature, timeout, ...) come
-/// exclusively from the `[rerank]` section (`RerankConfig`).
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// Holds the model resolution contract (`provider_id` + `model` + `mode`)
+/// plus the token-budget surface the provider enforces before a call:
+/// per-model token estimation and the input budgets documented per
+/// field. Runtime rerank parameters (candidates, temperature, timeout,
+/// ...) come exclusively from the `[rerank]` section (`RerankConfig`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankModelConfig {
     /// Reference to provider ID
     pub provider_id: String,
@@ -633,6 +642,60 @@ pub struct RerankModelConfig {
     /// Overrides the provider's `proxy_url`; unset falls back to it.
     #[serde(deserialize_with = "empty_string_as_none", default)]
     pub proxy_url: Option<String>,
+
+    /// Per-model token estimation overrides, pricing rerank input
+    /// budgets with the same rule the embedding provider uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_estimation: Option<TokenEstimationConfig>,
+
+    /// Total prompt budget in tokens for generative mode: template,
+    /// query, candidate contents and reserved output together must fit.
+    #[serde(default = "default_max_input_tokens")]
+    pub max_input_tokens: usize,
+
+    /// Per-candidate content budget in tokens (both modes).
+    #[serde(default = "default_rerank_max_content_tokens")]
+    pub max_content_tokens: usize,
+
+    /// Per-pair budget in tokens for cross-encoder mode: query plus one
+    /// document (plus special-token allowance) must fit.
+    #[serde(default = "default_rerank_max_pair_tokens")]
+    pub max_pair_tokens: usize,
+}
+
+impl Default for RerankModelConfig {
+    fn default() -> Self {
+        Self {
+            provider_id: String::new(),
+            model: String::new(),
+            mode: RerankMode::Generative,
+            proxy_url: None,
+            token_estimation: None,
+            max_input_tokens: default_max_input_tokens(),
+            max_content_tokens: default_rerank_max_content_tokens(),
+            max_pair_tokens: default_rerank_max_pair_tokens(),
+        }
+    }
+}
+
+impl RerankModelConfig {
+    /// Reject zero budgets and invalid token estimation before assembly
+    /// derives an estimator from this profile.
+    pub fn validate_fields(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("max_input_tokens", self.max_input_tokens),
+            ("max_content_tokens", self.max_content_tokens),
+            ("max_pair_tokens", self.max_pair_tokens),
+        ] {
+            if value == 0 {
+                return Err(format!("{name} must be greater than 0"));
+            }
+        }
+        if let Some(token_estimation) = &self.token_estimation {
+            token_estimation.validate_fields()?;
+        }
+        Ok(())
+    }
 }
 
 /// Preprocessor configuration - re-exported from embedder module
@@ -644,7 +707,15 @@ fn default_max_batch_tokens() -> usize {
 }
 
 fn default_max_item_tokens() -> usize {
-    2048
+    8192
+}
+
+fn default_rerank_max_content_tokens() -> usize {
+    512
+}
+
+fn default_rerank_max_pair_tokens() -> usize {
+    512
 }
 
 fn default_temperature() -> f32 {

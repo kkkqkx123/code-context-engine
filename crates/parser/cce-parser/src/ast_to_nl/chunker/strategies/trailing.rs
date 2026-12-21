@@ -1,4 +1,6 @@
-use super::super::boundary::{ChunkBoundary, SplitReason, cost};
+use cce_utils::token_estimation::TokenEstimator;
+
+use super::super::boundary::{ChunkBoundary, SplitReason, cost_with};
 use super::super::result::ChunkPath;
 
 /// Emit the trailing remainder of a range.
@@ -13,6 +15,7 @@ pub(crate) fn extend_or_push_trailing(
     end: usize,
     path: ChunkPath,
     reason: SplitReason,
+    estimator: &TokenEstimator,
 ) {
     if current_start >= end {
         return;
@@ -28,7 +31,7 @@ pub(crate) fn extend_or_push_trailing(
         return;
     }
 
-    let remaining_tokens = cost(remaining, path);
+    let remaining_tokens = cost_with(remaining, path, estimator);
     boundaries.push(
         ChunkBoundary::new(
             current_start,

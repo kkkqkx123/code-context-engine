@@ -5,7 +5,7 @@ use cce_types::Span;
 
 use crate::grouper::EntityGroup;
 
-use super::super::boundary::{ChunkBoundary, SplitReason, cost};
+use super::super::boundary::{ChunkBoundary, SplitReason, cost_with};
 use super::super::result::ChunkPath;
 use super::trailing::extend_or_push_trailing;
 
@@ -20,7 +20,7 @@ pub fn split_by_nested_groups(
     text: &str,
     group: &EntityGroup,
     path: ChunkPath,
-    _config: &ChunkingConfig,
+    config: &ChunkingConfig,
     range: Range<usize>,
 ) -> Vec<ChunkBoundary> {
     let spans = locate_nested_spans_in_nl_text(text, group, &range);
@@ -54,7 +54,7 @@ pub fn split_by_nested_groups(
             } else {
                 boundaries.push(
                     ChunkBoundary::new(current_start, start_byte, SplitReason::MemberBoundary)
-                        .with_token_count(cost(gap_text, path)),
+                        .with_token_count(cost_with(gap_text, path, config.token_estimator())),
                 );
             }
         }
@@ -63,7 +63,7 @@ pub fn split_by_nested_groups(
         // leading whitespace into the first span piece).
         let piece_start = boundaries.last().map(|b| b.end_byte).unwrap_or(base);
         let nested_text = &text[piece_start..end_byte];
-        let tokens = cost(nested_text, path);
+        let tokens = cost_with(nested_text, path, config.token_estimator());
 
         let boundary = ChunkBoundary::new(piece_start, end_byte, SplitReason::MemberBoundary)
             .with_token_count(tokens)
@@ -79,6 +79,7 @@ pub fn split_by_nested_groups(
         end,
         path,
         SplitReason::MemberBoundary,
+        config.token_estimator(),
     );
 
     boundaries

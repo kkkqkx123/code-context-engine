@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use cce_config::modules::ChunkingConfig;
 
-use super::super::boundary::{ChunkBoundary, SplitReason, cost};
+use super::super::boundary::{ChunkBoundary, SplitReason, cost_with};
 use super::super::result::ChunkPath;
 use super::trailing::extend_or_push_trailing;
 
@@ -29,7 +29,7 @@ pub fn split_text_by_sentences(
     for &pos in &find_sentence_boundaries(&text[base..end]) {
         let abs = base + pos;
         let sentence = &text[prev_sentence_end..abs];
-        let sentence_tokens = cost(sentence, path);
+        let sentence_tokens = cost_with(sentence, path, config.token_estimator());
 
         if chunk_tokens + sentence_tokens > limit && chunk_tokens > 0 {
             boundaries.push(
@@ -55,6 +55,7 @@ pub fn split_text_by_sentences(
         end,
         path,
         SplitReason::SentenceBoundary,
+        config.token_estimator(),
     );
 
     boundaries

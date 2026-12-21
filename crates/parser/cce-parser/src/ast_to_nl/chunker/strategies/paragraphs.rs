@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use cce_config::modules::ChunkingConfig;
 
-use super::super::boundary::{ChunkBoundary, SplitReason, cost};
+use super::super::boundary::{ChunkBoundary, SplitReason, cost_with};
 use super::super::result::ChunkPath;
 use super::trailing::extend_or_push_trailing;
 
@@ -33,7 +33,7 @@ pub fn split_text_by_paragraphs(
 
     for &pos in &paragraph_ends {
         let paragraph = &text[prev_pos..pos];
-        let para_tokens = cost(paragraph, path);
+        let para_tokens = cost_with(paragraph, path, config.token_estimator());
 
         if para_tokens > limit {
             let mut flushed = false;
@@ -51,7 +51,11 @@ pub fn split_text_by_paragraphs(
             let para_start = if flushed { prev_pos } else { current_start };
             boundaries.push(
                 ChunkBoundary::new(para_start, pos, SplitReason::ParagraphBoundary)
-                    .with_token_count(cost(&text[para_start..pos], path)),
+                    .with_token_count(cost_with(
+                        &text[para_start..pos],
+                        path,
+                        config.token_estimator(),
+                    )),
             );
             current_start = pos;
             current_tokens = 0;
@@ -75,6 +79,7 @@ pub fn split_text_by_paragraphs(
         end,
         path,
         SplitReason::ParagraphBoundary,
+        config.token_estimator(),
     );
 
     boundaries

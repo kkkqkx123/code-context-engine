@@ -110,6 +110,17 @@ impl QueryCoordinatorBuilder {
         self
     }
 
+    /// Attach the chat-derived annotation estimator (forwarded).
+    pub fn with_annotation_token_estimator(
+        mut self,
+        estimator: std::sync::Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        if let Some(builder) = self.searcher_builder.take() {
+            self.searcher_builder = Some(builder.with_annotation_token_estimator(estimator));
+        }
+        self
+    }
+
     /// Attach the plugin registry for query-side capabilities (forwarded).
     pub fn with_plugin_registry(mut self, registry: Arc<cce_plugin::PluginRegistry>) -> Self {
         if let Some(builder) = self.searcher_builder.take() {

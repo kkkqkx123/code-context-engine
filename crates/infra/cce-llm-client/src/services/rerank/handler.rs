@@ -100,7 +100,8 @@ impl<P: RerankProvider> RerankRequestHandler<P> {
         }
     }
 
-    /// Basic validation: candidate clipping is owned by the suite provider.
+    /// Basic validation: token-budget enforcement is owned by the
+    /// provider adapter; candidate count limiting stays in the suite.
     fn validate_basic(&self, request: &RerankRequest) -> Result<(), LlmError> {
         if request.query.is_empty() {
             return Err(LlmError::invalid_input("Query cannot be empty".to_string()));

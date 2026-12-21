@@ -194,6 +194,7 @@ mod tests {
                 model: real_model.to_string(),
                 mode,
                 proxy_url: None,
+                ..Default::default()
             },
         );
         config.llm.rerank_models = rerank_models;

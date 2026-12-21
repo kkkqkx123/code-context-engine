@@ -583,6 +583,7 @@ fn config_with_provider_and_models() -> AppConfig {
             model: "BAAI/bge-reranker-v2-m3".to_string(),
             mode: crate::modules::RerankMode::CrossEncoder,
             proxy_url: None,
+            ..Default::default()
         },
     );
     config

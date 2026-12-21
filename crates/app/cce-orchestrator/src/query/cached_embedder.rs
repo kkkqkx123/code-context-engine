@@ -67,6 +67,11 @@ impl CachedEmbedder<cce_llm_client::OpenAICompatibleProvider> {
     pub fn token_estimator(&self) -> std::sync::Arc<cce_utils::token_estimation::TokenEstimator> {
         self.inner.token_estimator()
     }
+
+    /// Fixed provider-template overhead charged per embedded text.
+    pub fn template_overhead_tokens(&self) -> usize {
+        self.inner.template_overhead_tokens()
+    }
 }
 
 impl<E: EmbeddingProvider> CachedEmbedder<E> {

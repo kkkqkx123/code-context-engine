@@ -350,8 +350,10 @@ impl QueryCoordinator {
                 && planned_options.global_config.annotation.expansion_enabled {
                     let mut annotation_config =
                         planned_options.global_config.annotation.clone();
-                    annotation_config
-                        .set_token_estimator(self.searcher.embedder.token_estimator());
+                    if let Some(estimator) = &self.searcher.annotation_token_estimator {
+                        annotation_config
+                            .set_token_estimator(std::sync::Arc::clone(estimator));
+                    }
                     crate::query::expansion::annotate_hits_with_resolver(
                         resolver,
                         &mut merged,

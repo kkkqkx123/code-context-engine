@@ -603,13 +603,33 @@ impl Validate for AppConfig {
             }
         }
         for (model_name, model) in &self.llm.embedding_models {
-            if let Some(token_estimation) = &model.token_estimation {
-                if let Err(reason) = token_estimation.validate_fields() {
-                    errors.push(ConfigValidationError::invalid_field(
-                        format!("llm.embedding_models.{model_name}.token_estimation"),
-                        reason,
-                    ));
-                }
+            let Some(token_estimation) = &model.token_estimation else {
+                continue;
+            };
+            if let Err(reason) = token_estimation.validate_fields() {
+                errors.push(ConfigValidationError::invalid_field(
+                    format!("llm.embedding_models.{model_name}.token_estimation"),
+                    reason,
+                ));
+            }
+        }
+        for (model_name, model) in &self.llm.chat_models {
+            let Some(token_estimation) = &model.token_estimation else {
+                continue;
+            };
+            if let Err(reason) = token_estimation.validate_fields() {
+                errors.push(ConfigValidationError::invalid_field(
+                    format!("llm.chat_models.{model_name}.token_estimation"),
+                    reason,
+                ));
+            }
+        }
+        for (model_name, model) in &self.llm.rerank_models {
+            if let Err(reason) = model.validate_fields() {
+                errors.push(ConfigValidationError::invalid_field(
+                    format!("llm.rerank_models.{model_name}"),
+                    reason,
+                ));
             }
         }
 

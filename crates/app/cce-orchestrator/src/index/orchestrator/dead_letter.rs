@@ -258,6 +258,21 @@ impl IndexOrchestrator {
                             "dead-letter retry could not mark Embedding failure"
                         );
                     }
+                    // Consume the one truncate-retry even on failure:
+                    // a chunk cut to the derived admission ceiling that
+                    // still fails will not succeed on a later pass, and
+                    // leaving the marker unset would replay it forever.
+                    if let Err(state_error) = self
+                        .state_tracker
+                        .set_module_truncated(tracker_path, ModuleType::Embedding)
+                        .await
+                    {
+                        tracing::error!(
+                            file,
+                            %state_error,
+                            "dead-letter retry failed and the truncate marker could not be recorded"
+                        );
+                    }
                     report.still_failed += 1;
                     tracing::warn!(
                         file,
@@ -277,6 +292,11 @@ impl IndexOrchestrator {
     /// Truncate embedding-path chunks that exceed the embedder input budget,
     /// returning how many chunks were cut.
     fn apply_embed_budget(&self, file: &str, chunks: &mut [ChunkedResult]) -> usize {
+        // Zero means no embedder-derived ceiling was assembled; never
+        // truncate toward an empty budget.
+        if self.embed_input_token_limit == 0 {
+            return 0;
+        }
         let mut truncated = 0;
         for chunk in chunks.iter_mut() {
             if chunk.path != ChunkPath::Embedding {

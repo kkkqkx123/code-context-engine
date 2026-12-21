@@ -35,7 +35,11 @@ fn test_merge_two_chunks_preserves_identity() {
     assert_eq!(merged.text, "text a\n\ntext b\nIn file test.");
     assert_eq!(
         merged.token_count,
-        crate::ast_to_nl::chunker::boundary::cost(&merged.text, ChunkPath::Embedding)
+        crate::ast_to_nl::chunker::boundary::cost_with(
+            &merged.text,
+            ChunkPath::Embedding,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        )
     );
 }
 

@@ -490,7 +490,16 @@ pub fn chat_profile(
         transport: None,
         ws: None,
         env: None,
-        token_estimation: None,
+        token_estimation: resolved
+            .token_estimation
+            .as_ref()
+            .map(|config| {
+                crate::services::embedding::handler::with_auto_tokenizer(
+                    config,
+                    Some(&resolved.model),
+                )
+            })
+            .map(|config| crate::services::embedding::handler::suite_token_estimation(&config)),
     }
 }
 
@@ -524,6 +533,9 @@ pub fn rerank_endpoint_config(
     model: impl Into<String>,
 ) -> llm_suite_rerank::RerankConfig {
     let mut config = llm_suite_rerank::RerankConfig::new(endpoint_url, model);
+    // The host enforces a token budget before delegating; the suite's
+    // character cap stays off so the two budgets cannot fight.
+    config.content_char_limit = 0;
     config.timeout_secs = connection.timeout_secs;
     config.api_key = connection.api_keys.first().cloned();
     config.proxy = connection.proxy_url.clone();
@@ -544,6 +556,7 @@ pub fn generative_chat_endpoint(
     model: impl Into<String>,
 ) -> llm_suite_rerank::GenerativeChatEndpoint {
     let mut endpoint = llm_suite_rerank::GenerativeChatEndpoint::new(endpoint_url, model);
+    endpoint.content_char_limit = 0;
     endpoint.api_key = connection.api_keys.first().cloned();
     endpoint.proxy = connection.proxy_url.clone();
     endpoint.no_proxy = connection.no_proxy.clone();
@@ -943,6 +956,7 @@ mod tests {
             max_tokens: 100,
             top_p: 1.0,
             max_input_tokens: 1000,
+            token_estimation: None,
         };
         let profile = chat_profile("m", &resolved, &connection());
         assert_eq!(

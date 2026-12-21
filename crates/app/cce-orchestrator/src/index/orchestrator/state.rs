@@ -78,9 +78,15 @@ pub struct IndexOrchestrator {
     /// Whether the periodic scan drives the dead-letter truncate-retry executor.
     /// Manual (CLI/API) invocation ignores this flag.
     pub(crate) dead_letter_truncate_retry: bool,
-    /// Embedder input token budget used as the truncation threshold by the
-    /// dead-letter truncate-retry executor.
+    /// Embedder input token budget (content tokens) used as the
+    /// truncation threshold by the dead-letter truncate-retry executor.
+    /// Derived from the embedder's effective single-item limit minus
+    /// template overhead at embedder assembly unless explicitly set.
     pub(crate) embed_input_token_limit: usize,
+    /// Whether `embed_input_token_limit` was set explicitly (rather than
+    /// derived from the embedder); explicit values above the derived
+    /// ceiling are clamped at embedder assembly.
+    pub(crate) embed_limit_explicit: bool,
     /// Token estimator assembled from the embedding model. Injected into
     /// the file processor's chunking configuration at embedder assembly
     /// and reapplied whenever the processor is rebuilt from project

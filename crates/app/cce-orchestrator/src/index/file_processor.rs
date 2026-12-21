@@ -306,6 +306,8 @@ impl FileProcessor {
         material.push_str(&cce_utils::token_estimation::estimator_fingerprint(
             self.chunking_config.token_estimator(),
         ));
+        material.push('|');
+        material.push_str(&self.chunking_config.template_overhead_tokens().to_string());
         if let Some(registry) = &self.plugin_registry {
             material.push('|');
             material.push_str(&registry.textgen_fingerprint());

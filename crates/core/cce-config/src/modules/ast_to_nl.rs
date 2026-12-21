@@ -337,6 +337,11 @@ impl ChunkingConfig {
         material.push_str(&cce_utils::token_estimation::estimator_fingerprint(
             self.token_estimator(),
         ));
+        // The template overhead is serde-skipped, so fold it in
+        // explicitly: a preprocessor-only change must still drift
+        // previously chunked output priced under the old budget.
+        material.push('|');
+        material.push_str(&self.template_overhead_tokens.to_string());
         cce_utils::hash::calculate_hash(material.as_bytes())
     }
 
@@ -350,6 +355,11 @@ impl ChunkingConfig {
 
     /// The hard limit for chunk content after reserving the embedding
     /// provider's fixed template overhead. Zero keeps the limit disabled.
+    ///
+    /// Under the coefficient heuristic the limit is scaled down first
+    /// (ceiling division, same margin admission enforces): heuristic
+    /// counts can understate a real tokenizer, so a chunk priced at the
+    /// exact limit could still exceed the model's real budget.
     pub fn content_hard_limit(&self, path: cce_types::ChunkPath) -> usize {
         let limit = self.limit(path);
         if limit == 0 {
@@ -358,7 +368,14 @@ impl ChunkingConfig {
         match path {
             cce_types::ChunkPath::Bm25 => limit,
             cce_types::ChunkPath::Embedding => {
-                limit.saturating_sub(self.template_overhead_tokens).max(1)
+                let scaled = if self.token_estimator.tokenizer_id().is_some() {
+                    limit
+                } else {
+                    limit
+                        .saturating_mul(HEURISTIC_SAFETY_NUM)
+                        .div_ceil(HEURISTIC_SAFETY_DEN)
+                };
+                scaled.saturating_sub(self.template_overhead_tokens).max(1)
             }
         }
     }
@@ -680,6 +697,12 @@ fn default_token_estimator() -> Arc<TokenEstimator> {
     Arc::new(TokenEstimator::default())
 }
 
+/// Share of the embedding budget kept under the coefficient heuristic
+/// (see `ChunkingConfig::content_hard_limit`). Mirrors the admission
+/// margin in the embedding handler so both layers scale identically.
+const HEURISTIC_SAFETY_NUM: usize = 9;
+const HEURISTIC_SAFETY_DEN: usize = 10;
+
 fn default_max_keywords() -> usize {
     10
 }
@@ -840,21 +863,23 @@ mod tests {
         }
         .with_token_estimator(estimator, 7);
         assert_eq!(config.limit(cce_types::ChunkPath::Embedding), 100);
+        // The heuristic estimator scales the 100 limit to 90 first;
+        // the template overhead is then carved out of the scaled value.
         assert_eq!(
             config.content_hard_limit(cce_types::ChunkPath::Embedding),
-            93
+            83
         );
         assert_eq!(config.content_hard_limit(cce_types::ChunkPath::Bm25), 80);
         assert_eq!(
             config.pre_injection_limit(cce_types::ChunkPath::Embedding, false),
-            93
+            83
         );
         let budget = config.budget(cce_types::ChunkPath::Embedding, false, 0);
-        assert_eq!(budget.hard_limit, 93);
-        assert_eq!(budget.body_limit, 93);
+        assert_eq!(budget.hard_limit, 83);
+        assert_eq!(budget.body_limit, 83);
         let reserved = config.budget_with_reserve(cce_types::ChunkPath::Embedding, 10, 5);
-        assert_eq!(reserved.pre_injection_limit, 83);
-        assert_eq!(reserved.body_limit, 78);
+        assert_eq!(reserved.pre_injection_limit, 73);
+        assert_eq!(reserved.body_limit, 68);
     }
 
     /// Two configurations carrying different estimators in one process

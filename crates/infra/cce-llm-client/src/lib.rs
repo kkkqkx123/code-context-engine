@@ -9,6 +9,7 @@ pub mod services;
 pub mod suite;
 
 pub use crate::config::EmbeddingConfig;
+pub use crate::services::embedding::handler::token_estimator_from_token_estimation;
 
 pub use crate::factory::{
     ChatClientHandle, build_chat_client, build_cohere_rerank_provider,
@@ -19,7 +20,7 @@ pub use crate::services::embedding::provider::OpenAICompatibleProvider;
 pub use crate::services::rerank::{
     CohereRerankProvider, DelegatingRerankProvider, GenerativeRerankProvider,
     GenerativeRerankRequestHandler, ProductionRerankHandler, RerankCandidate, RerankFusionStrategy,
-    RerankRequest, RerankResult, RerankRuntimeConfig, RerankedCandidate,
+    RerankRequest, RerankResult, RerankRuntimeConfig, RerankTokenBudget, RerankedCandidate,
 };
 pub use crate::suite::{
     GatewayMetricsSink, SuiteChatClient, init_gateway, init_global_token_metrics,

@@ -805,16 +805,19 @@ pub struct IndexerConfig {
     /// only ever retried once (`truncated` marker in the index state).
     #[serde(default)]
     pub dead_letter_truncate_retry: bool,
-    /// Embedder input token budget used as the truncation threshold.
+    /// Embedder input token budget used as the truncation threshold
+    /// (content tokens, excluding the provider template overhead).
     ///
     /// Chunks whose estimated token count exceeds this limit are truncated
-    /// before (re-)embedding. Defaults to the bge-m3 input limit (8192).
+    /// before (re-)embedding. Zero derives the threshold from the
+    /// resolved embedder's single-item limit minus its template overhead,
+    /// so a truncated chunk always passes local admission.
     #[serde(default = "default_embed_input_token_limit")]
     pub embed_input_token_limit: usize,
 }
 
 pub fn default_embed_input_token_limit() -> usize {
-    8192
+    0
 }
 
 fn default_extensions() -> Vec<String> {

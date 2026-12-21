@@ -31,7 +31,10 @@ pub fn split_by_tokens_in_range(
 ) -> Vec<ChunkBoundary> {
     let mut boundaries = Vec::new();
     let mut current_pos = range.start;
-    let limit = config.limit(path);
+    // Split against the content hard limit (template overhead and the
+    // heuristic safety margin already carved out), matching the limit
+    // the pipeline enforces afterwards.
+    let limit = config.content_hard_limit(path);
     if limit == 0 {
         if current_pos < range.end {
             boundaries.push(ChunkBoundary::new(current_pos, range.end));
@@ -41,8 +44,20 @@ pub fn split_by_tokens_in_range(
 
     while current_pos < range.end {
         let remaining = &text[current_pos..range.end];
+        // Window exact pricing to a bounded prefix (see the AST-to-NL
+        // twin of this splitter): mega-sized texts encode O(window)
+        // per segment instead of the whole remaining suffix.
+        let window_len = if config.unit(path) == cce_text::ChunkUnit::Tokens {
+            let bound = limit
+                .saturating_mul(16)
+                .saturating_add(4096)
+                .min(remaining.len());
+            floor_char_boundary(remaining, bound)
+        } else {
+            remaining.len()
+        };
         let prefix = cce_text::truncate_to_cost_with(
-            remaining,
+            &remaining[..window_len],
             config.unit(path),
             limit,
             config.token_estimator(),

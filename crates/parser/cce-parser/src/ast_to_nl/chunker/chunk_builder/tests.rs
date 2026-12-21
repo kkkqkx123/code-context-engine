@@ -337,7 +337,11 @@ fn test_continuation_identity_anchors_single_entity() {
         &cce_utils::token_estimation::TokenEstimator::default(),
     );
     assert!(
-        crate::ast_to_nl::chunker::boundary::cost(&identity, ChunkPath::Embedding) <= allowance,
+        crate::ast_to_nl::chunker::boundary::cost_with(
+            &identity,
+            ChunkPath::Embedding,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        ) <= allowance,
         "anchor must fit the reserved decoration room"
     );
 }
@@ -366,11 +370,19 @@ fn test_measured_allowance_below_universal_and_repair_covers_parent() {
         "per-group measured room must stay below the universal bound, got measured={measured} universal={universal}"
     );
     assert!(
-        crate::ast_to_nl::chunker::boundary::cost(&identity, ChunkPath::Embedding) > measured,
+        crate::ast_to_nl::chunker::boundary::cost_with(
+            &identity,
+            ChunkPath::Embedding,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        ) > measured,
         "long parent anchor must exceed the measured room so repair is required, got: {identity}"
     );
     assert!(
-        crate::ast_to_nl::chunker::boundary::cost(&identity, ChunkPath::Embedding) <= universal,
+        crate::ast_to_nl::chunker::boundary::cost_with(
+            &identity,
+            ChunkPath::Embedding,
+            &cce_utils::token_estimation::TokenEstimator::default(),
+        ) <= universal,
         "parent-qualified anchor must still fit the universal bound, got: {identity}"
     );
 }

@@ -9,7 +9,28 @@ use std::sync::Arc;
 use cce_config::AppConfig;
 use cce_config::modules::ServiceType;
 
-use crate::services::rerank::{CohereRerankProvider, GenerativeRerankProvider};
+use crate::services::embedding::handler::token_estimator_from_token_estimation;
+use crate::services::rerank::{CohereRerankProvider, GenerativeRerankProvider, RerankTokenBudget};
+
+fn rerank_token_budget(
+    model_config: &cce_config::modules::RerankModelConfig,
+    generative: bool,
+) -> Result<RerankTokenBudget, LlmError> {
+    model_config.validate_fields().map_err(|reason| {
+        LlmError::config(format!("invalid rerank model configuration: {reason}"))
+    })?;
+    let estimator = token_estimator_from_token_estimation(
+        model_config.token_estimation.as_ref(),
+        Some(&model_config.model),
+    )?;
+    Ok(RerankTokenBudget::new(
+        estimator,
+        generative,
+        model_config.max_input_tokens,
+        model_config.max_content_tokens,
+        model_config.max_pair_tokens,
+    ))
+}
 use crate::suite::{
     SuiteChatClient, ensure_chat_profile, full_endpoint_url, generative_chat_endpoint,
     map_rerank_error, rerank_endpoint_config,
@@ -109,6 +130,7 @@ pub fn build_generative_rerank_provider(
         &provider.get_endpoint_path(ServiceType::Chat),
     );
     let endpoint = generative_chat_endpoint(&connection, chat_url, model_config.model.clone());
+    let budget = rerank_token_budget(model_config, true)?;
     let inner = llm_suite_rerank::GenerativeRerankProvider::new(endpoint, connection.timeout_secs)
         .map_err(map_rerank_error)?;
 
@@ -118,7 +140,7 @@ pub fn build_generative_rerank_provider(
         "LLM client initialized for generative rerank",
     );
 
-    Ok(GenerativeRerankProvider::new(inner))
+    Ok(GenerativeRerankProvider::new(inner).with_token_budget(budget))
 }
 
 /// Builds a cross-encoder rerank provider for a registered rerank model.
@@ -145,6 +167,7 @@ pub fn build_cohere_rerank_provider(
         })?;
     let rerank_url = full_endpoint_url(&connection.base_url, &connection.endpoint_path);
     let config = rerank_endpoint_config(&connection, rerank_url, model_config.model.clone());
+    let budget = rerank_token_budget(model_config, false)?;
     let inner = llm_suite_rerank::CohereRerankProvider::new(config).map_err(map_rerank_error)?;
 
     tracing::info!(
@@ -154,5 +177,5 @@ pub fn build_cohere_rerank_provider(
         "LLM client initialized for cross-encoder rerank",
     );
 
-    Ok(CohereRerankProvider::new(inner))
+    Ok(CohereRerankProvider::new(inner).with_token_budget(budget))
 }

@@ -82,7 +82,7 @@ impl<P: SuiteEmbeddingProvider> OpenAICompatibleProvider<P> {
         let embed_config = EmbeddingConfig {
             model: model.into(),
             max_batch_tokens: 8192,
-            max_item_tokens: 2048,
+            max_item_tokens: 8192,
             max_concurrency: 16,
             vector_dimension: Some(dimension),
         };
@@ -100,11 +100,10 @@ impl<P: SuiteEmbeddingProvider> OpenAICompatibleProvider<P> {
         }
 
         let start_time = Instant::now();
-        let token_count: usize = texts
-            .iter()
-            .map(|t| self.handler.transport().token_estimator().estimate_text(t))
-            .sum();
         let result = self.handler.embed(texts, &self.embed_config).await;
+        // Admission priced every text once (including template
+        // overhead); metrics reuse that charge instead of re-estimating.
+        let token_count = self.handler.last_estimated_tokens();
 
         match result {
             Ok(embedding_result) => {
@@ -141,6 +140,20 @@ impl<P: SuiteEmbeddingProvider> OpenAICompatibleProvider<P> {
     /// Fixed provider-template overhead measured for this model.
     pub fn template_overhead_tokens(&self) -> usize {
         self.handler.transport().template_overhead_tokens()
+    }
+
+    /// Configured single-item token limit for this model.
+    pub fn max_item_tokens(&self) -> usize {
+        self.embed_config.max_item_tokens
+    }
+
+    /// Single-item limit after the heuristic safety margin (the value
+    /// batch admission actually enforces).
+    pub fn effective_max_item_tokens(&self) -> usize {
+        crate::services::embedding::handler::effective_token_limit(
+            self.embed_config.max_item_tokens,
+            &self.token_estimator(),
+        )
     }
 
     /// Check if the embedding provider is healthy

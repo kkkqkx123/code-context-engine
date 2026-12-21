@@ -18,6 +18,20 @@ pub struct LlmReranker {
     handler: Option<std::sync::Arc<ProductionRerankHandler>>,
 }
 
+/// Coarse failure category for the fallback log line, so a rerank
+/// that silently never engages is attributable from logs alone.
+fn classify_rerank_failure(error: &cce_llm_client::LlmError) -> &'static str {
+    use cce_llm_client::LlmError;
+    match error {
+        LlmError::TokenLimitExceeded(..) | LlmError::ContextLengthExceeded(_) => "token_limit",
+        LlmError::Timeout(_) => "timeout",
+        LlmError::RateLimitExceeded(_) => "rate_limited",
+        LlmError::InvalidResponse(_) => "decode",
+        LlmError::InvalidInput(_) => "invalid_input",
+        _ => "upstream",
+    }
+}
+
 impl LlmReranker {
     /// Create a new reranker with optional handler
     pub fn new(handler: Option<std::sync::Arc<ProductionRerankHandler>>) -> Self {
@@ -106,6 +120,8 @@ impl LlmReranker {
             Err(e) => {
                 tracing::warn!(
                     error = %e,
+                    category = classify_rerank_failure(&e),
+                    provider = handler.provider_name(),
                     "Reranking failed, falling back to original results"
                 );
                 Ok(results)
@@ -134,6 +150,29 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].id, "1");
         assert!(!out[0].metadata.contains_key("rerank_score"));
+    }
+
+    #[test]
+    fn classify_failure_names_categories() {
+        use cce_llm_client::LlmError;
+        assert_eq!(
+            classify_rerank_failure(&LlmError::token_limit_exceeded(9000, 8192)),
+            "token_limit"
+        );
+        assert_eq!(
+            classify_rerank_failure(&LlmError::ContextLengthExceeded("window".to_string())),
+            "token_limit"
+        );
+        assert_eq!(
+            classify_rerank_failure(&LlmError::InvalidResponse("bad json".to_string())),
+            "decode"
+        );
+        assert_eq!(
+            classify_rerank_failure(&LlmError::Timeout(
+                cce_types::error::common::TimeoutError::new("slow")
+            )),
+            "timeout"
+        );
     }
 
     #[tokio::test]

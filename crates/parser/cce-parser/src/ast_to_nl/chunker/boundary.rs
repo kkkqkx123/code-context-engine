@@ -20,13 +20,17 @@ pub fn unit(path: ChunkPath) -> ChunkUnit {
     }
 }
 
-/// Compute the cost of `text` for `path`.
-///
-/// BM25 costs the terms the index tokenizer produces; Embedding costs
-/// estimated tokens. All strategies, merge layers and chunk assembly use
-/// this single metric so limit checks and accumulation are always measured
-/// against the path's own unit.
+/// Compute the cost of `text` for the BM25 path under the default
+/// estimator. Terms pricing ignores the estimator, so the default is
+/// exact there; token-priced paths must use [`cost_with`] with the
+/// owning chunking configuration's estimator so every layer counts
+/// with the same rule.
 pub fn cost(text: &str, path: ChunkPath) -> usize {
+    debug_assert_eq!(
+        path,
+        ChunkPath::Bm25,
+        "token-priced cost requires the config estimator via cost_with"
+    );
     unit(path).cost(text)
 }
 

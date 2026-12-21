@@ -61,20 +61,47 @@ impl DenseStrategy {
         options: &QueryOptions,
         query_filter: &QueryFilter,
     ) -> DenseRetrievalOutcome {
-        // Step 1: Compute query embedding
+        // Step 1: Compute query embedding. An over-limit query is
+        // truncated to the admission ceiling and retried once instead
+        // of failing the whole search; the outcome is marked on the
+        // results below.
         let embedding_started = Instant::now();
+        let mut query_truncated = false;
         let query_embedding = match self.searcher.embedder.embed_one(&options.query).await {
             Ok(embedding) => embedding,
             Err(error) => {
-                return DenseRetrievalOutcome {
-                    results: Err(crate::query::error::QueryError::Vector(error)),
-                    embedding_ms: embedding_started.elapsed().as_millis() as u64,
-                    embedding_provider_ms: 0,
-                    embedding_first_ms: 0,
-                    embedding_overhead_ms: 0,
-                    embedding_cache_hits: 0,
-                    vector_search_ms: 0,
-                };
+                let truncated =
+                    truncate_over_limit_query(&self.searcher.embedder, &options.query, &error);
+                match truncated {
+                    Some(shortened) => match self.searcher.embedder.embed_one(&shortened).await {
+                        Ok(embedding) => {
+                            query_truncated = true;
+                            embedding
+                        }
+                        Err(retry_error) => {
+                            return DenseRetrievalOutcome {
+                                results: Err(crate::query::error::QueryError::Vector(retry_error)),
+                                embedding_ms: embedding_started.elapsed().as_millis() as u64,
+                                embedding_provider_ms: 0,
+                                embedding_first_ms: 0,
+                                embedding_overhead_ms: 0,
+                                embedding_cache_hits: 0,
+                                vector_search_ms: 0,
+                            };
+                        }
+                    },
+                    None => {
+                        return DenseRetrievalOutcome {
+                            results: Err(crate::query::error::QueryError::Vector(error)),
+                            embedding_ms: embedding_started.elapsed().as_millis() as u64,
+                            embedding_provider_ms: 0,
+                            embedding_first_ms: 0,
+                            embedding_overhead_ms: 0,
+                            embedding_cache_hits: 0,
+                            vector_search_ms: 0,
+                        };
+                    }
+                }
             }
         };
         let embedding_ms = embedding_started.elapsed().as_millis() as u64;
@@ -121,8 +148,16 @@ impl DenseStrategy {
             }
         };
         let vector_search_ms = search_started.elapsed().as_millis() as u64;
+        let mut filtered = apply_strategy_filters(raw, options, config.top_k);
+        if query_truncated {
+            for result in &mut filtered {
+                result
+                    .metadata
+                    .insert("query_truncated".to_string(), "true".to_string());
+            }
+        }
         DenseRetrievalOutcome {
-            results: Ok(apply_strategy_filters(raw, options, config.top_k)),
+            results: Ok(filtered),
             embedding_ms,
             embedding_provider_ms: embedding_timing.provider_ms,
             embedding_first_ms: embedding_timing.first_call_ms,
@@ -131,6 +166,31 @@ impl DenseStrategy {
             vector_search_ms,
         }
     }
+}
+
+/// Shorten a query that the embedder rejected as over its single-item
+/// token limit: cut at the estimator's split point for the content
+/// share of the reported limit (the remainder is template overhead).
+/// Non-token-limit errors and unshortenable queries yield `None`.
+fn truncate_over_limit_query(
+    embedder: &crate::query::cached_embedder::CachedEmbedder<
+        cce_llm_client::OpenAICompatibleProvider,
+    >,
+    query: &str,
+    error: &cce_llm::LlmError,
+) -> Option<String> {
+    let cce_llm::LlmError::TokenLimitExceeded(_, limit) = error else {
+        return None;
+    };
+    let estimator = embedder.token_estimator();
+    let content_limit = limit
+        .saturating_sub(embedder.template_overhead_tokens())
+        .max(1);
+    let split = estimator.find_split_point(query, content_limit);
+    if split == 0 || split >= query.len() {
+        return None;
+    }
+    Some(query[..split].to_string())
 }
 
 fn build_search_filter(options: &QueryOptions, group_id: &str) -> SearchFilter {

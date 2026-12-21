@@ -62,6 +62,7 @@ impl IndexOrchestrator {
             cached_build_config: None,
             dead_letter_truncate_retry: false,
             embed_input_token_limit: default_embed_input_token_limit(),
+            embed_limit_explicit: false,
             token_estimator: Arc::new(cce_utils::token_estimation::TokenEstimator::default()),
             template_overhead_tokens: 0,
         })
@@ -85,15 +86,20 @@ impl IndexOrchestrator {
     /// Configure the dead-letter truncate-retry executor.
     ///
     /// `enabled` gates only the periodic scan entry point; a manual
-    /// (CLI/API) invocation runs regardless. `embed_input_token_limit` is the
-    /// per-chunk truncation threshold passed to the embedder.
+    /// (CLI/API) invocation runs regardless. A positive
+    /// `embed_input_token_limit` is the per-chunk content truncation
+    /// threshold; zero keeps the threshold derived from the embedder
+    /// (its effective single-item limit minus template overhead).
     pub fn with_dead_letter_config(
         mut self,
         enabled: bool,
         embed_input_token_limit: usize,
     ) -> Self {
         self.dead_letter_truncate_retry = enabled;
-        self.embed_input_token_limit = embed_input_token_limit;
+        if embed_input_token_limit > 0 {
+            self.embed_input_token_limit = embed_input_token_limit;
+            self.embed_limit_explicit = true;
+        }
         self
     }
 
@@ -144,7 +150,25 @@ impl IndexOrchestrator {
     pub fn with_embedder(self, embedder: Arc<cce_llm_client::OpenAICompatibleProvider>) -> Self {
         let estimator = embedder.token_estimator();
         let overhead = embedder.template_overhead_tokens();
+        // Derive the dead-letter content threshold from the model:
+        // chunks truncated to it always pass local admission.
+        let derived = embedder
+            .effective_max_item_tokens()
+            .saturating_sub(overhead)
+            .max(1);
         let mut this = self.with_token_estimator(estimator, overhead);
+        if this.embed_limit_explicit {
+            if this.embed_input_token_limit > derived {
+                tracing::warn!(
+                    explicit = this.embed_input_token_limit,
+                    derived,
+                    "dead-letter embed limit exceeds the embedder ceiling; clamping"
+                );
+                this.embed_input_token_limit = derived;
+            }
+        } else {
+            this.embed_input_token_limit = derived;
+        }
         this.storage = this.storage.with_embedder(embedder);
         this
     }

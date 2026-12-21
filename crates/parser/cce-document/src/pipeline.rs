@@ -534,35 +534,41 @@ fn inject_terminology(
     Ok(stats)
 }
 
-/// Reject a document chunk that exceeds its hard limit.
+/// Truncate a document chunk that exceeds its hard limit.
+///
+/// Mirrors the code pipeline's hard gate: the tail is cut with a
+/// warning and the file is kept, instead of rejecting the whole file
+/// for a bounded overshoot (for example a template overhead of a few
+/// tokens against a splitter priced at the raw limit).
 fn enforce_document_hard_limit(
     chunks: &mut [ChunkedResult],
     config: &ChunkingConfig,
     file_path: &str,
-    has_vocabulary: bool,
+    _has_vocabulary: bool,
 ) -> Result<(), ParseError> {
     for chunk in chunks {
         let limit = config.content_hard_limit(chunk.path);
         let actual = config.cost(&chunk.text, chunk.path);
         if limit > 0 && actual > limit {
-            let reserve = if has_vocabulary {
-                config.glossary_reserve(chunk.path)
-            } else {
-                0
-            };
-            let pre = config.pre_injection_limit(chunk.path, has_vocabulary);
-            return Err(ParseError::code_splitting(format!(
-                "document chunk exceeds the hard limit (file={}, group={}, path={}, chunk={}, cost={}, hard={}, reserve={}, decoration=0, pre={pre})",
-                file_path,
-                chunk.source_group_id,
-                chunk.path,
-                chunk.chunk_id,
-                actual,
+            tracing::warn!(
+                file = file_path,
+                group = chunk.source_group_id.as_str(),
+                chunk = %chunk.chunk_id,
+                path = ?chunk.path,
+                cost = actual,
+                hard = limit,
+                "document chunk exceeds the hard limit; truncating tail to keep the file"
+            );
+            let truncated = cce_text::truncate_to_cost_with(
+                &chunk.text,
+                config.unit(chunk.path),
                 limit,
-                reserve
-            )));
+                config.token_estimator(),
+            );
+            chunk.text = truncated.to_string();
+            chunk.truncated = true;
         }
-        chunk.token_count = actual;
+        chunk.token_count = config.cost(&chunk.text, chunk.path);
         if chunk.metadata.bm25_word_count.is_some() {
             chunk.metadata.bm25_word_count = Some(config.cost(&chunk.text, ChunkPath::Bm25));
         }

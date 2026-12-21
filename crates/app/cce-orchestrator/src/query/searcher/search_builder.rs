@@ -31,6 +31,7 @@ pub(crate) struct SearcherBuilder {
     scope: ProjectScope,
     search_metrics: Option<Arc<SearchMetrics>>,
     cache: Option<crate::query::cache::QueryCache>,
+    annotation_token_estimator: Option<Arc<cce_utils::token_estimation::TokenEstimator>>,
 }
 
 impl SearcherBuilder {
@@ -52,6 +53,7 @@ impl SearcherBuilder {
             scope,
             search_metrics: None,
             cache: None,
+            annotation_token_estimator: None,
         }
     }
 
@@ -99,6 +101,15 @@ impl SearcherBuilder {
         self
     }
 
+    /// Attach the chat-derived estimator used for annotation budgets.
+    pub fn with_annotation_token_estimator(
+        mut self,
+        estimator: Arc<cce_utils::token_estimation::TokenEstimator>,
+    ) -> Self {
+        self.annotation_token_estimator = Some(estimator);
+        self
+    }
+
     /// Attach a shared query result cache.
     ///
     /// Clones share the underlying store, so one project-wide instance makes
@@ -137,6 +148,7 @@ impl SearcherBuilder {
             cache: self
                 .cache
                 .unwrap_or_else(|| crate::query::cache::QueryCache::new(Default::default())),
+            annotation_token_estimator: self.annotation_token_estimator,
         }
     }
 }
