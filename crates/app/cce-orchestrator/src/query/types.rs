@@ -25,7 +25,7 @@ pub use query_result::{
 };
 pub use search_config::{
     AggregationConfig, AggregationScoreStrategy, Bm25RetrievalConfig, HybridFusionConfig,
-    HybridWeightConfig, QueryIntentWeights, RelationAnnotationConfig, RerankConfig,
+    HybridWeightConfig, QueryIntentWeights, RecallConfig, RelationAnnotationConfig, RerankConfig,
     ResultFilterConfig, ScoreNormalizationConfig, SearchConfig, VectorRetrievalConfig,
 };
 pub use search_result::{BoostStats, EntityScore, RecallPath, SearchResult, SecondaryEvidence};

@@ -68,7 +68,9 @@ pub struct SearchFilter {
     pub point_type: Option<PointKind>,
     /// Exact file path match (normalized). Used by per-file deletes.
     pub file_path: Option<String>,
-    /// Directory prefix filter
+    /// Directory prefix filter. Backends do not push this down (keyword
+    /// payloads have no wildcard predicate); it is applied as a post-filter,
+    /// so callers must widen the scan when it is set.
     pub directory_prefix: Option<String>,
     /// Exclude test-marked rows only.
     pub exclude_test: bool,
@@ -106,6 +108,29 @@ impl SearchFilter {
     }
 }
 
+/// Storage-layer internal scan budget for a filtered dense query.
+///
+/// Backends widen their internal scan when filters applied inside the payload
+/// predicate can drop rows, so the requested limit can still be filled. This
+/// carries only the two numbers the shared `internal_fetch_limit` needs,
+/// keeping the storage contract free of configuration-layer types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FetchAmplifyConfig {
+    /// Internal scan multiplier relative to the requested limit.
+    pub factor: usize,
+    /// Internal scan ceiling before the excluded-file margin.
+    pub ceiling: usize,
+}
+
+impl Default for FetchAmplifyConfig {
+    fn default() -> Self {
+        Self {
+            factor: 2,
+            ceiling: 10_000,
+        }
+    }
+}
+
 /// Dense vector search query
 #[derive(Debug, Clone)]
 pub struct DenseSearchQuery {
@@ -119,6 +144,8 @@ pub struct DenseSearchQuery {
     pub hnsw_ef: Option<u64>,
     /// Optional filter conditions
     pub filter: Option<SearchFilter>,
+    /// Storage-layer internal scan budget; defaults leave existing callers unchanged.
+    pub fetch_amplify: FetchAmplifyConfig,
 }
 
 impl DenseSearchQuery {
@@ -130,6 +157,7 @@ impl DenseSearchQuery {
             score_threshold: None,
             hnsw_ef: None,
             filter: None,
+            fetch_amplify: FetchAmplifyConfig::default(),
         }
     }
 
@@ -148,6 +176,12 @@ impl DenseSearchQuery {
     /// Set filter options
     pub fn with_filter(mut self, filter: SearchFilter) -> Self {
         self.filter = Some(filter);
+        self
+    }
+
+    /// Set the storage-layer internal scan budget
+    pub fn with_fetch_amplify(mut self, amplify: FetchAmplifyConfig) -> Self {
+        self.fetch_amplify = amplify;
         self
     }
 }
@@ -437,6 +471,43 @@ pub fn payload_matches_filter(payload: &Payload, filter: &SearchFilter) -> bool 
         return false;
     }
     true
+}
+
+/// Internal scan window for a filtered dense query.
+///
+/// Backends apply `excluded_files` and `directory_prefix` as post-filters
+/// (neither is pushed into the native engine predicate on both branches), so
+/// the engine must return more rows than `requested` to leave room for the
+/// dropped ones. With no such post-filter load the window is exactly
+/// `requested`, so unfiltered queries pay no amplification.
+///
+/// The ceiling grows with `excluded_len`: inherited views can hide up to one
+/// parent row per overridden file, and a fixed ceiling would truncate the
+/// visible window when the override set is large.
+pub fn internal_fetch_limit(
+    requested: usize,
+    excluded_len: usize,
+    filter: Option<&SearchFilter>,
+    amplify: &FetchAmplifyConfig,
+) -> usize {
+    let has_post_filter_load = filter.is_some_and(|filter| {
+        filter
+            .excluded_files
+            .as_ref()
+            .is_some_and(|files| !files.is_empty())
+            || filter.directory_prefix.is_some()
+    });
+    if !has_post_filter_load {
+        return requested;
+    }
+    let factor = amplify.factor.max(1);
+    let ceiling = amplify.ceiling;
+    (requested
+        .saturating_mul(factor)
+        .saturating_add(excluded_len)
+        .saturating_add(32))
+    .min(ceiling.saturating_add(excluded_len))
+    .max(requested)
 }
 
 /// Deterministic group ID derived from a workspace path.
@@ -758,5 +829,67 @@ mod tests {
         assert_eq!(filter.file_path.as_deref(), Some("src/lib/a.rs"));
         let payload = Payload::new("src/lib/a.rs").with_group_id("g");
         assert!(payload_matches_filter(&payload, &filter));
+    }
+
+    #[test]
+    fn test_internal_fetch_limit_no_post_filter_load() {
+        let amplify = FetchAmplifyConfig::default();
+        assert_eq!(internal_fetch_limit(10, 0, None, &amplify), 10);
+        let filter = SearchFilter {
+            group_id: Some("g".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(internal_fetch_limit(10, 0, Some(&filter), &amplify), 10);
+    }
+
+    #[test]
+    fn test_internal_fetch_limit_widens_for_directory_prefix() {
+        let amplify = FetchAmplifyConfig::default();
+        let filter = SearchFilter {
+            directory_prefix: Some("src".to_string()),
+            ..Default::default()
+        };
+        // 10*2 + 0 + 32 = 52, below the ceiling.
+        assert_eq!(internal_fetch_limit(10, 0, Some(&filter), &amplify), 52);
+    }
+
+    #[test]
+    fn test_internal_fetch_limit_widens_for_excluded_files() {
+        let amplify = FetchAmplifyConfig::default();
+        let filter = SearchFilter {
+            excluded_files: Some(vec!["src/a.rs".to_string()]),
+            ..Default::default()
+        };
+        // margin is 32 plus one excluded-file slot.
+        assert_eq!(internal_fetch_limit(10, 1, Some(&filter), &amplify), 53);
+    }
+
+    #[test]
+    fn test_internal_fetch_limit_ceiling_grows_with_exclusions() {
+        let amplify = FetchAmplifyConfig {
+            factor: 5,
+            ceiling: 20,
+        };
+        let filter = SearchFilter {
+            directory_prefix: Some("src".to_string()),
+            ..Default::default()
+        };
+        // No exclusions: capped at ceiling 20.
+        assert_eq!(internal_fetch_limit(10, 0, Some(&filter), &amplify), 20);
+        // With 50 excluded files: ceiling becomes 20 + 50 = 70.
+        assert_eq!(internal_fetch_limit(10, 50, Some(&filter), &amplify), 70);
+    }
+
+    #[test]
+    fn test_internal_fetch_limit_never_below_requested() {
+        let amplify = FetchAmplifyConfig {
+            factor: 0,
+            ceiling: 1,
+        };
+        let filter = SearchFilter {
+            directory_prefix: Some("".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(internal_fetch_limit(10, 0, Some(&filter), &amplify), 10);
     }
 }

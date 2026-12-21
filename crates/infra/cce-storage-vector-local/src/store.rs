@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cce_config::modules::{DistanceMetric as CceDistance, LocalVectorConfig};
 use cce_storage_common::{
     DenseSearchQuery, Payload, ScoredPoint, SearchFilter, VectorPoint, VectorStorage,
-    VectorWriteMetrics, payload_matches_filter, vector_collection_name,
+    VectorWriteMetrics, internal_fetch_limit, payload_matches_filter, vector_collection_name,
 };
 use cce_types::{PointKind, StorageError};
 use simvec::{
@@ -159,16 +159,6 @@ impl LocalVectorStore {
     /// Collection name served by this store.
     pub fn collection_name(&self) -> &str {
         &self.collection
-    }
-
-    /// Fetch window for a filtered search: the requested limit plus a
-    /// heuristic margin for post-filtered rows plus one slot per excluded
-    /// file, bounded by a ceiling that grows with the exclusion load so a
-    /// large override set cannot truncate the visible window.
-    fn overfetch_limit(limit: usize, excluded_len: usize) -> usize {
-        (limit * 5 + excluded_len + 20)
-            .min(10_000 + excluded_len)
-            .max(limit)
     }
 
     fn simvec_filter(filter: &SearchFilter) -> Option<SimFilter> {
@@ -477,12 +467,14 @@ impl VectorStorage for LocalVectorStore {
             .as_ref()
             .and_then(|f| f.excluded_files.as_ref().map(|v| v.len()))
             .unwrap_or(0);
-        // Over-fetch so generation exclusion and directory post-filtering can
-        // still fill the requested limit. The ceiling grows with the
-        // exclusion load: excluded parent rows can occupy at most
-        // `excluded_len` fetch slots, so a fixed ceiling would truncate the
-        // visible window when the override set is large.
-        let fetch_limit = Self::overfetch_limit(limit, excluded_len);
+        // Widen the engine scan only when a post-filter can drop rows here;
+        // an unfiltered search scans exactly `limit`.
+        let fetch_limit = internal_fetch_limit(
+            limit,
+            excluded_len,
+            query.filter.as_ref(),
+            &query.fetch_amplify,
+        );
         let mut sim_query = SimQuery::new(query.vector.clone(), fetch_limit);
         if let Some(threshold) = query.score_threshold {
             sim_query = sim_query.with_score_threshold(threshold);
@@ -886,15 +878,25 @@ mod tests {
     }
 
     #[test]
-    fn overfetch_ceiling_scales_with_exclusions() {
-        // Small loads keep the historical window.
-        assert_eq!(LocalVectorStore::overfetch_limit(10, 0), 70);
-        // The fixed ceiling still applies without exclusions.
-        assert_eq!(LocalVectorStore::overfetch_limit(5000, 0), 10_000);
+    fn internal_fetch_window_scales_with_exclusions() {
+        use cce_storage_common::FetchAmplifyConfig;
+        let amplify = FetchAmplifyConfig::default();
+        // No post-filter load: unfiltered searches scan exactly the limit.
+        assert_eq!(internal_fetch_limit(10, 0, None, &amplify), 10);
         // A large override set lifts the ceiling one-for-one so excluded
         // parent rows cannot truncate the visible window.
-        assert_eq!(LocalVectorStore::overfetch_limit(10, 50_000), 50_070);
+        let filter = SearchFilter {
+            excluded_files: Some(vec!["src/a.rs".to_string()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            internal_fetch_limit(10, 50_000, Some(&filter), &amplify),
+            50_052
+        );
         // The requested limit is always a floor.
-        assert_eq!(LocalVectorStore::overfetch_limit(20_000, 0), 20_000);
+        assert_eq!(
+            internal_fetch_limit(20_000, 0, Some(&filter), &amplify),
+            20_000
+        );
     }
 }

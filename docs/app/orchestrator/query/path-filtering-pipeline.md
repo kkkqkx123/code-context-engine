@@ -83,9 +83,9 @@ BM25 侧不经过 `SearchFilter`，而是由 `Bm25Strategy` 把 `query_filter.ep
 | `epochs` / `excluded_files` | 经 `query_filter.apply_to_search_filter()` 注入 |
 | `raw_filter` | 恒为 `None`（见 4.3） |
 
-随后以超量召回（over-fetch）弥补 Glob 过滤的候选损失：仅当存在 include/exclude Glob 模式时按 `GLOB_OVER_FETCH_FACTOR = 3`（且至少 `top_k + 20`）超取，策略内 `apply_strategy_filters()` 用 `GlobFilter` 本地过滤后截断回 `top_k`。内容类型排除是已索引的标记，直接下推到存储层，无需超取。
+随后用 `primitives::RecallBudget` 规划自适应补货：glob 与 directory_prefix 都是召回后过滤（后端不解析 glob，keyword payload 无前缀谓词）。无后过滤时单轮取 `top_k`；有后过滤时首轮放大，存活数不足则在预算内追加轮次，每轮以 `GlobFilter` 本地过滤、按 id 去重，达到 `top_k` 或上限即停。倍数来自 `[search.recall]` 配置。内容类型排除是已索引标记，下推到存储层，不计入补货判定。
 
-底层检索在 `retrieval/core/dense.rs` 的 `DenseRetrieval::search()`，把 `SearchFilter` 附着到 `DenseSearchQuery` 交给向量后端（后端翻译为原生过滤谓词或 Qdrant filter JSON）。
+底层检索在 `retrieval/core/dense.rs` 的 `DenseRetrieval::search()`，把 `SearchFilter` 与存储层扫描预算 `FetchAmplifyConfig` 附着到 `DenseSearchQuery` 交给向量后端。后端通过共享纯函数 `internal_fetch_limit`（`cce-storage-common`）计算内部扫描窗口：仅当存在 `excluded_files` 或 `directory_prefix` 这类后过滤负载时放大，否则扫描恰好 `limit`；两种向量后端共用该函数，口径一致。
 
 ### 4.2 BM25 策略
 
@@ -93,7 +93,7 @@ BM25 侧不经过 `SearchFilter`，而是由 `Bm25Strategy` 把 `query_filter.ep
 
 BM25 召回侧同样应用过滤：构造 `cce_storage_common::FulltextSearchOptions`，携带 `project_id`、`epochs`、`excluded_files`、`exclude_test/generated/dependency`、`include_categories/exclude_categories`、`field_weights`、`term_operator`，经 `FulltextStorage` 契约执行搜索（本地 Tantivy 与远程 search-service 分支共享同一读路径）。epoch 过滤与被覆盖文件排除在 BM25 索引内部以 `BooleanQuery` 组合完成（见 tantivy 文档）。
 
-召回侧超取：存在 Glob 模式或 `directory_prefix` 时按 3 倍（至少 `+20`，上限 200）超取。策略内 `apply_bm25_strategy_filters()` 依次执行：
+召回侧自适应补货：存在 Glob 模式或 `directory_prefix` 时用 `RecallBudget` 规划多轮检索，每轮以递增的 `fetch_limit` 构造 `FulltextSearchOptions`，过滤后按 id 去重累积。策略内 `apply_bm25_strategy_filters()` 依次执行：
 
 1. `GlobFilter`（include/exclude 模式）
 2. `term_weight_threshold` 召回侧成本阀（原始词权重域，默认 0.0 关闭）
@@ -119,7 +119,7 @@ BM25 召回侧同样应用过滤：构造 `cce_storage_common::FulltextSearchOpt
 | exclude 非空 | 移除匹配任意 exclude 模式的结果 |
 | 两者均非空 | include 筛选后再排除 |
 
-**管线位置**：Glob 过滤在检索策略内部执行（dense 的 `apply_strategy_filters`、bm25 的 `apply_bm25_strategy_filters`），配合超取回填被过滤掉的名额，发生在融合与 enrichment **之前**；`GlobFilter::apply` 的直接调用仅保留给绕过策略的调用方作为兜底。
+**管线位置**：Glob 过滤在检索策略内部执行（dense 的 refill 循环、bm25 的 `apply_bm25_strategy_filters`），配合 `RecallBudget` 自适应回填被过滤掉的名额，发生在融合与 enrichment **之前**；`GlobFilter::apply` 的直接调用仅保留给绕过策略的调用方作为兜底。
 
 ---
 
@@ -143,10 +143,10 @@ enrichment（内容、snippet、行号、实体映射回填）是融合之后、
 | 过滤字段 | Dense | BM25 | 生效位置 |
 |---------|-------|------|---------|
 | epoch 视图 / excluded_files | ✅ 下推 | ✅ 下推（索引内 BooleanQuery） | 存储层 |
-| `directory_prefix` | ✅ 下推 | ✅ 查询时前缀检查（配合超取） | 策略/存储层 |
+| `directory_prefix` | ✅ 存储后过滤（payload 谓词，配合内部扫描放大） | ✅ 查询时前缀检查（配合补货） | 存储层 / 策略层 |
 | `exclude_test/generated/dependency` | ✅ 下推 | ✅ 下推 | 存储层 |
 | `include/exclude_categories` | ✅ 下推 | ✅ 下推 | 存储层 |
-| include/exclude Glob 模式 | ✅ 策略内 GlobFilter + 超取 | ✅ 策略内 GlobFilter + 超取 | 策略层（融合前） |
+| include/exclude Glob 模式 | ✅ 策略内 GlobFilter + 自适应补货 | ✅ 策略内 GlobFilter + 自适应补货 | 策略层（融合前） |
 
 ---
 
@@ -165,7 +165,7 @@ enrichment（内容、snippet、行号、实体映射回填）是融合之后、
 
 1. **内容类型排除与 Glob 排除语义可叠加**：前者是索引标记的下推过滤，后者是策略层模式过滤，最终效果为所有排除规则的并集。
 2. **include_patterns 与 directory_prefix 组合**：目录前缀先缩小候选域，Glob 在其结果上过滤，属预期的叠加。
-3. **超取上限**：BM25 侧超取有 200 的硬上限，极端过滤条件下可能回填不足。
+3. **补货上限**：策略层总候选封顶 `max(top_k × max_fetch_multiplier, top_k + 100)`，存储层内部扫描封顶 `storage_fetch_ceiling + excluded_len`；极端过滤条件下仍可能回填不足，但倍数与轮数均由 `[search.recall]` 配置可调。
 4. **路径大小写敏感性**：沿用文件系统语义（Linux 大小写敏感）；GlobSet 匹配对大小写敏感。
 
 ---

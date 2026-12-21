@@ -384,6 +384,7 @@ impl Searcher {
             timings.embedding_cache_hits = vector_outcome.embedding_cache_hits;
             timings.vector_search_ms = vector_outcome.vector_search_ms;
             timings.bm25_retrieval_ms = bm25_elapsed;
+            timings.recall_rounds = vector_outcome.recall_rounds;
         });
 
         // Both paths must succeed — never degrade one to the other.
@@ -581,6 +582,7 @@ impl Searcher {
             timings.embedding_overhead_ms = outcome.embedding_overhead_ms;
             timings.embedding_cache_hits = outcome.embedding_cache_hits;
             timings.vector_search_ms = outcome.vector_search_ms;
+            timings.recall_rounds = outcome.recall_rounds;
         });
         let mut results = outcome.results.map_err(|e| {
             QueryError::retryable(

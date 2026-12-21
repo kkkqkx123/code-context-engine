@@ -19,6 +19,8 @@ pub struct RetrievalOutcome {
     pub embedding_overhead_ms: u64,
     pub embedding_cache_hits: u64,
     pub vector_search_ms: u64,
+    /// Number of vector search rounds executed by the adaptive refill loop.
+    pub recall_rounds: usize,
 }
 
 /// Supported recall algorithms.
@@ -80,6 +82,7 @@ impl RetrievalStrategy {
                     embedding_overhead_ms: outcome.embedding_overhead_ms,
                     embedding_cache_hits: outcome.embedding_cache_hits,
                     vector_search_ms: outcome.vector_search_ms,
+                    recall_rounds: outcome.recall_rounds,
                 }
             }
             Self::Bm25(s) => RetrievalOutcome {
@@ -90,6 +93,7 @@ impl RetrievalStrategy {
                 embedding_overhead_ms: 0,
                 embedding_cache_hits: 0,
                 vector_search_ms: 0,
+                recall_rounds: 0,
             },
         }
     }

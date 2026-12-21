@@ -5,7 +5,7 @@ use reqwest::Client;
 
 use crate::config::DistanceMetric;
 use crate::types::Payload;
-use cce_storage_common::{DenseSearchQuery, ScoredPoint, SearchFilter};
+use cce_storage_common::{DenseSearchQuery, ScoredPoint, SearchFilter, internal_fetch_limit};
 
 /// Qdrant-based vector retrieval implementation
 pub struct QdrantRetrieval {
@@ -311,8 +311,9 @@ impl QdrantRetrieval {
         );
 
         // Qdrant keyword payloads have no wildcard predicate. Directory
-        // scoping is applied to the returned payload instead, so widen the
-        // candidate set and trim it back to the requested limit afterwards.
+        // scoping and generation exclusion are applied to the returned
+        // payload instead, so the shared budget widens the candidate set and
+        // the local retain below trims it back to the requested limit.
         let directory_prefix = query
             .filter
             .as_ref()
@@ -322,11 +323,17 @@ impl QdrantRetrieval {
                     .trim_end_matches('/')
                     .to_string()
             });
-        let candidate_limit = if directory_prefix.is_some() {
-            query.limit.saturating_mul(8).min(1000)
-        } else {
-            query.limit
-        };
+        let excluded_len = query
+            .filter
+            .as_ref()
+            .and_then(|filter| filter.excluded_files.as_ref().map(|files| files.len()))
+            .unwrap_or(0);
+        let candidate_limit = internal_fetch_limit(
+            query.limit,
+            excluded_len,
+            query.filter.as_ref(),
+            &query.fetch_amplify,
+        );
 
         let filter = self.build_filter(query.filter.as_ref());
 

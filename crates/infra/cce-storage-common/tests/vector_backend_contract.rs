@@ -268,6 +268,55 @@ async fn run_contract_suite(store: &impl VectorStorage, tag: &str) {
         .expect("category search");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].id, "doc-1");
+
+    // High-selectivity directory prefix: nearest rows all sit outside the
+    // prefix, so an unwidened scan would return nothing. The shared budget
+    // must widen the engine window enough to fill the requested limit.
+    let selective = format!("{tag}-selective");
+    let mut selective_points = Vec::new();
+    for i in 0..15 {
+        selective_points.push(code_point(
+            &format!("drop-{i}"),
+            vec![1.0, 0.001 * i as f32, 0.0, 0.0],
+            &format!("drop/{i}.rs"),
+            &selective,
+            1,
+        ));
+    }
+    for i in 0..5 {
+        selective_points.push(code_point(
+            &format!("keep-{i}"),
+            vec![0.5, 0.1 * (i + 1) as f32, 0.0, 0.0],
+            &format!("keep/{i}.rs"),
+            &selective,
+            1,
+        ));
+    }
+    store
+        .upsert_points(&selective_points)
+        .await
+        .expect("upsert selective points");
+    let hits = store
+        .search_dense(
+            DenseSearchQuery::new(vec![1.0, 0.0, 0.0, 0.0], 5).with_filter(SearchFilter {
+                group_id: Some(selective.clone()),
+                directory_prefix: Some("keep".to_string()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .expect("selective directory search");
+    assert_eq!(
+        hits.len(),
+        5,
+        "post-filter must widen the scan enough to fill the limit"
+    );
+    assert!(
+        hits.iter()
+            .all(|hit| hit.payload.file_path.starts_with("keep/")),
+        "every returned hit must satisfy the directory prefix"
+    );
+
     // Generated / dependency markers push down like the test marker.
     let markers = format!("{tag}-markers");
     store

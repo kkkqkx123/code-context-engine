@@ -8,15 +8,17 @@
 //! - Environments with access to embedder and vector backend
 //! - Dense-only search mode
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::query::error::Result;
 use crate::query::filter::QueryFilter;
 use crate::query::retrieval::core::dense::DenseRetrieval;
+use crate::query::retrieval::primitives::{GlobFilter, RecallBudget};
 use crate::query::types::{QueryOptions, SearchResult};
 use cce_llm::EmbeddingProvider as _;
-use cce_storage_common::SearchFilter;
+use cce_storage_common::{FetchAmplifyConfig, SearchFilter};
 use cce_types::PointKind;
 
 /// Raw dense retrieval result with per-call timing.
@@ -28,6 +30,8 @@ pub(super) struct DenseRetrievalOutcome {
     pub embedding_overhead_ms: u64,
     pub embedding_cache_hits: u64,
     pub vector_search_ms: u64,
+    /// Number of vector search rounds actually executed by the refill loop.
+    pub recall_rounds: usize,
 }
 
 /// Dense retrieval strategy — orchestrates embedder + vector search
@@ -36,7 +40,7 @@ pub(super) struct DenseRetrievalOutcome {
 /// semantic search capabilities. This strategy layer handles:
 /// - Query embedding computation
 /// - Filter construction from options
-/// - Result post-processing (if needed)
+/// - Adaptive refill when post-retrieval filters drop candidates
 #[derive(Clone)]
 pub struct DenseStrategy {
     dense_retrieval: DenseRetrieval,
@@ -87,6 +91,7 @@ impl DenseStrategy {
                                 embedding_overhead_ms: 0,
                                 embedding_cache_hits: 0,
                                 vector_search_ms: 0,
+                                recall_rounds: 0,
                             };
                         }
                     },
@@ -99,6 +104,7 @@ impl DenseStrategy {
                             embedding_overhead_ms: 0,
                             embedding_cache_hits: 0,
                             vector_search_ms: 0,
+                            recall_rounds: 0,
                         };
                     }
                 }
@@ -107,63 +113,112 @@ impl DenseStrategy {
         let embedding_ms = embedding_started.elapsed().as_millis() as u64;
         let embedding_timing = self.searcher.embedder.last_embedding_timing();
 
-        // Step 2: Build filter from options and apply epoch filtering
+        // Step 2: Build filter from options and apply epoch filtering.
         let mut filter = build_search_filter(options, self.searcher.scope.project_group_id());
         filter = query_filter.apply_to_search_filter(filter);
 
-        // Step 3: Execute core dense search with over-fetch only when glob
-        // patterns may drop candidates. Content-type exclusions are indexed
-        // markers pushed to storage, so they never need over-fetch.
-        let config = &options.config.vector;
-        let needs_over_fetch =
-            !options.include_patterns.is_empty() || !options.exclude_patterns.is_empty();
-        let fetch_k = if needs_over_fetch {
-            (config.top_k.saturating_mul(GLOB_OVER_FETCH_FACTOR)).max(config.top_k + 20)
-        } else {
-            config.top_k
+        // Step 3: Plan the fetch budget. Glob patterns and directory prefix are
+        // post-filters that can drop candidates; content-type and category
+        // markers are indexed and pushed into storage, so they do not count
+        // toward the refill decision.
+        let vector_config = &options.config.vector;
+        let recall_config = &options.config.recall;
+        let has_post_filter = !options.include_patterns.is_empty()
+            || !options.exclude_patterns.is_empty()
+            || options.directory_prefix.is_some();
+        let budget = RecallBudget::new(vector_config.top_k, has_post_filter, recall_config);
+        let fetch_amplify = FetchAmplifyConfig {
+            factor: recall_config.storage_over_fetch_factor,
+            ceiling: recall_config.storage_fetch_ceiling,
         };
-        let search_started = Instant::now();
-        let raw = match self
-            .dense_retrieval
-            .search(
-                query_embedding,
-                fetch_k,
-                config.similarity_threshold,
-                Some(config.hnsw_ef as usize),
-                filter,
-            )
-            .await
-        {
-            Ok(raw) => raw,
-            Err(error) => {
-                return DenseRetrievalOutcome {
-                    results: Err(error),
-                    embedding_ms,
-                    embedding_provider_ms: embedding_timing.provider_ms,
-                    embedding_first_ms: embedding_timing.first_call_ms,
-                    embedding_overhead_ms: embedding_timing.overhead_ms,
-                    embedding_cache_hits: u64::from(embedding_timing.cache_hit),
-                    vector_search_ms: search_started.elapsed().as_millis() as u64,
-                };
+
+        // Step 4: Adaptive refill. Compute the embedding once, then re-query
+        // with a wider fetch window while filtered survivors are short of the
+        // configured top_k. Rounds are bounded by the budget.
+        let mut merged: Vec<SearchResult> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut vector_search_ms = 0u64;
+        let mut rounds_executed = 0usize;
+        let mut last_fetch = 0usize;
+        for round in 0..budget.max_rounds() {
+            let fetch_k = budget.fetch_for_round(round);
+            if fetch_k <= last_fetch {
+                break;
             }
-        };
-        let vector_search_ms = search_started.elapsed().as_millis() as u64;
-        let mut filtered = apply_strategy_filters(raw, options, config.top_k);
+            last_fetch = fetch_k;
+            rounds_executed += 1;
+
+            let round_started = Instant::now();
+            let raw = match self
+                .dense_retrieval
+                .search(
+                    query_embedding.clone(),
+                    fetch_k,
+                    vector_config.similarity_threshold,
+                    Some(vector_config.hnsw_ef as usize),
+                    filter.clone(),
+                    fetch_amplify,
+                )
+                .await
+            {
+                Ok(raw) => raw,
+                Err(error) => {
+                    vector_search_ms += round_started.elapsed().as_millis() as u64;
+                    return DenseRetrievalOutcome {
+                        results: Err(error),
+                        embedding_ms,
+                        embedding_provider_ms: embedding_timing.provider_ms,
+                        embedding_first_ms: embedding_timing.first_call_ms,
+                        embedding_overhead_ms: embedding_timing.overhead_ms,
+                        embedding_cache_hits: u64::from(embedding_timing.cache_hit),
+                        vector_search_ms,
+                        recall_rounds: rounds_executed,
+                    };
+                }
+            };
+            vector_search_ms += round_started.elapsed().as_millis() as u64;
+            if raw.is_empty() {
+                break;
+            }
+            let filtered = GlobFilter::new()
+                .apply(raw, &options.include_patterns, &options.exclude_patterns)
+                .unwrap_or_default();
+            merge_unique(&mut merged, &mut seen, filtered);
+            if merged.len() >= vector_config.top_k {
+                break;
+            }
+        }
+        merged.truncate(vector_config.top_k);
         if query_truncated {
-            for result in &mut filtered {
+            for result in &mut merged {
                 result
                     .metadata
                     .insert("query_truncated".to_string(), "true".to_string());
             }
         }
         DenseRetrievalOutcome {
-            results: Ok(filtered),
+            results: Ok(merged),
             embedding_ms,
             embedding_provider_ms: embedding_timing.provider_ms,
             embedding_first_ms: embedding_timing.first_call_ms,
             embedding_overhead_ms: embedding_timing.overhead_ms,
             embedding_cache_hits: u64::from(embedding_timing.cache_hit),
             vector_search_ms,
+            recall_rounds: rounds_executed,
+        }
+    }
+}
+
+/// Append a filtered batch to the accumulator, keeping the first occurrence
+/// of each result id. Earlier rounds carry higher scores, so their order wins.
+fn merge_unique(
+    accumulated: &mut Vec<SearchResult>,
+    seen: &mut HashSet<String>,
+    batch: Vec<SearchResult>,
+) {
+    for item in batch {
+        if seen.insert(item.id.clone()) {
+            accumulated.push(item);
         }
     }
 }
@@ -224,34 +279,53 @@ fn build_search_filter(options: &QueryOptions, group_id: &str) -> SearchFilter {
     }
 }
 
-/// Over-recall factor applied when glob patterns are present.
-///
-/// Storage backends do not evaluate glob patterns, so the strategy fetches
-/// extra candidates, filters them locally, and keeps the configured limit.
-const GLOB_OVER_FETCH_FACTOR: usize = 3;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
 
-/// Local glob filtering for dense candidates.
-///
-/// Only glob patterns stay here: content-type exclusions are indexed markers
-/// already enforced by storage pushdown. Keeps the configured ordering and
-/// truncates to `limit`.
-fn apply_strategy_filters(
-    results: Vec<crate::query::types::SearchResult>,
-    options: &QueryOptions,
-    limit: usize,
-) -> Vec<crate::query::types::SearchResult> {
-    use crate::query::retrieval::primitives::GlobFilter;
-    let filter = GlobFilter::new();
-    let filtered = filter
-        .apply(
-            results,
-            &options.include_patterns,
-            &options.exclude_patterns,
-        )
-        .unwrap_or_default();
-    if filtered.len() > limit {
-        filtered.into_iter().take(limit).collect()
-    } else {
-        filtered
+    fn hit(id: &str, score: f32) -> SearchResult {
+        SearchResult {
+            id: id.to_string(),
+            score,
+            original_score: score,
+            vector_score: score,
+            metadata: HashMap::new(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn merge_unique_keeps_first_occurrence_and_order() {
+        let mut accumulated = Vec::new();
+        let mut seen = HashSet::new();
+        merge_unique(
+            &mut accumulated,
+            &mut seen,
+            vec![hit("a", 0.9), hit("b", 0.8)],
+        );
+        // Second round repeats "a" with a higher score and adds "c".
+        merge_unique(
+            &mut accumulated,
+            &mut seen,
+            vec![hit("a", 1.0), hit("c", 0.7)],
+        );
+        assert_eq!(
+            accumulated
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+        // First-round score for "a" wins (earlier rounds rank higher).
+        assert_eq!(accumulated[0].score, 0.9);
+    }
+
+    #[test]
+    fn merge_unique_on_empty_batch_is_noop() {
+        let mut accumulated = vec![hit("a", 0.9)];
+        let mut seen: HashSet<String> = ["a".to_string()].into_iter().collect();
+        merge_unique(&mut accumulated, &mut seen, vec![]);
+        assert_eq!(accumulated.len(), 1);
     }
 }

@@ -131,6 +131,9 @@ pub struct QueryStageTimings {
     pub embedding_cache_hits: u64,
     pub vector_search_ms: u64,
     pub bm25_retrieval_ms: u64,
+    /// Total vector search rounds executed by adaptive refill (0 for cached
+    /// answers and BM25-only paths).
+    pub recall_rounds: usize,
     pub fusion_ms: u64,
     pub post_process_ms: u64,
 }

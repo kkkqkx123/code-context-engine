@@ -32,13 +32,13 @@
 
 1. 调用 `searcher.embedder.embed_one` 计算查询向量（`dense.rs:52-57`）。
 2. 通过 `build_search_filter` 构造 `SearchFilter`（`dense.rs:88-117`）：填充 `group_id`（来自 `scope.project_group_id()`）、`point_type = PointKind::Chunk`、`directory_prefix`、内容类型排除标记（test/generated/dependency）、分类包含/排除列表；再经 `QueryFilter::apply_to_search_filter` 叠加 epoch 与排除文件过滤（`dense.rs:60-61`）。
-3. 计算取回数量并调用核心层 `DenseRetrieval::search`，传入 `similarity_threshold` 与 `hnsw_ef`（`dense.rs:74-83`）。
+3. 用 `primitives::RecallBudget` 规划取回数量，在多轮循环中调用核心层 `DenseRetrieval::search`，传入 `similarity_threshold`、`hnsw_ef` 与存储层扫描预算 `FetchAmplifyConfig`。
 
-### GLOB_OVER_FETCH_FACTOR 超取回填
+### RecallBudget 自适应补货
 
-存储后端不解析 glob 模式，因此当查询带有 include/exclude glob 模式时，策略按 `GLOB_OVER_FETCH_FACTOR = 3` 超取（至少 `top_k + 20`），本地过滤后再截断回 `top_k`（`dense.rs:63-73`，常量定义于 `dense.rs:119-123`）。内容类型排除是已建索引的标记，由存储侧下推执行，不需要超取（`dense.rs:64-66`）。
+存储后端不解析 glob 模式，BM25 索引也无目录前缀字段，因此 glob 与 `directory_prefix` 都是召回后过滤。策略用统一的 `RecallBudget`（`primitives/recall_budget.rs`）规划补货：无后过滤时单轮取 `top_k`，不做放大；有后过滤时首轮取 `max(top_k × over_fetch_factor, top_k + 16)`，后续每轮追加 `top_k`，最多 `refill_rounds` 轮，总候选封顶 `max(top_k × max_fetch_multiplier, top_k + 100)`。所有倍数来自 `[search.recall]` 配置，旧配置用默认值即可。
 
-本地过滤由 `apply_strategy_filters` 完成（`dense.rs:130-148`）：复用 `primitives::GlobFilter` 做 glob 过滤，保持原有排序并截断到 limit。
+每轮先做一次嵌入计算（循环内复用同一向量），用 `GlobFilter` 本地过滤，按结果 id 去重并保留首次出现的顺序（早轮分数更高）。存活数达到 `top_k`、某轮返回空、或达到轮数/预算上限即停止，最后截断到 `top_k`。内容类型排除是已索引标记，由存储侧下推，不计入补货判定。多轮检索的轮数记录为 `recall_rounds` 指标，向量检索耗时按轮累加。
 
 ## 4. BM25 策略（关键词检索）
 
@@ -58,7 +58,7 @@
 - `term_weight_threshold` 分数下限：低于阈值的候选直接淘汰，不进入融合层。这是原始词权重域的"成本阀门"，默认 0.0 时禁用（`bm25.rs:168-171`，阈值来自 `config.bm25.term_weight_threshold`）；
 - `directory_prefix_allows` 目录前缀检查（`bm25.rs:199-210`）：BM25 索引没有前缀字段，所以是查询时检查，语义与向量存储的前缀语义一致（精确匹配或以斜杠为边界的路径前缀，基于 `normalize_project_path` 归一化）。
 
-带 glob 或 directory_prefix 时同样按 3 倍超取（至少 `base_limit + 20`，上限 200），以回填被过滤掉的名额（`bm25.rs:66-73`）。
+带 glob 或 directory_prefix 时同样用 `RecallBudget` 规划多轮补货（`bm25.rs:62-66`）：每轮以递增的 `fetch_limit` 构造 `FulltextSearchOptions`，过滤后按 id 去重累积到 `base_limit`，达到上限即停。与 dense 共享同一套配置与预算规则。
 
 ### 错误分类
 

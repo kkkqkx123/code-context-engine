@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use crate::index::vector_store::FulltextStore;
 use crate::query::error::{QueryError, Result};
 use crate::query::filter::QueryFilter;
+use crate::query::retrieval::primitives::RecallBudget;
 use crate::query::types::{QueryOptions, SearchResult};
 use cce_storage_common::{FulltextSearchOptions, FulltextStorage};
 
@@ -58,108 +59,126 @@ impl Bm25Strategy {
         options: &QueryOptions,
         query_filter: &QueryFilter,
     ) -> Result<Vec<SearchResult>> {
-        // Step 1: Build retrieval options with native project_id and epoch filters.
-        // Content-type exclusions are indexed markers pushed to storage.
-        // Only glob patterns and the BM25-missing directory prefix are applied
-        // locally with over-fetch so filtered slots are refilled before fusion.
+        // Project and epoch isolation are native index filters. Content-type
+        // exclusions are indexed markers pushed to storage. Only glob patterns
+        // and the prefix field absent from the BM25 index are applied locally
+        // with an adaptive refill so filtered slots are filled before fusion.
         let base_limit = options.config.vector.top_k.max(options.config.result.limit);
-        let needs_over_fetch = !options.include_patterns.is_empty()
+        let has_post_filter = !options.include_patterns.is_empty()
             || !options.exclude_patterns.is_empty()
             || options.directory_prefix.is_some();
-        let limit = if needs_over_fetch {
-            (base_limit.saturating_mul(3)).max(base_limit + 20).min(200)
-        } else {
-            base_limit
-        };
-        let retrieval_options = FulltextSearchOptions {
-            limit,
-            offset: 0,
-            field_weights: options.config.bm25.field_weights.clone(),
-            project_id: options.project_id,
-            epochs: query_filter.epochs(),
-            excluded_files: if query_filter.excluded_files().is_empty() {
-                None
-            } else {
-                Some(query_filter.excluded_files().to_vec())
-            },
-            exclude_test: options
-                .exclude_content_types
-                .contains(&crate::query::types::ExcludableContentType::Test),
-            exclude_generated: options
-                .exclude_content_types
-                .contains(&crate::query::types::ExcludableContentType::Generated),
-            exclude_dependency: options
-                .exclude_content_types
-                .contains(&crate::query::types::ExcludableContentType::Dependency),
-            include_categories: options.include_categories.clone(),
-            exclude_categories: options.exclude_categories.clone(),
-            term_operator: options.config.bm25.term_operator,
-        };
+        let budget = RecallBudget::new(base_limit, has_post_filter, &options.config.recall);
 
-        // Step 2: Execute keyword search through the fulltext contract
-        // with project and epoch isolation.
-        let bm25_results = self
-            .fulltext
-            .search(&options.query, &retrieval_options)
-            .await
-            .map_err(classify_bm25_error)?;
+        let mut merged: Vec<SearchResult> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut last_fetch = 0usize;
+        for round in 0..budget.max_rounds() {
+            let fetch_limit = budget.fetch_for_round(round);
+            if fetch_limit <= last_fetch {
+                break;
+            }
+            last_fetch = fetch_limit;
 
-        // Step 3: Convert BM25 results to unified SearchResult
-        let search_results: Vec<SearchResult> = bm25_results
-            .into_iter()
-            .map(|r| {
-                let chunk_id = r
-                    .fields
-                    .get("chunk_id")
-                    .cloned()
-                    .unwrap_or_else(|| r.document_id.clone());
-                let file_path = r.fields.get("file_path").cloned().unwrap_or_default();
-                let title = r.fields.get("title").cloned().unwrap_or_default();
-                // Decode the entity list via the shared chunk-entity codec
-                let entity_ids: Vec<cce_types::EntityId> = r
-                    .fields
-                    .get("entity_id")
-                    .map(|s| cce_types::ChunkEntityRefs::parse_bm25_csv(s))
-                    .unwrap_or_default();
-                // content is an index-only BM25 field (not stored); it is
-                // enriched from SQLite by the post-processing pipeline.
-                let content = String::new();
-                let bm25_score = r.score;
+            let retrieval_options = FulltextSearchOptions {
+                limit: fetch_limit,
+                offset: 0,
+                field_weights: options.config.bm25.field_weights.clone(),
+                project_id: options.project_id,
+                epochs: query_filter.epochs(),
+                excluded_files: if query_filter.excluded_files().is_empty() {
+                    None
+                } else {
+                    Some(query_filter.excluded_files().to_vec())
+                },
+                exclude_test: options
+                    .exclude_content_types
+                    .contains(&crate::query::types::ExcludableContentType::Test),
+                exclude_generated: options
+                    .exclude_content_types
+                    .contains(&crate::query::types::ExcludableContentType::Generated),
+                exclude_dependency: options
+                    .exclude_content_types
+                    .contains(&crate::query::types::ExcludableContentType::Dependency),
+                include_categories: options.include_categories.clone(),
+                exclude_categories: options.exclude_categories.clone(),
+                term_operator: options.config.bm25.term_operator,
+            };
 
-                SearchResult {
-                    id: chunk_id,
-                    entity_ids,
-                    segment_id: r.fields.get("segment_id").cloned(),
-                    kind: String::new(),
-                    name: title,
-                    file_path,
-                    score: r.score,
-                    original_score: r.score,
-                    vector_score: 0.0,
-                    bm25_score: Some(bm25_score),
-                    sources: vec!["bm25".to_string()],
-                    contributing_sub_queries: 0,
-                    content,
-                    start_line: 0,
-                    end_line: 0,
-                    is_boosted: false,
-                    boost_reason: None,
-                    metadata: HashMap::new(),
-                    pattern_info: None,
-                    category: None,
-                    truncated: false,
-                    content_state: crate::query::types::ContentState::Full,
-                    secondary_evidence: None,
-                    entity_scores: Vec::new(),
+            let bm25_results = self
+                .fulltext
+                .search(&options.query, &retrieval_options)
+                .await
+                .map_err(classify_bm25_error)?;
+            if bm25_results.is_empty() {
+                break;
+            }
+
+            let search_results = map_bm25_results(bm25_results);
+            let kept = apply_bm25_strategy_filters(search_results, options, base_limit);
+            for item in kept {
+                if seen.insert(item.id.clone()) {
+                    merged.push(item);
                 }
-            })
-            .collect();
-        Ok(apply_bm25_strategy_filters(
-            search_results,
-            options,
-            base_limit,
-        ))
+            }
+            if merged.len() >= base_limit {
+                break;
+            }
+        }
+        merged.truncate(base_limit);
+        Ok(merged)
     }
+}
+
+/// Map raw fulltext hits to the unified SearchResult.
+fn map_bm25_results(bm25_results: Vec<cce_storage_common::FulltextHit>) -> Vec<SearchResult> {
+    bm25_results
+        .into_iter()
+        .map(|r| {
+            let chunk_id = r
+                .fields
+                .get("chunk_id")
+                .cloned()
+                .unwrap_or_else(|| r.document_id.clone());
+            let file_path = r.fields.get("file_path").cloned().unwrap_or_default();
+            let title = r.fields.get("title").cloned().unwrap_or_default();
+            let entity_ids: Vec<cce_types::EntityId> = r
+                .fields
+                .get("entity_id")
+                .map(|s| cce_types::ChunkEntityRefs::parse_bm25_csv(s))
+                .unwrap_or_default();
+            // content is an index-only BM25 field (not stored); it is
+            // enriched from SQLite by the post-processing pipeline.
+            let content = String::new();
+            let bm25_score = r.score;
+
+            SearchResult {
+                id: chunk_id,
+                entity_ids,
+                segment_id: r.fields.get("segment_id").cloned(),
+                kind: String::new(),
+                name: title,
+                file_path,
+                score: r.score,
+                original_score: r.score,
+                vector_score: 0.0,
+                bm25_score: Some(bm25_score),
+                sources: vec!["bm25".to_string()],
+                contributing_sub_queries: 0,
+                content,
+                start_line: 0,
+                end_line: 0,
+                is_boosted: false,
+                boost_reason: None,
+                metadata: HashMap::new(),
+                pattern_info: None,
+                category: None,
+                truncated: false,
+                content_state: crate::query::types::ContentState::Full,
+                secondary_evidence: None,
+                entity_scores: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 fn apply_bm25_strategy_filters(

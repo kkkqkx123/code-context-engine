@@ -15,8 +15,9 @@
 pub use cce_config::modules::rerank::RerankConfig;
 pub use cce_config::modules::search::{
     AggregationConfig, AggregationScoreStrategy, Bm25RetrievalConfig, HybridFusionConfig,
-    HybridWeightConfig, PluginSearchConfig, QueryIntentWeights, RelationAnnotationConfig,
-    RerankFusionStrategy, ResultFilterConfig, ScoreNormalizationConfig, VectorRetrievalConfig,
+    HybridWeightConfig, PluginSearchConfig, QueryIntentWeights, RecallConfig,
+    RelationAnnotationConfig, RerankFusionStrategy, ResultFilterConfig, ScoreNormalizationConfig,
+    VectorRetrievalConfig,
 };
 
 // ============================================================================
@@ -68,6 +69,8 @@ pub struct SearchConfig {
     pub vector: VectorRetrievalConfig,
     /// BM25 retrieval configuration
     pub bm25: Bm25RetrievalConfig,
+    /// Recall over-fetch and adaptive refill budget
+    pub recall: RecallConfig,
     /// Hybrid fusion configuration
     pub fusion: HybridFusionConfig,
     /// Multi-sub-query aggregation configuration
@@ -91,6 +94,7 @@ impl Default for SearchConfig {
         Self {
             vector: VectorRetrievalConfig::default(),
             bm25: Bm25RetrievalConfig::default(),
+            recall: RecallConfig::default(),
             fusion: HybridFusionConfig::default(),
             aggregation: AggregationConfig::default(),
             result: ResultFilterConfig::default(),
@@ -108,6 +112,7 @@ impl From<cce_config::modules::search::SearchModuleConfig> for SearchConfig {
         Self {
             vector: cfg.vector,
             bm25: cfg.bm25,
+            recall: cfg.recall,
             fusion: cfg.fusion,
             aggregation: cfg.aggregation,
             result: cfg.result,
@@ -192,6 +197,8 @@ mod tests {
         let module_cfg = SearchModuleConfig::default();
         let config = SearchConfig::from(module_cfg);
         assert_eq!(config.vector.top_k, 50);
+        assert_eq!(config.recall.over_fetch_factor, 3);
+        assert_eq!(config.recall.storage_fetch_ceiling, 10_000);
         assert_eq!(config.result.limit, 10);
         assert_eq!(config.timeout_ms, 30_000);
         assert!(!config.rerank.enabled);

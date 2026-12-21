@@ -141,6 +141,43 @@ impl Default for VectorRetrievalConfig {
     }
 }
 
+// ============================================================================
+// Recall over-fetch configuration
+// ============================================================================
+
+/// Budget for recall over-fetch and adaptive refill when post-retrieval
+/// filters (glob patterns, directory prefix) can drop candidates.
+///
+/// Strategy layers use the first three fields to plan refill rounds; storage
+/// backends use the last two to widen their internal scan so filters applied
+/// inside the payload predicate can still fill the requested limit.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecallConfig {
+    /// First-round fetch multiplier relative to `limit` when a post-filter is active.
+    pub over_fetch_factor: usize,
+    /// Maximum number of refill rounds, including the first round.
+    pub refill_rounds: usize,
+    /// Strategy-layer budget ceiling as a multiplier of `limit`.
+    pub max_fetch_multiplier: usize,
+    /// Storage-layer internal scan multiplier relative to the requested limit.
+    pub storage_over_fetch_factor: usize,
+    /// Storage-layer internal scan ceiling before the excluded-file margin.
+    pub storage_fetch_ceiling: usize,
+}
+
+impl Default for RecallConfig {
+    fn default() -> Self {
+        Self {
+            over_fetch_factor: 3,
+            refill_rounds: 3,
+            max_fetch_multiplier: 10,
+            storage_over_fetch_factor: 2,
+            storage_fetch_ceiling: 10_000,
+        }
+    }
+}
+
 /// Hybrid fusion algorithm used to combine vector and BM25 recall paths.
 ///
 /// Each variant carries its own parameters so adding an algorithm only
@@ -1082,6 +1119,9 @@ pub struct SearchModuleConfig {
     /// BM25 retrieval configuration (recall only)
     #[serde(default)]
     pub bm25: Bm25RetrievalConfig,
+    /// Recall over-fetch and adaptive refill budget
+    #[serde(default)]
+    pub recall: RecallConfig,
     /// Hybrid fusion configuration (vector + BM25 combination)
     #[serde(default)]
     pub fusion: HybridFusionConfig,
@@ -1119,6 +1159,7 @@ impl Default for SearchModuleConfig {
         Self {
             vector: VectorRetrievalConfig::default(),
             bm25: Bm25RetrievalConfig::default(),
+            recall: RecallConfig::default(),
             fusion: HybridFusionConfig::default(),
             aggregation: AggregationConfig::default(),
             result: ResultFilterConfig::default(),
@@ -1189,6 +1230,27 @@ mod tests {
         let config = ResultFilterConfig::default();
         assert_eq!(config.limit, 10);
         assert_eq!(config.min_score, 0.25);
+    }
+
+    #[test]
+    fn test_recall_config_default() {
+        let config = RecallConfig::default();
+        assert_eq!(config.over_fetch_factor, 3);
+        assert_eq!(config.refill_rounds, 3);
+        assert_eq!(config.max_fetch_multiplier, 10);
+        assert_eq!(config.storage_over_fetch_factor, 2);
+        assert_eq!(config.storage_fetch_ceiling, 10_000);
+    }
+
+    #[test]
+    fn test_recall_config_serde_defaults() {
+        let deserialized: RecallConfig =
+            toml::from_str("").expect("deserialize empty recall config");
+        assert_eq!(
+            deserialized.over_fetch_factor,
+            RecallConfig::default().over_fetch_factor
+        );
+        assert_eq!(deserialized.storage_fetch_ceiling, 10_000);
     }
 
     #[test]

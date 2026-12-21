@@ -7,6 +7,7 @@
 pub mod entity_mapper;
 pub mod fusion;
 pub mod glob_filter;
+pub mod recall_budget;
 
 pub use entity_mapper::{
     downgrade_empty_bodies, enrich_results, get_chunk_records_from_store,
@@ -18,3 +19,4 @@ pub use fusion::{
     weak_post_key,
 };
 pub use glob_filter::GlobFilter;
+pub use recall_budget::RecallBudget;
