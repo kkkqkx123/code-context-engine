@@ -20,6 +20,7 @@ pub mod actions {
             ShowWindow,
             ToggleCloseToTray,
             ThemeLight,
+            ThemeDark,
             ThemeSystem,
             ToggleLocale
         ]
@@ -81,6 +82,7 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-shift-l", ThemeLight, None),
+        KeyBinding::new("secondary-shift-d", ThemeDark, None),
         KeyBinding::new("secondary-shift-s", ThemeSystem, None),
         KeyBinding::new("secondary-l", ToggleLocale, None),
     ]);
@@ -89,6 +91,12 @@ fn bind_keys(cx: &mut App) {
             settings.theme_mode = crate::settings::ThemeModeSetting::Light;
         });
         crate::theme::set_mode(crate::settings::ThemeModeSetting::Light, None, cx);
+    });
+    cx.on_action(|_: &ThemeDark, cx| {
+        crate::settings::update(cx, |settings| {
+            settings.theme_mode = crate::settings::ThemeModeSetting::Dark;
+        });
+        crate::theme::set_mode(crate::settings::ThemeModeSetting::Dark, None, cx);
     });
     cx.on_action(|_: &ThemeSystem, cx| {
         crate::settings::update(cx, |settings| {
@@ -111,14 +119,16 @@ fn apply_saved_theme(cx: &mut App) {
     crate::theme::set_mode(mode, None, cx);
 }
 
-/// Map the persisted preference onto a concrete theme mode. The web studio
-/// ships a light appearance only, so `System` resolves to light; the dark
-/// appearance arrives together with the web dark theme.
+/// Map the persisted preference onto a concrete theme mode. `System` resolves
+/// to light to match the web studio default; `Light` and `Dark` pin their
+/// appearance explicitly. Both appearances read from the shared token
+/// catalogue, so no palette is hard-coded here.
 pub fn to_theme_mode(mode: crate::settings::ThemeModeSetting, _cx: &App) -> ThemeMode {
     match mode {
         crate::settings::ThemeModeSetting::System | crate::settings::ThemeModeSetting::Light => {
             ThemeMode::Light
         }
+        crate::settings::ThemeModeSetting::Dark => ThemeMode::Dark,
     }
 }
 

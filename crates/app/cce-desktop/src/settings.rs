@@ -11,16 +11,16 @@ use directories::ProjectDirs;
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
-/// Theme preference persisted across runs. The web studio ships a light
-/// appearance only, so the desktop client does the same: `System` currently
-/// resolves to light, and a dark appearance arrives together with the web
-/// dark theme instead of inventing its own brand colours early.
+/// Theme preference persisted across runs. `System` follows the platform
+/// appearance, while `Light` and `Dark` pin an explicit appearance. Both
+/// appearances draw from the shared design token catalogue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeModeSetting {
     #[default]
     System,
     Light,
+    Dark,
 }
 
 /// Interface language persisted across runs. English is the default;
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn settings_round_trip_through_toml() {
         let settings = Settings {
-            theme_mode: ThemeModeSetting::Light,
+            theme_mode: ThemeModeSetting::Dark,
             locale: Locale::Zh,
             sidebar_width: 260.0,
             sidebar_collapsed: true,

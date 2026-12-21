@@ -9,6 +9,8 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import ProjectSelector from '$lib/components/ui/ProjectSelector.svelte';
+	import CommandPalette from '$lib/components/ui/CommandPalette.svelte';
+	import { navGroups, resolveCrumb } from '$lib/nav';
 	import {
 		displayStore,
 		SIDEBAR_KEYBOARD_STEP,
@@ -20,127 +22,19 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { localeStore, t } from '$lib/i18n/locale.svelte';
 
-	type NavHref =
-		| '/'
-		| '/projects'
-		| '/watch'
-		| '/search'
-		| '/graph'
-		| '/summary'
-		| '/storage'
-		| '/health'
-		| '/ops/dead-letters'
-		| '/ops/retry-queue'
-		| '/metrics'
-		| '/tools'
-		| '/config'
-		| '/logs/realtime'
-		| '/logs/search'
-		| '/logs/files'
-		| '/logs/config';
-
-	interface NavItem {
-		href: NavHref;
-		label: string;
-	}
-	interface NavGroup {
-		title: string;
-		items: NavItem[];
-	}
-
-	interface NavDomain {
-		title: string;
-		groups: NavGroup[];
-	}
-
-	/** Two product surfaces: query workbench vs. operations console. */
-	const navDomains: NavDomain[] = [
-		{
-			title: 'nav.workspace',
-			groups: [
-				{
-					title: 'nav.overview',
-					items: [{ href: '/', label: 'nav.dashboard' }],
-				},
-				{
-					title: 'nav.queryAnalysis',
-					items: [
-						{ href: '/search', label: 'nav.queryWorkbench' },
-						{ href: '/graph', label: 'nav.graph' },
-						{ href: '/summary', label: 'nav.summary' },
-					],
-				},
-			],
-		},
-		{
-			title: 'nav.operations',
-			groups: [
-				{
-					title: 'nav.data',
-					items: [
-						{ href: '/projects', label: 'nav.projectWorkbench' },
-						{ href: '/watch', label: 'nav.watch' },
-					],
-				},
-				{
-					title: 'nav.logs',
-					items: [
-						{ href: '/logs/realtime', label: 'nav.realtime' },
-						{ href: '/logs/search', label: 'nav.logsSearch' },
-						{ href: '/logs/files', label: 'nav.files' },
-						{ href: '/logs/config', label: 'nav.logsConfig' },
-					],
-				},
-				{
-					title: 'nav.system',
-					items: [
-						{ href: '/storage', label: 'nav.storage' },
-						{ href: '/health', label: 'nav.health' },
-						{ href: '/ops/dead-letters', label: 'nav.deadLetters' },
-						{ href: '/ops/retry-queue', label: 'nav.retryQueue' },
-						{ href: '/metrics', label: 'nav.metrics' },
-						{ href: '/tools', label: 'nav.tools' },
-						{ href: '/config', label: 'nav.config' },
-					],
-				},
-			],
-		},
-	];
-
-	// Flat view retained for breadcrumb resolution.
-	const navGroups: NavGroup[] = navDomains.flatMap((domain) => domain.groups);
-
-	function resolveCrumb(pathname: string): { group: string; label: string } {
-		if (pathname.startsWith('/entities/')) {
-			return { group: 'nav.queryAnalysis', label: 'layout.entityDetails' };
-		}
-		for (const group of navGroups) {
-			for (const item of group.items) {
-				if (item.href === pathname) {
-					return { group: group.title, label: item.label };
-				}
-			}
-		}
-		for (const group of navGroups) {
-			for (const item of group.items) {
-				if (item.href !== '/' && pathname.startsWith(item.href)) {
-					return { group: group.title, label: item.label };
-				}
-			}
-		}
-		return { group: 'layout.brandGroup', label: 'layout.untitled' };
-	}
-
 	let { children }: { children: Snippet } = $props();
 
 	let currentPage = $derived(page.url.pathname);
-	let crumb = $derived(resolveCrumb(currentPage));
+	let crumb = $derived(
+		resolveCrumb(currentPage, 'layout.brandGroup', 'layout.untitled'),
+	);
 	let entityName = $derived(
 		currentPage.startsWith('/entities/') && page.params.id
 			? t('layout.entityTitle', { id: page.params.id })
 			: crumb.label,
 	);
 
+	let paletteOpen = $state(false);
 	let mobileOpen = $state(false);
 	let clock = $state('');
 	let clockTimer: ReturnType<typeof setInterval> | null = null;
@@ -237,7 +131,7 @@
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
 				event.preventDefault();
 				closeMobile();
-				goto(resolve('/search'));
+				paletteOpen = !paletteOpen;
 			}
 		};
 		window.addEventListener('keydown', onKeydown);
@@ -315,7 +209,10 @@
 								closeMobile();
 							}}
 						>
-							{t(item.label)}
+							{#if item.icon}
+								<Icon name={item.icon} class="nav-icon" />
+							{/if}
+							<span>{t(item.label)}</span>
 						</a>
 					{/each}
 				</div>
@@ -395,11 +292,11 @@
 					<Button
 						variant="ghost"
 						size="xs"
-						onclick={() => goto(resolve('/search'))}
-						title={t('layout.goSearchTitle')}
-						aria-label={t('layout.goSearchLabel')}
+						onclick={() => (paletteOpen = true)}
+						title={t('command.openTitle')}
+						aria-label={t('command.openTitle')}
 					>
-						{t('layout.goSearch')} <kbd>Ctrl K</kbd>
+						{t('command.open')} <kbd>Ctrl K</kbd>
 					</Button>
 					<Button
 						variant="ghost"
@@ -464,6 +361,7 @@
 	</div>
 
 	<ToastContainer />
+	<CommandPalette open={paletteOpen} onClose={() => (paletteOpen = false)} />
 </div>
 
 <style>
@@ -595,7 +493,9 @@
 	}
 
 	.nav-item {
-		display: block;
+		display: flex;
+		align-items: center;
+		gap: var(--space-sm);
 		padding: var(--space-xs) var(--space-sm);
 		color: var(--gray-300);
 		text-decoration: none;
@@ -606,6 +506,12 @@
 			color var(--duration-fast),
 			background-color var(--duration-fast),
 			border-left-color var(--duration-fast);
+	}
+
+	.nav-icon {
+		width: 1em;
+		text-align: center;
+		opacity: 0.75;
 	}
 
 	.nav-item:hover {

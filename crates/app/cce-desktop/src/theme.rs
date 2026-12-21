@@ -51,8 +51,19 @@ struct Palette {
 }
 
 impl Palette {
-    fn load() -> Option<Self> {
-        let color = |section: Section, name: &str| design_tokens::color(section, name);
+    /// Resolve every semantic colour from the shared catalogue. In dark mode
+    /// a token is read from the desktop dark palette first and falls back to
+    /// the light value, so a partially populated dark palette can never blank
+    /// a surface.
+    fn load(dark: bool) -> Option<Self> {
+        let color = |section: Section, name: &str| {
+            if dark {
+                design_tokens::desktop_dark_color(name)
+                    .or_else(|| design_tokens::color(section, name))
+            } else {
+                design_tokens::color(section, name)
+            }
+        };
         Some(Self {
             background: color(Section::Ops, "--ops-surface")?,
             surface: color(Section::Ops, "--white")?,
@@ -62,7 +73,11 @@ impl Palette {
             border: color(Section::Ops, "--ops-border")?,
             cta: color(Section::Ops, "--black")?,
             cta_hover: color(Section::Accent, "--accent")?,
-            cta_active: design_tokens::desktop_accent_active()?,
+            cta_active: if dark {
+                design_tokens::desktop_accent_active_dark()?
+            } else {
+                design_tokens::desktop_accent_active()?
+            },
             cta_text: color(Section::Ops, "--white")?,
             accent_soft: color(Section::Accent, "--accent-bg")?,
             accent: color(Section::Accent, "--accent")?,
@@ -107,7 +122,8 @@ fn to_theme_mode(mode: ThemeModeSetting, cx: &App) -> ThemeMode {
 /// keep the base theme value; the unit tests fail first because the bundled
 /// catalogue is required to be complete.
 pub fn apply(cx: &mut App) {
-    let Some(palette) = Palette::load() else {
+    let dark = Theme::global(cx).is_dark();
+    let Some(palette) = Palette::load(dark) else {
         log::error!("design token catalogue is incomplete; keeping the base theme");
         return;
     };
@@ -275,6 +291,16 @@ mod tests {
 
     #[test]
     fn palette_loads_from_bundled_catalogue() {
-        assert!(Palette::load().is_some());
+        assert!(Palette::load(false).is_some());
+        assert!(Palette::load(true).is_some());
+    }
+
+    #[test]
+    fn dark_palette_inverts_surface_and_text() {
+        let light = Palette::load(false).expect("light palette loads");
+        let dark = Palette::load(true).expect("dark palette loads");
+        assert_ne!(light.background, dark.background);
+        assert_ne!(light.text, dark.text);
+        assert_ne!(light.cta_active, dark.cta_active);
     }
 }

@@ -400,6 +400,7 @@ impl MainWindow {
         let theme_label = match crate::settings::global(cx).theme_mode {
             ThemeModeSetting::System => t("theme.system", locale),
             ThemeModeSetting::Light => t("theme.light", locale),
+            ThemeModeSetting::Dark => t("theme.dark", locale),
         };
         let locale_label = match locale {
             Locale::En => "中文",
@@ -466,7 +467,8 @@ impl MainWindow {
                             .on_click(cx.listener(|_, _, window, cx| {
                                 let next = match crate::settings::global(cx).theme_mode {
                                     ThemeModeSetting::System => ThemeModeSetting::Light,
-                                    ThemeModeSetting::Light => ThemeModeSetting::System,
+                                    ThemeModeSetting::Light => ThemeModeSetting::Dark,
+                                    ThemeModeSetting::Dark => ThemeModeSetting::System,
                                 };
                                 crate::settings::update(cx, |settings| {
                                     settings.theme_mode = next;

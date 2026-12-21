@@ -19,7 +19,23 @@
 		| 'arrow-down'
 		| 'diamond'
 		| 'check'
-		| 'minus';
+		| 'minus'
+		// Navigation glyphs shared by the sidebar and the command palette.
+		| 'dashboard'
+		| 'search'
+		| 'graph'
+		| 'summary'
+		| 'projects'
+		| 'watch'
+		| 'realtime'
+		| 'logs'
+		| 'files'
+		| 'storage'
+		| 'health'
+		| 'queue'
+		| 'metrics'
+		| 'tools'
+		| 'config';
 
 	interface Props {
 		name: IconName;
@@ -43,6 +59,21 @@
 		diamond: '◆',
 		check: '✓',
 		minus: '−',
+		dashboard: '▦',
+		search: '⌕',
+		graph: '⁂',
+		summary: '≡',
+		projects: '▤',
+		watch: '◉',
+		realtime: '◍',
+		logs: '≣',
+		files: '▧',
+		storage: '▣',
+		health: '✚',
+		queue: '⇄',
+		metrics: '◫',
+		tools: '⚒',
+		config: '⚙',
 	};
 </script>
 

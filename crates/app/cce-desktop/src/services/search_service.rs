@@ -113,6 +113,40 @@ pub fn max_page(total: usize, page_size: usize) -> usize {
     reported.min(reachable).saturating_sub(1)
 }
 
+/// Alignment key of a result, stable across two answers for the same hit.
+pub fn result_key(item: &SearchResultItem) -> String {
+    format!("{}:{}:{}", item.file_path, item.start_line, item.end_line)
+}
+
+/// Alignment keys of an answer. Storing keys instead of whole items keeps the
+/// baseline cheap and avoids cloning the response DTO.
+pub fn result_keys(items: &[SearchResultItem]) -> Vec<String> {
+    items.iter().map(result_key).collect()
+}
+
+/// Counts of results that entered or left an answer relative to a baseline.
+///
+/// The panel pins a baseline answer and compares every later answer against
+/// it. Keys are locations, so a re-ranked hit at the same location is not
+/// counted as new or gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ResultDiff {
+    pub added: usize,
+    pub removed: usize,
+    pub common: usize,
+}
+
+/// Compare `current` against a pinned set of alignment keys.
+pub fn diff(baseline: &[String], current: &[SearchResultItem]) -> ResultDiff {
+    let before: std::collections::BTreeSet<String> = baseline.iter().cloned().collect();
+    let after: std::collections::BTreeSet<String> = current.iter().map(result_key).collect();
+    ResultDiff {
+        added: after.difference(&before).count(),
+        removed: before.difference(&after).count(),
+        common: before.intersection(&after).count(),
+    }
+}
+
 pub fn run(
     cx: &App,
     client: Client,
@@ -340,6 +374,44 @@ mod tests {
         assert_eq!(
             seed,
             Some(("sym_abc".to_string(), "src/lib.rs:10".to_string()))
+        );
+    }
+
+    fn located(path: &str, start: u32) -> SearchResultItem {
+        let mut hit = item(Vec::new(), Vec::new());
+        hit.file_path = path.to_string();
+        hit.start_line = start;
+        hit.end_line = start + 10;
+        hit
+    }
+
+    #[test]
+    fn diff_counts_added_removed_and_common_by_location() {
+        let baseline = result_keys(&[located("src/a.rs", 1), located("src/b.rs", 5)]);
+        let current = vec![located("src/b.rs", 5), located("src/c.rs", 9)];
+        assert_eq!(
+            diff(&baseline, &current),
+            ResultDiff {
+                added: 1,
+                removed: 1,
+                common: 1
+            }
+        );
+    }
+
+    #[test]
+    fn diff_ignores_reordering_and_score_changes() {
+        let baseline = result_keys(&[located("src/a.rs", 1), located("src/b.rs", 5)]);
+        let mut reordered = vec![located("src/a.rs", 1), located("src/b.rs", 5)];
+        reordered.reverse();
+        reordered[0].score = 0.99;
+        assert_eq!(
+            diff(&baseline, &reordered),
+            ResultDiff {
+                added: 0,
+                removed: 0,
+                common: 2
+            }
         );
     }
 }

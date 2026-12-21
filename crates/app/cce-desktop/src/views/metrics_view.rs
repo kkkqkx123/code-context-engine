@@ -44,6 +44,8 @@ pub struct MetricsView {
     /// Explicit window bounds; both must be set to override `hours`.
     from: Entity<InputState>,
     to: Entity<InputState>,
+    /// Optional ISO date; when set, cleanup deletes only older samples.
+    cleanup_before: Entity<InputState>,
     /// Whether the history query is narrowed to the active project.
     project_scope: bool,
     tab: usize,
@@ -69,11 +71,15 @@ impl MetricsView {
         });
         let to = cx
             .new(|cx| InputState::new(window, cx).placeholder(t("metrics.toPlaceholder", locale)));
+        let cleanup_before = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("metrics.cleanupBeforePlaceholder", locale))
+        });
         Self {
             hours,
             metric,
             from,
             to,
+            cleanup_before,
             project_scope: false,
             confirm: Confirm::none(),
             tab: 0,
@@ -164,7 +170,8 @@ impl MetricsView {
         };
         self.outcome = None;
         cx.notify();
-        let task = ops_service::cleanup_metrics(cx, client, None);
+        let before = crate::services::optional_text(&self.cleanup_before.read(cx).value());
+        let task = ops_service::cleanup_metrics(cx, client, before);
         request::spawn_into(cx, task, |this, outcome, cx| {
             let result = match outcome {
                 Ok(_) => (true, "metrics.cleaned"),
@@ -351,6 +358,17 @@ impl Render for MetricsView {
                 stack()
                     .children(outcome_row)
                     .child(form)
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .items_end()
+                            .child(field(
+                                t("metrics.cleanupBefore", locale),
+                                Input::new(&self.cleanup_before),
+                                cx,
+                            ))
+                            .child(hint(t("metrics.cleanupBeforeHint", locale), cx)),
+                    )
                     .children(confirm_block)
                     .child(hint(t("metrics.cleanupHint", locale), cx))
                     .child(body),

@@ -35,6 +35,14 @@ const QUERY_TYPE_KEYS: [&str; 3] = [
     "search.type.bm25",
 ];
 
+/// Result presentation filters, aligned with [`RESULT_VIEW_KEYS`].
+/// These filter the current answer client-side and never issue a request.
+const RESULT_VIEW_KEYS: [&str; 3] = [
+    "search.view.all",
+    "search.view.entities",
+    "search.view.keyword",
+];
+
 /// Default page size for a retrieval request.
 const DEFAULT_LIMIT: usize = 10;
 
@@ -54,6 +62,10 @@ pub struct SearchView {
     page: usize,
     result: Load<SearchResponse>,
     history: Vec<String>,
+    /// Result presentation filter: all / entities-only / keyword-only.
+    result_view: usize,
+    /// Pinned answer alignment keys used for the added/removed summary.
+    baseline: Option<Vec<String>>,
 }
 
 impl SearchView {
@@ -100,6 +112,25 @@ impl SearchView {
             page: 0,
             result: Load::idle(),
             history,
+            result_view: 0,
+            baseline: None,
+        }
+    }
+
+    /// A hit qualifies for the entities view when it carries entity ids, and
+    /// for the keyword view when at least one lexical source contributed.
+    fn matches_view(&self, item: &SearchResultItem) -> bool {
+        match self.result_view {
+            1 => !item.entity_ids.is_empty(),
+            2 => item.sources.iter().any(|source| source == "bm25"),
+            _ => true,
+        }
+    }
+
+    fn pin_baseline(&mut self, cx: &mut Context<Self>) {
+        if let Some(response) = self.result.ready() {
+            self.baseline = Some(search_service::result_keys(&response.items));
+            cx.notify();
         }
     }
 
@@ -246,6 +277,25 @@ impl SearchView {
         self.query
             .update(cx, |state, cx| state.set_value(entry, window, cx));
         cx.notify();
+    }
+
+    /// Accept a query from the dashboard: switch to single mode, fill the
+    /// query box and run it once. The caller has already opened this panel.
+    pub(crate) fn on_navigate(
+        &mut self,
+        target: &Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Target::SearchQuery { query } = target else {
+            return;
+        };
+        self.mode = 0;
+        self.page = 0;
+        self.query.update(cx, |state, cx| {
+            state.set_value(query.to_string(), window, cx);
+        });
+        self.run(cx);
     }
 
     fn render_result_item(&self, item: &SearchResultItem, cx: &mut Context<Self>) -> AnyElement {
@@ -473,6 +523,14 @@ impl Render for SearchView {
         let locale = locale(cx);
         let theme = cx.theme().colors;
 
+        // Difference is derived from the pinned answer and the current one;
+        // it is presentation-only and never changes the wire request.
+        let diff = self.baseline.as_ref().and_then(|baseline| {
+            self.result
+                .ready()
+                .map(|response| search_service::diff(baseline, &response.items))
+        });
+
         let mode_row = choice_row(
             "search-mode",
             &["search.mode.single", "search.mode.aggregated"],
@@ -572,6 +630,62 @@ impl Render for SearchView {
                             .loading(self.result.is_loading())
                             .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
                     ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .child(choice_row(
+                        "search-result-view",
+                        &RESULT_VIEW_KEYS,
+                        self.result_view,
+                        |this: &mut Self, index| this.result_view = index,
+                        cx,
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child({
+                                let mut summary = h_flex().gap_2().items_center();
+                                if let Some(d) = &diff {
+                                    summary = summary.child(
+                                        div().text_xs().text_color(theme.muted_foreground).child(
+                                            SharedString::from(format!(
+                                                "{} {} · {} {} · {} {}",
+                                                t("search.diff.added", locale),
+                                                d.added,
+                                                t("search.diff.removed", locale),
+                                                d.removed,
+                                                t("search.diff.common", locale),
+                                                d.common,
+                                            )),
+                                        ),
+                                    );
+                                }
+                                summary
+                            })
+                            .child(
+                                Button::new("search-pin-baseline")
+                                    .small()
+                                    .ghost()
+                                    .label(t("search.pinBaseline", locale))
+                                    .disabled(self.result.ready().is_none())
+                                    .on_click(cx.listener(|this, _, _, cx| this.pin_baseline(cx))),
+                            )
+                            .child(
+                                Button::new("search-clear-baseline")
+                                    .small()
+                                    .ghost()
+                                    .label(t("search.clearBaseline", locale))
+                                    .disabled(self.baseline.is_none())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.baseline = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
             );
 
         let history_row = if self.history.is_empty() {
@@ -626,6 +740,7 @@ impl Render for SearchView {
                 let items: Vec<AnyElement> = response
                     .items
                     .iter()
+                    .filter(|item| self.matches_view(item))
                     .skip(start)
                     .map(|item| self.render_result_item(item, cx))
                     .collect();

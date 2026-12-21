@@ -87,7 +87,17 @@ pub fn start_heartbeat(cx: &mut App) -> Task<()> {
             };
             let healthy = task.await.unwrap_or(false);
             cx.update(|cx| {
-                AppState::global(cx).update(cx, |state, cx| state.set_unhealthy(!healthy, cx));
+                let changed = AppState::global(cx).update(cx, |state, cx| {
+                    state.set_unhealthy(!healthy, cx)
+                });
+                if changed {
+                    let key = if healthy {
+                        "connection.restored"
+                    } else {
+                        "connection.offline"
+                    };
+                    crate::components::toast::push_key(key, healthy, cx);
+                }
             });
         }
     })

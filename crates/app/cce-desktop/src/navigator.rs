@@ -29,6 +29,11 @@ pub enum Target {
     /// File-level hits carry no stable symbol id, so a graph seed cannot
     /// express them; this is the link those hits get instead.
     GraphFile { file: SharedString },
+    /// Open a panel by identity, used by the dashboard shortcuts.
+    Panel { kind: PanelKind },
+    /// Open the search panel preloaded with a query, used by the dashboard
+    /// search box and its recent-query chips.
+    SearchQuery { query: SharedString },
 }
 
 impl Target {
@@ -37,6 +42,8 @@ impl Target {
         match self {
             Self::Entity { .. } => PanelKind::Entities,
             Self::GraphSeed { .. } | Self::GraphFile { .. } => PanelKind::Graph,
+            Self::Panel { kind } => *kind,
+            Self::SearchQuery { .. } => PanelKind::Search,
         }
     }
 
@@ -46,6 +53,8 @@ impl Target {
             Self::Entity { .. } => "entity",
             Self::GraphSeed { .. } => "graph_seed",
             Self::GraphFile { .. } => "graph_file",
+            Self::Panel { .. } => "panel",
+            Self::SearchQuery { .. } => "search_query",
         }
     }
 }
@@ -85,7 +94,7 @@ impl Applied {
 mod tests {
     use super::*;
 
-    fn targets() -> [Target; 3] {
+    fn targets() -> [Target; 5] {
         [
             Target::Entity {
                 id: SharedString::from("sym_1"),
@@ -97,6 +106,12 @@ mod tests {
             Target::GraphFile {
                 file: SharedString::from("src/lib.rs"),
             },
+            Target::Panel {
+                kind: PanelKind::Projects,
+            },
+            Target::SearchQuery {
+                query: SharedString::from("retry logic"),
+            },
         ]
     }
 
@@ -106,6 +121,8 @@ mod tests {
         assert_eq!(targets[0].panel(), PanelKind::Entities);
         assert_eq!(targets[1].panel(), PanelKind::Graph);
         assert_eq!(targets[2].panel(), PanelKind::Graph);
+        assert_eq!(targets[3].panel(), PanelKind::Projects);
+        assert_eq!(targets[4].panel(), PanelKind::Search);
     }
 
     #[test]

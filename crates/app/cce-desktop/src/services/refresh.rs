@@ -67,6 +67,7 @@ impl Schedule {
         // Explicit rather than implicit: a panel missing from this table would
         // silently never refresh, which is the bug this layer exists to fix.
         for kind in [
+            PanelKind::Home,
             PanelKind::Search,
             PanelKind::Graph,
             PanelKind::Entities,

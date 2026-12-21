@@ -1208,5 +1208,11 @@
 	"search.searchFailed": "Search failed",
 	"graph.requestFailed": "Graph request failed",
 	"network.restored": "Connection restored",
-	"network.offlineMsg": "You are offline. Some features may be unavailable."
+	"network.offlineMsg": "You are offline. Some features may be unavailable.",
+	"command.title": "Command palette",
+	"command.open": "Commands",
+	"command.openTitle": "Open command palette (Ctrl+K)",
+	"command.placeholder": "Search pages...",
+	"command.pages": "Pages",
+	"command.noResults": "No matching pages"
 }

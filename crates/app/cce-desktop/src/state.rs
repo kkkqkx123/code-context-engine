@@ -143,13 +143,20 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_unhealthy(&mut self, unhealthy: bool, cx: &mut gpui_kit::Context<Self>) {
+    /// Update the health snapshot and report whether the connection status
+    /// actually changed, so callers can raise a one-shot offline/restored
+    /// notice instead of toasting on every heartbeat tick.
+    pub fn set_unhealthy(&mut self, unhealthy: bool, cx: &mut gpui_kit::Context<Self>) -> bool {
         if self.status == ConnectionStatus::Connected && unhealthy {
             self.status = ConnectionStatus::Unhealthy;
             cx.notify();
+            true
         } else if self.status == ConnectionStatus::Unhealthy && !unhealthy {
             self.status = ConnectionStatus::Connected;
             cx.notify();
+            true
+        } else {
+            false
         }
     }
 

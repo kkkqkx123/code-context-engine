@@ -44,6 +44,10 @@ pub enum Section {
 struct DesktopVars {
     font_family: String,
     accent_active: String,
+    #[serde(default)]
+    accent_active_dark: String,
+    #[serde(default)]
+    dark_palette: Vars,
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,6 +172,26 @@ pub fn desktop_accent_active() -> Option<Hsla> {
     file().and_then(|file| parse_color(&file.desktop.accent_active))
 }
 
+/// Desktop-only pressed colour for the brand accent in the dark theme.
+/// Falls back to the light pressed colour when the dark entry is absent.
+pub fn desktop_accent_active_dark() -> Option<Hsla> {
+    file().and_then(|file| {
+        parse_color(&file.desktop.accent_active_dark)
+            .or_else(|| parse_color(&file.desktop.accent_active))
+    })
+}
+
+/// Dark-theme override for a token, keyed by its CSS custom property name.
+///
+/// The dark palette lives in the desktop metadata block so the web stylesheet
+/// check keeps comparing only the shared `:root` tokens. Missing keys surface
+/// as `None` and the caller keeps the light value.
+pub fn desktop_dark_color(name: &str) -> Option<Hsla> {
+    file()
+        .and_then(|file| file.desktop.dark_palette.get(name))
+        .and_then(|text| parse_color(text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +250,15 @@ mod tests {
     fn desktop_block_is_present() {
         assert!(desktop_font_family().contains("sans-serif"));
         assert!(desktop_accent_active().is_some());
+        assert!(desktop_accent_active_dark().is_some());
+    }
+
+    #[test]
+    fn dark_palette_resolves_semantic_colours() {
+        assert_eq!(desktop_dark_color("--ops-surface"), parse_color("#171717"));
+        assert_eq!(desktop_dark_color("--ops-text"), parse_color("#e5e5e5"));
+        assert_eq!(desktop_dark_color("--danger"), parse_color("#ef8a80"));
+        assert_eq!(desktop_dark_color("--does-not-exist"), None);
     }
 
     #[test]

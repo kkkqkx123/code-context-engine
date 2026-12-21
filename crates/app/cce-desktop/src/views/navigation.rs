@@ -12,6 +12,7 @@ use crate::settings::Locale;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelKind {
+    Home,
     Search,
     Graph,
     Entities,
@@ -28,7 +29,8 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
-    pub const WORKSPACE: [Self; 5] = [
+    pub const WORKSPACE: [Self; 6] = [
+        Self::Home,
         Self::Search,
         Self::Graph,
         Self::Entities,
@@ -47,7 +49,8 @@ impl PanelKind {
         Self::Logs,
     ];
 
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
+        Self::Home,
         Self::Search,
         Self::Graph,
         Self::Entities,
@@ -66,6 +69,7 @@ impl PanelKind {
     /// Persisted identity in dock layouts and capture snapshots.
     pub fn panel_name(self) -> &'static str {
         match self {
+            Self::Home => "cce.home",
             Self::Search => "cce.search",
             Self::Graph => "cce.graph",
             Self::Entities => "cce.entities",
@@ -89,6 +93,7 @@ impl PanelKind {
 
     pub fn label_key(self) -> &'static str {
         match self {
+            Self::Home => "nav.home",
             Self::Search => "nav.search",
             Self::Graph => "nav.graph",
             Self::Entities => "nav.entities",
@@ -107,6 +112,7 @@ impl PanelKind {
 
     pub fn icon(self) -> IconName {
         match self {
+            Self::Home => IconName::LayoutDashboard,
             Self::Search => IconName::Search,
             Self::Graph => IconName::Network,
             Self::Entities => IconName::Database,
@@ -127,7 +133,7 @@ impl PanelKind {
     pub fn needs_project(self) -> bool {
         !matches!(
             self,
-            Self::Health | Self::Metrics | Self::Config | Self::Projects | Self::Logs
+            Self::Home | Self::Health | Self::Metrics | Self::Config | Self::Projects | Self::Logs
         )
     }
 
@@ -157,6 +163,7 @@ mod tests {
         let count = names.len();
         names.dedup();
         assert_eq!(names.len(), count);
+        assert_eq!(PanelKind::Home.panel_name(), "cce.home");
         assert_eq!(PanelKind::Search.panel_name(), "cce.search");
         assert_eq!(PanelKind::Tasks.panel_name(), "cce.tasks");
     }
@@ -165,6 +172,7 @@ mod tests {
     fn scope_rule_matches_panel_groups() {
         assert!(PanelKind::Search.needs_project());
         assert!(PanelKind::Tasks.needs_project());
+        assert!(!PanelKind::Home.needs_project());
         assert!(!PanelKind::Projects.needs_project());
         assert!(!PanelKind::Health.needs_project());
     }

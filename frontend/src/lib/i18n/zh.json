@@ -1208,5 +1208,11 @@
 	"search.searchFailed": "搜索失败",
 	"graph.requestFailed": "图谱请求失败",
 	"network.restored": "连接已恢复",
-	"network.offlineMsg": "你已离线，部分功能可能不可用。"
+	"network.offlineMsg": "你已离线，部分功能可能不可用。",
+	"command.title": "命令面板",
+	"command.open": "命令",
+	"command.openTitle": "打开命令面板（Ctrl+K）",
+	"command.placeholder": "搜索页面...",
+	"command.pages": "页面",
+	"command.noResults": "没有匹配的页面"
 }

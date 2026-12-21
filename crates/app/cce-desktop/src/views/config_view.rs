@@ -42,6 +42,16 @@ enum ConfigAnswer {
 
 const CONFIRM_PROJECT_CONFIG: usize = 0;
 
+/// Parse a trimmed optional numeric override. Empty or invalid input means
+/// "no override", which keeps the corresponding server value untouched.
+fn parse_optional<T: std::str::FromStr>(text: &str) -> Option<T> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    trimmed.parse::<T>().ok()
+}
+
 pub struct ConfigView {
     info: Load<ConfigAnswer>,
     project: Load<ProjectConfigGetResponse>,
@@ -53,6 +63,12 @@ pub struct ConfigView {
     /// Rerank override; `None` leaves the server value untouched.
     rerank_enabled: Option<bool>,
     max_candidates: Entity<InputState>,
+    /// Chat parameter overrides for the default chat model. Empty means
+    /// "keep the server value"; a filled field is sent as a typed patch.
+    chat_temperature: Entity<InputState>,
+    chat_max_tokens: Entity<InputState>,
+    chat_top_p: Entity<InputState>,
+    chat_max_input_tokens: Entity<InputState>,
     test_service: Entity<InputState>,
     test_model: Entity<InputState>,
     confirm: Confirm,
@@ -79,6 +95,10 @@ impl ConfigView {
             rerank: input("config.rerankPlaceholder", window, cx),
             rerank_enabled: None,
             max_candidates: input("config.maxCandidatesPlaceholder", window, cx),
+            chat_temperature: input("config.tempPlaceholder", window, cx),
+            chat_max_tokens: input("config.tokensPlaceholder", window, cx),
+            chat_top_p: input("config.topPPlaceholder", window, cx),
+            chat_max_input_tokens: input("config.inputPlaceholder", window, cx),
             test_service: input("config.testServicePlaceholder", window, cx),
             test_model: input("config.testModelPlaceholder", window, cx),
             confirm: Confirm::none(),
@@ -267,6 +287,34 @@ impl ConfigView {
             cx.notify();
             return;
         };
+        // Chat parameters are an incremental patch on the default chat model:
+        // an empty field keeps the server value, a filled one overrides it.
+        let model_key = self.chat.read(cx).value().trim().to_string();
+        let temperature = parse_optional::<f32>(&self.chat_temperature.read(cx).value());
+        let max_tokens = parse_optional::<u32>(&self.chat_max_tokens.read(cx).value());
+        let top_p = parse_optional::<f32>(&self.chat_top_p.read(cx).value());
+        let max_input_tokens =
+            parse_optional::<usize>(&self.chat_max_input_tokens.read(cx).value());
+        let chat_model_params = if !model_key.is_empty()
+            && (temperature.is_some()
+                || max_tokens.is_some()
+                || top_p.is_some()
+                || max_input_tokens.is_some())
+        {
+            let mut patch = std::collections::HashMap::new();
+            patch.insert(
+                model_key,
+                cce_api::models::ChatModelParamPatch {
+                    temperature,
+                    max_tokens,
+                    top_p,
+                    max_input_tokens,
+                },
+            );
+            Some(patch)
+        } else {
+            None
+        };
         let request_data = cce_api::models::ProjectLlmUpdateRequest {
             default_chat: crate::services::optional_text(&self.chat.read(cx).value()),
             default_rerank: crate::services::optional_text(&self.rerank.read(cx).value()),
@@ -278,7 +326,7 @@ impl ConfigView {
                 .trim()
                 .parse::<usize>()
                 .ok(),
-            chat_model_params: None,
+            chat_model_params,
         };
         let task = ops_service::update_llm(cx, client, project_id, request_data);
         request::spawn_into(cx, task, |this, outcome, cx| {
@@ -505,7 +553,78 @@ impl ConfigView {
                         overview.default_rerank.clone().unwrap_or_default(),
                         cx,
                     ))
-                    .child(data_grid(PanelKind::Config, &columns, &rows, &mut *cx));
+                    .child(stat_line(
+                        t("config.profileVersion", locale),
+                        overview.config_version.to_string(),
+                        cx,
+                    ));
+
+                // Embedding dimension must match the stored vectors; a
+                // mismatch needs a reindex and is the most common LLM fault.
+                let dimension = &overview.dimension;
+                let dim_value = if dimension.matches {
+                    t("config.dimOk", locale).to_string()
+                } else {
+                    t("config.dimMismatch", locale).to_string()
+                };
+                block = block.child(stat_line(
+                    t("config.dimension", locale),
+                    format!(
+                        "{} · {}/{}",
+                        dim_value,
+                        dimension.effective_vector_size,
+                        dimension
+                            .default_embedding_dimension
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| t("config.dimUnknown", locale).to_string())
+                    ),
+                    cx,
+                ));
+                if !dimension.matches {
+                    block = block.child(hint(
+                        SharedString::from(format!(
+                            "{} · {}",
+                            t("config.dimDetail", locale),
+                            dimension.message
+                        )),
+                        cx,
+                    ));
+                }
+
+                // Provider overview: connection state and key health.
+                if !overview.providers.is_empty() {
+                    let provider_columns = [
+                        Column::grow(t("config.colId", locale)),
+                        Column::grow(t("config.colName", locale)),
+                        Column::grow(t("config.colBaseUrl", locale)),
+                        Column::fixed(t("config.colKeys", locale), 140.0),
+                    ];
+                    let provider_rows: Vec<Vec<Cell>> = overview
+                        .providers
+                        .iter()
+                        .map(|provider| {
+                            let keys = if provider.has_api_keys {
+                                format!("{} · {}", t("config.keysSet", locale), provider.key_count)
+                            } else {
+                                t("config.keysNone", locale).to_string()
+                            };
+                            vec![
+                                Cell::new(SharedString::from(provider.id.clone())),
+                                Cell::muted(SharedString::from(provider.name.clone())),
+                                Cell::muted(SharedString::from(provider.base_url.clone())),
+                                Cell::toned(SharedString::from(keys), Tone::Info),
+                            ]
+                        })
+                        .collect();
+                    block = block.child(data_grid(
+                        PanelKind::Config,
+                        &provider_columns,
+                        &provider_rows,
+                        &mut *cx,
+                    ));
+                }
+
+                block = block.child(data_grid(PanelKind::Config, &columns, &rows, &mut *cx));
                 if !overview.missing_api_key_providers.is_empty() {
                     block = block.child(hint(
                         SharedString::from(format!(
@@ -513,6 +632,22 @@ impl ConfigView {
                             t("config.missingKeys", locale),
                             overview.missing_api_key_providers.join(", ")
                         )),
+                        cx,
+                    ));
+                }
+                if !overview.unknown_provider_refs.is_empty() {
+                    block = block.child(hint(
+                        SharedString::from(format!(
+                            "{}: {}",
+                            t("config.unknownRefs", locale),
+                            overview.unknown_provider_refs.join(", ")
+                        )),
+                        cx,
+                    ));
+                }
+                if !overview.ephemeral_note.is_empty() {
+                    block = block.child(hint(
+                        SharedString::from(overview.ephemeral_note.clone()),
                         cx,
                     ));
                 }
@@ -566,6 +701,32 @@ impl ConfigView {
                             .label(t("config.llmSave", locale))
                             .on_click(cx.listener(|this, _, _, cx| this.save_llm(cx))),
                     ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_end()
+                    .child(field(
+                        t("config.temperature", locale),
+                        Input::new(&self.chat_temperature),
+                        cx,
+                    ))
+                    .child(field(
+                        t("config.maxTokens", locale),
+                        Input::new(&self.chat_max_tokens),
+                        cx,
+                    ))
+                    .child(field(
+                        t("config.topP", locale),
+                        Input::new(&self.chat_top_p),
+                        cx,
+                    ))
+                    .child(field(
+                        t("config.maxInput", locale),
+                        Input::new(&self.chat_max_input_tokens),
+                        cx,
+                    ))
+                    .child(hint(t("config.chatParamsHint", locale), cx)),
             )
             .child(
                 h_flex()

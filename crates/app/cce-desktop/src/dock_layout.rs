@@ -27,8 +27,8 @@ use crate::navigator::Target;
 use crate::settings;
 use crate::state::AppState;
 use crate::views::{
-    ConfigView, EntityView, GraphView, HealthView, IndexView, LogsView, MetricsView, PanelKind,
-    ProjectsView, SearchView, StorageView, TasksView, ToolsView, WatchView,
+    ConfigView, EntityView, GraphView, HealthView, HomeView, IndexView, LogsView, MetricsView,
+    PanelKind, ProjectsView, SearchView, StorageView, TasksView, ToolsView, WatchView,
 };
 
 /// Bump when the default layout or the panel identity set changes.
@@ -47,7 +47,8 @@ pub type DockPanelHandle = Arc<dyn gpui_kit::component::dock::BasePanelView>;
 /// links to.
 #[derive(Clone)]
 pub enum WorkspacePanel {
-    Search,
+    Home,
+    Search(Entity<SearchView>),
     Graph(Entity<GraphView>),
     Entities(Entity<EntityView>),
     Index,
@@ -103,7 +104,7 @@ impl LayoutFile {
     fn default_layout() -> Self {
         Self {
             version: LAYOUT_VERSION,
-            active_panel: PanelKind::Search,
+            active_panel: PanelKind::Home,
             dock: DockAreaState {
                 version: Some(LAYOUT_VERSION),
                 center: PanelState {
@@ -231,6 +232,7 @@ pub fn register_panels(cx: &mut App) {
             });
         }};
     }
+    register!(PanelKind::Home);
     register!(PanelKind::Search);
     register!(PanelKind::Graph);
     register!(PanelKind::Entities);
@@ -253,12 +255,19 @@ pub fn build_panel(
     cx: &mut App,
 ) -> (PanelId, DockPanelHandle) {
     match kind {
+        PanelKind::Home => make(
+            kind,
+            window,
+            cx,
+            |window, cx| cx.new(|cx| HomeView::new(window, cx)),
+            |_| WorkspacePanel::Home,
+        ),
         PanelKind::Search => make(
             kind,
             window,
             cx,
             |window, cx| cx.new(|cx| SearchView::new(window, cx)),
-            |_| WorkspacePanel::Search,
+            WorkspacePanel::Search,
         ),
         PanelKind::Graph => make(
             kind,
@@ -422,6 +431,17 @@ pub fn apply_nav(target: &Target, window: &mut Window, cx: &mut App) -> bool {
             });
             true
         }
+        (WorkspacePanel::Search(view), Target::SearchQuery { .. }) => {
+            let view = view.clone();
+            let target = target.clone();
+            view.update(cx, |view, cx| {
+                view.on_navigate(&target, window, cx);
+            });
+            true
+        }
+        // A bare panel request only needs the window to open or focus it;
+        // there is no payload for the receiving panel to consume.
+        (_, Target::Panel { .. }) => true,
         _ => false,
     }
 }
@@ -646,8 +666,8 @@ mod tests {
     fn default_layout_carries_the_current_version() {
         let file = LayoutFile::default_layout();
         assert_eq!(file.version, LAYOUT_VERSION);
-        assert_eq!(file.dock.center.children.len(), 5);
-        assert_eq!(file.active_panel, PanelKind::Search);
+        assert_eq!(file.dock.center.children.len(), 6);
+        assert_eq!(file.active_panel, PanelKind::Home);
         assert!(file.dock.left_dock.is_none());
     }
 
