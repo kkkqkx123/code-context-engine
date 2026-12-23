@@ -1,47 +1,72 @@
 //! Shared helpers and pure predicates for the MCP tool implementations.
 
+use cce_api::models::ErrorResponse;
 use cce_server_shared::services::relation::{RelationServiceError, relation_error_parts};
-use rmcp::model::{CallToolResult, ContentBlock};
-use serde_json::json;
+use cce_server_shared::services::tools::ToolsServiceError;
+use cce_types::error_codes;
+use rmcp::model::CallToolResult;
+use serde_json::Value;
 
-/// Render a shared-service failure as a structured MCP tool error.
-///
-/// Availability and lookup failures stay visible to the caller: the relation
-/// service never substitutes an empty success payload for an unavailable
-/// index. The code and message come from the shared relation error contract,
-/// so a variant carries the same code on HTTP and MCP.
+/// Render a relation service failure with the same `ErrorResponse` envelope as HTTP.
 pub fn relation_tool_error(
-    operation: &str,
+    _operation: &str,
     error: &RelationServiceError,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    let (code, message, details) = relation_error_parts(error);
-    let message = format!("{operation} failed: {message}");
-    Ok(match details {
-        Some(details) => tool_failure_with_details(code, message, details),
-        None => tool_failure(code, message),
-    })
+    let parts = relation_error_parts(error);
+    let mut envelope = ErrorResponse::new(parts.code, parts.message);
+    envelope.error.details = parts.details;
+    envelope.error.hint = parts.hint;
+    Ok(error_envelope_result(&envelope))
 }
 
-/// Build a structured tool error result.
-///
-/// The payload is a single JSON text block so callers parse success and
-/// failure with the same mechanism. `isError` still marks the failure at the
-/// protocol level; `code` adds a stable, machine-readable classification.
+/// Build a successful tool result carrying `structuredContent` and an identical
+/// JSON text block for clients that only read `content`.
+pub fn tool_success<T: serde::Serialize>(payload: T) -> CallToolResult {
+    match serde_json::to_value(payload) {
+        Ok(value) => CallToolResult::structured(value),
+        Err(error) => tool_failure(
+            error_codes::INTERNAL_ERROR,
+            format!("failed to serialize tool result: {error}"),
+        ),
+    }
+}
+
+/// Build a structured tool error result with the shared HTTP error shape.
 pub fn tool_failure(code: &'static str, message: String) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(
-        json!({ "error": { "code": code, "message": message } }).to_string(),
-    )])
+    error_envelope_result(&ErrorResponse::new(code, message))
 }
 
-/// Build a structured tool error result with an opaque machine-readable detail.
+/// Build a structured tool error result with a native JSON `details` payload.
 pub fn tool_failure_with_details(
     code: &'static str,
     message: String,
-    details: String,
+    details: Value,
 ) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(
-        json!({ "error": { "code": code, "message": message, "details": details } }).to_string(),
-    )])
+    error_envelope_result(&ErrorResponse::with_details(code, message, details))
+}
+
+/// Build a structured tool error result naming the offending field.
+pub fn tool_failure_with_field(
+    code: &'static str,
+    message: String,
+    field: &'static str,
+) -> CallToolResult {
+    error_envelope_result(&ErrorResponse::new(code, message).with_field(field))
+}
+
+/// Map a shared `ToolsServiceError` onto its canonical wire error code.
+pub fn tool_service_failure(error: &ToolsServiceError) -> CallToolResult {
+    tool_failure(error.error_code(), error.to_string())
+}
+
+fn error_envelope_result(envelope: &ErrorResponse) -> CallToolResult {
+    match serde_json::to_value(envelope) {
+        Ok(value) => CallToolResult::structured_error(value),
+        Err(_) => CallToolResult::error(vec![rmcp::model::ContentBlock::text(format!(
+            "{{\"success\":false,\"error\":{{\"code\":\"{}\",\"message\":\"failed to encode error\"}}}}",
+            envelope.error.code
+        ))]),
+    }
 }
 
 /// Whether a tool name passes the configured allow-list. `None` allows all;
@@ -63,7 +88,7 @@ pub fn is_valid_deleted_shape(deleted_len: usize, files_len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cce_types::error_codes;
+    use serde_json::json;
 
     #[test]
     fn allow_list_blocks_unlisted_tools_and_empty_blocks_all() {
@@ -82,47 +107,52 @@ mod tests {
     }
 
     #[test]
-    fn tool_failure_emits_parseable_structured_error() {
+    fn tool_failure_emits_error_response_in_structured_and_text() {
         let result = tool_failure(error_codes::INVALID_INPUT, "bad limit".to_string());
+        assert_eq!(result.is_error, Some(true));
+        let structured = result
+            .structured_content
+            .clone()
+            .expect("structured content");
         let text = match &result.content[0] {
-            ContentBlock::Text(text) => text.text.clone(),
+            rmcp::model::ContentBlock::Text(text) => text.text.clone(),
             _ => panic!("tool error must carry a text block"),
         };
-        let parsed: serde_json::Value = serde_json::from_str(&text).expect("error is JSON");
+        let parsed: Value = serde_json::from_str(&text).expect("error is JSON");
+        assert_eq!(parsed, structured);
+        assert_eq!(parsed["success"], false);
         assert_eq!(parsed["error"]["code"], error_codes::INVALID_INPUT);
         assert_eq!(parsed["error"]["message"], "bad limit");
         assert!(parsed["error"].get("details").is_none());
     }
 
     #[test]
-    fn tool_failure_with_details_keeps_opaque_payload() {
+    fn tool_failure_with_details_keeps_native_json_array() {
         let result = tool_failure_with_details(
             error_codes::AMBIGUOUS_SYMBOL,
             "many matches".to_string(),
-            "[{\"stable_id\":\"sym_a\"}]".to_string(),
+            json!([{"stable_id": "sym_a"}]),
         );
-        let text = match &result.content[0] {
-            ContentBlock::Text(text) => text.text.clone(),
-            _ => panic!("tool error must carry a text block"),
-        };
-        let parsed: serde_json::Value = serde_json::from_str(&text).expect("error is JSON");
-        assert_eq!(parsed["error"]["code"], error_codes::AMBIGUOUS_SYMBOL);
-        assert!(
-            parsed["error"]["details"]
-                .as_str()
-                .expect("details is a string")
-                .contains("sym_a")
-        );
+        let structured = result.structured_content.expect("structured content");
+        assert!(structured["error"]["details"].is_array());
+        assert_eq!(structured["error"]["details"][0]["stable_id"], "sym_a");
+    }
+
+    #[test]
+    fn tool_success_sets_both_channels() {
+        let result = tool_success(json!({"returned": 1}));
+        assert_eq!(result.is_error, Some(false));
+        assert_eq!(result.structured_content, Some(json!({"returned": 1})));
     }
 
     #[test]
     fn relation_error_parts_agree_with_known_codes() {
-        let (code, _, _) = relation_error_parts(&RelationServiceError::InvalidInput("x".into()));
-        assert_eq!(code, error_codes::INVALID_REQUEST);
-        let (code, _, _) = relation_error_parts(&RelationServiceError::Unavailable {
+        let parts = relation_error_parts(&RelationServiceError::InvalidInput("x".into()));
+        assert_eq!(parts.code, error_codes::INVALID_REQUEST);
+        let parts = relation_error_parts(&RelationServiceError::Unavailable {
             state: cce_server_shared::runtime::RelationRuntimeState::Unloaded,
             epoch: 0,
         });
-        assert_eq!(code, error_codes::SERVICE_UNAVAILABLE);
+        assert_eq!(parts.code, error_codes::SERVICE_UNAVAILABLE);
     }
 }

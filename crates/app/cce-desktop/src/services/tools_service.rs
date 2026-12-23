@@ -7,10 +7,10 @@
 
 use cce_api::models::{
     BatchCompressRequest, BatchCompressResponse, BatchFoldItem, BatchFoldRequest,
-    BatchFoldResponse, CompressApiResponse, CompressRequest, DiagnoseApiResponse, DiagnoseRequest,
+    BatchFoldResponse, CompressRequest, CompressResult, DiagnoseRequest, DiagnoseResult,
     FindReferencesRequest, FindReferencesResponse, FoldRequest, FoldResponse, GetSymbolsRequest,
-    GetSymbolsResponse, GotoDefinitionRequest, GotoDefinitionResponse, KeywordSearchApiResponse,
-    KeywordSearchRequest, KeywordTermOperator,
+    GetSymbolsResponse, GotoDefinitionRequest, GotoDefinitionResponse, KeywordSearchRequest,
+    KeywordSearchResult, KeywordTermOperator,
 };
 use cce_client::{Client, ClientError};
 use gpui_kit::{App, Task};
@@ -38,11 +38,13 @@ pub fn fold(
 pub fn compress(
     cx: &App,
     client: Client,
+    project_id: i64,
     file_path: String,
     include_entities: bool,
-) -> Task<Result<CompressApiResponse, ClientError>> {
+) -> Task<Result<CompressResult, ClientError>> {
     runtime::spawn(cx, async move {
         let request = CompressRequest {
+            project_id,
             file_path,
             include_entities,
             include_groups: false,
@@ -107,10 +109,12 @@ pub fn fold_batch(
 pub fn compress_batch(
     cx: &App,
     client: Client,
+    project_id: i64,
     paths: Vec<String>,
 ) -> Task<Result<BatchCompressResponse, ClientError>> {
     runtime::spawn(cx, async move {
         let request = BatchCompressRequest {
+            project_id,
             file_paths: paths,
             include_entities: Some(true),
             include_groups: None,
@@ -126,7 +130,7 @@ pub fn diagnose(
     code: String,
     language: Option<String>,
     include_ast: bool,
-) -> Task<Result<DiagnoseApiResponse, ClientError>> {
+) -> Task<Result<DiagnoseResult, ClientError>> {
     runtime::spawn(cx, async move {
         let request = DiagnoseRequest {
             code,
@@ -146,7 +150,7 @@ pub fn keyword(
     query: String,
     top_n: usize,
     all_terms: bool,
-) -> Task<Result<KeywordSearchApiResponse, ClientError>> {
+) -> Task<Result<KeywordSearchResult, ClientError>> {
     runtime::spawn(cx, async move {
         let request = KeywordSearchRequest {
             query,

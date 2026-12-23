@@ -7,6 +7,8 @@
 
 /// Request rejected as a whole (malformed or not acceptable).
 pub const INVALID_REQUEST: &str = "INVALID_REQUEST";
+/// Request exceeded the server-side time budget.
+pub const REQUEST_TIMEOUT: &str = "REQUEST_TIMEOUT";
 /// A parameter carried an invalid value.
 pub const INVALID_INPUT: &str = "INVALID_INPUT";
 /// Requested entity or project does not exist.

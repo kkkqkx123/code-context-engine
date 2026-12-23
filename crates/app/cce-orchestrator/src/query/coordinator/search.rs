@@ -32,12 +32,13 @@ impl QueryCoordinator {
     /// # Example
     ///
     /// ```ignore
-    /// let entities = coordinator.search_entities("auth login", 1, 20)?;
+    /// let entities = coordinator.search_entities("auth login", 20, &[])?;
     /// ```
     pub async fn search_entities(
         &self,
         query: &str,
         limit: i64,
+        kinds: &[String],
     ) -> Result<Vec<cce_storage_common::metadb::EntityRecord>> {
         let store = self
             .metadata_store
@@ -48,7 +49,7 @@ impl QueryCoordinator {
 
         let start = Instant::now();
         let result =
-            Self::search_entities_at_view(store, query, self.project_id, limit, &view).await;
+            Self::search_entities_at_view(store, query, self.project_id, limit, &view, kinds).await;
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
 
         // Record metrics for FTS5 search (using QueryMetrics)
@@ -73,23 +74,28 @@ impl QueryCoordinator {
         project_id: i64,
         limit: i64,
         view: &crate::query::filter::QueryFilter,
+        kinds: &[String],
     ) -> std::result::Result<Vec<cce_storage_common::metadb::EntityRecord>, cce_types::StorageError>
     {
         use cce_storage_common::MetadataStorage;
 
         let entities = store
-            .entities_search_fts(project_id, query, limit, view.epoch_value(), &[])
+            .entities_search_fts(project_id, query, limit, view.epoch_value(), &[], kinds)
             .await?;
-        if !entities.is_empty() || view.parent_epoch().is_none() {
+        if !entities.is_empty() {
             return Ok(entities);
         }
+        let Some(parent_epoch) = view.parent_epoch() else {
+            return Ok(Vec::new());
+        };
         store
             .entities_search_fts(
                 project_id,
                 query,
                 limit,
-                view.parent_epoch().expect("parent checked above"),
+                parent_epoch,
                 view.excluded_files(),
+                kinds,
             )
             .await
     }

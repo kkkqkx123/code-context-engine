@@ -93,41 +93,65 @@ pub(crate) async fn resolve_project_file(
     Ok(canonical_target)
 }
 
-/// Read a bounded, line-numbered window of one project source file.
-///
-/// `offset` is the 1-based first line; `limit` is clamped to
-/// [`READ_FILE_MAX_LINES`]. The read is path-guarded to the project root so
-/// tool callers cannot escape the repository.
-pub async fn read_file(
+/// Resolve the canonicalizable root path of a registered project.
+pub(crate) async fn resolve_project_root(
     state: &SharedContext,
     project_id: i64,
-    path: &str,
-    offset: Option<usize>,
-    limit: Option<usize>,
-) -> Result<ReadFileView, ToolsServiceError> {
+) -> Result<String, ToolsServiceError> {
     if project_id <= 0 {
         return Err(ToolsServiceError::InvalidInput(
             "project_id must be positive".to_string(),
         ));
     }
-    let root = state
+    state
         .engine
         .project_registry()
         .get_or_load(project_id)
         .await
-        .map_err(|error| ToolsServiceError::Execution(error.to_string()))?
-        .metadata
-        .root_path
-        .clone();
+        .map(|entry| entry.metadata.root_path.clone())
+        .map_err(|error| match error {
+            cce_config::project_registry::RegistryError::ProjectNotFound(id) => {
+                ToolsServiceError::ProjectNotFound(format!("project {id} is not registered"))
+            }
+            other => ToolsServiceError::Execution(format!("unable to load project: {other}")),
+        })
+}
+
+/// Read a bounded, line-numbered window of one project source file.
+///
+/// `start_line` is the 1-based first line (default 1); `limit` must be in
+/// `1..=READ_FILE_MAX_LINES` (default [`READ_FILE_DEFAULT_LINES`]). The read is
+/// path-guarded to the project root so callers cannot escape the repository.
+pub async fn read_file(
+    state: &SharedContext,
+    project_id: i64,
+    path: &str,
+    start_line: Option<usize>,
+    limit: Option<usize>,
+) -> Result<ReadFileView, ToolsServiceError> {
+    let root = resolve_project_root(state, project_id).await?;
+    if let Some(lines) = limit
+        && (lines == 0 || lines > READ_FILE_MAX_LINES)
+    {
+        return Err(ToolsServiceError::InvalidInput(format!(
+            "limit must be between 1 and {READ_FILE_MAX_LINES}"
+        )));
+    }
+    let first = match start_line {
+        Some(0) => {
+            return Err(ToolsServiceError::InvalidInput(
+                "start_line must be at least 1".to_string(),
+            ));
+        }
+        Some(line) => line,
+        None => 1,
+    };
     let full = resolve_project_file(&root, path).await?;
     let content = read_file_to_utf8_async(&full)
         .await
         .map_err(|error| ToolsServiceError::Execution(format!("unable to read file: {error}")))?;
     let total_lines = content.lines().count();
-    let first = offset.unwrap_or(1).max(1);
-    let take = limit
-        .unwrap_or(READ_FILE_DEFAULT_LINES)
-        .clamp(1, READ_FILE_MAX_LINES);
+    let take = limit.unwrap_or(READ_FILE_DEFAULT_LINES);
     let lines: Vec<String> = content
         .lines()
         .skip(first - 1)

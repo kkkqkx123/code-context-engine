@@ -15,12 +15,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Extension, Path, State};
-use axum::{Json, Router, routing::get};
+use axum::{Router, routing::get};
 use base64::Engine as _;
 use cce_admission::{
     AdmissionConfig, AdmissionContext, AdmissionGate, AdmissionMetrics, TokenEntry,
 };
 use cce_api::models::MAX_INGEST_BATCH_FILES;
+use cce_server::api::extract::Json;
 use cce_server::api::handlers::ingest;
 use cce_server::api::response::ApiResult;
 use cce_types::error_codes;

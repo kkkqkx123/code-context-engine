@@ -4,9 +4,11 @@
 //! events. This keeps candidate generation, relation publication and hash
 //! commit under one lifecycle.
 
-use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use std::path::PathBuf;
 
+use crate::api::extract::Json;
+use axum::extract::State;
+use axum::{http::StatusCode, response::IntoResponse};
 use cce_api::models::{ErrorResponse, IncrementalIndexRequest, IncrementalIndexResponse};
 use cce_storage_common::VectorStorage;
 

@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use axum::extract::{Extension, Path as AxumPath, State};
 use cce_api::models::{
     ErrorResponse, IngestBatchRequest, IngestBatchResponse, IngestedFile, MAX_INGEST_BATCH_FILES,
 };
@@ -15,7 +14,10 @@ use super::staging::{
     VersionStagingUsage, credit_staging_usage, decode_group, ingest_staging_base,
     pending_pieces_in, stage_file, staging_usage_snapshot, within_staging_bounds,
 };
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
+use axum::extract::State;
+use axum::extract::{Extension, Path as AxumPath};
 use cce_server_shared::context::SharedContext;
 use cce_storage_common::MetadataStorage;
 
@@ -41,7 +43,7 @@ pub async fn handle_ingest_batch(
     AxumPath(id): AxumPath<i64>,
     context: Option<Extension<cce_admission::AdmissionContext>>,
     metrics: Extension<std::sync::Arc<cce_admission::AdmissionMetrics>>,
-    axum::Json(request): axum::Json<IngestBatchRequest>,
+    Json(request): Json<IngestBatchRequest>,
 ) -> ApiResult<IngestBatchResponse> {
     if request.files.len() > MAX_INGEST_BATCH_FILES {
         return ApiResult::Error(ErrorResponse::new(

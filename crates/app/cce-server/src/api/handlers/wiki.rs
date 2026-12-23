@@ -4,8 +4,6 @@
 //! and the incremental invalidation diff; assembly runs in the shared wiki
 //! service.
 
-use axum::extract::{Json, Path, Query as QueryParams, State};
-
 use cce_api::models::{
     ErrorResponse, WikiContextQuery, WikiContextResponse, WikiDiffRequest, WikiDiffResponse,
 };
@@ -13,7 +11,9 @@ use cce_config::ExternalDepsMode;
 use cce_server_shared::services::wiki;
 use cce_types::error_codes;
 
+use crate::api::extract::{Json, Path, Query as QueryParams};
 use crate::api::response::{ApiResult, relation_error};
+use axum::extract::State;
 
 /// Handle Wiki Context Package export.
 #[utoipa::path(

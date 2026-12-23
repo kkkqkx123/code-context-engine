@@ -2,12 +2,9 @@
 //!
 //! Handles create, update, and delete operations for projects.
 
-use axum::{
-    Json,
-    extract::{Path, State},
-};
-
+use crate::api::extract::{Json, Path};
 use crate::api::response::ApiResult;
+use axum::extract::State;
 use cce_api::models::{
     CreateProjectRequest, ErrorResponse, ProjectConfig, ProjectDeleteResponse,
     ProjectDetailResponse, UpdateProjectRequest,

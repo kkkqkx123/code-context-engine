@@ -493,6 +493,7 @@ impl MetadataStorage for SqliteClient {
         limit: i64,
         epoch: i64,
         excluded_files: &[String],
+        kinds: &[String],
     ) -> Result<Vec<EntityRecord>, StorageError> {
         // FTS5 rejects `MATCH ''` with a syntax error, while the contract (and
         // the remote branch's empty-token path) promise an empty result.
@@ -502,7 +503,7 @@ impl MetadataStorage for SqliteClient {
         let conn = self.read_connection()?;
         let excluded: Vec<&str> = excluded_files.iter().map(String::as_str).collect();
         EntityRepository::search_fts_at_epoch_excluding(
-            &conn, query, project_id, limit, epoch, &excluded,
+            &conn, query, project_id, limit, epoch, &excluded, kinds,
         )
     }
 

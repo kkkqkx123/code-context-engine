@@ -80,13 +80,22 @@ pub enum GraphDirectionSpec {
 }
 
 impl GraphDirectionSpec {
-    /// Parse a direction label, case-insensitively.
+    /// Parse a canonical wire direction label (`in`, `out`, or `both`), case-insensitively.
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.to_ascii_lowercase().as_str() {
-            "in" | "backward" | "up" => Some(Self::Backward),
-            "out" | "forward" | "down" => Some(Self::Forward),
-            "both" | "bidirectional" => Some(Self::Both),
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "in" => Some(Self::Backward),
+            "out" => Some(Self::Forward),
+            "both" => Some(Self::Both),
             _ => None,
+        }
+    }
+
+    /// Canonical wire label for this direction.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Forward => "out",
+            Self::Backward => "in",
+            Self::Both => "both",
         }
     }
 
@@ -191,15 +200,8 @@ pub struct CommunityOptionsSpec {
 impl CommunityOptionsSpec {
     fn to_options(self) -> GraphCommunityOptions {
         GraphCommunityOptions {
-            resolution: if self.resolution.is_finite() && self.resolution > 0.0 {
-                self.resolution
-            } else {
-                1.0
-            },
-            hub_percentile: match self.hub_percentile {
-                Some(value) if value.is_finite() && (0.0..100.0).contains(&value) => Some(value),
-                _ => None,
-            },
+            resolution: self.resolution,
+            hub_percentile: self.hub_percentile,
             ..GraphCommunityOptions::default()
         }
     }
@@ -262,6 +264,63 @@ pub struct ModuleView {
     pub stamp: RelationStamp,
 }
 
+/// Map service graph nodes/edges onto validated wire DTOs shared by HTTP and MCP.
+pub fn to_wire_graph(
+    nodes: Vec<cce_orchestrator::query::GraphNode>,
+    edges: Vec<cce_orchestrator::query::GraphEdge>,
+) -> Result<
+    (
+        Vec<cce_api::models::GraphNode>,
+        Vec<cce_api::models::GraphEdge>,
+    ),
+    String,
+> {
+    let nodes = nodes
+        .into_iter()
+        .map(|node| cce_api::models::GraphNode {
+            id: node.id,
+            label: node.label,
+            kind: node.kind,
+            source_file: node.source_file,
+            source_location: node.source_location,
+            scoped_name: node.scoped_name,
+            signature: node.signature,
+        })
+        .collect::<Vec<_>>();
+    let edges = edges
+        .into_iter()
+        .map(|edge| cce_api::models::GraphEdge {
+            source: edge.source,
+            target: edge.target,
+            relation: edge.relation,
+            domain: edge.domain,
+            confidence: edge.confidence.to_string(),
+            call_context: edge.call_context,
+            is_external: edge.is_external,
+            weight: edge.weight,
+            cfg_condition: edge.cfg_condition,
+            callsite: edge.callsite,
+            edge_id: edge.edge_id,
+        })
+        .collect::<Vec<_>>();
+    for node in &nodes {
+        node.validate().map_err(|msg| msg.to_string())?;
+    }
+    for edge in &edges {
+        edge.validate().map_err(|msg| msg.to_string())?;
+    }
+    Ok((nodes, edges))
+}
+
+fn validate_page_limit(page: GraphPageSpec) -> Result<(), RelationServiceError> {
+    if page.limit == 0 {
+        return Err(RelationServiceError::InvalidInput(
+            "limit must be at least 1".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Ego neighborhood of one entity.
 pub async fn ego(
     state: &SharedContext,
@@ -273,6 +332,12 @@ pub async fn ego(
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
     validate_relation_domains(&filter.domains)?;
+    if depth == 0 {
+        return Err(RelationServiceError::InvalidInput(
+            "depth must be at least 1".to_string(),
+        ));
+    }
+    validate_page_limit(page)?;
     let access = relation_access(state, project_id).await?;
     let max_depth = relation_config(state, project_id).await?.max_call_depth;
     let entity_id = resolve_seed_in(&access.snapshot, seed)?;
@@ -305,6 +370,11 @@ pub async fn path(
     filter: &GraphFilterSpec,
 ) -> Result<GraphPath, RelationServiceError> {
     validate_relation_domains(&filter.domains)?;
+    if max_depth == 0 {
+        return Err(RelationServiceError::InvalidInput(
+            "max_depth must be at least 1".to_string(),
+        ));
+    }
     let access = relation_access(state, project_id).await?;
     let limit = relation_config(state, project_id).await?.max_call_depth;
     let start = resolve_seed_in(&access.snapshot, start_seed)?;
@@ -334,6 +404,7 @@ pub async fn subgraph(
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
     validate_relation_domains(&filter.domains)?;
+    validate_page_limit(page)?;
     if seeds.is_empty() || seeds.len() > MAX_SUBGRAPH_IDS {
         return Err(RelationServiceError::InvalidInput(format!(
             "ids must list 1-{MAX_SUBGRAPH_IDS} stable symbol IDs"
@@ -408,6 +479,18 @@ pub async fn communities(
     options: CommunityOptionsSpec,
 ) -> Result<CommunityGroups, RelationServiceError> {
     validate_relation_domains(&filter.domains)?;
+    if !options.resolution.is_finite() || options.resolution <= 0.0 {
+        return Err(RelationServiceError::InvalidInput(
+            "resolution must be finite and positive".to_string(),
+        ));
+    }
+    if let Some(hub_percentile) = options.hub_percentile
+        && (!hub_percentile.is_finite() || !(0.0..100.0).contains(&hub_percentile))
+    {
+        return Err(RelationServiceError::InvalidInput(
+            "hub_percentile must be finite and in [0, 100)".to_string(),
+        ));
+    }
     if page.limit == 0 || page.limit > MAX_COMPONENTS {
         return Err(RelationServiceError::InvalidInput(format!(
             "limit must be within 1-{MAX_COMPONENTS}"
@@ -671,14 +754,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_every_direction_spelling() {
-        for raw in ["in", "backward", "up", "UP"] {
+    fn parses_canonical_direction_labels() {
+        for raw in ["in", "IN"] {
             assert_eq!(
                 GraphDirectionSpec::parse(raw),
                 Some(GraphDirectionSpec::Backward)
             );
         }
-        for raw in ["out", "forward", "down"] {
+        for raw in ["out", "Out"] {
             assert_eq!(
                 GraphDirectionSpec::parse(raw),
                 Some(GraphDirectionSpec::Forward)
@@ -688,7 +771,9 @@ mod tests {
             GraphDirectionSpec::parse("both"),
             Some(GraphDirectionSpec::Both)
         );
-        assert_eq!(GraphDirectionSpec::parse("sideways"), None);
+        for raw in ["backward", "forward", "up", "down", "sideways", ""] {
+            assert_eq!(GraphDirectionSpec::parse(raw), None);
+        }
     }
 
     #[test]

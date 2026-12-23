@@ -142,7 +142,7 @@ impl FindReferencesTool {
             .await
             .map_err(|e| SymbolLookupError::Internal(e.to_string()))?;
         let mut entities = store
-            .entities_search_fts(project_id, symbol_name, 1, view.epoch_value(), &[])
+            .entities_search_fts(project_id, symbol_name, 1, view.epoch_value(), &[], &[])
             .await
             .map_err(|e| SymbolLookupError::Internal(format!("FTS5 search failed: {e}")))?;
 
@@ -159,6 +159,7 @@ impl FindReferencesTool {
                     1,
                     parent_epoch,
                     view.excluded_files(),
+                    &[],
                 )
                 .await
                 .map_err(|e| SymbolLookupError::Internal(format!("FTS5 search failed: {e}")))?;

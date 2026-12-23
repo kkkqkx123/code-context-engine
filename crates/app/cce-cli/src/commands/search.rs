@@ -37,13 +37,13 @@ fn print_result_item(index: usize, item: &SearchResultItem) {
 /// Execute search commands through the client abstraction.
 pub async fn execute_with_client(
     cmd: &SearchCommands,
+    global_project_id: Option<i64>,
     client: &cce_client::Client,
     verbose: bool,
     format: crate::cli::OutputFormat,
 ) -> anyhow::Result<()> {
     match cmd {
         SearchCommands::Query {
-            project_id,
             project_path,
             query,
             query_type,
@@ -60,6 +60,19 @@ pub async fn execute_with_client(
             query_intent,
             expand,
         } => {
+            let project_id = global_project_id;
+            if project_id.is_some() && project_path.is_some() {
+                return Err(crate::error::CliError::input(
+                    "project_id and project_path are mutually exclusive; pass either -P/--project-id or --project-path, not both",
+                )
+                .into());
+            }
+            if project_id.is_none() && project_path.is_none() {
+                return Err(crate::error::CliError::input(
+                    "a project selector is required: pass -P/--project-id or --project-path",
+                )
+                .into());
+            }
             let exclude_patterns: Vec<String> = exclude
                 .as_ref()
                 .map(|s| s.split(',').map(|p| p.trim().to_string()).collect())
@@ -81,7 +94,7 @@ pub async fn execute_with_client(
                 .map(|s| s.split(',').map(|c| c.trim().to_string()).collect())
                 .unwrap_or_default();
             let request = cce_api::models::SearchRequest {
-                project_id: Some(*project_id),
+                project_id,
                 project_path: project_path.clone(),
                 query: query.to_string(),
                 query_type: query_type.to_string(),
@@ -139,11 +152,7 @@ pub async fn execute_with_client(
 pub enum SearchCommands {
     /// Search code
     Query {
-        /// Project ID (required)
-        #[arg(short = 'P', long)]
-        project_id: i64,
-
-        /// Project root path (optional if --project-id is provided)
+        /// Project root path (alternative to the global -P/--project-id option)
         #[arg(long)]
         project_path: Option<String>,
 
@@ -167,7 +176,7 @@ pub enum SearchCommands {
         #[arg(long)]
         directory: Option<String>,
 
-        /// Content types to exclude (comma-separated): test, generated, vendor
+        /// Content types to exclude (comma-separated): test, generated, dependency
         #[arg(long)]
         exclude_content_types: Option<String>,
 

@@ -2,12 +2,13 @@
 
 use axum::{
     Json,
-    extract::{Path, Query, WebSocketUpgrade},
+    extract::WebSocketUpgrade,
     http::{StatusCode, header},
     response::IntoResponse,
 };
 use std::path::Path as StdPath;
 
+use crate::api::extract::{Path, Query};
 use cce_api::models::{
     ErrorResponse, LogConfig, LogEntry, LogFileInfo, LogsQuery, LogsResponse,
     UpdateLogConfigRequest,
@@ -248,7 +249,9 @@ pub async fn handle_get_log_config() -> Json<LogConfig> {
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
-pub async fn handle_update_log_config(Json(req): Json<UpdateLogConfigRequest>) -> StatusCode {
+pub async fn handle_update_log_config(
+    crate::api::extract::Json(req): crate::api::extract::Json<UpdateLogConfigRequest>,
+) -> StatusCode {
     let mut cfg = match Settings::logger() {
         Ok(c) => c,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR,

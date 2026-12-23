@@ -5,7 +5,6 @@
 //! - Inspecting current active configuration
 //! - Validating configuration files
 
-use axum::{extract::Query, extract::State};
 use serde_json::json;
 
 use cce_config::{AppConfig, ConfigWarning, DependencyParams, Settings, validate_all_dependencies};
@@ -17,7 +16,9 @@ use cce_api::models::{
 use cce_server_shared::services::config;
 use cce_types::error_codes;
 
+use crate::api::extract::Query;
 use crate::api::response::ApiResult;
+use axum::extract::State;
 
 /// Handle config reload request
 ///
@@ -90,9 +91,12 @@ pub async fn handle_config_info() -> ApiResult<ConfigInfoResponse> {
     let (database, embedder, full_config, project_count) = if initialized {
         match Settings::global() {
             Ok(config) => {
-                let db = serde_json::to_value(&config.database).unwrap_or_default();
-                let emb = serde_json::to_value(&config.embedder).unwrap_or_default();
-                let full = serde_json::to_value(&config).unwrap_or_default();
+                let mut db = serde_json::to_value(&config.database).unwrap_or_default();
+                let mut emb = serde_json::to_value(&config.embedder).unwrap_or_default();
+                let mut full = serde_json::to_value(&config).unwrap_or_default();
+                config::redact_config_secrets(&mut db);
+                config::redact_config_secrets(&mut emb);
+                config::redact_config_secrets(&mut full);
                 (db, emb, full, 1)
             }
             Err(_) => (json!(null), json!(null), json!(null), 0),

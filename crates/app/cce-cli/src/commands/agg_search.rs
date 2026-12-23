@@ -3,45 +3,23 @@
 use anyhow::Result;
 use clap::Parser;
 
-use crate::error::{fail, fail_client};
-use crate::output::{format_duration, print_success, truncate};
+use crate::cli::OutputFormat;
+use crate::error::{fail, fail_client, CliError};
+use crate::output::{format_duration, print_output, print_success, truncate};
 use cce_api::models::{AggregatedSearchRequest, SearchResponse, SearchResultItem, SubQueryRequest};
 
 /// Execute multi-query aggregated search
 #[derive(Parser, Debug)]
 #[command(name = "agg-search", about = "Advanced search with multiple queries")]
 pub struct AggSearchCommand {
-    /// Project ID for scoping the query (optional)
-    #[arg(short, long)]
-    pub project_id: Option<i64>,
-
-    /// Project root path (optional if project-id is provided)
+    /// Project root path (alternative to global -P/--project-id)
     #[arg(long)]
     pub project_path: Option<String>,
 
-    /// BM25 keyword queries (append @weight in (0, 1], e.g. "login flow@0.8")
-    #[arg(long = "bm25")]
-    pub bm25_queries: Vec<String>,
-
-    /// Vector semantic queries (append @weight for a per-query override)
-    #[arg(long = "vector")]
-    pub vector_queries: Vec<String>,
-
-    /// Hybrid queries (append @weight for a per-query override)
-    #[arg(long = "hybrid")]
-    pub hybrid_queries: Vec<String>,
-
-    /// Weight applied to BM25 sub-query scores, in (0, 1]
-    #[arg(long, default_value_t = 1.0)]
-    pub bm25_weight: f32,
-
-    /// Weight applied to vector sub-query scores
-    #[arg(long, default_value_t = 1.0)]
-    pub vector_weight: f32,
-
-    /// Weight applied to hybrid sub-query scores
-    #[arg(long, default_value_t = 1.0)]
-    pub hybrid_weight: f32,
+    /// Sub-query in the form `<type>:<text[@weight]>` where type is bm25, vector, or hybrid
+    /// and weight is in (0, 1]. Repeatable; order is preserved.
+    #[arg(long = "sub-query", required = true)]
+    pub sub_queries: Vec<String>,
 
     /// Result limit
     #[arg(short, long, default_value_t = 10)]
@@ -55,7 +33,7 @@ pub struct AggSearchCommand {
     #[arg(long)]
     pub directory: Option<String>,
 
-    /// Content types to exclude (comma-separated): test, generated, vendor
+    /// Content types to exclude (comma-separated): test, generated, dependency
     #[arg(long)]
     pub exclude_content_types: Option<String>,
 
@@ -83,7 +61,7 @@ pub struct AggSearchCommand {
     #[arg(long)]
     pub rerank_max_candidates: Option<usize>,
 
-    /// Query intent override applied to every sub-query (empty means auto-detect)
+    /// Query intent hint applied to fusion weights when intent weights are enabled (empty means auto-detect)
     #[arg(long)]
     pub query_intent: Option<String>,
 
@@ -93,115 +71,135 @@ pub struct AggSearchCommand {
 }
 
 /// Split a per-query weight suffix of the form `text@weight` from a raw
-/// sub-query value. A trailing segment after the last `@` is treated as a
-/// weight only when it parses to a finite number in `(0, 1]` and the text
-/// part is non-empty; otherwise the whole value is kept as query text with
-/// the type-level fallback weight.
-fn split_weighted_query(raw: &str, fallback: f32) -> (String, f32) {
+/// sub-query value. When `@` is present the suffix must be a finite number in
+/// `(0, 1]` and the text part must be non-empty; otherwise an input error is
+/// returned instead of silently querying with the literal string.
+fn split_weighted_query(raw: &str) -> Result<(String, f32), CliError> {
     match raw.rsplit_once('@') {
-        Some((text, weight)) if !text.trim().is_empty() => match weight.trim().parse::<f32>() {
-            Ok(w) if w.is_finite() && w > 0.0 && w <= 1.0 => (text.trim().to_string(), w),
-            _ => (raw.to_string(), fallback),
-        },
-        _ => (raw.to_string(), fallback),
+        None => {
+            let text = raw.trim();
+            if text.is_empty() {
+                return Err(CliError::input("sub-query text must not be empty"));
+            }
+            Ok((text.to_string(), 1.0))
+        }
+        Some((text, weight)) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Err(CliError::input(format!(
+                    "sub-query weight suffix '@{weight}' has empty query text"
+                )));
+            }
+            let parsed = weight.trim().parse::<f32>().map_err(|_| {
+                CliError::input(format!(
+                    "invalid weight '{weight}' in '{raw}': expected a number in (0, 1]"
+                ))
+            })?;
+            if !parsed.is_finite() || parsed <= 0.0 || parsed > 1.0 {
+                return Err(CliError::input(format!(
+                    "invalid weight '{weight}' in '{raw}': must be finite and in (0, 1]"
+                )));
+            }
+            Ok((text.to_string(), parsed))
+        }
     }
 }
 
+fn parse_sub_query_arg(raw: &str) -> Result<SubQueryRequest, CliError> {
+    let (query_type, rest) = raw.split_once(':').ok_or_else(|| {
+        CliError::input(format!(
+            "sub-query '{raw}' must have the form '<type>:<text[@weight]>' with type bm25, vector, or hybrid"
+        ))
+    })?;
+    let query_type = query_type.trim();
+    if !matches!(query_type, "bm25" | "vector" | "hybrid") {
+        return Err(CliError::input(format!(
+            "unknown sub-query type '{query_type}': expected bm25, vector, or hybrid"
+        )));
+    }
+    let (text, weight) = split_weighted_query(rest)?;
+    Ok(SubQueryRequest {
+        text,
+        query_type: query_type.to_string(),
+        weight,
+    })
+}
+
+fn split_csv(raw: &Option<String>) -> Vec<String> {
+    raw.as_ref()
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 impl AggSearchCommand {
-    /// Execute through the domain service abstraction with identical semantics.
+    /// Execute through the HTTP client with global project and format options applied.
     pub async fn execute_with_client(
         &self,
+        global_project_id: Option<i64>,
         client: &cce_client::Client,
         verbose: bool,
+        format: OutputFormat,
     ) -> Result<()> {
-        let request = self.build_request()?;
+        let request = self.build_request(global_project_id)?;
         if verbose {
-            println!("Project ID: {:?}", self.project_id);
-            println!("Sub-queries: {}", request.sub_queries.len());
+            eprintln!("Project ID: {:?}", request.project_id);
+            eprintln!("Project path: {:?}", request.project_path);
+            eprintln!("Sub-queries: {}", request.sub_queries.len());
         }
         match client.search_aggregated(&request).await {
-            Ok(response) => Self::render(&response),
+            Ok(response) => {
+                if matches!(format, OutputFormat::Json) {
+                    print_output(format, &response);
+                    Ok(())
+                } else {
+                    Self::render_text(&response)
+                }
+            }
             Err(e) => Err(fail_client("Aggregated search failed", &e)),
         }
     }
 
-    fn build_request(&self) -> Result<AggregatedSearchRequest> {
-        let mut sub_queries = Vec::new();
-        for query in &self.bm25_queries {
-            let (text, weight) = split_weighted_query(query, self.bm25_weight);
-            sub_queries.push(SubQueryRequest {
-                text,
-                query_type: "bm25".to_string(),
-                weight,
-            });
-        }
-        for query in &self.vector_queries {
-            let (text, weight) = split_weighted_query(query, self.vector_weight);
-            sub_queries.push(SubQueryRequest {
-                text,
-                query_type: "vector".to_string(),
-                weight,
-            });
-        }
-        for query in &self.hybrid_queries {
-            let (text, weight) = split_weighted_query(query, self.hybrid_weight);
-            sub_queries.push(SubQueryRequest {
-                text,
-                query_type: "hybrid".to_string(),
-                weight,
-            });
-        }
-        if sub_queries.is_empty() {
-            anyhow::bail!("at least one sub-query is required (--bm25, --vector or --hybrid)");
-        }
-        if let Some(invalid) = sub_queries
+    fn build_request(&self, global_project_id: Option<i64>) -> Result<AggregatedSearchRequest> {
+        let sub_queries = self
+            .sub_queries
             .iter()
-            .find(|sub| !sub.weight.is_finite() || sub.weight <= 0.0 || sub.weight > 1.0)
-        {
-            anyhow::bail!(
-                "invalid sub-query weight {} for '{}': expected (0, 1]",
-                invalid.weight,
-                invalid.text
-            );
+            .map(|raw| parse_sub_query_arg(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        if sub_queries.is_empty() || sub_queries.len() > 10 {
+            return Err(CliError::input("--sub-query must be given between 1 and 10 times").into());
         }
-        let exclude_content_types: Vec<String> = self
-            .exclude_content_types
-            .as_ref()
-            .map(|s| s.split(',').map(|ct| ct.trim().to_string()).collect())
-            .unwrap_or_default();
-        let exclude_patterns: Vec<String> = self
-            .exclude_patterns
-            .as_ref()
-            .map(|s| s.split(',').map(|p| p.trim().to_string()).collect())
-            .unwrap_or_default();
-        let include_patterns: Vec<String> = self
-            .include_patterns
-            .as_ref()
-            .map(|s| s.split(',').map(|p| p.trim().to_string()).collect())
-            .unwrap_or_default();
-        let include_categories: Vec<String> = self
-            .include_categories
-            .as_ref()
-            .map(|s| s.split(',').map(|c| c.trim().to_string()).collect())
-            .unwrap_or_default();
-        let exclude_categories: Vec<String> = self
-            .exclude_categories
-            .as_ref()
-            .map(|s| s.split(',').map(|c| c.trim().to_string()).collect())
-            .unwrap_or_default();
+        let project_id = global_project_id;
+        if project_id.is_some() && self.project_path.is_some() {
+            return Err(CliError::input(
+                "pass either project_id (-P/--project-id) or --project-path, not both",
+            )
+            .into());
+        }
+        if project_id.is_none() && self.project_path.is_none() {
+            return Err(CliError::input(
+                "a project selector is required: pass -P/--project-id or --project-path",
+            )
+            .into());
+        }
         Ok(AggregatedSearchRequest {
-            project_id: self.project_id,
+            project_id,
             project_path: self.project_path.clone(),
             query: None,
             sub_queries,
             limit: self.limit,
             min_score: self.min_score,
             directory_prefix: self.directory.clone(),
-            exclude_content_types,
-            exclude_patterns,
-            include_patterns,
-            include_categories,
-            exclude_categories,
+            exclude_content_types: split_csv(&self.exclude_content_types),
+            exclude_patterns: split_csv(&self.exclude_patterns),
+            include_patterns: split_csv(&self.include_patterns),
+            include_categories: split_csv(&self.include_categories),
+            exclude_categories: split_csv(&self.exclude_categories),
             enable_rerank: self.enable_rerank,
             rerank_max_candidates: self.rerank_max_candidates,
             query_intent: self.query_intent.clone(),
@@ -209,11 +207,12 @@ impl AggSearchCommand {
         })
     }
 
-    fn render(response: &SearchResponse) -> anyhow::Result<()> {
+    fn render_text(response: &SearchResponse) -> anyhow::Result<()> {
         if response.success {
             print_success(&format!(
-                "Found {} results in {}",
+                "Found {} results (returned {}) in {}",
                 response.total,
+                response.returned,
                 format_duration(response.elapsed_ms)
             ));
             println!();
@@ -254,41 +253,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn weighted_suffix_overrides_fallback() {
-        let (text, weight) = split_weighted_query("login flow@0.8", 1.0);
+    fn weighted_suffix_overrides_default() {
+        let (text, weight) = split_weighted_query("login flow@0.8").expect("valid weight");
         assert_eq!(text, "login flow");
-        assert_eq!(weight, 0.8);
+        assert!((weight - 0.8).abs() < f32::EPSILON);
     }
 
     #[test]
-    fn plain_query_keeps_fallback_weight() {
-        let (text, weight) = split_weighted_query("login flow", 1.0);
+    fn plain_query_uses_default_weight() {
+        let (text, weight) = split_weighted_query("login flow").expect("valid query");
         assert_eq!(text, "login flow");
         assert_eq!(weight, 1.0);
     }
 
     #[test]
-    fn non_numeric_suffix_stays_query_text() {
-        let (text, weight) = split_weighted_query("user@example.com", 1.0);
-        assert_eq!(text, "user@example.com");
-        assert_eq!(weight, 1.0);
+    fn invalid_weight_suffixes_are_rejected() {
+        for raw in [
+            "query@abc",
+            "query@1.5",
+            "query@0",
+            "query@-0.2",
+            "query@",
+            "@0.5",
+        ] {
+            assert!(split_weighted_query(raw).is_err(), "must reject {raw}");
+        }
     }
 
     #[test]
-    fn invalid_weight_falls_back_to_full_text() {
-        let (text, weight) = split_weighted_query("query@abc", 1.0);
-        assert_eq!(text, "query@abc");
-        assert_eq!(weight, 1.0);
-    }
-
-    #[test]
-    fn out_of_range_weight_falls_back_to_full_text() {
-        let (text, weight) = split_weighted_query("query@1.5", 1.0);
-        assert_eq!(text, "query@1.5");
-        assert_eq!(weight, 1.0);
-
-        let (text, weight) = split_weighted_query("query@0", 1.0);
-        assert_eq!(text, "query@0");
-        assert_eq!(weight, 1.0);
+    fn sub_query_arg_preserves_order_and_type() {
+        let raw = [
+            "hybrid:first@0.5".to_string(),
+            "bm25:second".to_string(),
+            "vector:third".to_string(),
+        ];
+        let parsed = raw
+            .iter()
+            .map(|s| parse_sub_query_arg(s).expect("valid sub-query"))
+            .collect::<Vec<_>>();
+        assert_eq!(parsed[0].query_type, "hybrid");
+        assert_eq!(parsed[1].text, "second");
+        assert_eq!(parsed[2].query_type, "vector");
+        assert!(parse_sub_query_arg("keyword:bad").is_err());
+        assert!(parse_sub_query_arg("missing-separator").is_err());
     }
 }

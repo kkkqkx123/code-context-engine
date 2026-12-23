@@ -16,6 +16,8 @@ pub(crate) fn call_row(node: &cce_api::models::CallChainNode) -> Vec<Cell> {
         Cell::new(SharedString::from(node.function_name.clone())),
         Cell::muted(SharedString::from(node.depth.to_string())),
         Cell::toned(SharedString::from(node.relation_type.clone()), Tone::Info),
-        Cell::muted(SharedString::from(node.file_path.clone())),
+        Cell::muted(SharedString::from(
+            node.file_path.clone().unwrap_or_else(|| "-".to_string()),
+        )),
     ]
 }

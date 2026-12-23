@@ -14,13 +14,13 @@ use std::io::{Read, Write as _};
 use std::net::TcpStream;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use axum::Json;
 use axum::extract::State;
 use cce_api::models::{QueryStageTimingsDto, SearchRequest};
 use cce_bench_kit::{
     DEFAULT_LANG_DIST, ProjectSize, SyntheticProject, cpu_ms, resource_delta, resource_snapshot,
 };
 use cce_config::modules::{FulltextBackend, VectorBackend};
+use cce_server::api::extract::Json;
 use cce_server::api::handlers::search;
 use cce_server::api::response::ApiResult;
 use cce_server_shared::context::SharedContext;
@@ -280,7 +280,7 @@ fn main() {
     let mut stage_out = cce_bench_kit::open_report_with_header(
         env!("CARGO_MANIFEST_DIR"),
         "service_remote_backend_stages.tsv",
-        "# run_id\tservice_version\tbackend_combination\tfile_tier\tmode\tconcurrency\tphase\trequests\tresult_cache_hits\tembedding_cache_hits\tavg_coordinator_ms\tavg_filter_ms\tavg_cache_key_ms\tavg_rewrite_ms\tavg_embedding_ms\tavg_embedding_first_ms\tavg_embedding_provider_ms\tavg_embedding_overhead_ms\tavg_vector_ms\tavg_bm25_ms\tavg_fusion_ms\tavg_post_ms\tavg_response_render_ms",
+        "# run_id\tservice_version\tbackend_combination\tfile_tier\tmode\tconcurrency\tphase\trequests\tresult_cache_hits\tembedding_cache_hits\tavg_coordinator_ms\tavg_filter_ms\tavg_cache_key_ms\tavg_rewrite_ms\tavg_embedding_ms\tavg_embedding_first_ms\tavg_embedding_provider_ms\tavg_embedding_overhead_ms\tavg_vector_ms\tavg_bm25_ms\tavg_fusion_ms\tavg_post_ms",
     );
 
     rt.block_on(async {
@@ -481,7 +481,6 @@ fn main() {
                                 stage_sums.bm25_retrieval_ms += sample.stages.bm25_retrieval_ms;
                                 stage_sums.fusion_ms += sample.stages.fusion_ms;
                                 stage_sums.post_process_ms += sample.stages.post_process_ms;
-                                stage_sums.response_render_ms += sample.stages.response_render_ms;
                                 if !sample.ok {
                                     errors += 1;
                                     if first_error.is_empty() {
@@ -507,7 +506,7 @@ fn main() {
                         };
                         let _ = writeln!(
                             stage_out,
-                            "{run_id}\t{service_version}\t{combination}\t{}\t{mode}\t{concurrency}\t{phase}\t{requests}\t{result_cache_hits}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}",
+                            "{run_id}\t{service_version}\t{combination}\t{}\t{mode}\t{concurrency}\t{phase}\t{requests}\t{result_cache_hits}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}",
                             size.label(),
                             stage_sums.embedding_cache_hits,
                             avg(stage_sums.coordinator_ms),
@@ -522,7 +521,6 @@ fn main() {
                             avg(stage_sums.bm25_retrieval_ms),
                             avg(stage_sums.fusion_ms),
                             avg(stage_sums.post_process_ms),
-                            avg(stage_sums.response_render_ms),
                         );
                         let _ = writeln!(
                             out,

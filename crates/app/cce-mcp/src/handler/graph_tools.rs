@@ -12,11 +12,11 @@ use cce_server_shared::services::graph::{
     self, GraphDirectionSpec, GraphFilterSpec, GraphPageSpec,
 };
 use cce_types::error_codes;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::support::{relation_tool_error, tool_failure};
+use super::support::{relation_tool_error, tool_failure, tool_success};
 
 /// Arguments for the file module relations tool.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -38,19 +38,20 @@ pub struct GraphEgoArgs {
     /// Stable symbol ID (for example `sym_…`).
     #[schemars(length(min = 1))]
     pub entity_id: String,
-    /// Traversal depth (default 1, capped by the project max call depth).
+    /// Traversal depth (default 2, minimum 1, capped by the project max call depth).
     #[serde(default)]
-    #[schemars(range(min = 0))]
+    #[schemars(range(min = 1))]
     pub depth: Option<usize>,
-    /// Direction: `out`/`forward`, `in`/`backward`, or `both` (default).
+    /// Direction: `out`, `in`, or `both` (default `both`).
     #[serde(default)]
-    #[schemars(extend("enum" = ["out", "forward", "in", "backward", "both"]))]
+    #[schemars(extend("enum" = ["out", "in", "both"]))]
     pub direction: Option<String>,
     /// Pagination offset (default 0).
     #[serde(default)]
     pub offset: Option<usize>,
-    /// Pagination limit (default 500).
+    /// Pagination limit (default 2000, minimum 1).
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub limit: Option<usize>,
     /// Comma-separated relation domains (call, dependency, structural, ...).
     #[serde(default)]
@@ -69,22 +70,19 @@ pub async fn graph_module(
     args: GraphModuleArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
     match graph::module(state, args.project_id, &args.file).await {
-        Ok(view) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "file": view.file,
-                "exports": view.exports,
-                "caller_files": view.caller_files,
-                "imports": view.imports.iter().map(|edge| json!({
-                    "entity_id": edge.entity_id,
-                    "target": edge.target,
-                    "relation": edge.relation,
-                    "domain": edge.domain,
-                })).collect::<Vec<_>>(),
-                "relation_epoch": view.stamp.relation_epoch,
-                "relation_info": view.stamp.stale,
-            })
-            .to_string(),
-        )])),
+        Ok(view) => Ok(tool_success(json!({
+            "file": view.file,
+            "exports": view.exports,
+            "caller_files": view.caller_files,
+            "imports": view.imports.iter().map(|edge| json!({
+                "entity_id": edge.entity_id,
+                "target": edge.target,
+                "relation": edge.relation,
+                "domain": edge.domain,
+            })).collect::<Vec<_>>(),
+            "relation_epoch": view.stamp.relation_epoch,
+            "relation_info": view.stamp.stale,
+        }))),
         Err(error) => relation_tool_error("graph_module", &error),
     }
 }
@@ -101,11 +99,23 @@ pub async fn graph_ego(
             None => {
                 return Ok(tool_failure(
                     error_codes::INVALID_INPUT,
-                    "direction must be one of out, forward, in, backward, both".to_string(),
+                    "direction must be one of in, out, or both".to_string(),
                 ));
             }
         },
     };
+    if args.depth == Some(0) {
+        return Ok(tool_failure(
+            error_codes::INVALID_INPUT,
+            "depth must be at least 1".to_string(),
+        ));
+    }
+    if args.limit == Some(0) {
+        return Ok(tool_failure(
+            error_codes::INVALID_INPUT,
+            "limit must be at least 1".to_string(),
+        ));
+    }
     let filter = GraphFilterSpec {
         domains: split_list(args.domains.as_deref()),
         relation_types: split_list(args.relation_types.as_deref()),
@@ -127,18 +137,19 @@ pub async fn graph_ego(
     .await
     {
         Ok(view) => {
-            let payload = json!({
-                "nodes": view.nodes,
-                "edges": view.edges,
-                "total_nodes": view.total_nodes,
-                "total_edges": view.total_edges,
-                "truncated": view.truncated(),
-                "relation_epoch": view.stamp.relation_epoch,
-                "relation_info": view.stamp.stale,
-            });
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                payload.to_string(),
-            )]))
+            let truncated = view.truncated();
+            match graph::to_wire_graph(view.nodes, view.edges) {
+                Ok((nodes, edges)) => Ok(tool_success(json!({
+                    "nodes": nodes,
+                    "edges": edges,
+                    "total_nodes": view.total_nodes,
+                    "total_edges": view.total_edges,
+                    "truncated": truncated,
+                    "relation_epoch": view.stamp.relation_epoch,
+                    "relation_info": view.stamp.stale,
+                }))),
+                Err(message) => Ok(tool_failure(error_codes::INTERNAL_ERROR, message)),
+            }
         }
         Err(error) => relation_tool_error("graph_ego", &error),
     }

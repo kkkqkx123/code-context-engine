@@ -122,6 +122,7 @@ mod tests {
             path: "/api/health".to_string(),
             status: None,
             detail: "connection refused".to_string(),
+            code: None,
         };
         assert_eq!(Failure::from_error(&unavailable).key, "error.unavailable");
 
@@ -132,6 +133,8 @@ mod tests {
             code: Some("bad_request".to_string()),
             message: "query is empty".to_string(),
             details: None,
+            field: None,
+            hint: None,
         };
         assert_eq!(Failure::from_error(&rejected).key, "error.rejected");
 
@@ -162,13 +165,14 @@ mod tests {
         let rejected = ClientError::Rejected {
             method: ApiMethod::Post,
             path: "/api/graph/ego".to_string(),
-            status: 400,
+            status: 409,
             code: Some("AMBIGUOUS_SYMBOL".to_string()),
             message: "2 entities match".to_string(),
-            details: Some(
-                r#"[{"stable_id":"sym_a","file_path":"a.rs","scoped_name":"a::run","kind":"function"}]"#
-                    .to_string(),
-            ),
+            details: Some(serde_json::json!([
+                {"stable_id":"sym_a","file_path":"a.rs","scoped_name":"a::run","kind":"function"}
+            ])),
+            field: None,
+            hint: None,
         };
         let failure = Failure::from_error(&rejected);
         assert_eq!(failure.key, "error.rejected");
@@ -185,6 +189,8 @@ mod tests {
             code: Some("INVALID_INPUT".to_string()),
             message: "query is empty".to_string(),
             details: None,
+            field: None,
+            hint: None,
         };
         assert!(Failure::from_error(&rejected).candidates.is_empty());
     }

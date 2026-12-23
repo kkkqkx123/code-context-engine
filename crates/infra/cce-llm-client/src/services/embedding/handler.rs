@@ -229,9 +229,6 @@ pub(crate) fn suite_token_estimation(
             encoding: spec.encoding.map(|encoding| match encoding {
                 cce_config::modules::TiktokenEncoding::O200kBase => SuiteEncoding::O200kBase,
                 cce_config::modules::TiktokenEncoding::Cl100kBase => SuiteEncoding::Cl100kBase,
-                cce_config::modules::TiktokenEncoding::P50kBase => SuiteEncoding::P50kBase,
-                cce_config::modules::TiktokenEncoding::P50kEdit => SuiteEncoding::P50kEdit,
-                cce_config::modules::TiktokenEncoding::R50kBase => SuiteEncoding::R50kBase,
             }),
             path: spec.path.clone(),
             add_special_tokens: spec.add_special_tokens,
@@ -246,6 +243,7 @@ pub(crate) fn suite_token_estimation(
         tool_overhead: cfg.tool_overhead,
         image_pixels_per_token: cfg.image_pixels_per_token,
         image_base_tokens: cfg.image_base_tokens,
+        image_low_detail_tokens: None,
         remote_image_tokens: cfg.remote_image_tokens,
         attachment_overhead: cfg.attachment_overhead,
         tokenizer,

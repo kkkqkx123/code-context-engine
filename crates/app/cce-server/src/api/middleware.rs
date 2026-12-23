@@ -6,10 +6,40 @@
 //! Uses the `HttpMetrics` domain wrapper for path normalization and
 //! consistent metric naming across the system.
 
-use axum::{extract::Request, middleware::Next, response::Response};
+use axum::{
+    Json, extract::Request, http::StatusCode, middleware::Next, response::IntoResponse,
+    response::Response,
+};
+use cce_api::models::ErrorResponse;
 use cce_metrics::HttpMetrics;
+use cce_types::error_codes;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Maximum wall-clock budget for one non-streaming HTTP API request.
+pub const REQUEST_TIMEOUT_SECS: u64 = 300;
+
+/// Maximum request body size accepted by JSON/form API endpoints (10 MiB).
+pub const MAX_REQUEST_BODY_BYTES: usize = 10 * 1024 * 1024;
+
+/// Bound request wall-clock time and return a contract `ErrorResponse` on expiry.
+pub async fn request_timeout_middleware(request: Request, next: Next) -> Response {
+    let budget = Duration::from_secs(REQUEST_TIMEOUT_SECS);
+    match tokio::time::timeout(budget, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(ErrorResponse::new(
+                error_codes::REQUEST_TIMEOUT,
+                format!(
+                    "Request timed out after {} seconds; narrow the query scope or retry asynchronously",
+                    budget.as_secs()
+                ),
+            )),
+        )
+            .into_response(),
+    }
+}
 
 /// HTTP metrics middleware layer
 #[derive(Clone)]

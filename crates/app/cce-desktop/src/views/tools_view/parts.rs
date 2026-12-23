@@ -76,7 +76,7 @@ impl ToolsView {
                     rows.push(vec![
                         Cell::new(SharedString::from(failure.path.clone())),
                         Cell::toned(SharedString::from("failed"), Tone::Danger),
-                        Cell::muted(SharedString::from(failure.error.clone())),
+                        Cell::muted(SharedString::from(failure.error.message.clone())),
                     ]);
                 }
                 let columns = [
@@ -89,13 +89,7 @@ impl ToolsView {
                     .into_any_element()
             }
             ToolAnswer::Compress(response) => {
-                let Some(result) = &response.result else {
-                    return hint(
-                        SharedString::from(response.error.clone().unwrap_or_default()),
-                        cx,
-                    )
-                    .into_any_element();
-                };
+                let result = response;
                 v_flex()
                     .gap_2()
                     .w_full()
@@ -110,13 +104,7 @@ impl ToolsView {
                     .into_any_element()
             }
             ToolAnswer::Diagnose(response) => {
-                let Some(result) = &response.result else {
-                    return hint(
-                        SharedString::from(response.error.clone().unwrap_or_default()),
-                        cx,
-                    )
-                    .into_any_element();
-                };
+                let result = response;
                 let columns = [
                     Column::grow(t("tools.colMessage", locale)),
                     Column::fixed(t("tools.colKind", locale), 140.0),
@@ -160,13 +148,7 @@ impl ToolsView {
                     .into_any_element()
             }
             ToolAnswer::Keyword(response) => {
-                let Some(result) = &response.result else {
-                    return hint(
-                        SharedString::from(response.error.clone().unwrap_or_default()),
-                        cx,
-                    )
-                    .into_any_element();
-                };
+                let result = response;
                 let columns = [
                     Column::grow(t("tools.colFile", locale)),
                     Column::fixed(t("tools.colScore", locale), 90.0),
@@ -187,20 +169,18 @@ impl ToolsView {
                 }
                 surface(cx)
                     .child(hint(
-                        SharedString::from(format!("{} {}", result.returned, t("tools.hits", locale))),
+                        SharedString::from(format!(
+                            "{} {}",
+                            result.returned,
+                            t("tools.hits", locale)
+                        )),
                         cx,
                     ))
                     .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))
                     .into_any_element()
             }
             ToolAnswer::Symbols(response) => {
-                let Some(result) = &response.result else {
-                    return hint(
-                        SharedString::from(response.error.clone().unwrap_or_default()),
-                        cx,
-                    )
-                    .into_any_element();
-                };
+                let result = response;
                 let columns = [
                     Column::grow(t("tools.colSymbol", locale)),
                     Column::fixed(t("tools.colKind", locale), 120.0),
@@ -228,13 +208,7 @@ impl ToolsView {
                     .into_any_element()
             }
             ToolAnswer::References(response) => {
-                let Some(result) = &response.result else {
-                    return hint(
-                        SharedString::from(response.error.clone().unwrap_or_default()),
-                        cx,
-                    )
-                    .into_any_element();
-                };
+                let result = response;
                 let columns = [
                     Column::grow(t("tools.colFile", locale)),
                     Column::fixed(t("tools.colPosition", locale), 110.0),
@@ -273,13 +247,7 @@ impl ToolsView {
                     .into_any_element()
             }
             ToolAnswer::Definition(response) => {
-                let Some(result) = &response.result else {
-                    return hint(
-                        SharedString::from(response.error.clone().unwrap_or_default()),
-                        cx,
-                    )
-                    .into_any_element();
-                };
+                let result = response;
                 if result.definitions.is_empty() {
                     return empty_state(t("tools.noDefinition", locale), None, None, cx)
                         .into_any_element();

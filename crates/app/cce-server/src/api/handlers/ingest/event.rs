@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use axum::extract::{Path as AxumPath, State};
 use base64::Engine as _;
 use cce_api::models::{
     ErrorResponse, IngestEventKind, IngestEventRequest, IngestEventResponse, MAX_INGEST_BATCH_FILES,
@@ -11,7 +10,10 @@ use cce_types::error_codes;
 
 use super::paths::{project_root, safe_join};
 use super::staging::stage_bytes;
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
+use axum::extract::Path as AxumPath;
+use axum::extract::State;
 use cce_server_shared::context::SharedContext;
 
 /// Apply gateway-observed changes through the hot-update pipeline.
@@ -37,7 +39,7 @@ use cce_server_shared::context::SharedContext;
 pub async fn handle_ingest_event(
     State(state): State<SharedContext>,
     AxumPath(id): AxumPath<i64>,
-    axum::Json(request): axum::Json<IngestEventRequest>,
+    Json(request): Json<IngestEventRequest>,
 ) -> ApiResult<IngestEventResponse> {
     if request.events.len() > MAX_INGEST_BATCH_FILES {
         return ApiResult::Error(ErrorResponse::new(

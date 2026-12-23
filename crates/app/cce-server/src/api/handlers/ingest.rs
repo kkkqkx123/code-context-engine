@@ -7,6 +7,8 @@
 //! exist in admission-enabled builds and always sit behind the admission
 //! layer.
 
+use axum::Router;
+use axum::routing::{get, post};
 pub mod admission;
 pub mod batch;
 pub mod commit;
@@ -16,9 +18,6 @@ pub mod paths;
 pub mod staging;
 #[cfg(test)]
 mod staging_tests;
-
-use axum::Router;
-use axum::routing::{get, post};
 
 use cce_server_shared::context::SharedContext;
 

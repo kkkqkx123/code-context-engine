@@ -7,7 +7,7 @@ use anyhow::Result;
 use crate::error::fail;
 use crate::output::{print_output, print_success, truncate};
 use cce_api::models::{
-    CallChainDirectionParams, CallChainQueryParams, CallPathQuery, EntitySearchRequest,
+    CallChainDirectionParams, CallPathQuery, DirectCallsQueryParams, EntitySearchRequest,
 };
 use cce_client::Client;
 
@@ -24,7 +24,6 @@ pub async fn execute_with_client(
         EntityCommands::Calls {
             id,
             project_id,
-            max_depth,
             offset,
             limit,
             exclude_tests,
@@ -34,7 +33,7 @@ pub async fn execute_with_client(
             include_external,
         } => {
             let filter = RelationFilterArgs {
-                max_depth: *max_depth,
+                max_depth: 1,
                 offset: *offset,
                 limit: *limit,
                 exclude_tests: *exclude_tests,
@@ -48,7 +47,6 @@ pub async fn execute_with_client(
         EntityCommands::Callers {
             id,
             project_id,
-            max_depth,
             offset,
             limit,
             exclude_tests,
@@ -58,7 +56,7 @@ pub async fn execute_with_client(
             include_external,
         } => {
             let filter = RelationFilterArgs {
-                max_depth: *max_depth,
+                max_depth: 1,
                 offset: *offset,
                 limit: *limit,
                 exclude_tests: *exclude_tests,
@@ -145,16 +143,15 @@ struct EntitySearchParams<'a> {
 }
 
 /// Wire parameters of the callee/caller queries.
-fn call_chain_params(filter: &RelationFilterArgs) -> CallChainQueryParams {
-    CallChainQueryParams {
-        max_depth: filter.max_depth,
+fn direct_calls_params(filter: &RelationFilterArgs) -> DirectCallsQueryParams {
+    DirectCallsQueryParams {
         offset: filter.offset,
         limit: filter.limit,
         exclude_tests: filter.exclude_tests,
         directory_prefix: filter.directory_prefix.clone(),
         excluded_files: filter.excluded_files.clone(),
         domains: filter.domains.clone(),
-        include_external: filter.include_external.unwrap_or(true),
+        include_external: filter.include_external.unwrap_or(false),
     }
 }
 
@@ -169,7 +166,7 @@ fn direction_params(filter: &RelationFilterArgs, direction: &str) -> CallChainDi
         directory_prefix: filter.directory_prefix.clone(),
         excluded_files: filter.excluded_files.clone(),
         domains: filter.domains.clone(),
-        include_external: filter.include_external.unwrap_or(true),
+        include_external: filter.include_external.unwrap_or(false),
     }
 }
 
@@ -216,7 +213,7 @@ async fn get_function_calls(
     }
 
     let response = client
-        .function_calls(project_id, function_id, &call_chain_params(filter))
+        .function_calls(project_id, function_id, &direct_calls_params(filter))
         .await?;
 
     if response.success {
@@ -234,7 +231,7 @@ async fn get_function_calls(
                     "  -> {} (L{}) [{}]",
                     callee.function_name,
                     callee.call_line.unwrap_or(0),
-                    truncate(&callee.file_path, 40)
+                    truncate(callee.file_path.as_deref().unwrap_or("<external>"), 40)
                 );
             }
         }
@@ -257,7 +254,7 @@ async fn get_function_callers(
     }
 
     let response = client
-        .function_callers(project_id, function_id, &call_chain_params(filter))
+        .function_callers(project_id, function_id, &direct_calls_params(filter))
         .await?;
 
     if response.success {
@@ -275,7 +272,7 @@ async fn get_function_callers(
                     "  <- {} (L{}) [{}]",
                     caller.function_name,
                     caller.call_line.unwrap_or(0),
-                    truncate(&caller.file_path, 40)
+                    truncate(caller.file_path.as_deref().unwrap_or("<external>"), 40)
                 );
             }
         }
@@ -330,7 +327,7 @@ async fn get_call_chain(
                         "->"
                     },
                     node.function_name,
-                    truncate(&node.file_path, 40)
+                    truncate(node.file_path.as_deref().unwrap_or("<external>"), 40)
                 );
             }
         }
@@ -376,7 +373,7 @@ async fn get_call_path(
                     "{}. {} [{}]",
                     i + 1,
                     node.function_name,
-                    truncate(&node.file_path, 40)
+                    truncate(node.file_path.as_deref().unwrap_or("<external>"), 40)
                 );
             }
         } else {
@@ -572,10 +569,6 @@ pub enum EntityCommands {
         #[arg(long)]
         project_id: i64,
 
-        /// Maximum traversal depth
-        #[arg(long, default_value = "3")]
-        max_depth: usize,
-
         /// Pagination offset
         #[arg(long)]
         offset: Option<usize>,
@@ -614,10 +607,6 @@ pub enum EntityCommands {
         #[arg(long)]
         project_id: i64,
 
-        /// Maximum traversal depth
-        #[arg(long, default_value = "3")]
-        max_depth: usize,
-
         /// Pagination offset
         #[arg(long)]
         offset: Option<usize>,
@@ -652,8 +641,8 @@ pub enum EntityCommands {
         /// Function ID
         id: String,
 
-        /// Direction: up (callers) or down (callees)
-        #[arg(short, long, default_value = "down")]
+        /// Direction: forward (callees) or backward (callers)
+        #[arg(short, long, default_value = "forward")]
         direction: String,
 
         /// Maximum traversal depth

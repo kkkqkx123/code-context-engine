@@ -387,9 +387,6 @@ pub enum TokenizerKind {
 pub enum TiktokenEncoding {
     O200kBase,
     Cl100kBase,
-    P50kBase,
-    P50kEdit,
-    R50kBase,
 }
 
 /// Local tokenizer selection for an embedding model.

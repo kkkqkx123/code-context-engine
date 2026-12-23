@@ -1,9 +1,9 @@
 //! Entity detail, call relations, class relations and classification queries.
 
 use cce_api::models::{
-    CallChainDirectionParams, CallChainQueryParams, CallChainResponse, CallPathQuery,
-    CallPathResponse, ClassImplementationsResponse, ClassInheritanceResponse,
-    ClassificationQueryParams, ClassificationRelationsResponse, ClassificationStatsResponse,
+    CallChainDirectionParams, CallChainResponse, CallPathQuery, CallPathResponse,
+    ClassImplementationsResponse, ClassInheritanceResponse, ClassificationQueryParams,
+    ClassificationRelationsResponse, ClassificationStatsResponse, DirectCallsQueryParams,
     FunctionCallersResponse, FunctionCallsResponse, FunctionDetailResponse,
 };
 use cce_api::paths;
@@ -30,7 +30,7 @@ impl Client {
         &self,
         project_id: i64,
         function_id: &str,
-        params: &CallChainQueryParams,
+        params: &DirectCallsQueryParams,
     ) -> Result<FunctionCallsResponse, ClientError> {
         self.get_json_query(
             id_scoped(paths::FUNCTION_CALLS_TEMPLATE, project_id, function_id),
@@ -45,7 +45,7 @@ impl Client {
         &self,
         project_id: i64,
         function_id: &str,
-        params: &CallChainQueryParams,
+        params: &DirectCallsQueryParams,
     ) -> Result<FunctionCallersResponse, ClientError> {
         self.get_json_query(
             id_scoped(paths::FUNCTION_CALLERS_TEMPLATE, project_id, function_id),

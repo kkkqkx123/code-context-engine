@@ -53,7 +53,12 @@ impl ToolsView {
         }
     }
 
-    pub(crate) fn number(&self, input: &Entity<InputState>, fallback: usize, cx: &Context<Self>) -> usize {
+    pub(crate) fn number(
+        &self,
+        input: &Entity<InputState>,
+        fallback: usize,
+        cx: &Context<Self>,
+    ) -> usize {
         input
             .read(cx)
             .value()
@@ -129,7 +134,7 @@ impl ToolsView {
         self.history = history::entries(HistoryKind::Tools, cx);
 
         // Project-scoped tools need a scope; snippet tools do not.
-        let project_id = if matches!(tab, 3..=6 | 8) {
+        let project_id = if matches!(tab, 1 | 3..=6 | 8) {
             match AppState::global(cx).read(cx).active_project_id() {
                 Some(id) => Some(id),
                 None => {
@@ -156,7 +161,8 @@ impl ToolsView {
                 });
             }
             1 => {
-                let task = tools_service::compress(cx, client, file, false);
+                let project_id = project_id.unwrap_or_default();
+                let task = tools_service::compress(cx, client, project_id, file, false);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
                         Ok(value) => Load::Ready(ToolAnswer::Compress(value)),
@@ -177,7 +183,8 @@ impl ToolsView {
             }
             8 => {
                 let paths = crate::services::split_list(&self.paths.read(cx).value());
-                let task = tools_service::compress_batch(cx, client, paths);
+                let project_id = project_id.unwrap_or_default();
+                let task = tools_service::compress_batch(cx, client, project_id, paths);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
                         Ok(value) => Load::Ready(ToolAnswer::CompressBatch(value)),

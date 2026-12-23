@@ -103,6 +103,7 @@ impl Client {
         let http = reqwest::Client::builder()
             // Fixed identity for server-side diagnostics; never carries semantics.
             .user_agent("cce-client")
+            .connect_timeout(Duration::from_secs(15))
             .build()
             .map_err(|source| ClientError::Config {
                 detail: format!("HTTP stack could not be initialized: {source}"),
@@ -413,6 +414,7 @@ fn transport_failure(
         } else {
             source.to_string()
         },
+        code: None,
     }
 }
 

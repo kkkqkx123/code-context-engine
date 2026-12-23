@@ -14,9 +14,9 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use axum::Json;
 use axum::extract::State;
 use cce_api::models::SearchRequest;
+use cce_server::api::extract::Json;
 use cce_server::api::handlers::search;
 use cce_server_shared::context::SharedContext;
 use tokio::task::JoinSet;

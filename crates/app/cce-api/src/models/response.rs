@@ -35,14 +35,17 @@ impl ErrorResponse {
                 code: code.into(),
                 message: message.into(),
                 details: None,
+                field: None,
+                hint: None,
             },
         }
     }
 
+    /// Build an error carrying a native JSON `details` payload.
     pub fn with_details(
         code: impl Into<String>,
         message: impl Into<String>,
-        details: impl Into<String>,
+        details: impl Into<serde_json::Value>,
     ) -> Self {
         Self {
             success: false,
@@ -50,8 +53,28 @@ impl ErrorResponse {
                 code: code.into(),
                 message: message.into(),
                 details: Some(details.into()),
+                field: None,
+                hint: None,
             },
         }
+    }
+
+    /// Attach the offending request field to an existing error.
+    pub fn with_field(mut self, field: impl Into<String>) -> Self {
+        self.error.field = Some(field.into());
+        self
+    }
+
+    /// Attach an actionable remediation hint to an existing error.
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.error.hint = Some(hint.into());
+        self
+    }
+
+    /// Attach a native JSON `details` payload to an existing error.
+    pub fn with_detail_value(mut self, details: impl Into<serde_json::Value>) -> Self {
+        self.error.details = Some(details.into());
+        self
     }
 }
 
@@ -105,6 +128,13 @@ pub struct RelationCapabilityInfo {
 pub struct ErrorDetail {
     pub code: String,
     pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub details: Option<String>,
+    /// Native JSON machine-readable detail (never a JSON-encoded string).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+    /// Request field that caused the rejection, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Actionable remediation hint for callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }

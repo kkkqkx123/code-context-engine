@@ -7,13 +7,13 @@
 use cce_orchestrator::IndexOptions;
 use cce_server_shared::context::SharedContext;
 use cce_types::error_codes;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::support::is_valid_deleted_shape;
+use super::support::{is_valid_deleted_shape, tool_failure, tool_success};
 
 /// Arguments for full indexing.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -57,13 +57,8 @@ pub struct ProjectArgs {
 /// Run the list projects tool call.
 pub async fn list_projects(state: &Arc<SharedContext>) -> Result<CallToolResult, rmcp::ErrorData> {
     match cce_server_shared::services::project::list_projects(state).await {
-        Ok(projects) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({ "projects": projects }).to_string(),
-        )])),
-        Err(error) => Ok(super::support::tool_failure(
-            error_codes::INTERNAL_ERROR,
-            format!("list_projects failed: {error}"),
-        )),
+        Ok(projects) => Ok(tool_success(json!({ "projects": projects }))),
+        Err(error) => Ok(tool_failure(error.error_code(), error.to_string())),
     }
 }
 
@@ -78,16 +73,13 @@ pub async fn get_project(
         .get_or_load(args.project_id)
         .await
     {
-        Ok(entry) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "id": entry.metadata.id,
-                "name": entry.metadata.name,
-                "root_path": entry.metadata.root_path,
-                "version": entry.version,
-            })
-            .to_string(),
-        )])),
-        Err(error) => Ok(super::support::tool_failure(
+        Ok(entry) => Ok(tool_success(json!({
+            "id": entry.metadata.id,
+            "name": entry.metadata.name,
+            "root_path": entry.metadata.root_path,
+            "version": entry.version,
+        }))),
+        Err(error) => Ok(tool_failure(
             error_codes::ENTITY_NOT_FOUND,
             format!("get_project failed: {error}"),
         )),
@@ -139,11 +131,9 @@ pub async fn index_project(
             // success channel with `status: "partial"` and the `errors` detail,
             // mirroring the HTTP handler's success + success:false response.
             // Only a real execution failure goes through the error envelope.
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                payload.to_string(),
-            )]))
+            Ok(tool_success(payload))
         }
-        Err(error) => Ok(super::support::tool_failure(
+        Err(error) => Ok(tool_failure(
             error_codes::INTERNAL_ERROR,
             format!("index_project failed: {error}"),
         )),
@@ -157,7 +147,7 @@ pub async fn incremental_index(
 ) -> Result<CallToolResult, rmcp::ErrorData> {
     let deleted = args.deleted.clone().unwrap_or_default();
     if !is_valid_deleted_shape(deleted.len(), args.files.len()) {
-        return Ok(super::support::tool_failure(
+        return Ok(tool_failure(
             error_codes::INVALID_INPUT,
             "`deleted` must be empty, length 1, or match the number of files".to_string(),
         ));
@@ -178,7 +168,7 @@ pub async fn incremental_index(
     {
         Ok(coordinator) => coordinator,
         Err(error) => {
-            return Ok(super::support::tool_failure(
+            return Ok(tool_failure(
                 error_codes::SERVICE_UNAVAILABLE,
                 format!("hot update coordinator unavailable: {error}"),
             ));
@@ -186,15 +176,12 @@ pub async fn incremental_index(
     };
     let coordinator = coordinator.lock().await;
     match coordinator.run_explicit_changes(changes).await {
-        Ok(result) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "project_id": args.project_id,
-                "operation_id": result.operation_id,
-                "status": format!("{:?}", result.status),
-            })
-            .to_string(),
-        )])),
-        Err(error) => Ok(super::support::tool_failure(
+        Ok(result) => Ok(tool_success(json!({
+            "project_id": args.project_id,
+            "operation_id": result.operation_id,
+            "status": format!("{:?}", result.status),
+        }))),
+        Err(error) => Ok(tool_failure(
             error_codes::INTERNAL_ERROR,
             format!("incremental_index failed: {error}"),
         )),
@@ -229,15 +216,12 @@ pub async fn health(
         .ok()
         .map(|info| relation_health_json(&info));
     let bm25_enabled = { state.engine.fulltext().diagnose_summary().await.reachable };
-    Ok(CallToolResult::success(vec![ContentBlock::text(
-        json!({
-            "project_id": args.project_id,
-            "metadata_store_configured": state.engine.metadata_store().is_some(),
-            "bm25_enabled": bm25_enabled,
-            "relation": relation,
-        })
-        .to_string(),
-    )]))
+    Ok(tool_success(json!({
+        "project_id": args.project_id,
+        "metadata_store_configured": state.engine.metadata_store().is_some(),
+        "bm25_enabled": bm25_enabled,
+        "relation": relation,
+    })))
 }
 
 #[cfg(test)]

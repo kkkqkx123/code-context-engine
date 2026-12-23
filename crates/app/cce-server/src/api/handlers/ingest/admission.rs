@@ -1,7 +1,6 @@
 //! Admission observability entry.
 
 use axum::extract::{Extension, State};
-
 use cce_api::models::{AdmissionGlobalStats, AdmissionStatsResponse, TokenAuditEntry};
 use cce_server_shared::context::SharedContext;
 use cce_storage_common::MetadataStorage;

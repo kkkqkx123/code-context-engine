@@ -222,7 +222,7 @@ pub async fn execute_with_client(
                         relation_types: relation_types.clone(),
                         include_external: *include_external,
                         resolution: *resolution,
-                        hub_percentile: hub_percentile.clone(),
+                        hub_percentile: *hub_percentile,
                     },
                 )
                 .await

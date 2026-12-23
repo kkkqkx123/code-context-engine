@@ -14,8 +14,11 @@ use cce_types::error_codes;
 /// A CLI command failure carrying a stable wire code.
 #[derive(Debug)]
 pub struct CliError {
-    pub code: &'static str,
+    pub code: String,
     pub message: String,
+    pub details: Option<serde_json::Value>,
+    pub field: Option<String>,
+    pub hint: Option<String>,
 }
 
 impl fmt::Display for CliError {
@@ -28,10 +31,13 @@ impl std::error::Error for CliError {}
 
 impl CliError {
     /// Build a failure with an explicit wire code.
-    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
+            details: None,
+            field: None,
+            hint: None,
         }
     }
 
@@ -45,33 +51,35 @@ impl CliError {
         Self::new(error_codes::QUERY_ERROR, message)
     }
 
-    /// Map a transport failure to a wire code, preserving the server code when
-    /// it is one of the shared constants. The context prefixes the message so
-    /// the rendered text stays as specific as the previous inline formatting.
+    /// Map a transport failure without dropping its server code, field, or
+    /// structured details. The context prefixes the message so the rendered
+    /// text stays as specific as the previous inline formatting.
     pub fn from_client(context: &str, error: &ClientError) -> Self {
-        let code = match error {
-            ClientError::Unavailable { .. } => error_codes::SERVICE_UNAVAILABLE,
-            ClientError::Rejected {
-                code: Some(code), ..
-            }
-            | ClientError::Unauthorized {
-                code: Some(code), ..
-            } => match code.as_str() {
-                value if value == error_codes::ENTITY_NOT_FOUND => error_codes::ENTITY_NOT_FOUND,
-                value if value == error_codes::INVALID_INPUT => error_codes::INVALID_INPUT,
-                value if value == error_codes::INVALID_REQUEST => error_codes::INVALID_REQUEST,
-                value if value == error_codes::AMBIGUOUS_SYMBOL => error_codes::AMBIGUOUS_SYMBOL,
-                value if value == error_codes::SERVICE_UNAVAILABLE => {
-                    error_codes::SERVICE_UNAVAILABLE
+        let code = error.code().map(str::to_string).unwrap_or_else(|| {
+            let fallback = match error {
+                ClientError::Unavailable { .. } => error_codes::SERVICE_UNAVAILABLE,
+                ClientError::Rejected { status, .. } if *status < 500 => {
+                    error_codes::INVALID_REQUEST
                 }
-                _ => error_codes::INTERNAL_ERROR,
-            },
-            ClientError::Rejected { .. }
-            | ClientError::Unauthorized { .. }
-            | ClientError::Config { .. }
-            | ClientError::Protocol { .. } => error_codes::INTERNAL_ERROR,
+                ClientError::Rejected { .. } => error_codes::INTERNAL_ERROR,
+                ClientError::Unauthorized { .. } => error_codes::INVALID_REQUEST,
+                ClientError::Config { .. } | ClientError::Protocol { .. } => {
+                    error_codes::INTERNAL_ERROR
+                }
+            };
+            fallback.to_string()
+        });
+        let details = match error {
+            ClientError::Rejected { details, .. } => details.clone(),
+            _ => None,
         };
-        Self::new(code, format!("{context}: {error}"))
+        Self {
+            code,
+            message: format!("{context}: {error}"),
+            details,
+            field: error.field().map(str::to_string),
+            hint: error.hint().map(str::to_string),
+        }
     }
 
     /// Process exit status for this failure.
@@ -79,7 +87,7 @@ impl CliError {
     /// Input problems map to 2, missing entities to 3, unavailable backends to
     /// 4, and everything else to 1. These values are the shared CLI contract.
     pub fn exit_code(&self) -> i32 {
-        match self.code {
+        match self.code.as_str() {
             error_codes::INVALID_REQUEST
             | error_codes::INVALID_INPUT
             | error_codes::AMBIGUOUS_SYMBOL => 2,
@@ -118,6 +126,8 @@ mod tests {
             code: Some(code.to_string()),
             message: "denied".to_string(),
             details: None,
+            field: None,
+            hint: None,
         }
     }
 
@@ -155,6 +165,7 @@ mod tests {
             path: "/api/health".to_string(),
             status: Some(503),
             detail: "down".to_string(),
+            code: None,
         };
         let mapped = CliError::from_client("health", &unavailable);
         assert_eq!(mapped.code, error_codes::SERVICE_UNAVAILABLE);

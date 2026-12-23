@@ -7,6 +7,7 @@
 
 mod aggregated;
 mod convert;
+mod request;
 mod service;
 mod single;
 mod specs;
@@ -14,6 +15,7 @@ mod specs;
 #[cfg(test)]
 mod tests;
 
+pub use request::validate_glob_patterns;
 pub use service::SearchService;
 pub use specs::{
     AggregatedQuerySpec, FileSearchItem, FileSearchOutcome, FileSearchSpec, SearchOutcome,

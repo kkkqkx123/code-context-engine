@@ -4,17 +4,14 @@
 //! - Start/stop watching
 //! - Watch status
 
-use axum::{
-    Json,
-    extract::{Path, State},
-};
-
 use cce_api::models::{
     ErrorResponse, StartWatchRequest, StartWatchResponse, StopWatchResponse, WatchStatusResponse,
 };
 use cce_types::error_codes;
 
+use crate::api::extract::{Json, Path};
 use crate::api::response::ApiResult;
+use axum::extract::State;
 
 /// Handle start watch request
 ///

@@ -4,13 +4,15 @@
 //! coordinator, degrading to truncated text with `structure_known=false` for
 //! unknown languages or parse failures.
 
-use cce_types::error_codes;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::support::{tool_service_failure, tool_success};
+
 /// Arguments for stateless file folding (no project context).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FoldArgs {
     /// Raw source text to fold.
     pub text: String,
@@ -104,16 +106,17 @@ fn batch_payload(id: &str, folded: &cce_orchestrator::FileFoldBatchItemResponse)
 pub async fn fold(args: FoldArgs) -> Result<CallToolResult, rmcp::ErrorData> {
     use cce_server_shared::services::tools::{self, FoldSpec};
 
-    let folded = tools::fold(FoldSpec {
+    let folded = match tools::fold(FoldSpec {
         text: args.text,
         language: args.language,
         file_name: args.file_name,
         max_tokens: args.max_tokens,
         mode: args.mode,
-    });
-    Ok(CallToolResult::success(vec![ContentBlock::text(
-        fold_payload(None, &folded).to_string(),
-    )]))
+    }) {
+        Ok(folded) => folded,
+        Err(error) => return Ok(tool_service_failure(&error)),
+    };
+    Ok(tool_success(fold_payload(None, &folded)))
 }
 
 /// Run the batch fold tool call.
@@ -139,25 +142,19 @@ pub async fn fold_batch(args: FoldBatchArgs) -> Result<CallToolResult, rmcp::Err
         max_concurrency: None,
     };
     match tools::fold_batch(spec) {
-        Ok(folded) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "results": folded
-                    .results
-                    .iter()
-                    .map(|entry| batch_payload(&entry.id, entry))
-                    .collect::<Vec<_>>(),
-                "stats": {
-                    "total_original_tokens": folded.stats.total_original_tokens,
-                    "total_folded_tokens": folded.stats.total_folded_tokens,
-                    "structure_known_count": folded.stats.structure_known_count,
-                },
-            })
-            .to_string(),
-        )])),
-        Err(error) => Ok(super::support::tool_failure(
-            error_codes::INTERNAL_ERROR,
-            format!("fold_batch failed: {error}"),
-        )),
+        Ok(folded) => Ok(tool_success(json!({
+            "results": folded
+                .results
+                .iter()
+                .map(|entry| batch_payload(&entry.id, entry))
+                .collect::<Vec<_>>(),
+            "stats": {
+                "total_original_tokens": folded.stats.total_original_tokens,
+                "total_folded_tokens": folded.stats.total_folded_tokens,
+                "structure_known_count": folded.stats.structure_known_count,
+            },
+        }))),
+        Err(error) => Ok(tool_service_failure(&error)),
     }
 }
 

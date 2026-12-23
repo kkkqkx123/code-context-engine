@@ -14,7 +14,7 @@ use utoipa::{IntoParams, ToSchema};
 /// Entity ids are stable symbol ids of the form `sym_…`.
 /// Anything above this limit is either pathological input or attacker-supplied.
 pub const MAX_ID_LEN: usize = 512;
-/// Maximum label length; values above this are trimmed.
+/// Maximum label length; values above this are rejected by `validate`.
 pub const MAX_LABEL_LEN: usize = 1024;
 /// Maximum source file path length.
 pub const MAX_SOURCE_PATH_LEN: usize = 1024;
@@ -89,8 +89,8 @@ impl GraphNode {
         }
         if self.id.len() > MAX_ID_LEN {
             return Err(format!(
-                "GraphNode.id exceeds {MAX_ID_LEN} bytes: {}…",
-                &self.id[..MAX_ID_LEN.min(self.id.len())]
+                "GraphNode.id length {} exceeds {MAX_ID_LEN} bytes",
+                self.id.len()
             ));
         }
         if self.kind.is_empty() {
@@ -160,8 +160,10 @@ pub struct SubGraph {
 #[into_params(parameter_in = Query)]
 pub struct EgoQuery {
     pub entity_id: String,
+    /// Traversal depth (default 2, minimum 1).
     #[serde(default = "default_ego_depth")]
     pub depth: usize,
+    /// Direction: `out`, `in`, or `both` (default `both`).
     #[serde(default = "default_ego_direction")]
     pub direction: String,
     #[serde(default)]
@@ -363,9 +365,23 @@ pub struct CommunitiesQuery {
     /// Modularity resolution; larger values yield more communities.
     #[serde(default = "default_community_resolution")]
     pub resolution: f64,
-    /// Optional hub-exclusion percentile in `0.0..100.0`; empty disables.
-    #[serde(default)]
-    pub hub_percentile: String,
+    /// Optional hub-exclusion percentile in `[0, 100)`; omitted or empty disables.
+    #[serde(default, deserialize_with = "deserialize_hub_percentile")]
+    pub hub_percentile: Option<f64>,
+}
+
+fn deserialize_hub_percentile<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(text) => text
+            .parse::<f64>()
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
 }
 
 /// One community in a response.

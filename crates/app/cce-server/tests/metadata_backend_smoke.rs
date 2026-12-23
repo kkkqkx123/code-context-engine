@@ -7,8 +7,9 @@
 
 mod common;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
+use cce_server::api::extract::Json;
+use cce_server::api::extract::{Path, Query};
 
 use cce_api::models::{ExportQuery, SearchRequest};
 use cce_orchestrator::operation::checkpoint::{CheckpointManager, CreateCheckpointParams};

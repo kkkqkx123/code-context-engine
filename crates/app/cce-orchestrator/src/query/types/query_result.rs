@@ -143,7 +143,7 @@ pub struct QueryStageTimings {
 pub struct QueryResult {
     /// Result items
     pub items: Vec<SearchResult>,
-    /// Total count before limiting
+    /// Final hit count after fusion, filtering, and limit truncation (equals the number of returned results when not filtered downstream)
     pub total: usize,
     /// Wall-clock time of the current call in milliseconds.
     pub elapsed_ms: u64,

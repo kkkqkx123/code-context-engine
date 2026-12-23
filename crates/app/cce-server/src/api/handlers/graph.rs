@@ -59,49 +59,10 @@ fn parse_graph_pagination(offset: usize, limit: usize) -> GraphPageSpec {
 }
 
 /// Map the service graph onto wire nodes and edges.
-///
-/// Every entry is validated before shipping: a malformed entry must surface as
-/// an internal error rather than silently corrupting the client-side graph
-/// store.
 fn convert_graph(
     nodes: Vec<cce_orchestrator::query::GraphNode>,
     edges: Vec<cce_orchestrator::query::GraphEdge>,
 ) -> Result<(Vec<GraphNode>, Vec<GraphEdge>), ErrorResponse> {
-    let nodes = nodes
-        .into_iter()
-        .map(|node| GraphNode {
-            id: node.id,
-            label: node.label,
-            kind: node.kind,
-            source_file: node.source_file,
-            source_location: node.source_location,
-            scoped_name: node.scoped_name,
-            signature: node.signature,
-        })
-        .collect::<Vec<_>>();
-    let edges = edges
-        .into_iter()
-        .map(|edge| GraphEdge {
-            source: edge.source,
-            target: edge.target,
-            relation: edge.relation,
-            domain: edge.domain,
-            confidence: edge.confidence.to_string(),
-            call_context: edge.call_context,
-            is_external: edge.is_external,
-            weight: edge.weight,
-            cfg_condition: edge.cfg_condition,
-            callsite: edge.callsite,
-            edge_id: edge.edge_id,
-        })
-        .collect::<Vec<_>>();
-    for node in &nodes {
-        node.validate()
-            .map_err(|msg| ErrorResponse::new(error_codes::INTERNAL_ERROR, msg))?;
-    }
-    for edge in &edges {
-        edge.validate()
-            .map_err(|msg| ErrorResponse::new(error_codes::INTERNAL_ERROR, msg))?;
-    }
-    Ok((nodes, edges))
+    cce_server_shared::services::graph::to_wire_graph(nodes, edges)
+        .map_err(|msg| ErrorResponse::new(error_codes::INTERNAL_ERROR, msg))
 }

@@ -2,14 +2,15 @@
 //!
 //! This module provides handlers for full index execution.
 
-use axum::{Json, extract::State};
 use std::path::PathBuf;
 
 use cce_api::models::{ErrorResponse, IndexRequest, IndexResponse, IndexStageTimingsDto};
 use cce_orchestrator::IndexResult;
 use cce_types::error_codes;
 
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
+use axum::extract::State;
 
 fn index_stages_dto(result: &IndexResult) -> IndexStageTimingsDto {
     let stages = &result.stages;

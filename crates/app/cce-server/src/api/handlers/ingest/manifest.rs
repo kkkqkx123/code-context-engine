@@ -1,6 +1,5 @@
 //! Manifest comparison entry for gateway-driven ingest.
 
-use axum::extract::{Path as AxumPath, State};
 use cce_api::models::{
     ErrorResponse, INGEST_CHUNK_BYTES, IngestManifestRequest, IngestManifestResponse, MissingChunk,
 };
@@ -9,7 +8,10 @@ use cce_types::error_codes;
 
 use super::paths::storage_path;
 use super::staging::received_chunk_indices;
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
+use axum::extract::Path as AxumPath;
+use axum::extract::State;
 use cce_server_shared::context::SharedContext;
 
 /// Compare a gateway manifest against the stored file hashes.
@@ -32,7 +34,7 @@ use cce_server_shared::context::SharedContext;
 pub async fn handle_ingest_manifest(
     State(state): State<SharedContext>,
     AxumPath(id): AxumPath<i64>,
-    axum::Json(request): axum::Json<IngestManifestRequest>,
+    Json(request): Json<IngestManifestRequest>,
 ) -> ApiResult<IngestManifestResponse> {
     let store = match state.engine.metadata_store() {
         Some(store) => store,

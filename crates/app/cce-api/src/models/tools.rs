@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::response::RelationCapabilityInfo;
+use super::response::{ErrorDetail, RelationCapabilityInfo};
 use utoipa::ToSchema;
 
 // ============================================================================
@@ -15,7 +15,11 @@ use utoipa::ToSchema;
 
 /// Compress request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CompressRequest {
+    /// Project ID owning the file (must be positive).
+    pub project_id: i64,
+    /// Project-relative file path inside the project root.
     pub file_path: String,
     #[serde(default)]
     pub include_entities: bool,
@@ -42,19 +46,13 @@ pub struct CompressResult {
     pub semantic_text: String,
 }
 
-/// Single file compression response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct CompressApiResponse {
-    pub success: bool,
-    #[serde(default)]
-    pub result: Option<CompressResult>,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
 /// Batch compress request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BatchCompressRequest {
+    /// Project ID owning the files (must be positive).
+    pub project_id: i64,
+    /// Project-relative file paths inside the project root.
     pub file_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_entities: Option<bool>,
@@ -75,7 +73,7 @@ pub struct BatchCompressSuccess {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct BatchCompressFailure {
     pub path: String,
-    pub error: String,
+    pub error: ErrorDetail,
 }
 
 /// Batch compression response
@@ -91,6 +89,7 @@ pub struct BatchCompressResponse {
 
 /// Diagnose request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DiagnoseRequest {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,16 +111,6 @@ pub struct DiagnoseResult {
     pub ast: Option<AstNodeInfo>,
     /// Diagnostic issues
     pub diagnostics: Vec<DiagnosticEntry>,
-}
-
-/// AST diagnosis response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct DiagnoseApiResponse {
-    pub success: bool,
-    #[serde(default)]
-    pub result: Option<DiagnoseResult>,
-    #[serde(default)]
-    pub error: Option<String>,
 }
 
 /// AST node in the diagnosis result
@@ -179,6 +168,7 @@ pub struct SpanInfo {
 /// Language resolution is explicit language first, then file-name suffix,
 /// then unknown (degraded, never an error).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FoldRequest {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,7 +188,6 @@ pub struct FoldRequest {
 /// `structure_known=false`.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FoldResponse {
-    pub success: bool,
     pub folded_text: String,
     pub language: String,
     pub structure_known: bool,
@@ -212,6 +201,7 @@ pub struct FoldResponse {
 ///
 /// Explicit entry values take precedence over the batch global defaults.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BatchFoldItem {
     /// Caller-provided stable identifier, echoed verbatim in the result.
     pub id: String,
@@ -229,9 +219,9 @@ pub struct BatchFoldItem {
 /// Batch file fold request
 ///
 /// Entries inherit the global defaults when their own fields are missing.
-/// `max_concurrency` is reserved for forward compatibility and ignored:
-/// the first version always folds sequentially.
+/// `max_concurrency` bounds concurrent fold workers and must be in 1..=16.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BatchFoldRequest {
     pub items: Vec<BatchFoldItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,6 +272,7 @@ pub struct BatchFoldResponse {
 
 /// Get symbols request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GetSymbolsRequest {
     pub project_id: i64,
     pub paths: Vec<String>,
@@ -325,25 +316,16 @@ pub struct FileSymbolResult {
     pub error: Option<String>,
 }
 
-/// Get symbols result payload
+/// Get symbols response: business fields live directly at the top level.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct GetSymbolsResult {
+pub struct GetSymbolsResponse {
+    pub success: bool,
     /// Results for each file
     pub results: Vec<FileSymbolResult>,
     /// Number of successful operations
     pub success_count: usize,
     /// Number of failed operations
     pub fail_count: usize,
-}
-
-/// Get symbols API response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct GetSymbolsResponse {
-    pub success: bool,
-    #[serde(default)]
-    pub result: Option<GetSymbolsResult>,
-    #[serde(default)]
-    pub error: Option<String>,
     /// Relation capability state when the index is degraded
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_info: Option<RelationCapabilityInfo>,
@@ -351,6 +333,7 @@ pub struct GetSymbolsResponse {
 
 /// Find references request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FindReferencesRequest {
     pub project_id: i64,
     pub path: String,
@@ -419,9 +402,10 @@ pub struct GroupedReferences {
     pub references: Vec<ReferenceLocation>,
 }
 
-/// Find references result payload
+/// Find references response: business fields live directly at the top level.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct FindReferencesResult {
+pub struct FindReferencesResponse {
+    pub success: bool,
     /// Symbol name (if provided)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
@@ -431,16 +415,6 @@ pub struct FindReferencesResult {
     pub file_count: usize,
     /// References grouped by file
     pub references: Vec<GroupedReferences>,
-}
-
-/// Find references API response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct FindReferencesResponse {
-    pub success: bool,
-    #[serde(default)]
-    pub result: Option<FindReferencesResult>,
-    #[serde(default)]
-    pub error: Option<String>,
     /// Relation capability state when the index is degraded
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_info: Option<RelationCapabilityInfo>,
@@ -448,6 +422,7 @@ pub struct FindReferencesResponse {
 
 /// Goto definition request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GotoDefinitionRequest {
     pub project_id: i64,
     pub path: String,
@@ -488,24 +463,15 @@ pub struct DefinitionCode {
     pub signature: String,
 }
 
-/// Goto definition result payload
+/// Goto definition response: business fields live directly at the top level.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct GotoDefinitionResult {
+pub struct GotoDefinitionResponse {
+    pub success: bool,
     /// Symbol name (if provided)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// List of definitions (may be multiple for interface implementations)
     pub definitions: Vec<DefinitionCode>,
-}
-
-/// Goto definition API response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct GotoDefinitionResponse {
-    pub success: bool,
-    #[serde(default)]
-    pub result: Option<GotoDefinitionResult>,
-    #[serde(default)]
-    pub error: Option<String>,
     /// Relation capability state when the index is degraded
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_info: Option<RelationCapabilityInfo>,
@@ -528,6 +494,7 @@ pub enum KeywordTermOperator {
 
 /// Keyword search request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct KeywordSearchRequest {
     /// Search query text (must be non-empty)
     pub query: String,
@@ -575,16 +542,6 @@ pub struct KeywordSearchResult {
     pub returned: usize,
     /// Search results with raw source snippets
     pub results: Vec<KeywordSearchItem>,
-}
-
-/// Keyword search API response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct KeywordSearchApiResponse {
-    pub success: bool,
-    #[serde(default)]
-    pub result: Option<KeywordSearchResult>,
-    #[serde(default)]
-    pub error: Option<String>,
 }
 
 fn default_max_concurrency() -> usize {

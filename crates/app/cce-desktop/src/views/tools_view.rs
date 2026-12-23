@@ -5,9 +5,9 @@
 //! the indexed project and therefore need the active scope.
 
 use cce_api::models::{
-    BatchCompressResponse, BatchFoldResponse, CompressApiResponse, DiagnoseApiResponse,
+    BatchCompressResponse, BatchFoldResponse, CompressResult, DiagnoseResult,
     FindReferencesResponse, FoldResponse, GetSymbolsResponse, GotoDefinitionResponse,
-    KeywordSearchApiResponse,
+    KeywordSearchResult,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _,

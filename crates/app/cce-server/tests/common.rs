@@ -326,8 +326,8 @@ pub async fn create_project(state: &SharedContext, root: &str) -> i64 {
 
 #[allow(dead_code)]
 pub async fn create_project_named(state: &SharedContext, root: &str, name: &str) -> i64 {
-    use axum::Json;
     use axum::extract::State;
+    use cce_server::api::extract::Json;
     use cce_server::api::handlers::project;
     use cce_server::api::response::ApiResult;
     match project::management::handle_create_project(
@@ -370,8 +370,8 @@ pub async fn index_fixture_project(
     project_id: i64,
     root: &std::path::Path,
 ) -> cce_api::models::IndexResponse {
-    use axum::Json;
     use axum::extract::State;
+    use cce_server::api::extract::Json;
     use cce_server::api::handlers::index;
     use cce_server::api::response::ApiResult;
     let request = cce_api::models::IndexRequest {

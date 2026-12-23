@@ -1,6 +1,7 @@
 mod common;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
+use cce_server::api::extract::{Path, Query};
 use serde_json::json;
 
 use cce_api::models::ClassificationQueryParams;
@@ -286,7 +287,7 @@ async fn call_chain_and_path_succeed_between_fixture_symbols() {
     match entity::relation::handle_call_chain(
         State(env.state.clone()),
         Path((id, "fixture_caller".to_string())),
-        query(json!({"direction": "down"})),
+        query(json!({"direction": "forward"})),
     )
     .await
     {
@@ -470,7 +471,7 @@ async fn watch_start_status_stop_state_machine() {
     match watch::handle_start_watch(
         State(env.state.clone()),
         Path(id),
-        axum::Json(cce_api::models::StartWatchRequest {
+        cce_server::api::extract::Json(cce_api::models::StartWatchRequest {
             path: root.path().to_string_lossy().to_string(),
             extensions: Vec::new(),
             debounce_ms: 50,
@@ -507,7 +508,7 @@ async fn watch_start_rejects_path_outside_project() {
     match watch::handle_start_watch(
         State(env.state),
         Path(id),
-        axum::Json(cce_api::models::StartWatchRequest {
+        cce_server::api::extract::Json(cce_api::models::StartWatchRequest {
             path: elsewhere.path().to_string_lossy().to_string(),
             extensions: Vec::new(),
             debounce_ms: 50,

@@ -5,9 +5,9 @@
 //! - Per-service detailed diagnostics
 //! - Retry queue inspection and manual processing
 
-use axum::extract::{Query, State};
-
+use crate::api::extract::Query;
 use crate::api::response::ApiResult;
+use axum::extract::State;
 use cce_api::models::{
     Bm25HealthResponse, EmbeddingHealthResponse, ErrorResponse, HealthStatus, QdrantDiagnostic,
     QdrantHealthResponse, RelationHealthStatus, RetryQueueClearResponse,

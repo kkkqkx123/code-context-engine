@@ -43,75 +43,86 @@ impl From<EngineError> for RelationServiceError {
     }
 }
 
-/// A candidate shown to the caller when a seed is ambiguous. Carries the stable
-/// id the client must retry with.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct SymbolCandidate {
-    pub stable_id: String,
-    pub file_path: String,
-    pub scoped_name: String,
-    pub kind: String,
+pub use cce_api::models::SymbolCandidate;
+
+/// Transport-neutral rendering of a relation service failure.
+#[derive(Debug, Clone)]
+pub struct RelationErrorParts {
+    pub code: &'static str,
+    pub message: String,
+    pub details: Option<serde_json::Value>,
+    pub hint: Option<String>,
 }
 
 /// Render a relation service failure into transport-neutral error parts.
 ///
-/// Returns `(code, message, details)`. Both the HTTP and MCP surfaces use this
+/// Returns a `RelationErrorParts` record (`code`, `message`, optional native
+/// JSON `details`, optional `hint`). Both the HTTP and MCP surfaces use this
 /// mapping so a given variant carries the same code on every transport. The
-/// values come from the core error code table; `details` is an opaque,
-/// machine-readable payload the caller may act on (for example candidate
-/// stable IDs for an ambiguous seed).
-pub fn relation_error_parts(
-    error: &RelationServiceError,
-) -> (&'static str, String, Option<String>) {
+/// values come from the core error code table; `details` is a native JSON value
+/// (for example the candidate array for an ambiguous seed) and `hint` carries
+/// human remediation guidance.
+pub fn relation_error_parts(error: &RelationServiceError) -> RelationErrorParts {
     use cce_types::error_codes;
 
+    let plain = |code, message: String| RelationErrorParts {
+        code,
+        message,
+        details: None,
+        hint: None,
+    };
     match error {
         RelationServiceError::InvalidInput(message) => {
-            (error_codes::INVALID_REQUEST, message.clone(), None)
+            plain(error_codes::INVALID_REQUEST, message.clone())
         }
-        RelationServiceError::Project(message) => (
-            error_codes::ENTITY_NOT_FOUND,
-            message.clone(),
-            None,
-        ),
+        RelationServiceError::Project(message) => RelationErrorParts {
+            hint: Some("Project runtime could not be loaded; check project configuration and retry.".to_string()),
+            ..plain(error_codes::SERVICE_UNAVAILABLE, message.clone())
+        },
         RelationServiceError::Execution(message) => {
-            (error_codes::QUERY_ERROR, message.clone(), None)
+            plain(error_codes::QUERY_ERROR, message.clone())
         }
-        RelationServiceError::UnknownSeed(seed) => (
-            error_codes::ENTITY_NOT_FOUND,
-            format!("Unknown symbol seed: {seed}"),
-            Some(
-                "Seed must be a stable symbol ID (sym_…), 'path/to/file#name', '#name', or a bare symbol name.".to_string(),
+        RelationServiceError::UnknownSeed(seed) => RelationErrorParts {
+            hint: Some(
+                "Seed must be a stable symbol ID (sym_…), 'path/to/file#name', '#name', or a bare symbol name."
+                    .to_string(),
             ),
-        ),
-        RelationServiceError::AmbiguousSeed { seed, candidates } => (
-            error_codes::AMBIGUOUS_SYMBOL,
-            format!(
-                "Symbol seed '{seed}' matches {} entities; pass one of the candidate stable IDs",
-                candidates.len()
-            ),
-            Some(serde_json::to_string(candidates).unwrap_or_else(|_| "[]".to_string())),
-        ),
-        RelationServiceError::Unavailable { state, epoch } => (
+            ..plain(
+                error_codes::ENTITY_NOT_FOUND,
+                format!("Unknown symbol seed: {seed}"),
+            )
+        },
+        RelationServiceError::AmbiguousSeed { seed, candidates } => RelationErrorParts {
+            details: serde_json::to_value(candidates).ok(),
+            hint: Some("Retry with one of the candidate stable IDs in details.".to_string()),
+            ..plain(
+                error_codes::AMBIGUOUS_SYMBOL,
+                format!(
+                    "Symbol seed '{seed}' matches {} entities; pass one of the candidate stable IDs",
+                    candidates.len()
+                ),
+            )
+        },
+        RelationServiceError::Unavailable { state, epoch } => plain(
             error_codes::SERVICE_UNAVAILABLE,
             format!("Relation index not available: {state:?}, epoch: {epoch}"),
-            None,
         ),
-        RelationServiceError::ContractUnavailable { epoch } => (
+        RelationServiceError::ContractUnavailable { epoch } => plain(
             error_codes::SERVICE_UNAVAILABLE,
             format!(
                 "Contract graph not available for the served generation (epoch {epoch}); \
                  run a full index to publish it"
             ),
-            None,
         ),
-        RelationServiceError::UnknownContractNode { id } => (
-            error_codes::ENTITY_NOT_FOUND,
-            format!("Unknown contract node: {id}"),
-            Some(
+        RelationServiceError::UnknownContractNode { id } => RelationErrorParts {
+            hint: Some(
                 "Pass a contract node id returned by the contract node listing endpoint."
                     .to_string(),
             ),
-        ),
+            ..plain(
+                error_codes::ENTITY_NOT_FOUND,
+                format!("Unknown contract node: {id}"),
+            )
+        },
     }
 }

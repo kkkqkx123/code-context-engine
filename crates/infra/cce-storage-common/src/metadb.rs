@@ -518,9 +518,9 @@ metadata_storage_contract! {
         /// qualifiers) is a local-backend enhancement and is NOT part of
         /// this contract. Result order is backend-defined.
         ///
-        /// Excluded file paths are filtered before the limit so the page
-        /// size stays meaningful on both branches. An empty query returns
-        /// no rows.
+        /// Excluded file paths and non-matching `kinds` (when non-empty) are
+        /// filtered before the limit so the page size stays meaningful on both
+        /// branches. An empty query returns no rows.
     fn entities_search_fts(
     &self,
     project_id: i64,
@@ -528,6 +528,7 @@ metadata_storage_contract! {
     limit: i64,
     epoch: i64,
     excluded_files: &[String],
+    kinds: &[String],
     ) -> Result<Vec<EntityRecord>, StorageError>;
         /// List file rows of one project across the given epochs, ordered by path.
         ///

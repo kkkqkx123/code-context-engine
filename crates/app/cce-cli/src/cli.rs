@@ -165,11 +165,19 @@ impl Cli {
             Commands::Index(cmd) => self.execute_index(cmd).await,
             Commands::Search(cmd) => {
                 let client = cce_client::Client::new(&self.server)?;
-                commands::search::execute_with_client(cmd, &client, self.verbose, self.format).await
+                commands::search::execute_with_client(
+                    cmd,
+                    self.project_id,
+                    &client,
+                    self.verbose,
+                    self.format,
+                )
+                .await
             }
             Commands::AggSearch(cmd) => {
                 let client = cce_client::Client::new(&self.server)?;
-                cmd.execute_with_client(&client, self.verbose).await
+                cmd.execute_with_client(self.project_id, &client, self.verbose, self.format)
+                    .await
             }
             Commands::Project(cmd) => {
                 let client = cce_client::Client::new(&self.server)?;
@@ -193,7 +201,8 @@ impl Cli {
             }
             Commands::Tools(cmd) => {
                 let client = cce_client::Client::new(&self.server)?;
-                commands::tools::execute_with_client(cmd, &client, self.verbose).await
+                commands::tools::execute_with_client(cmd, &client, self.verbose, self.project_id)
+                    .await
             }
             Commands::Summary(cmd) => {
                 let client = cce_client::Client::new(&self.server)?;
@@ -457,7 +466,7 @@ mod tests {
             Commands::Search(_)
         ));
         assert!(matches!(
-            parse(&["agg-search", "--bm25", "fold"]).command,
+            parse(&["agg-search", "-P", "1", "--sub-query", "bm25:fold"]).command,
             Commands::AggSearch(_)
         ));
         assert!(matches!(

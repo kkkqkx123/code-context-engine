@@ -2,12 +2,11 @@
 //!
 //! Provides single file parsing functionality.
 
-use axum::Json;
-
 use cce_api::models::{EntityInfo, ErrorResponse, ParseRequest, ParseResponse, RelationInfo};
 use cce_server_shared::services::tools;
 use cce_types::error_codes;
 
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
 
 /// Unified response type for parse handler

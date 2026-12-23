@@ -3,15 +3,15 @@
 //! Provides endpoints for querying resolved relations by external call
 //! classification (stdlib, external, dev, local) and classification statistics.
 
-use axum::extract::{Path, Query, State};
-
 use cce_api::models::{
     ClassificationQueryParams, ClassificationRelationsResponse, ClassificationStatsResponse,
     ErrorResponse,
 };
 use cce_types::error_codes;
 
+use crate::api::extract::{Path, Query};
 use crate::api::response::{ApiResult, relation_error};
+use axum::extract::State;
 use cce_server_shared::services::relation::{self, ClassificationCategory};
 
 /// GET /api/project/{project_id}/relations/classification/{classification}
@@ -39,11 +39,22 @@ pub async fn get_relations_by_classification(
             ),
         ));
     };
-    let limit = params.limit.unwrap_or(1000);
+    let limit = params.limit.unwrap_or(100);
+    if limit == 0 || limit > 1_000 {
+        return ApiResult::Error(
+            ErrorResponse::new(
+                error_codes::INVALID_INPUT,
+                "limit must be between 1 and 1000",
+            )
+            .with_field("limit"),
+        );
+    }
     match relation::classification_relation_details(&state, project_id, category, limit).await {
-        Ok(relations) => {
+        Ok((relations, relation_epoch)) => {
             let returned = relations.len();
             ApiResult::Success(ClassificationRelationsResponse {
+                success: true,
+                relation_epoch,
                 relations,
                 returned,
             })
@@ -72,6 +83,8 @@ pub async fn get_classification_stats(
 ) -> ApiResult<ClassificationStatsResponse> {
     match relation::classification_stats(&state, project_id).await {
         Ok(stats) => ApiResult::Success(ClassificationStatsResponse {
+            success: true,
+            relation_epoch: stats.relation_epoch,
             stats: stats.stats,
             total: stats.total,
         }),

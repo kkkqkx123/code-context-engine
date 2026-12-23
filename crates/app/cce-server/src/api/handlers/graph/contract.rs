@@ -5,8 +5,6 @@
 //! forward impact, and unresolved references. Every handler decodes wire
 //! parameters and delegates to the shared contract service.
 
-use axum::extract::{Path, Query as QueryParams, State};
-
 use cce_api::models::{
     ContractEdge, ContractEvidence, ContractImpactQuery, ContractNeighborhoodQuery, ContractNode,
     ContractNodesQuery, ContractUnresolved, ContractUnresolvedQuery, ErrorResponse,
@@ -16,7 +14,9 @@ use cce_api::models::{
 use cce_server_shared::services::contract;
 use cce_types::Confidence;
 
+use crate::api::extract::{Path, Query as QueryParams};
 use crate::api::response::{ApiResult, relation_error};
+use axum::extract::State;
 
 fn convert_node(node: cce_types::GraphNode) -> ContractNode {
     ContractNode {

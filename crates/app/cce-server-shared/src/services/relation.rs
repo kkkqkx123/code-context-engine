@@ -29,13 +29,13 @@ pub use calls::{call_chain, call_path, callees, callers, resolve_entity};
 pub use classification::{
     CallDirection, ClassificationCategory, ClassificationStats, call_domain_options,
 };
-pub use error::{RelationServiceError, SymbolCandidate, relation_error_parts};
+pub use error::{RelationErrorParts, RelationServiceError, SymbolCandidate, relation_error_parts};
 pub use filter::RelationFilterSpec;
 pub(crate) use filter::validate_relation_domains;
 pub use hierarchy::{class_hierarchy, class_implementations, function_detail};
 pub use stats::{
     classification_relation_details, classification_stats, entity_file_path, file_relation_count,
-    published_relation_counts,
+    published_relation_counts, stable_symbol_ids,
 };
 pub use types::{
     CallChainPage, CallEdge, CallEdges, CallPath, ChainNode, ClassHierarchy, ClassImplementations,

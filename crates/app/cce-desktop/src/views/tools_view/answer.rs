@@ -5,11 +5,11 @@ use super::*;
 #[derive(Debug)]
 pub(crate) enum ToolAnswer {
     Fold(FoldResponse),
-    Compress(CompressApiResponse),
+    Compress(CompressResult),
     FoldBatch(BatchFoldResponse),
     CompressBatch(BatchCompressResponse),
-    Diagnose(DiagnoseApiResponse),
-    Keyword(KeywordSearchApiResponse),
+    Diagnose(DiagnoseResult),
+    Keyword(KeywordSearchResult),
     Symbols(GetSymbolsResponse),
     References(FindReferencesResponse),
     Definition(GotoDefinitionResponse),

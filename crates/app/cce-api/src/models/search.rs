@@ -5,6 +5,7 @@ use utoipa::ToSchema;
 
 /// Search request
 #[derive(Debug, Serialize, Deserialize, Default, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SearchRequest {
     /// Project ID for scoping the query (optional if project_path is provided)
     #[serde(default)]
@@ -26,7 +27,7 @@ pub struct SearchRequest {
     pub exclude_patterns: Vec<String>,
     #[serde(default)]
     pub include_patterns: Vec<String>,
-    /// Content types to exclude (currently only "test" / "tests" is supported)
+    /// Content types to exclude (canonical values: "test", "generated", "dependency")
     #[serde(default)]
     pub exclude_content_types: Vec<String>,
     /// Include only specific category values (e.g., ["code", "config"])
@@ -41,8 +42,9 @@ pub struct SearchRequest {
     /// Per-request rerank max candidates override
     #[serde(default)]
     pub rerank_max_candidates: Option<usize>,
-    /// Query intent override ("semantic", "keyword", "hybrid", "entity").
-    /// Empty means auto-detect.
+    /// Intent hint ("semantic", "keyword", "hybrid", "entity") that only adjusts
+    /// fusion weights when the server enables intent-based weights; it does not
+    /// change which recall channels run. `None` means auto-detect.
     #[serde(default)]
     pub query_intent: Option<String>,
     /// Per-request relation-expansion opt-in. When `Some(true)` the server
@@ -56,7 +58,8 @@ pub struct SearchRequest {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SearchResponse {
     pub success: bool,
-    /// Total hits before limiting.
+    /// Number of final hits in this result set after fusion and limiting.
+    /// Prefer `returned` when checking how many items this page contains.
     pub total: usize,
     /// Number of items in this response (after limiting).
     #[serde(default)]
@@ -67,20 +70,20 @@ pub struct SearchResponse {
     pub sources_used: Vec<String>,
     /// Sub-query texts that failed during an aggregated search (empty for
     /// single queries); makes partial degradation visible to the caller.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_sub_queries: Vec<String>,
     /// Number of sub-queries supplied by the caller.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub planned_sub_queries: usize,
     /// Number of sub-queries that entered the retrieval pipeline. Zero when
     /// the whole aggregate result was served from the result cache.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub executed_sub_queries: usize,
     /// Number of sub-queries whose candidate lists contributed to this result.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub succeeded_sub_queries: usize,
     /// Number of executed sub-queries served by their own cached results.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub sub_query_cache_hits: usize,
     /// Whether the aggregate result was served from the shared result cache.
     #[serde(default)]
@@ -99,7 +102,7 @@ pub struct SearchResponse {
     /// `failed_sub_queries` says a sub-query did not contribute; this says
     /// whether it erred, timed out or simply matched nothing, and how much of
     /// what it recalled survived the merge.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sub_query_stats: Vec<SubQueryStatDto>,
     /// Per-call stage accounting (zero when the answer came from cache).
     #[serde(default)]
@@ -173,8 +176,6 @@ pub struct QueryStageTimingsDto {
     pub embedding_overhead_ms: u64,
     /// Number of query embeddings served without a remote call.
     pub embedding_cache_hits: u64,
-    /// Time spent converting query results into the response DTO.
-    pub response_render_ms: u64,
     /// Wall-clock time spent in the vector engine search.
     pub vector_search_ms: u64,
     /// Wall-clock time spent in BM25 recall.
@@ -211,6 +212,8 @@ pub struct SearchResultItem {
     pub end_line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entity_type: Option<String>,
+    /// Primary matched entity name (at most one element); `entity_ids` lists
+    /// all contributing entity IDs and may be longer than `entity_names`.
     #[serde(default)]
     pub entity_names: Vec<String>,
     /// All entity IDs associated with this result (a chunk may contain
@@ -301,6 +304,7 @@ pub struct EntityScoreDto {
 
 /// Sub-query definition for aggregated search
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SubQueryRequest {
     /// Query text
     pub text: String,
@@ -316,6 +320,7 @@ pub struct SubQueryRequest {
 
 /// Aggregated search request
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AggregatedSearchRequest {
     /// Project ID for scoping the query (optional if project_path is provided)
     #[serde(default)]
@@ -360,13 +365,18 @@ pub struct AggregatedSearchRequest {
     /// Per-request rerank max candidates override
     #[serde(default)]
     pub rerank_max_candidates: Option<usize>,
-    /// Query intent override applied to every sub-query.
-    /// Empty means auto-detect per sub-query text.
+    /// Intent hint applied to every sub-query ("semantic", "keyword", "hybrid",
+    /// "entity"); only affects fusion weights when intent-based weights are
+    /// enabled on the server. `None` auto-detects per sub-query text.
     #[serde(default)]
     pub query_intent: Option<String>,
     /// Per-request relation-expansion opt-in, applied to the merged hits.
     #[serde(default)]
     pub expand: Option<bool>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn default_query_type() -> String {

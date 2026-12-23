@@ -252,7 +252,7 @@ mod tests {
             .find(|entry| entry.entity.name == "run")
             .expect("child entity should exist");
         assert!(child.entity.parent_id.is_some());
-        let matches = block_on(database.entities_search_fts(1, "run", 10, 7, &[]))
+        let matches = block_on(database.entities_search_fts(1, "run", 10, 7, &[], &[]))
             .expect("epoch entity FTS should be queryable");
         assert_eq!(matches.len(), 1);
     }

@@ -64,6 +64,7 @@ impl ClassificationCategory {
 pub struct ClassificationStats {
     pub stats: HashMap<String, usize>,
     pub total: usize,
+    pub relation_epoch: i64,
 }
 
 /// Traversal direction of a call-chain query.
@@ -76,11 +77,11 @@ pub enum CallDirection {
 }
 
 impl CallDirection {
-    /// Accept every spelling both surfaces have historically used.
+    /// Parse the canonical wire labels `forward` and `backward`.
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.to_ascii_lowercase().as_str() {
-            "down" | "forward" | "callees" => Some(Self::Forward),
-            "up" | "backward" | "callers" => Some(Self::Backward),
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "forward" => Some(Self::Forward),
+            "backward" => Some(Self::Backward),
             _ => None,
         }
     }

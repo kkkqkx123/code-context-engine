@@ -227,8 +227,8 @@ mod tests {
             && (rel == "api/handlers/ingest.rs" || rel.starts_with("api/handlers/ingest/")))
     }
 
-    /// Dev-only documentation endpoint and the WebSocket log stream, neither
-    /// of which is an HTTP payload and so neither belongs in the contract.
+    /// Documentation endpoint and the WebSocket log stream, neither of which
+    /// is a business JSON payload and so neither belongs in the contract.
     fn is_ignored_path(path: &str) -> bool {
         path.starts_with("/api-docs") || path.starts_with("/ws/logs")
     }

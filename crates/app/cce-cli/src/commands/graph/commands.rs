@@ -157,9 +157,9 @@ pub enum GraphCommands {
         #[arg(long, default_value = "1.0")]
         resolution: f64,
 
-        /// Optional hub-exclusion percentile in `0.0..100.0`; empty disables
-        #[arg(long, default_value = "")]
-        hub_percentile: String,
+        /// Optional hub-exclusion percentile in `[0, 100)`
+        #[arg(long)]
+        hub_percentile: Option<f64>,
 
         /// Project ID
         #[arg(long)]

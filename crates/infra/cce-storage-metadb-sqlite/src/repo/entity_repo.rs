@@ -288,6 +288,7 @@ impl EntityRepository {
         limit: i64,
         epoch: i64,
         excluded_paths: &[&str],
+        kinds: &[String],
     ) -> Result<Vec<EntityRecord>, StorageError> {
         let mut sql = String::from(
             "SELECT e.id, e.name, e.kind, e.file_id, e.signature, e.span_start_row, e.span_end_row, e.span_start_column, e.span_end_column, e.span_start_byte, e.span_end_byte, e.scoped_name, e.depth, e.parent_id, e.metadata, e.parameters_json, e.return_type, e.doc_comment, e.modifiers_json, e.project_id, e.epoch, e.batch_id, f.rank, e.overload_discriminator
@@ -307,7 +308,18 @@ impl EntityRepository {
                 params.push(path);
             }
         }
-        let limit_index = 4 + excluded_paths.len();
+        let kind_strs: Vec<&str> = kinds.iter().map(String::as_str).collect();
+        if !kind_strs.is_empty() {
+            let placeholders = (0..kind_strs.len())
+                .map(|index| format!("?{}", 4 + excluded_paths.len() + index))
+                .collect::<Vec<_>>()
+                .join(", ");
+            sql.push_str(&format!(" AND e.kind IN ({placeholders})"));
+            for kind in &kind_strs {
+                params.push(kind);
+            }
+        }
+        let limit_index = 4 + excluded_paths.len() + kind_strs.len();
         sql.push_str(&format!(" ORDER BY f.rank, e.id LIMIT ?{limit_index}"));
         params.push(&limit);
         execute_query(conn, &sql, &params, Self::from_row)

@@ -75,11 +75,21 @@ pub async fn function_detail(
         .index
         .get_function_by_entity_id(entity_id)
         .ok_or_else(|| RelationServiceError::UnknownSeed(seed.to_string()))?;
+    let (start_line, end_line) = entity
+        .span
+        .line_range_opt()
+        .map(|(start, end)| (start as u32, end as u32))
+        .unwrap_or_else(|| {
+            (
+                (entity.span.start_position.row as u32).saturating_add(1),
+                (entity.span.end_position.row as u32).saturating_add(1),
+            )
+        });
     let detail = FunctionDetail {
         entity: entity_ref(&access.snapshot, entity_id),
         signature: entity.signature.clone(),
-        start_line: entity.span.start_position.row as u32,
-        end_line: entity.span.end_position.row as u32,
+        start_line,
+        end_line,
         doc_comment: entity.doc_comment.clone(),
         stamp: access.stamp().await,
     };

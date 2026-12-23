@@ -17,7 +17,7 @@ use cce_types::FileCategory;
 use crate::context::SharedContext;
 
 pub struct SearchService<'a> {
-    state: &'a SharedContext,
+    pub(crate) state: &'a SharedContext,
 }
 
 impl<'a> SearchService<'a> {
@@ -48,12 +48,12 @@ impl<'a> SearchService<'a> {
     pub fn parse_exclude_content_type(
         raw: &str,
     ) -> Result<ExcludableContentType, SearchServiceError> {
-        match raw.to_lowercase().as_str() {
-            "test" | "tests" => Ok(ExcludableContentType::Test),
-            "generated" | "generate" => Ok(ExcludableContentType::Generated),
-            "dependency" | "dependencies" | "vendor" => Ok(ExcludableContentType::Dependency),
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "test" => Ok(ExcludableContentType::Test),
+            "generated" => Ok(ExcludableContentType::Generated),
+            "dependency" => Ok(ExcludableContentType::Dependency),
             _ => Err(SearchServiceError::InvalidInput(format!(
-                "Unknown exclude content type: {raw}"
+                "Unknown exclude content type: {raw} (expected one of: test, generated, dependency)"
             ))),
         }
     }
@@ -301,12 +301,13 @@ impl<'a> SearchService<'a> {
         &self,
         project_id: i64,
         query: &str,
-        limit: i64,
-    ) -> Result<Vec<cce_storage_metadb_sqlite::EntityRecord>, SearchServiceError> {
+        limit: usize,
+        kinds: &[String],
+    ) -> Result<Vec<cce_storage_common::metadb::EntityRecord>, SearchServiceError> {
         let entry = self.load_entry(project_id).await?;
         let coordinator = self.build_coordinator(project_id, &entry).await?;
         coordinator
-            .search_entities(query, limit)
+            .search_entities(query, limit as i64, kinds)
             .await
             .map_err(|error| SearchServiceError::Execution(error.to_string()))
     }

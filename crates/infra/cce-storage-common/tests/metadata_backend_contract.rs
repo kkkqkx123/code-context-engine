@@ -607,20 +607,20 @@ async fn local_backend_contract() {
     // FTS boundary (F-01): the shared contract promises only plain substring
     // tokens ANDed together, not SQLite FTS5 syntax. Assert that boundary so
     // neither branch can silently drift into syntax-dependent behaviour.
-    let hits = MetadataStorage::entities_search_fts(&client, 7, "alpha", 10, 9, &[])
+    let hits = MetadataStorage::entities_search_fts(&client, 7, "alpha", 10, 9, &[], &[])
         .await
         .expect("fts single token");
     assert_eq!(hits.len(), 1, "plain token must find the entity");
     assert_eq!(hits[0].name, "alpha");
     assert!(
-        MetadataStorage::entities_search_fts(&client, 7, "nonexistenttoken", 10, 9, &[])
+        MetadataStorage::entities_search_fts(&client, 7, "nonexistenttoken", 10, 9, &[], &[])
             .await
             .expect("fts miss")
             .is_empty(),
         "unmatched token must return no rows"
     );
     assert!(
-        MetadataStorage::entities_search_fts(&client, 7, "", 10, 9, &[])
+        MetadataStorage::entities_search_fts(&client, 7, "", 10, 9, &[], &[])
             .await
             .expect("fts empty query")
             .is_empty(),
@@ -629,12 +629,55 @@ async fn local_backend_contract() {
     // L1: excluded paths are filtered before LIMIT on both branches, so the
     // hit disappears instead of being hidden by post-truncation filtering.
     assert!(
-        MetadataStorage::entities_search_fts(&client, 7, "alpha", 10, 9, &["a.rs".to_string()])
-            .await
-            .expect("fts excluded")
-            .is_empty(),
+        MetadataStorage::entities_search_fts(
+            &client,
+            7,
+            "alpha",
+            10,
+            9,
+            &["a.rs".to_string()],
+            &[]
+        )
+        .await
+        .expect("fts excluded")
+        .is_empty(),
         "excluded file path must remove the hit"
     );
+
+    // Kind filter pushdown: a struct named after the function must still be
+    // found with limit=1 when kinds=["struct"], proving kind filtering runs in
+    // SQL before LIMIT instead of post-filtering a truncated window.
+    let mut struct_entity = entity(7, 9, "alphaz");
+    struct_entity.kind = "struct".to_string();
+    struct_entity.file_id = file_id;
+    MetadataStorage::entities_upsert(&client, &[struct_entity])
+        .await
+        .expect("upsert struct entity");
+    let struct_only = MetadataStorage::entities_search_fts(
+        &client,
+        7,
+        "alpha*",
+        1,
+        9,
+        &[],
+        &["struct".to_string()],
+    )
+    .await
+    .expect("fts kinds filter");
+    assert_eq!(struct_only.len(), 1, "kind filter must run before LIMIT");
+    assert_eq!(struct_only[0].kind, "struct");
+    let all_kinds = MetadataStorage::entities_search_fts(
+        &client,
+        7,
+        "alpha*",
+        10,
+        9,
+        &[],
+        &["function".to_string(), "struct".to_string()],
+    )
+    .await
+    .expect("fts multiple kinds");
+    assert_eq!(all_kinds.len(), 2);
 
     let entity_id: i64 = {
         let conn = client.read_connection().expect("read connection");
@@ -741,7 +784,7 @@ async fn local_backend_contract() {
         MetadataStorage::entities_delete_by_project_epoch(&client, 7, 9)
             .await
             .expect("delete entities"),
-        1
+        2
     );
 
     // Full cleanup removes every row of the project.

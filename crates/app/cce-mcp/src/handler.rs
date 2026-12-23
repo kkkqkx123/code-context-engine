@@ -450,7 +450,7 @@ impl ServerHandler for McpServerHandler {
                 )));
             }
             let state = tracker.peek(&run_context, true);
-            let result = CallToolResult::success(vec![ContentBlock::text(payload.to_string())]);
+            let result = support::tool_success(payload);
             return Ok(CallToolResponse::Complete(budget::inject_budget(
                 result, &state,
             )));
@@ -634,21 +634,20 @@ mod tests {
         assert!(!set.contains("index_project"));
     }
 
-    /// Direction spellings from either transport canonicalize identically,
-    /// so an HTTP `down`/`up` and an MCP `forward`/`backward` drive the
-    /// same traversal.
+    /// Call direction accepts only the canonical `forward`/`backward` wire
+    /// labels shared by HTTP and MCP.
     #[test]
-    fn direction_spellings_agree_across_transports() {
+    fn call_direction_accepts_only_canonical_labels() {
         use cce_server_shared::services::relation::CallDirection;
-        assert_eq!(CallDirection::parse("down"), Some(CallDirection::Forward));
         assert_eq!(
             CallDirection::parse("forward"),
             Some(CallDirection::Forward)
         );
-        assert_eq!(CallDirection::parse("up"), Some(CallDirection::Backward));
         assert_eq!(
             CallDirection::parse("backward"),
             Some(CallDirection::Backward)
         );
+        assert_eq!(CallDirection::parse("up"), None);
+        assert_eq!(CallDirection::parse("down"), None);
     }
 }

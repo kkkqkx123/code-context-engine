@@ -19,7 +19,6 @@ pub(crate) fn convert_query_stages(
         bm25_retrieval_ms: stages.bm25_retrieval_ms,
         fusion_ms: stages.fusion_ms,
         post_process_ms: stages.post_process_ms,
-        response_render_ms: 0,
     }
 }
 

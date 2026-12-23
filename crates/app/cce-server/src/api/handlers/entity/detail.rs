@@ -3,11 +3,11 @@
 //! The wire parameter is a symbol seed; resolution and the entity view come
 //! from the shared relation service.
 
-use axum::extract::{Path, State};
-
 use cce_api::models::{ErrorResponse, FunctionDetailResponse, FunctionInfo};
 
+use crate::api::extract::Path;
 use crate::api::response::{ApiResult, relation_error};
+use axum::extract::State;
 use cce_server_shared::services::relation;
 
 /// Unified response type for detail handler
@@ -24,6 +24,7 @@ pub type DetailApiResponse = ApiResult<FunctionDetailResponse>;
         (status = 200, body = FunctionDetailResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
         (status = 404, body = ErrorResponse, description = "Resource not found"),
+        (status = 409, body = ErrorResponse, description = "Ambiguous symbol seed"),
         (status = 503, body = ErrorResponse, description = "Index unavailable"),
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
@@ -35,8 +36,9 @@ pub async fn handle_function_detail(
     match relation::function_detail(&state, project_id, &id).await {
         Ok(detail) => DetailApiResponse::Success(FunctionDetailResponse {
             success: true,
+            relation_epoch: detail.stamp.relation_epoch,
             function: FunctionInfo {
-                id,
+                id: detail.entity.stable_id,
                 name: detail.entity.name,
                 signature: detail.signature,
                 file_path: detail.entity.file_path,

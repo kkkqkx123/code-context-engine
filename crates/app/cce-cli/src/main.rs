@@ -48,26 +48,44 @@ async fn main() {
 
 /// Extract the wire code and message from a command failure. Failures that did
 /// not originate from `CliError` fall back to `INTERNAL_ERROR` with their text.
-fn failure_parts(failure: &anyhow::Error) -> (&'static str, String) {
+fn failure_parts(failure: &anyhow::Error) -> (String, String) {
     if let Some(error) = failure.downcast_ref::<CliError>() {
-        return (error.code, error.message.clone());
+        return (error.code.clone(), error.message.clone());
     }
-    (cce_types::error_codes::INTERNAL_ERROR, failure.to_string())
+    (
+        cce_types::error_codes::INTERNAL_ERROR.to_string(),
+        failure.to_string(),
+    )
 }
 
-/// Render a command failure to stderr. In JSON mode emit a structured envelope
-/// so agents can parse the wire code without reading human-oriented prose.
+/// Render a command failure to stderr. In JSON mode emit the same error
+/// envelope as the HTTP API so agents parse one shape everywhere.
 fn report_failure(failure: &anyhow::Error, format: OutputFormat) {
-    let (code, message) = failure_parts(failure);
-
     if matches!(format, OutputFormat::Json) {
+        let envelope = if let Some(error) = failure.downcast_ref::<CliError>() {
+            cce_api::models::ErrorResponse {
+                success: false,
+                error: cce_api::models::ErrorDetail {
+                    code: error.code.clone(),
+                    message: error.message.clone(),
+                    details: error.details.clone(),
+                    field: error.field.clone(),
+                    hint: error.hint.clone(),
+                },
+            }
+        } else {
+            cce_api::models::ErrorResponse::new(
+                cce_types::error_codes::INTERNAL_ERROR,
+                failure.to_string(),
+            )
+        };
         eprintln!(
             "{}",
-            serde_json::json!({
-                "error": { "code": code, "message": message }
-            })
+            serde_json::to_string(&envelope)
+                .unwrap_or_else(|_| "{\"success\":false,\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"failed to encode error\"}}".to_string())
         );
     } else {
+        let (_, message) = failure_parts(failure);
         eprintln!("{} {}", icons::ERROR.red(), message);
     }
 }

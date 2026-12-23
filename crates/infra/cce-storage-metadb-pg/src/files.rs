@@ -470,12 +470,14 @@ impl PostgresClient {
         limit: i64,
         epoch: i64,
         excluded_files: &[String],
+        kinds: &[String],
     ) -> Result<Vec<EntityRecord>, StorageError> {
         let tokens = sanitize_fts_query(query);
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
         let excluded: Vec<String> = excluded_files.to_vec();
+        let kinds_vec: Vec<String> = kinds.to_vec();
         self.run(async move {
             let columns = crate::rows::ENTITY_COLUMNS
                 .split(',')
@@ -498,6 +500,10 @@ impl PostgresClient {
                 sql.push_str(&format!(" AND f.path <> ${next}"));
                 next += 1;
             }
+            if !kinds_vec.is_empty() {
+                sql.push_str(&format!(" AND e.kind = ANY(${next})"));
+                next += 1;
+            }
             sql.push_str(&format!(" ORDER BY e.id LIMIT ${next}"));
             let mut boxed: Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>> = Vec::new();
             boxed.push(Box::new(project_id));
@@ -507,6 +513,9 @@ impl PostgresClient {
             }
             for path in &excluded {
                 boxed.push(Box::new(path.clone()));
+            }
+            if !kinds_vec.is_empty() {
+                boxed.push(Box::new(kinds_vec));
             }
             boxed.push(Box::new(limit));
             let refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =

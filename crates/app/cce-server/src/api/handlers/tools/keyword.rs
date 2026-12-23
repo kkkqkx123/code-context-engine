@@ -1,51 +1,27 @@
-use axum::{Json, extract::State};
-
 use cce_api::models::{
-    ErrorResponse, KeywordSearchApiResponse, KeywordSearchRequest, KeywordTermOperator,
+    ErrorResponse, KeywordSearchRequest, KeywordSearchResult, KeywordTermOperator,
 };
 use cce_server_shared::services::tools::{self, KeywordOperator, KeywordSpec};
-use cce_types::error_codes;
-use cce_utils::text::is_blank;
 
 use super::keyword_result_from_orch;
 use crate::api::SharedContext;
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
-use crate::api::validation;
-
-/// Largest accepted page size for keyword search, matching the search limit.
-const MAX_TOP_N: usize = 100;
+use axum::extract::State;
 
 #[utoipa::path(
     post, path = "/api/tools/keyword-search", tag = "Tools",
     request_body = KeywordSearchRequest,
     responses(
-        (status = 200, body = KeywordSearchApiResponse, description = "Keyword search result"),
+        (status = 200, body = KeywordSearchResult, description = "Keyword search result"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
-        (status = 502, body = ErrorResponse, description = "Keyword search execution failed")
+        (status = 500, body = ErrorResponse, description = "Keyword search execution failed")
     )
 )]
 pub async fn handle_keyword_search(
     State(state): State<SharedContext>,
     Json(request): Json<KeywordSearchRequest>,
-) -> ApiResult<KeywordSearchApiResponse> {
-    if is_blank(&request.query) {
-        return ApiResult::Error(ErrorResponse::new(
-            error_codes::INVALID_INPUT,
-            "The query text cannot be empty",
-        ));
-    }
-    if request.project_id <= 0 {
-        return ApiResult::Error(ErrorResponse::new(
-            error_codes::INVALID_INPUT,
-            "Invalid project_id: must be positive",
-        ));
-    }
-    if let Err(e) = validation::validate_limit(request.top_n, MAX_TOP_N) {
-        return ApiResult::Error(ErrorResponse::new(
-            error_codes::INVALID_INPUT,
-            e.to_string(),
-        ));
-    }
+) -> ApiResult<KeywordSearchResult> {
     let operator = match request.term_operator {
         KeywordTermOperator::Or => KeywordOperator::Or,
         KeywordTermOperator::And => KeywordOperator::And,
@@ -59,11 +35,7 @@ pub async fn handle_keyword_search(
         operator,
     };
     match tools::keyword_search(&state, spec).await {
-        Ok(response) => ApiResult::Success(KeywordSearchApiResponse {
-            success: true,
-            result: Some(keyword_result_from_orch(response)),
-            error: None,
-        }),
+        Ok(response) => ApiResult::Success(keyword_result_from_orch(response)),
         Err(error) => ApiResult::Error(ErrorResponse::new(error.error_code(), error.to_string())),
     }
 }

@@ -13,11 +13,12 @@ use std::fs;
 use std::io::Write as _;
 use std::time::Instant;
 
-use axum::extract::{Path, Query as QueryParams, State};
+use axum::extract::State;
 use cce_api::models::EgoQuery;
 use cce_bench_kit::{
     DEFAULT_LANG_DIST, ProjectSize, SyntheticProject, cpu_ms, resource_delta, resource_snapshot,
 };
+use cce_server::api::extract::{Path, Query as QueryParams};
 use cce_server::api::handlers::graph;
 use cce_server::api::response::ApiResult;
 use cce_server_shared::context::SharedContext;

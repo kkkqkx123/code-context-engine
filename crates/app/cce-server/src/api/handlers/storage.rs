@@ -6,13 +6,10 @@
 //! - Index statistics
 //! - Storage status
 
-use axum::{
-    Json,
-    extract::{Path, Query, State},
-};
-
+use crate::api::extract::{Json, Path, Query};
 use crate::api::response::ApiResult;
 use crate::api::validation::validate_project_id;
+use axum::extract::State;
 use cce_api::models::{
     BackendResultInfo, BatchDeleteRequest, BatchDeleteResponse, ClearIndexRequest,
     ClearIndexResponse, DeleteEntityResponse, DeleteFileResponse, ErrorResponse, IndexStatistics,
@@ -63,6 +60,7 @@ async fn metadata_diagnostics(store: &MetadataStore) -> MetadataDiagnostics {
         (status = 200, body = ClearIndexResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
         (status = 404, body = ErrorResponse, description = "Resource not found"),
+        (status = 503, body = ErrorResponse, description = "One or more backends failed to clear"),
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
@@ -88,8 +86,43 @@ pub async fn handle_clear_index(
 
     let m_result = maintenance.clear_project_index(request.project_id).await;
 
+    if !m_result.success {
+        let backends: Vec<BackendResultInfo> = m_result
+            .backends
+            .into_iter()
+            .map(|b| BackendResultInfo {
+                backend: b.backend.to_string(),
+                ok: b.ok,
+                detail: b.detail,
+            })
+            .collect();
+        let failed_backends: Vec<&str> = backends
+            .iter()
+            .filter(|b| !b.ok)
+            .map(|b| b.backend.as_str())
+            .collect();
+        let details = serde_json::json!({
+            "project_id": request.project_id,
+            "backends": backends,
+        });
+        let mut error = ErrorResponse::with_details(
+            error_codes::SERVICE_UNAVAILABLE,
+            format!(
+                "Index clearance failed for backend(s): {}",
+                failed_backends.join(", ")
+            ),
+            details,
+        )
+        .with_field("backends");
+        error.error.hint = Some(
+            "Inspect error.details.backends for per-backend failure reasons before retrying"
+                .to_string(),
+        );
+        return ApiResult::Error(error);
+    }
+
     let response = ClearIndexResponse {
-        success: m_result.success,
+        success: true,
         project_id: request.project_id,
         backends: m_result
             .backends
@@ -101,11 +134,7 @@ pub async fn handle_clear_index(
             })
             .collect(),
         elapsed_ms: start.elapsed().as_millis() as u64,
-        message: if m_result.success {
-            "Index clearance completed.".to_string()
-        } else {
-            "Index clearance completed with errors.".to_string()
-        },
+        message: "Index clearance completed.".to_string(),
     };
 
     ApiResult::Success(response)
@@ -545,6 +574,7 @@ pub async fn handle_batch_delete(
         (status = 200, body = IndexStatsResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
         (status = 404, body = ErrorResponse, description = "Resource not found"),
+        (status = 503, body = ErrorResponse, description = "Relation snapshot unavailable"),
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
@@ -556,10 +586,17 @@ pub async fn handle_index_stats(
     let project_id = query.project_id;
 
     // Get statistics from the published relation snapshot (read-only).
-    let (total_entities, total_relations) =
-        cce_server_shared::services::relation::published_relation_counts(&state, project_id)
-            .await
-            .unwrap_or((0, 0));
+    let Some((total_entities, total_relations)) =
+        cce_server_shared::services::relation::published_relation_counts(&state, project_id).await
+    else {
+        return ApiResult::Error(
+            ErrorResponse::new(
+                error_codes::SERVICE_UNAVAILABLE,
+                "Relation snapshot is unavailable; cannot report entity and relation counts",
+            )
+            .with_hint("Ensure the project index is initialized and relation runtime is enabled"),
+        );
+    };
 
     // Resolve vector group ID
     let group_id = resolve_group_id(&state, project_id).await;

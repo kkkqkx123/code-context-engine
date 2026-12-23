@@ -4,12 +4,11 @@
 //! Supports single files, multiple files, and directory scanning. The request
 //! is executed by the shared summary service; this handler maps the result.
 
-use axum::Json;
-
 use cce_api::models::{ErrorResponse, FileSummaryItem, SummaryRequest, SummaryResponse};
 use cce_server_shared::services::tools::{self, SummarySpec};
 use cce_types::error_codes;
 
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
 
 /// Unified response type for summary handler

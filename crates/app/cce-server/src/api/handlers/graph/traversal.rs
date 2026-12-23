@@ -1,7 +1,5 @@
 //! Graph traversal handlers over the relation snapshot.
 
-use axum::extract::{Path, Query as QueryParams, State};
-
 use cce_api::models::{
     CommunitiesQuery, ComponentsQuery, EgoQuery, ErrorResponse, ExportQuery,
     GraphCommunitiesResponse, GraphComponentsResponse, GraphPathQuery, GraphPathResponse,
@@ -13,6 +11,8 @@ use cce_types::error_codes;
 use crate::api::response::{ApiResult, relation_error};
 
 use super::{convert_graph, parse_graph_filter, parse_graph_pagination};
+use crate::api::extract::{Path, Query as QueryParams};
+use axum::extract::State;
 
 fn parse_direction(raw: &str) -> Result<GraphDirectionSpec, ErrorResponse> {
     GraphDirectionSpec::parse(raw).ok_or_else(|| {
@@ -49,7 +49,7 @@ pub async fn handle_graph_ego(
         &params.relation_types,
         params.include_external,
     );
-    let page = parse_graph_pagination(params.offset, params.limit.max(1));
+    let page = parse_graph_pagination(params.offset, params.limit);
     let graph = match graph::ego(
         &state,
         project_id,
@@ -168,7 +168,7 @@ pub async fn handle_graph_subgraph(
         &params.relation_types,
         params.include_external,
     );
-    let page = parse_graph_pagination(params.offset, params.limit.max(1));
+    let page = parse_graph_pagination(params.offset, params.limit);
     let graph = match graph::subgraph(&state, project_id, &seeds, &filter, page).await {
         Ok(graph) => graph,
         Err(error) => return ApiResult::Error(relation_error(error)),
@@ -256,31 +256,9 @@ pub async fn handle_graph_communities(
         params.include_external,
     );
     let page = parse_graph_pagination(params.offset, params.limit);
-    if !params.resolution.is_finite() || params.resolution <= 0.0 {
-        return ApiResult::Error(ErrorResponse::new(
-            error_codes::INVALID_REQUEST,
-            "resolution must be finite and positive",
-        ));
-    }
-    let hub_percentile = {
-        let raw = params.hub_percentile.trim();
-        if raw.is_empty() {
-            None
-        } else {
-            match raw.parse::<f64>() {
-                Ok(value) if (0.0..=100.0).contains(&value) => Some(value),
-                _ => {
-                    return ApiResult::Error(ErrorResponse::new(
-                        error_codes::INVALID_REQUEST,
-                        "hub_percentile must be a number in [0, 100]",
-                    ));
-                }
-            }
-        }
-    };
     let options = cce_server_shared::services::graph::CommunityOptionsSpec {
         resolution: params.resolution,
-        hub_percentile,
+        hub_percentile: params.hub_percentile,
     };
     let paged = match graph::communities(&state, project_id, &filter, page, options).await {
         Ok(paged) => paged,
@@ -325,7 +303,7 @@ pub async fn handle_graph_export(
         &params.relation_types,
         params.include_external,
     );
-    let page = parse_graph_pagination(params.offset, params.limit.max(1));
+    let page = parse_graph_pagination(params.offset, params.limit);
     let graph = match graph::export(&state, project_id, params.limit, &filter, page).await {
         Ok(graph) => graph,
         Err(error) => return ApiResult::Error(relation_error(error)),

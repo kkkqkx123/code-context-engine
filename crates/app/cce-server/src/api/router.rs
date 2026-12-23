@@ -3,21 +3,21 @@
 //! Defines all API routes and maps them to handler functions.
 
 use axum::{
-    Router, middleware,
+    Router,
+    extract::DefaultBodyLimit,
+    middleware,
     routing::{delete, get, post, put},
 };
 
 use super::handlers;
 use super::log_paths;
-use super::middleware::metrics_middleware;
-#[cfg(debug_assertions)]
+use super::middleware::{MAX_REQUEST_BODY_BYTES, metrics_middleware, request_timeout_middleware};
 use super::openapi::openapi_json;
 use cce_api::paths as api_paths;
 use cce_metrics::HttpMetrics;
 use cce_server_shared::context::SharedContext;
 
-/// Serve the OpenAPI document (debug builds only).
-#[cfg(debug_assertions)]
+/// Serve the OpenAPI document.
 async fn serve_openapi() -> ([(&'static str, &'static str); 1], String) {
     ([("Content-Type", "application/json")], openapi_json())
 }
@@ -311,8 +311,6 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             api_paths::QDRANT_PROCESS_RESTART,
             post(handlers::qdrant_admin::handle_qdrant_process_restart),
         )
-        // WebSocket log stream (console-only, outside the shared contract)
-        .route(log_paths::LOGS_WS, get(handlers::logs::handle_ws_logs))
         // Search
         .route(api_paths::SEARCH, post(handlers::search::handle_search))
         // Aggregated search (multi-query with parallel retrieval)
@@ -395,11 +393,14 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             delete(handlers::health::handle_retry_queue_clear),
         );
 
-    // Debug-only self-hosted OpenAPI document; excluded from the contract tests.
-    #[cfg(debug_assertions)]
-    let router = router.route("/api-docs/openapi.json", get(serve_openapi));
-
+    // Self-hosted OpenAPI document and WebSocket log stream are excluded from
+    // the HTTP payload contract tests and from the bounded request body/timeout
+    // layers (the WebSocket connection is intentionally long-lived).
     router
+        .route("/api-docs/openapi.json", get(serve_openapi))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+        .layer(middleware::from_fn(request_timeout_middleware))
+        .route(log_paths::LOGS_WS, get(handlers::logs::handle_ws_logs))
 }
 
 /// Create API router with all routes

@@ -14,6 +14,7 @@ pub async fn execute_with_client(
     include_entities: bool,
     include_groups: bool,
     max_concurrency: usize,
+    project_id: Option<i64>,
     client: &Client,
     verbose: bool,
 ) -> Result<()> {
@@ -28,7 +29,11 @@ pub async fn execute_with_client(
         ));
     }
 
+    let project_id = project_id.filter(|id| *id > 0).ok_or_else(|| {
+        fail_input("batch-compress requires a positive project id (-P/--project-id)")
+    })?;
     let request = BatchCompressRequest {
+        project_id,
         file_paths: file_paths.to_vec(),
         include_entities: Some(include_entities),
         include_groups: Some(include_groups),
@@ -70,7 +75,13 @@ pub async fn execute_with_client(
                 }
                 println!("Failed:");
                 for (i, entry) in response.failures.iter().enumerate() {
-                    println!("  {}. {} - {}", i + 1, entry.path, entry.error);
+                    println!(
+                        "  {}. {} - [{}] {}",
+                        i + 1,
+                        entry.path,
+                        entry.error.code,
+                        entry.error.message
+                    );
                 }
             }
         }

@@ -166,3 +166,112 @@ pub async fn reload_project(state: &SharedContext, project_id: i64) -> Result<()
     }
     Ok(())
 }
+
+/// Placeholder emitted in place of sensitive configuration values.
+pub const REDACTED_VALUE: &str = "***REDACTED***";
+
+/// Replace credentials and custom authentication headers with a fixed
+/// placeholder before a configuration tree is serialized onto an API wire
+/// response. Null or empty secret fields stay empty so callers can still tell
+/// whether a credential is configured. Unrelated names such as `max_tokens`
+/// are not matched.
+pub fn redact_config_secrets(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, entry) in map.iter_mut() {
+                let compact = key.to_ascii_lowercase().replace('_', "");
+                if matches!(
+                    compact.as_str(),
+                    "apikey"
+                        | "apikeys"
+                        | "password"
+                        | "passwordfile"
+                        | "secret"
+                        | "secretkey"
+                        | "accesskey"
+                        | "accesskeyid"
+                        | "secretaccesskey"
+                        | "accesstoken"
+                        | "refreshtoken"
+                        | "bearertoken"
+                        | "apikeyfile"
+                ) {
+                    let is_empty = entry.is_null()
+                        || entry.as_str().is_some_and(str::is_empty)
+                        || entry.as_array().is_some_and(Vec::is_empty);
+                    if !is_empty {
+                        *entry = serde_json::Value::String(REDACTED_VALUE.to_string());
+                    }
+                } else if compact == "extraheaders" {
+                    match entry {
+                        serde_json::Value::Object(headers) => {
+                            for (_, header_value) in headers.iter_mut() {
+                                if !header_value.is_null() && header_value.as_str() != Some("") {
+                                    *header_value =
+                                        serde_json::Value::String(REDACTED_VALUE.to_string());
+                                }
+                            }
+                        }
+                        other if !other.is_null() => {
+                            *other = serde_json::Value::String(REDACTED_VALUE.to_string());
+                        }
+                        _ => {}
+                    }
+                } else {
+                    redact_config_secrets(entry);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_config_secrets(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod secret_redaction_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn secrets_and_headers_are_masked_without_touching_max_tokens() {
+        let mut value = json!({
+            "embedder": {
+                "api_key": "sk-live-secret-123",
+                "api_keys": ["sk-second-secret"],
+                "max_tokens": 8192
+            },
+            "database": {
+                "password": "db-password-secret",
+                "extra_headers": { "Authorization": "Bearer auth-header-secret" }
+            },
+            "llm": { "providers": [{ "apiKey": "camel-secret-xyz", "api_key": "" }] },
+            "headers_list": [{ "password": "list-secret" }]
+        });
+        redact_config_secrets(&mut value);
+        let serialized = serde_json::to_string(&value).expect("redacted value serializes");
+        for secret in [
+            "sk-live-secret-123",
+            "sk-second-secret",
+            "db-password-secret",
+            "auth-header-secret",
+            "camel-secret-xyz",
+            "list-secret",
+        ] {
+            assert!(!serialized.contains(secret), "secret leaked: {secret}");
+        }
+        assert_eq!(value["embedder"]["max_tokens"], json!(8192));
+        assert_eq!(value["llm"]["providers"][0]["api_key"], json!(""));
+        assert_eq!(value["database"]["password"], json!(REDACTED_VALUE));
+    }
+
+    #[test]
+    fn camel_case_api_key_is_also_recognized() {
+        let mut value = json!({ "apiKey": "camel-secret" });
+        redact_config_secrets(&mut value);
+        assert_eq!(value["apiKey"], json!(REDACTED_VALUE));
+    }
+}

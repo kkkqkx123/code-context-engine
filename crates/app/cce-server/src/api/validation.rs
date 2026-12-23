@@ -40,34 +40,8 @@ pub fn validate_limit(limit: usize, max: usize) -> Result<(), ValidationError> {
 
 /// Validate glob patterns
 pub fn validate_glob_patterns(patterns: &[String]) -> Result<(), ValidationError> {
-    for pattern in patterns {
-        if pattern.contains('\0') {
-            return Err(ValidationError::InvalidGlobPattern(
-                "contains null byte".to_string(),
-            ));
-        }
-        if pattern.len() > 1000 {
-            return Err(ValidationError::InvalidGlobPattern(
-                "pattern too long (max 1000 chars)".to_string(),
-            ));
-        }
-        if pattern.is_empty() {
-            return Err(ValidationError::InvalidGlobPattern(
-                "pattern is empty".to_string(),
-            ));
-        }
-        if pattern.starts_with('/') {
-            return Err(ValidationError::InvalidGlobPattern(
-                "pattern must be a relative path (cannot start with '/')".to_string(),
-            ));
-        }
-        if pattern.contains("***") {
-            return Err(ValidationError::InvalidGlobPattern(
-                "pattern contains invalid consecutive wildcards '***'".to_string(),
-            ));
-        }
-    }
-    Ok(())
+    cce_server_shared::services::search::validate_glob_patterns(patterns)
+        .map_err(ValidationError::InvalidGlobPattern)
 }
 
 /// Validate sub-queries count

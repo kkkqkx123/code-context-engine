@@ -128,6 +128,8 @@ fn refused(code: &str, message: String) -> ClientError {
         code: Some(code.to_string()),
         message,
         details: None,
+        field: None,
+        hint: None,
     }
 }
 

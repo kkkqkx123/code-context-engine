@@ -4,12 +4,9 @@
 //! and the post-write side effects live in the shared project service; the
 //! handlers only decode the wire payloads and map service errors.
 
-use axum::{
-    Json,
-    extract::{Path, State},
-};
-
+use crate::api::extract::{Json, Path};
 use crate::api::response::ApiResult;
+use axum::extract::State;
 use cce_api::models::{
     ChatModelView, EmbeddingModelView, ErrorResponse, LlmDimensionStatus, LlmProviderSummary,
     LlmTestRequest, LlmTestResponse, ProjectConfigGetResponse, ProjectConfigReloadResponse,
@@ -25,20 +22,12 @@ use cce_types::error_codes;
 
 /// Map a project service failure onto the HTTP error contract.
 fn project_error(error: ProjectServiceError) -> ErrorResponse {
-    let (code, message) = match error {
-        ProjectServiceError::MetadataUnavailable => (
-            error_codes::INTERNAL_ERROR,
-            "metadata store not initialized".to_string(),
-        ),
-        ProjectServiceError::NotFound(id) => (
-            error_codes::ENTITY_NOT_FOUND,
-            format!("Project {id} not found"),
-        ),
-        ProjectServiceError::Invalid(message) => (error_codes::INVALID_INPUT, message),
-        ProjectServiceError::Conflict(message) => (error_codes::CONFLICT, message),
-        ProjectServiceError::Storage(message) => (error_codes::STORAGE_ERROR, message),
+    let message = match &error {
+        ProjectServiceError::MetadataUnavailable => "metadata store not initialized".to_string(),
+        ProjectServiceError::NotFound(id) => format!("Project {id} not found"),
+        _ => error.to_string(),
     };
-    ErrorResponse::new(code, message)
+    ErrorResponse::new(error.error_code(), message)
 }
 
 /// Handle update project config request
@@ -92,12 +81,15 @@ pub async fn handle_get_project_config(
     Path(project_id): Path<i64>,
 ) -> ApiResult<ProjectConfigGetResponse> {
     match read_project_profile(&state, project_id).await {
-        Ok((config, version)) => ApiResult::Success(ProjectConfigGetResponse {
-            success: true,
-            project_id,
-            config_version: version,
-            config,
-        }),
+        Ok((mut config, version)) => {
+            cce_server_shared::services::config::redact_config_secrets(&mut config);
+            ApiResult::Success(ProjectConfigGetResponse {
+                success: true,
+                project_id,
+                config_version: version,
+                config,
+            })
+        }
         Err(error) => ApiResult::Error(project_error(error)),
     }
 }

@@ -9,6 +9,9 @@ pub enum ToolsServiceError {
     /// A wire value or request shape is not acceptable.
     #[error("invalid request: {0}")]
     InvalidInput(String),
+    /// The requested project is not registered.
+    #[error("project not found: {0}")]
+    ProjectNotFound(String),
     /// The underlying tool failed.
     #[error("{0}")]
     Execution(String),
@@ -19,6 +22,7 @@ impl ToolsServiceError {
     pub fn error_code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => error_codes::INVALID_INPUT,
+            Self::ProjectNotFound(_) => error_codes::ENTITY_NOT_FOUND,
             Self::Execution(_) => error_codes::QUERY_ERROR,
         }
     }

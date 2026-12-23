@@ -59,11 +59,11 @@ pub fn convert_relation_info(
 /// Availability stays a transport concern: the service reports the runtime
 /// state, the HTTP surface renders it as `503`.
 pub fn relation_error(error: RelationServiceError) -> ErrorResponse {
-    let (code, message, details) = relation_error_parts(&error);
-    match details {
-        Some(details) => ErrorResponse::with_details(code, message, details),
-        None => ErrorResponse::new(code, message),
-    }
+    let parts = relation_error_parts(&error);
+    let mut response = ErrorResponse::new(parts.code, parts.message);
+    response.error.details = parts.details;
+    response.error.hint = parts.hint;
+    response
 }
 
 /// Map an API error code to an HTTP status code.
@@ -72,19 +72,19 @@ pub fn relation_error(error: RelationServiceError) -> ErrorResponse {
 /// outside the table falls through to 500.
 fn status_for_code(code: &str) -> StatusCode {
     match code {
-        error_codes::INVALID_REQUEST
-        | error_codes::INVALID_INPUT
-        | error_codes::AMBIGUOUS_SYMBOL
-        | error_codes::PARSE_ERROR => StatusCode::BAD_REQUEST,
+        error_codes::INVALID_REQUEST | error_codes::INVALID_INPUT | error_codes::PARSE_ERROR => {
+            StatusCode::BAD_REQUEST
+        }
         error_codes::ENTITY_NOT_FOUND => StatusCode::NOT_FOUND,
         error_codes::TOOL_DISABLED => StatusCode::FORBIDDEN,
-        error_codes::CONFLICT => StatusCode::CONFLICT,
+        error_codes::CONFLICT | error_codes::AMBIGUOUS_SYMBOL => StatusCode::CONFLICT,
         error_codes::NOT_IMPLEMENTED => StatusCode::NOT_IMPLEMENTED,
         error_codes::BUDGET_EXHAUSTED => StatusCode::TOO_MANY_REQUESTS,
         error_codes::SERVICE_UNAVAILABLE
         | error_codes::INDEX_NOT_INITIALIZED
         | error_codes::STORAGE_ERROR => StatusCode::SERVICE_UNAVAILABLE,
-        error_codes::QUERY_ERROR => StatusCode::BAD_GATEWAY,
+        error_codes::QUERY_ERROR => StatusCode::INTERNAL_SERVER_ERROR,
+        error_codes::REQUEST_TIMEOUT => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -117,7 +117,11 @@ mod tests {
         );
         assert_eq!(
             status_for_code(error_codes::QUERY_ERROR),
-            StatusCode::BAD_GATEWAY
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            status_for_code(error_codes::AMBIGUOUS_SYMBOL),
+            StatusCode::CONFLICT
         );
         assert_eq!(
             status_for_code(error_codes::INTERNAL_ERROR),
@@ -136,9 +140,6 @@ mod tests {
             candidates: Vec::new(),
         });
         assert_eq!(response.error.code, error_codes::AMBIGUOUS_SYMBOL);
-        assert_eq!(
-            status_for_code(&response.error.code),
-            StatusCode::BAD_REQUEST
-        );
+        assert_eq!(status_for_code(&response.error.code), StatusCode::CONFLICT);
     }
 }

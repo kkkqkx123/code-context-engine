@@ -170,6 +170,8 @@ pub enum ProjectServiceError {
     MetadataUnavailable,
     /// The project row does not exist.
     NotFound(i64),
+    /// No registered project matches the requested project root path.
+    PathNotFound(String),
     /// The requested value is not acceptable.
     Invalid(String),
     /// The requested value conflicts with stored state.
@@ -185,6 +187,9 @@ impl std::fmt::Display for ProjectServiceError {
                 write!(f, "metadata store not initialized")
             }
             ProjectServiceError::NotFound(id) => write!(f, "project {id} not found"),
+            ProjectServiceError::PathNotFound(path) => {
+                write!(f, "no registered project for path: {path}")
+            }
             ProjectServiceError::Invalid(message) => write!(f, "{message}"),
             ProjectServiceError::Conflict(message) => write!(f, "{message}"),
             ProjectServiceError::Storage(message) => write!(f, "{message}"),
@@ -214,6 +219,19 @@ pub fn registry_error(error: RegistryError) -> ProjectServiceError {
 }
 
 impl std::error::Error for ProjectServiceError {}
+
+impl ProjectServiceError {
+    /// Stable wire error code for transport error envelopes.
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            Self::MetadataUnavailable => cce_types::error_codes::SERVICE_UNAVAILABLE,
+            Self::NotFound(_) | Self::PathNotFound(_) => cce_types::error_codes::ENTITY_NOT_FOUND,
+            Self::Invalid(_) => cce_types::error_codes::INVALID_INPUT,
+            Self::Conflict(_) => cce_types::error_codes::CONFLICT,
+            Self::Storage(_) => cce_types::error_codes::STORAGE_ERROR,
+        }
+    }
+}
 
 /// Project every stored project row onto the wire view.
 pub async fn list_projects(
@@ -656,9 +674,7 @@ pub async fn resolve_project_id(
                 .await
             {
                 Ok(entry) => Ok(entry.metadata.id),
-                Err(error) => Err(ProjectServiceError::Invalid(format!(
-                    "Project not found: {normalized} (error: {error})"
-                ))),
+                Err(_) => Err(ProjectServiceError::PathNotFound(normalized)),
             }
         }
         (Some(_), Some(_)) => Err(ProjectServiceError::Invalid(

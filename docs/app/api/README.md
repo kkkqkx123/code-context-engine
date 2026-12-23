@@ -4,7 +4,7 @@
 
 ## 注意
 
-## 所有索引 API **必须**提供 `project_id` 参数。
+面向已索引项目的接口都需要指定项目范围：REST 路径参数使用 `{project_id}`，查询接口使用 `project_id`（或部分接口支持的 `project_path`），JSON 请求体使用 `project_id`。`project_id` 与 `project_path` 互斥，不能同时传入。
 
 ## 概述
 
@@ -40,26 +40,32 @@ Code Context Engine 提供了一组 RESTful API，用于代码索引、搜索、
 - [GET /api/project/{project_id}/class/{id}/inheritance](./entity.md#get-apiprojectproject_idclassidinheritance) - 获取类继承关系
 - [GET /api/project/{project_id}/class/{id}/implementations](./entity.md#get-apiprojectproject_idclassidimplementations) - 获取类实现关系
 - [POST /api/entities/search](./entity-search.md#post-apientitiessearch) - 实体全文搜索（FTS5）
+- [GET /api/project/{project_id}/relations/classification/stats](./entity.md) - 关系分类统计
+- [GET /api/project/{project_id}/relations/classification/{classification}](./entity.md) - 按分类查询关系
+
+### 5.1 图遍历与分析 (Graph)
+
+- 统一前缀 `/api/project/{project_id}/graph/`，包含 `ego`、`path`、`subgraph`、`components`、`communities`、`export`、`impact`、`entity-impact`、`cycles`、`structural`、`module` 及 `contract/*` 端点，详见 [graph.md](./graph.md)。
 
 ### 4. 存储管理 (Storage Management)
 
-- [DELETE /api/index](./storage.md#delete-apiindex) - 清空索引
-- [DELETE /api/index/file/:file_path](./storage.md#delete-apiindexfilefile_path) - 删除文件索引
-- [DELETE /api/index/entity/:id](./storage.md#delete-apiindexentityid) - 删除实体
-- [DELETE /api/index/batch](./storage.md#delete-apiindexbatch) - 批量删除
-- [GET /api/index/stats](./storage.md#get-apiindexstats) - 获取索引统计
-- [GET /api/storage/status](./storage.md#get-apistoragestatus) - 获取存储状态
+- [DELETE /api/index](./storage.md) - 清空索引
+- [DELETE /api/index/file/{path}](./storage.md) - 删除文件索引
+- [DELETE /api/index/entity/{id}](./storage.md) - 删除实体
+- [DELETE /api/index/batch](./storage.md) - 批量删除
+- [GET /api/index/stats](./storage.md) - 获取索引统计
+- [GET /api/storage/status](./storage.md) - 获取存储状态
 
 ### 5. 项目管理 (Project Management)
 
-- [POST /api/project](./project.md#post-apiproject) - 创建项目
-- [GET /api/project](./project.md#get-apiproject) - 列出所有项目
-- [GET /api/project/:id](./project.md#get-apiprojectid) - 获取项目详情
-- [PUT /api/project/:id](./project.md#put-apiprojectid) - 更新项目
-- [DELETE /api/project/:id](./project.md#delete-apiprojectid) - 删除项目
-- [POST /api/project/:id/index](./project.md#post-apiprojectidindex) - 索引项目
-- [POST /api/project/:id/reload](./project-config.md#post-apiprojectidreload) - 重新加载配置
-- [PUT /api/project/:id/config](./project-config.md#put-apiprojectidconfig) - 更新项目配置
+- [POST /api/project](./project.md) - 创建项目
+- [GET /api/project](./project.md) - 列出所有项目
+- [GET /api/project/{project_id}](./project.md) - 获取项目详情
+- [PUT /api/project/{project_id}](./project.md) - 更新项目
+- [DELETE /api/project/{project_id}](./project.md) - 删除项目
+- [POST /api/project/{project_id}/index](./project.md) - 索引项目
+- [POST /api/project/{project_id}/reload](./project-config.md) - 重新加载配置
+- [PUT /api/project/{project_id}/config](./project-config.md) - 更新项目配置
 
 ### 6. 文件摘要 (File Summary)
 
@@ -73,7 +79,9 @@ Code Context Engine 提供了一组 RESTful API，用于代码索引、搜索、
 
 ### 8. 配置管理 (Configuration Management)
 
-- [POST /api/config/reload](./config-reload.md#post-apiconfigreload) - 全局配置重载
+- [GET /api/config](./config-reload.md) - 获取全局配置（敏感字段已脱敏）
+- [POST /api/config/reload](./config-reload.md) - 全局配置重载
+- [GET /api-docs/openapi.json](./README.md) - 当前服务 OpenAPI 文档（debug 与 release 均提供）
 
 ### 9. 工具 API (Tools)
 
@@ -98,7 +106,7 @@ Code Context Engine 提供了一组 RESTful API，用于代码索引、搜索、
 
 - [GET /api/health](./health.md#get-apihealth) - 统一健康检查
 - [GET /api/health/qdrant](./health.md#get-apihealthqdrant) - Qdrant 详细诊断
-- [GET /api/health/embedding](./health.md#get-apiheathembedding) - Embedding 服务健康
+- [GET /api/health/embedding](./health.md) - Embedding 服务健康
 - [GET /api/health/bm25](./health.md#get-apihealthbm25) - BM25 索引健康
 
 ### 12. 重试队列管理 (Retry Queue)
@@ -109,40 +117,52 @@ Code Context Engine 提供了一组 RESTful API，用于代码索引、搜索、
 
 ## 通用响应格式
 
-### 成功响应
+成功响应直接返回业务 DTO，**没有额外的 `data` 包装层**。多数成功 DTO 带有 `success: true`，部分纯结果 DTO（如 `CompressResult`、`DiagnoseResult`、`KeywordSearchResult`）直接返回业务字段：
 
 ```json
 {
   "success": true,
-  "data": { ... }
+  "total": 12,
+  "returned": 12,
+  "items": []
 }
 ```
 
 ### 错误响应
 
+所有非 2xx 业务与参数错误统一返回 `ErrorResponse` JSON（`Content-Type: application/json`），HTTP 状态码与错误码一致：
+
 ```json
 {
   "success": false,
   "error": {
-    "code": "ERROR_CODE",
-    "message": "Error description",
-    "details": "Additional details (optional)"
+    "code": "AMBIGUOUS_SYMBOL",
+    "message": "Seed 'main' matches multiple symbols",
+    "details": [
+      { "stable_id": "sym_...", "file_path": "src/main.rs", "scoped_name": "main" }
+    ],
+    "hint": "Pass a stable_id or a more specific file#symbol seed"
   }
 }
 ```
 
-## 错误代码
+- `details` 为原生 JSON 值（对象、数组或字符串），不是二次编码的 JSON 字符串，可省略。
+- `field` 与 `hint` 为可选字段，分别标识出错的参数/位置与修正建议。
+- JSON 语法错误、查询参数类型错误、路径参数解析错误同样返回上述 JSON 结构，而不是纯文本。
+- 非 WebSocket API 路由默认请求体上限为 10 MiB（超限返回 HTTP 413），单请求超时为 300 秒（超时返回 HTTP 504 与 `REQUEST_TIMEOUT`）。
 
-| 错误代码                | 描述           |
-| ----------------------- | -------------- |
-| `INVALID_REQUEST`       | 无效的请求参数 |
-| `INVALID_INPUT`         | 无效的输入数据 |
-| `ENTITY_NOT_FOUND`      | 实体不存在     |
-| `INDEX_NOT_INITIALIZED` | 索引未初始化   |
-| `PARSE_ERROR`           | 解析错误       |
-| `STORAGE_ERROR`         | 存储错误       |
-| `QUERY_ERROR`           | 查询错误       |
-| `INTERNAL_ERROR`        | 内部错误       |
+## 错误代码与 HTTP 状态码
+
+| 错误代码 | HTTP 状态码 | 描述 |
+| --- | --- | --- |
+| `INVALID_REQUEST` / `INVALID_INPUT` / `PARSE_ERROR` | 400 | 参数格式、类型、范围或组合非法 |
+| `ENTITY_NOT_FOUND` | 404 | 指定的实体、符号种子或项目路径不存在 |
+| `TOOL_DISABLED` | 403 | 工具被当前配置或 profile 禁用 |
+| `CONFLICT` / `AMBIGUOUS_SYMBOL` | 409 | 状态冲突或符号种子匹配到多个候选（候选在 `error.details`） |
+| `BUDGET_EXHAUSTED` | 429 | 预算耗尽 |
+| `SERVICE_UNAVAILABLE` / `INDEX_NOT_INITIALIZED` / `STORAGE_ERROR` | 503 | 索引/关系快照不可用或存储后端失败 |
+| `QUERY_ERROR` / `INTERNAL_ERROR` | 500 | 查询执行或服务内部错误 |
+| `REQUEST_TIMEOUT` | 504 | 请求超过服务端时间预算 |
 
 ## 性能考虑
 

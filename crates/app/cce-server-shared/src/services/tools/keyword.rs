@@ -13,11 +13,18 @@ pub enum KeywordOperator {
 }
 
 impl KeywordOperator {
-    /// Parse a term operator label, case-insensitively; `Or` is the default.
-    pub fn parse(raw: Option<&str>) -> Self {
-        match raw.map(str::to_ascii_lowercase).as_deref() {
-            Some("and") => Self::And,
-            _ => Self::Or,
+    /// Parse a term operator label case-insensitively. Unknown values are
+    /// rejected instead of silently falling back to OR semantics.
+    pub fn parse(raw: Option<&str>) -> Result<Self, ToolsServiceError> {
+        match raw
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("or") => Ok(Self::Or),
+            Some("and") => Ok(Self::And),
+            Some(other) => Err(ToolsServiceError::InvalidInput(format!(
+                "unknown term_operator '{other}'; valid values: or, and"
+            ))),
         }
     }
 
@@ -45,11 +52,27 @@ pub async fn keyword_search(
     state: &SharedContext,
     spec: KeywordSpec,
 ) -> Result<KeywordSearchResponse, ToolsServiceError> {
+    if spec.query.trim().is_empty() {
+        return Err(ToolsServiceError::InvalidInput(
+            "keyword query must not be blank".to_string(),
+        ));
+    }
+    if spec.project_id <= 0 {
+        return Err(ToolsServiceError::InvalidInput(
+            "project_id must be positive".to_string(),
+        ));
+    }
+    if spec.top_n == 0 || spec.top_n > 100 {
+        return Err(ToolsServiceError::InvalidInput(
+            "top_n must be between 1 and 100".to_string(),
+        ));
+    }
     let mut tool = KeywordSearchTool::new(state.engine.fulltext_clone());
-    if let Some(store) = state.engine.metadata_store()
-        && let Ok(store) = store.for_project(spec.project_id)
-    {
-        tool = tool.with_metadata_store(store);
+    if let Some(store) = state.engine.metadata_store() {
+        let scoped = store
+            .for_project(spec.project_id)
+            .map_err(|error| ToolsServiceError::Execution(error.to_string()))?;
+        tool = tool.with_metadata_store(scoped);
     }
     tool.search(KeywordSearchRequest {
         query: spec.query,

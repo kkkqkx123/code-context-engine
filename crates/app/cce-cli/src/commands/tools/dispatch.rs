@@ -8,7 +8,12 @@ use anyhow::Result;
 
 use cce_client::Client;
 
-pub async fn execute_with_client(cmd: &ToolCommands, client: &Client, verbose: bool) -> Result<()> {
+pub async fn execute_with_client(
+    cmd: &ToolCommands,
+    client: &Client,
+    verbose: bool,
+    project_id: Option<i64>,
+) -> Result<()> {
     match cmd {
         ToolCommands::Compress {
             file_path,
@@ -19,6 +24,7 @@ pub async fn execute_with_client(cmd: &ToolCommands, client: &Client, verbose: b
                 file_path,
                 *include_entities,
                 *include_groups,
+                project_id,
                 client,
                 verbose,
             )
@@ -35,6 +41,7 @@ pub async fn execute_with_client(cmd: &ToolCommands, client: &Client, verbose: b
                 *include_entities,
                 *include_groups,
                 max_concurrency.unwrap_or(4),
+                project_id,
                 client,
                 verbose,
             )

@@ -21,6 +21,14 @@ pub struct RelationFilterSpec {
 }
 
 impl RelationFilterSpec {
+    /// Use the call domain when the caller did not specify any domain filter.
+    pub fn with_default_call_domain(mut self) -> Self {
+        if self.domains.as_deref().is_none_or(|d| d.trim().is_empty()) {
+            self.domains = Some("call".to_string());
+        }
+        self
+    }
+
     /// Apply the filter onto relation query options.
     pub fn apply(self, options: RelationQueryOptions) -> RelationQueryOptions {
         let mut options = options.with_exclude_tests(self.exclude_tests);

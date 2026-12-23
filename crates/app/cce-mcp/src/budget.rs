@@ -110,8 +110,15 @@ pub fn inject_budget(mut result: CallToolResult, state: &BudgetState) -> CallToo
         && let Ok(mut payload) = serde_json::from_str::<Value>(&text.text)
         && let Some(object) = payload.as_object_mut()
     {
-        object.insert("_budget".to_string(), metadata);
+        object.insert("_budget".to_string(), metadata.clone());
         text.text = payload.to_string();
+    }
+    if let Some(object) = result
+        .structured_content
+        .as_mut()
+        .and_then(Value::as_object_mut)
+    {
+        object.insert("_budget".to_string(), metadata);
     }
     result
 }
@@ -177,9 +184,7 @@ mod tests {
 
     #[test]
     fn inject_budget_adds_top_level_field() {
-        let result = CallToolResult::success(vec![ContentBlock::text(
-            json!({"lines": [1, 2, 3]}).to_string(),
-        )]);
+        let result = CallToolResult::structured(json!({"lines": [1, 2, 3]}));
         let state = BudgetState {
             run_id: "r".into(),
             calls_used: 1,
@@ -198,5 +203,9 @@ mod tests {
         assert_eq!(payload["_budget"]["calls_remaining"], 9);
         assert_eq!(payload["_budget"]["snapshot_epoch"], 3);
         assert_eq!(payload["lines"].as_array().map(Vec::len), Some(3));
+        let structured = injected
+            .structured_content
+            .expect("structured content present");
+        assert_eq!(structured["_budget"]["calls_remaining"], 9);
     }
 }

@@ -3,15 +3,13 @@
 //! Exposes the shared fold service over HTTP. The handler only maps the wire
 //! payload onto the service spec and the result back onto the response shape.
 
-use axum::Json;
-
 use cce_api::models::{
     BatchFoldRequest, BatchFoldResponse, BatchFoldResultItem, BatchFoldStats, ErrorResponse,
     FoldRequest, FoldResponse,
 };
 use cce_server_shared::services::tools::{self, FoldBatchItemSpec, FoldBatchSpec, FoldSpec};
-use cce_types::error_codes;
 
+use crate::api::extract::Json;
 use crate::api::response::ApiResult;
 
 /// Handle stateless file folding
@@ -23,27 +21,29 @@ use crate::api::response::ApiResult;
     post, path = "/api/tools/fold", tag = "Tools",
     request_body = FoldRequest,
     responses(
-        (status = 200, body = FoldResponse, description = "Fold result, errors reported in-band")
+        (status = 200, body = FoldResponse, description = "Fold result"),
+        (status = 400, body = ErrorResponse, description = "Invalid fold mode or parameter")
     )
 )]
-pub async fn handle_fold(Json(request): Json<FoldRequest>) -> Json<FoldResponse> {
-    let folded = tools::fold(FoldSpec {
+pub async fn handle_fold(Json(request): Json<FoldRequest>) -> ApiResult<FoldResponse> {
+    match tools::fold(FoldSpec {
         text: request.text,
         language: request.language,
         file_name: request.file_name,
         max_tokens: request.max_tokens,
         mode: request.mode,
-    });
-    Json(FoldResponse {
-        success: true,
-        folded_text: folded.folded_text,
-        language: folded.language,
-        structure_known: folded.structure_known,
-        original_tokens: folded.original_tokens,
-        folded_tokens: folded.folded_tokens,
-        kept_sections: folded.kept_sections,
-        dropped_sections: folded.dropped_sections,
-    })
+    }) {
+        Ok(folded) => ApiResult::Success(FoldResponse {
+            folded_text: folded.folded_text,
+            language: folded.language,
+            structure_known: folded.structure_known,
+            original_tokens: folded.original_tokens,
+            folded_tokens: folded.folded_tokens,
+            kept_sections: folded.kept_sections,
+            dropped_sections: folded.dropped_sections,
+        }),
+        Err(error) => ApiResult::Error(ErrorResponse::new(error.error_code(), error.to_string())),
+    }
 }
 
 /// Handle stateless batch file folding
@@ -55,7 +55,7 @@ pub async fn handle_fold(Json(request): Json<FoldRequest>) -> Json<FoldResponse>
     post, path = "/api/tools/fold/batch", tag = "Tools",
     request_body = BatchFoldRequest,
     responses(
-        (status = 200, body = BatchFoldResponse, description = "Batch fold result, entry errors reported in-band"),
+        (status = 200, body = BatchFoldResponse, description = "Batch fold result, entry issues degrade in-band"),
         (status = 400, body = ErrorResponse, description = "Invalid batch request")
     )
 )]
@@ -102,9 +102,6 @@ pub async fn handle_fold_batch(
                 structure_known_count: folded.stats.structure_known_count,
             },
         }),
-        Err(error) => ApiResult::Error(ErrorResponse::new(
-            error_codes::INVALID_REQUEST,
-            error.to_string(),
-        )),
+        Err(error) => ApiResult::Error(ErrorResponse::new(error.error_code(), error.to_string())),
     }
 }

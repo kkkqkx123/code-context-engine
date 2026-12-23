@@ -3,7 +3,6 @@
 //! Provides endpoints for monitoring system performance and health.
 //! This module aggregates metrics from various subsystems (Project Registry, Query Cache, etc.).
 
-use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use cce_api::models::{
     AggregatedMetric as ApiAggregatedMetric, ErrorResponse, MetricsCleanupQuery,
     MetricsCleanupResponse, MetricsHistoryQuery,
@@ -12,6 +11,8 @@ use cce_types::error_codes;
 use chrono::DateTime;
 
 use crate::api::response::ApiResult;
+use axum::extract::State;
+use axum::{Json, http::StatusCode, response::IntoResponse};
 
 /// Handle get metrics request
 ///
@@ -133,7 +134,7 @@ pub async fn handle_get_metrics_json(
 )]
 pub async fn handle_get_metrics_history(
     State(state): State<cce_server_shared::context::SharedContext>,
-    axum::extract::Query(params): axum::extract::Query<MetricsHistoryQuery>,
+    crate::api::extract::Query(params): crate::api::extract::Query<MetricsHistoryQuery>,
 ) -> ApiResult<Vec<ApiAggregatedMetric>> {
     // Parse timestamps
     let from = match DateTime::parse_from_rfc3339(&params.from) {
@@ -226,7 +227,7 @@ pub async fn handle_get_metrics_history(
 )]
 pub async fn handle_cleanup_metrics(
     State(state): State<cce_server_shared::context::SharedContext>,
-    axum::extract::Query(params): axum::extract::Query<MetricsCleanupQuery>,
+    crate::api::extract::Query(params): crate::api::extract::Query<MetricsCleanupQuery>,
 ) -> ApiResult<MetricsCleanupResponse> {
     // Get aggregator from engine
     let aggregator = match state.engine.metrics_aggregator() {

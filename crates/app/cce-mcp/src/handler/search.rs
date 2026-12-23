@@ -4,16 +4,15 @@
 //! orchestrator keyword tool, so MCP and the HTTP surface observe the same
 //! runtime parameters and item shapes.
 
+use cce_api::models::{AggregatedSearchRequest, SearchRequest, SubQueryRequest};
 use cce_server_shared::context::SharedContext;
-use cce_server_shared::services::search::{
-    FileSearchSpec, SearchService, SharedQueryFields, SingleQuerySpec,
-};
+use cce_server_shared::services::search::{FileSearchSpec, SearchService};
 use cce_server_shared::services::tools::{self, KeywordOperator, KeywordSpec};
 use cce_types::error_codes;
-use rmcp::model::{CallToolResult, ContentBlock};
-
-use super::support::tool_failure;
+use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
+
+use super::support::{tool_failure, tool_service_failure, tool_success};
 use std::sync::Arc;
 
 /// Arguments for hybrid search.
@@ -46,7 +45,7 @@ pub struct SearchArgs {
     pub include_patterns: Option<Vec<String>>,
     /// Content types to exclude (test, generated, dependency).
     #[serde(default)]
-    #[schemars(extend("items" = { "type": "string", "enum": ["test", "tests", "generated", "generate", "dependency", "dependencies", "vendor"] }))]
+    #[schemars(extend("items" = { "type": "string", "enum": ["test", "generated", "dependency"] }))]
     pub exclude_content_types: Option<Vec<String>>,
     /// File categories to include (code, config, documentation, schema, other).
     #[serde(default)]
@@ -100,8 +99,8 @@ pub struct AggregatedSearchArgs {
     /// reranker reads as a synthetic query.
     #[serde(default)]
     pub query: Option<String>,
-    /// Sub-queries to run concurrently and merge (1 to 16).
-    #[schemars(length(min = 1, max = 16))]
+    /// Sub-queries to run concurrently and merge (1 to 10).
+    #[schemars(length(min = 1, max = 10))]
     pub sub_queries: Vec<AggregatedSubQueryArg>,
     /// Maximum number of merged results (default 10).
     #[serde(default)]
@@ -121,7 +120,7 @@ pub struct AggregatedSearchArgs {
     pub include_patterns: Option<Vec<String>>,
     /// Content types to exclude (test, generated, dependency).
     #[serde(default)]
-    #[schemars(extend("items" = { "type": "string", "enum": ["test", "tests", "generated", "generate", "dependency", "dependencies", "vendor"] }))]
+    #[schemars(extend("items" = { "type": "string", "enum": ["test", "generated", "dependency"] }))]
     pub exclude_content_types: Option<Vec<String>>,
     /// File categories to include (code, config, documentation, schema, other).
     #[serde(default)]
@@ -173,7 +172,7 @@ pub struct FileSearchArgs {
     pub include_patterns: Option<Vec<String>>,
     /// Content types to exclude (test, generated, dependency).
     #[serde(default)]
-    #[schemars(extend("items" = { "type": "string", "enum": ["test", "tests", "generated", "generate", "dependency", "dependencies", "vendor"] }))]
+    #[schemars(extend("items" = { "type": "string", "enum": ["test", "generated", "dependency"] }))]
     pub exclude_content_types: Option<Vec<String>>,
 }
 
@@ -198,268 +197,76 @@ pub struct KeywordSearchArgs {
     pub term_operator: Option<String>,
 }
 
-/// Run a hybrid search tool call.
-/// Reject tuning values outside the range the HTTP surface accepts.
-fn validate_tuning(
-    tool: &str,
-    min_score: Option<f32>,
-    rerank_max_candidates: Option<usize>,
-) -> Result<(), CallToolResult> {
-    if let Some(score) = min_score
-        && (!score.is_finite() || !(0.0..=1.0).contains(&score))
-    {
-        return Err(tool_failure(
-            error_codes::INVALID_INPUT,
-            format!("{tool} failed: min_score must be finite and in [0, 1]"),
-        ));
-    }
-    if rerank_max_candidates == Some(0) {
-        return Err(tool_failure(
-            error_codes::INVALID_INPUT,
-            format!("{tool} failed: rerank_max_candidates must be at least 1"),
-        ));
-    }
-    Ok(())
-}
-
+/// Run a hybrid search tool call through the shared HTTP search pipeline.
 pub async fn search(
     state: &Arc<SharedContext>,
     args: SearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    // Query assembly, execution, and conversion live in the shared query
-    // service together with the HTTP surface, so both transports observe
-    // the same runtime parameters and expansion behavior. Items reuse the
-    // shared API DTO shape instead of a parallel MCP-only mapping.
-    if let Err(failure) = validate_tuning("search", args.min_score, args.rerank_max_candidates) {
-        return Ok(failure);
-    }
-    let service = SearchService::new(state);
-    let sources = match SearchService::parse_search_sources(
-        args.query_type.as_deref().unwrap_or("hybrid"),
-        "query type",
-    ) {
-        Ok(sources) => sources,
-        Err(error) => {
-            return Ok(tool_failure(
-                error_codes::INVALID_INPUT,
-                format!("search failed: {error}"),
-            ));
-        }
+    let request = SearchRequest {
+        project_id: Some(args.project_id),
+        project_path: None,
+        query: args.query,
+        query_type: args.query_type.unwrap_or_else(|| "hybrid".to_string()),
+        limit: args.limit.unwrap_or(10),
+        min_score: args.min_score,
+        directory_prefix: args.directory_prefix,
+        exclude_patterns: args.exclude_patterns.unwrap_or_default(),
+        include_patterns: args.include_patterns.unwrap_or_default(),
+        exclude_content_types: args.exclude_content_types.unwrap_or_default(),
+        include_categories: args.include_categories.unwrap_or_default(),
+        exclude_categories: args.exclude_categories.unwrap_or_default(),
+        enable_rerank: args.enable_rerank,
+        rerank_max_candidates: args.rerank_max_candidates,
+        query_intent: args.query_intent,
+        expand: args.expand,
     };
-    let mut exclude_content_types = Vec::new();
-    for raw in args.exclude_content_types.clone().unwrap_or_default() {
-        match SearchService::parse_exclude_content_type(&raw) {
-            Ok(content_type) => exclude_content_types.push(content_type),
-            Err(error) => {
-                return Ok(tool_failure(
-                    error_codes::INVALID_INPUT,
-                    format!("search failed: {error}"),
-                ));
-            }
-        }
-    }
-    let mut include_categories = Vec::new();
-    for raw in args.include_categories.clone().unwrap_or_default() {
-        match SearchService::parse_file_category(&raw, "include") {
-            Ok(category) => include_categories.push(category),
-            Err(error) => {
-                return Ok(tool_failure(
-                    error_codes::INVALID_INPUT,
-                    format!("search failed: {error}"),
-                ));
-            }
-        }
-    }
-    let mut exclude_categories = Vec::new();
-    for raw in args.exclude_categories.clone().unwrap_or_default() {
-        match SearchService::parse_file_category(&raw, "exclude") {
-            Ok(category) => exclude_categories.push(category),
-            Err(error) => {
-                return Ok(tool_failure(
-                    error_codes::INVALID_INPUT,
-                    format!("search failed: {error}"),
-                ));
-            }
-        }
-    }
-    let query_intent = match SearchService::parse_query_intent(args.query_intent.as_deref()) {
-        Ok(intent) => intent,
-        Err(error) => {
-            return Ok(tool_failure(
-                error_codes::INVALID_INPUT,
-                format!("search failed: {error}"),
-            ));
-        }
-    };
-    let spec = SingleQuerySpec {
-        query: args.query.clone(),
-        sources,
-        fields: SharedQueryFields {
-            limit: args.limit,
-            min_score: args.min_score,
-            enable_rerank: args.enable_rerank,
-            rerank_max_candidates: args.rerank_max_candidates,
-            directory_prefix: args.directory_prefix.clone(),
-            exclude_content_types,
-            include_categories,
-            exclude_categories,
-            exclude_patterns: args.exclude_patterns.clone().unwrap_or_default(),
-            include_patterns: args.include_patterns.clone().unwrap_or_default(),
-            query_intent,
-            expand: args.expand.unwrap_or(false),
-        },
-    };
-    match service.run_single(args.project_id, spec).await {
-        Ok(outcome) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "total": outcome.total,
-                "returned": outcome.items.len(),
-                "elapsed_ms": outcome.elapsed_ms,
-                "sources": outcome.sources,
-                "failed_sub_queries": outcome.failed_sub_queries,
-                "planned_sub_queries": outcome.planned_sub_queries,
-                "executed_sub_queries": outcome.executed_sub_queries,
-                "succeeded_sub_queries": outcome.succeeded_sub_queries,
-                "sub_query_cache_hits": outcome.sub_query_cache_hits,
-                "from_cache": outcome.from_cache,
-                "relation_epoch": outcome.relation_epoch,
-                "relation_stale": outcome.relation_stale,
-                "stages": outcome.stages,
-                "items": outcome.items,
-            })
-            .to_string(),
-        )])),
-        Err(error) => Ok(tool_failure(
-            error.error_code(),
-            format!("search failed: {error}"),
-        )),
+    match SearchService::new(state)
+        .execute_single_request(request)
+        .await
+    {
+        Ok(response) => Ok(tool_success(response)),
+        Err(error) => Ok(tool_failure(error.error_code(), error.to_string())),
     }
 }
 
-/// Run an aggregated (multi sub-query) search tool call.
-///
-/// Exposes the aggregated endpoint to agents that decompose a question
-/// themselves: one shared epoch view, one rerank pass over the merged union and
-/// one relation expansion. Unlike N independent `search` calls, duplicate
-/// bodies collapse and `sub_query_stats` shows which intent paid off.
+/// Run an aggregated (multi sub-query) search tool call through the shared pipeline.
 pub async fn aggregated_search(
     state: &Arc<SharedContext>,
     args: AggregatedSearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    use cce_server_shared::services::search::{AggregatedQuerySpec, SubQuerySpec};
-
-    let fail = |message: String| -> Result<CallToolResult, rmcp::ErrorData> {
-        Ok(tool_failure(
-            error_codes::INVALID_INPUT,
-            format!("aggregated_search failed: {message}"),
-        ))
-    };
-
-    if let Err(failure) = validate_tuning(
-        "aggregated_search",
-        args.min_score,
-        args.rerank_max_candidates,
-    ) {
-        return Ok(failure);
-    }
-
-    let mut sub_queries = Vec::with_capacity(args.sub_queries.len());
-    for sub in &args.sub_queries {
-        if sub.text.trim().is_empty() {
-            return fail("sub-query text must not be blank".to_string());
-        }
-        let sources = match SearchService::parse_search_sources(
-            sub.query_type.as_deref().unwrap_or("hybrid"),
-            "query type in sub-query",
-        ) {
-            Ok(sources) => sources,
-            Err(error) => return fail(error.to_string()),
-        };
-        let weight = sub.weight.unwrap_or(1.0);
-        if !weight.is_finite() || weight <= 0.0 || weight > 1.0 {
-            return fail(format!(
-                "invalid weight in sub-query '{}': must be finite and in (0, 1]",
-                sub.text
-            ));
-        }
-        sub_queries.push(SubQuerySpec {
-            text: sub.text.clone(),
-            sources,
-            weight,
-        });
-    }
-    let mut exclude_content_types = Vec::new();
-    for raw in args.exclude_content_types.clone().unwrap_or_default() {
-        match SearchService::parse_exclude_content_type(&raw) {
-            Ok(content_type) => exclude_content_types.push(content_type),
-            Err(error) => return fail(error.to_string()),
-        }
-    }
-    let mut include_categories = Vec::new();
-    for raw in args.include_categories.clone().unwrap_or_default() {
-        match SearchService::parse_file_category(&raw, "include") {
-            Ok(category) => include_categories.push(category),
-            Err(error) => return fail(error.to_string()),
-        }
-    }
-    let mut exclude_categories = Vec::new();
-    for raw in args.exclude_categories.clone().unwrap_or_default() {
-        match SearchService::parse_file_category(&raw, "exclude") {
-            Ok(category) => exclude_categories.push(category),
-            Err(error) => return fail(error.to_string()),
-        }
-    }
-    let query_intent = match SearchService::parse_query_intent(args.query_intent.as_deref()) {
-        Ok(intent) => intent,
-        Err(error) => return fail(error.to_string()),
-    };
-
-    let spec = AggregatedQuerySpec {
-        query: args.query.clone(),
+    let sub_queries = args
+        .sub_queries
+        .into_iter()
+        .map(|sub| SubQueryRequest {
+            text: sub.text,
+            query_type: sub.query_type.unwrap_or_else(|| "hybrid".to_string()),
+            weight: sub.weight.unwrap_or(1.0),
+        })
+        .collect();
+    let request = AggregatedSearchRequest {
+        project_id: Some(args.project_id),
+        project_path: None,
+        query: args.query,
         sub_queries,
-        fields: SharedQueryFields {
-            limit: args.limit,
-            min_score: args.min_score,
-            enable_rerank: args.enable_rerank,
-            rerank_max_candidates: args.rerank_max_candidates,
-            directory_prefix: args.directory_prefix.clone(),
-            exclude_content_types,
-            include_categories,
-            exclude_categories,
-            exclude_patterns: args.exclude_patterns.clone().unwrap_or_default(),
-            include_patterns: args.include_patterns.clone().unwrap_or_default(),
-            query_intent,
-            expand: args.expand.unwrap_or(false),
-        },
+        limit: args.limit.unwrap_or(10),
+        min_score: args.min_score,
+        exclude_content_types: args.exclude_content_types.unwrap_or_default(),
+        exclude_patterns: args.exclude_patterns.unwrap_or_default(),
+        include_patterns: args.include_patterns.unwrap_or_default(),
+        directory_prefix: args.directory_prefix,
+        include_categories: args.include_categories.unwrap_or_default(),
+        exclude_categories: args.exclude_categories.unwrap_or_default(),
+        enable_rerank: args.enable_rerank,
+        rerank_max_candidates: args.rerank_max_candidates,
+        query_intent: args.query_intent,
+        expand: args.expand,
     };
     match SearchService::new(state)
-        .run_aggregated(args.project_id, spec)
+        .execute_aggregated_request(request)
         .await
     {
-        Ok(outcome) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "total": outcome.total,
-                "returned": outcome.items.len(),
-                "elapsed_ms": outcome.elapsed_ms,
-                "sources": outcome.sources,
-                "failed_sub_queries": outcome.failed_sub_queries,
-                "planned_sub_queries": outcome.planned_sub_queries,
-                "executed_sub_queries": outcome.executed_sub_queries,
-                "succeeded_sub_queries": outcome.succeeded_sub_queries,
-                "sub_query_cache_hits": outcome.sub_query_cache_hits,
-                "from_cache": outcome.from_cache,
-                "relation_epoch": outcome.relation_epoch,
-                "relation_stale": outcome.relation_stale,
-                "stages": outcome.stages,
-                "sub_query_stats": outcome.sub_query_stats,
-                "items": outcome.items,
-            })
-            .to_string(),
-        )])),
-        Err(error) => Ok(tool_failure(
-            error.error_code(),
-            format!("aggregated_search failed: {error}"),
-        )),
+        Ok(response) => Ok(tool_success(response)),
+        Err(error) => Ok(tool_failure(error.error_code(), error.to_string())),
     }
 }
 
@@ -498,10 +305,7 @@ pub async fn file_search(
         match SearchService::parse_exclude_content_type(&raw) {
             Ok(content_type) => exclude_content_types.push(content_type),
             Err(error) => {
-                return Ok(tool_failure(
-                    error_codes::INVALID_INPUT,
-                    format!("search failed: {error}"),
-                ));
+                return Ok(tool_failure(error.error_code(), error.to_string()));
             }
         }
     }
@@ -515,21 +319,15 @@ pub async fn file_search(
         exclude_patterns: args.exclude_patterns.clone().unwrap_or_default(),
     };
     match service.run_file_search(args.project_id, spec).await {
-        Ok(outcome) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            json!({
-                "returned": outcome.total,
-                "items": outcome.items.iter().map(|item| json!({
-                    "path": item.path,
-                    "size_bytes": item.size_bytes,
-                    "line_count": item.line_count,
-                })).collect::<Vec<_>>(),
-            })
-            .to_string(),
-        )])),
-        Err(error) => Ok(tool_failure(
-            error.error_code(),
-            format!("file search failed: {error}"),
-        )),
+        Ok(outcome) => Ok(tool_success(json!({
+            "returned": outcome.total,
+            "items": outcome.items.iter().map(|item| json!({
+                "path": item.path,
+                "size_bytes": item.size_bytes,
+                "line_count": item.line_count,
+            })).collect::<Vec<_>>(),
+        }))),
+        Err(error) => Ok(tool_failure(error.error_code(), error.to_string())),
     }
 }
 
@@ -545,18 +343,9 @@ pub async fn keyword_search(
             format!("keyword_search failed: top_n must be in 1..=100, got {top_n}"),
         ));
     }
-    let operator = match args.term_operator.as_deref().map(str::trim) {
-        None | Some("") => KeywordOperator::Or,
-        Some(value) if value.eq_ignore_ascii_case("or") => KeywordOperator::Or,
-        Some(value) if value.eq_ignore_ascii_case("and") => KeywordOperator::And,
-        Some(other) => {
-            return Ok(tool_failure(
-                error_codes::INVALID_INPUT,
-                format!(
-                    "keyword_search failed: term_operator must be 'or' or 'and', got '{other}'"
-                ),
-            ));
-        }
+    let operator = match KeywordOperator::parse(args.term_operator.as_deref()) {
+        Ok(operator) => operator,
+        Err(error) => return Ok(tool_service_failure(&error)),
     };
     let spec = KeywordSpec {
         query: args.query.clone(),
@@ -583,19 +372,13 @@ pub async fn keyword_search(
                     })
                 })
                 .collect();
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                json!({
-                    "query": response.query,
-                    "returned": response.returned,
-                    "results": results,
-                })
-                .to_string(),
-            )]))
+            Ok(tool_success(json!({
+                "query": response.query,
+                "returned": response.returned,
+                "results": results,
+            })))
         }
-        Err(error) => Ok(tool_failure(
-            error_codes::QUERY_ERROR,
-            format!("keyword_search failed: {error}"),
-        )),
+        Err(error) => Ok(tool_service_failure(&error)),
     }
 }
 
@@ -677,7 +460,7 @@ mod tests {
             serde_json::to_value(schema_for!(AggregatedSearchArgs)).expect("schema serializes");
         let props = &schema["properties"];
         assert_eq!(props["sub_queries"]["minItems"], 1);
-        assert_eq!(props["sub_queries"]["maxItems"], 16);
+        assert_eq!(props["sub_queries"]["maxItems"], 10);
     }
 
     #[test]

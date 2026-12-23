@@ -7,9 +7,9 @@
 
 mod common;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use cce_api::models::CreateProjectRequest;
+use cce_server::api::extract::Json;
 use cce_server::api::handlers::ingest;
 use cce_server::api::response::ApiResult;
 

@@ -9,9 +9,8 @@
 //! Handlers only see wire types via `SharedContext` snapshots; the backend
 //! domain type never crosses this module.
 
-use axum::extract::State;
-
 use crate::api::response::ApiResult;
+use axum::extract::State;
 use cce_api::models::{
     ErrorResponse, QdrantActionResponse, QdrantProcessStatus, QdrantProcessStatusResponse,
 };

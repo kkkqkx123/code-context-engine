@@ -3372,6 +3372,7 @@ dependencies = [
  "async-trait",
  "llm-suite-common",
  "llm-suite-proxy",
+ "llm-suite-types",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -3404,6 +3405,7 @@ dependencies = [
  "async-trait",
  "llm-suite-common",
  "llm-suite-proxy",
+ "llm-suite-types",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -3437,6 +3439,7 @@ dependencies = [
 name = "llm-suite-token"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "llm-suite-types",
  "serde",
  "serde_json",

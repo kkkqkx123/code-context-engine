@@ -53,7 +53,9 @@ pub struct ChainNode {
 pub struct CallChainPage {
     /// Traversed entity.
     pub function: EntityRef,
-    /// Depth of the filtered chain before pagination.
+    /// Effective maximum depth after applying project configuration limits.
+    pub max_depth: usize,
+    /// Nodes matching the traversal before pagination.
     pub total: usize,
     pub items: Vec<ChainNode>,
     pub stamp: RelationStamp,
@@ -62,6 +64,8 @@ pub struct CallChainPage {
 /// A shortest call path between two entities.
 #[derive(Debug, Clone)]
 pub struct CallPath {
+    pub start: EntityRef,
+    pub end: EntityRef,
     pub path: Option<Vec<ChainNode>>,
     pub stamp: RelationStamp,
 }

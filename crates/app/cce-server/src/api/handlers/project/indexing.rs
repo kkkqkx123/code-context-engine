@@ -2,9 +2,9 @@
 //!
 //! Handles indexing operations for projects.
 
-use axum::extract::{Path, State};
-
+use crate::api::extract::{Json, Path};
 use crate::api::response::ApiResult;
+use axum::extract::State;
 use cce_api::models::{
     DeadLetterAcknowledgeRequest, DeadLetterActionResponse, DeadLetterFileEntry,
     DeadLetterListResponse, DeadLetterModuleEntry, DeadLetterRetryRequest, ErrorResponse,
@@ -111,7 +111,7 @@ pub async fn handle_project_index(
 pub async fn handle_dead_letter_files_retry(
     State(state): State<cce_server_shared::context::SharedContext>,
     Path(id): Path<i64>,
-    axum::Json(body): axum::Json<DeadLetterRetryRequest>,
+    Json(body): Json<DeadLetterRetryRequest>,
 ) -> ApiResult<DeadLetterActionResponse> {
     match state
         .engine
@@ -147,7 +147,7 @@ pub async fn handle_dead_letter_files_retry(
 pub async fn handle_dead_letter_acknowledge(
     State(state): State<cce_server_shared::context::SharedContext>,
     Path(id): Path<i64>,
-    axum::Json(body): axum::Json<DeadLetterAcknowledgeRequest>,
+    Json(body): Json<DeadLetterAcknowledgeRequest>,
 ) -> ApiResult<DeadLetterActionResponse> {
     let module = match body.module.as_deref() {
         None => None,

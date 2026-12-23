@@ -1,8 +1,10 @@
 mod common;
 
-use axum::extract::{Path, State};
+use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::{Json, http::StatusCode};
+use cce_server::api::extract::Json;
+use cce_server::api::extract::Path;
 
 use cce_api::models::UpdateProjectRequest;
 use cce_server::api::handlers::{config, health, project, watch};
@@ -166,7 +168,7 @@ async fn config_info_and_validate_return_envelopes() {
 
 #[tokio::test]
 async fn config_reload_requires_project_id_and_accepts_real_project() {
-    use axum::extract::Query;
+    use cce_server::api::extract::Query;
     let env = test_env().await;
     match config::handle_config_reload(
         State(env.state.clone()),
@@ -219,7 +221,7 @@ async fn metrics_history_accepts_valid_range() {
     let env = test_env().await;
     match metrics::handle_get_metrics_history(
         State(env.state),
-        axum::extract::Query(cce_api::models::MetricsHistoryQuery {
+        cce_server::api::extract::Query(cce_api::models::MetricsHistoryQuery {
             from: "2020-01-01T00:00:00Z".to_string(),
             to: "2030-01-01T00:00:00Z".to_string(),
             metric: None,

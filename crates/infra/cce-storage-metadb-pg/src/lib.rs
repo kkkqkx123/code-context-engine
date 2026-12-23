@@ -444,8 +444,9 @@ impl MetadataStorage for PostgresClient {
         limit: i64,
         epoch: i64,
         excluded_files: &[String],
+        kinds: &[String],
     ) -> Result<Vec<EntityRecord>, StorageError> {
-        self.entities_search_fts(project_id, query, limit, epoch, excluded_files)
+        self.entities_search_fts(project_id, query, limit, epoch, excluded_files, kinds)
             .await
     }
 

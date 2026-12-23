@@ -3,8 +3,6 @@
 //! Every handler decodes its wire parameters and delegates to the shared graph
 //! service; only response mapping stays here.
 
-use axum::extract::{Path, Query as QueryParams, State};
-
 use cce_api::models::{
     CyclesQuery, EntityImpactQuery, ErrorResponse, GraphCycle, GraphCyclesResponse,
     GraphEntityImpactResponse, GraphImpactResponse, GraphModuleResponse, GraphStructuralResponse,
@@ -13,7 +11,9 @@ use cce_api::models::{
 use cce_server_shared::services::graph::{self, ImpactScope};
 use cce_types::error_codes;
 
+use crate::api::extract::{Path, Query as QueryParams};
 use crate::api::response::{ApiResult, relation_error};
+use axum::extract::State;
 
 /// Handle file impact request.
 #[utoipa::path(
@@ -176,9 +176,9 @@ pub async fn handle_graph_structural(
             ),
         ));
     };
-    let direction = match params.direction.to_lowercase().as_str() {
-        "out" | "outgoing" | "forward" => StructuralDirection::Outgoing,
-        "in" | "incoming" | "backward" => StructuralDirection::Incoming,
+    let (direction, direction_label) = match params.direction.trim().to_ascii_lowercase().as_str() {
+        "out" => (StructuralDirection::Outgoing, "out"),
+        "in" => (StructuralDirection::Incoming, "in"),
         other => {
             return ApiResult::Error(ErrorResponse::new(
                 error_codes::INVALID_REQUEST,
@@ -199,8 +199,8 @@ pub async fn handle_graph_structural(
         Ok(view) => ApiResult::Success(GraphStructuralResponse {
             success: true,
             relation_epoch: view.stamp.relation_epoch,
-            kind: params.kind,
-            direction: params.direction,
+            kind: kind.label().to_string(),
+            direction: direction_label.to_string(),
             relations: view
                 .relations
                 .into_iter()

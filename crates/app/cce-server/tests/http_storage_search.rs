@@ -1,8 +1,10 @@
 mod common;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::{Json, http::StatusCode};
+use cce_server::api::extract::Json;
+use cce_server::api::extract::{Path, Query};
 
 use cce_api::models::{
     AggregatedSearchRequest, BatchDeleteRequest, ClearIndexRequest, EntitySearchRequest,
@@ -113,19 +115,15 @@ async fn batch_delete_rejects_invalid_project() {
 }
 
 #[tokio::test]
-async fn index_stats_and_storage_status_succeed_on_fresh_project() {
+async fn index_stats_requires_snapshot_and_storage_status_succeeds() {
     let env = test_env().await;
     let root = tempfile::TempDir::new().expect("project root");
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     match storage::handle_index_stats(State(env.state.clone()), storage_query(id)).await {
-        ApiResult::Success(response) => {
-            assert!(response.success);
-            let _ = (
-                response.statistics.total_entities,
-                response.statistics.total_files,
-            );
+        ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::SERVICE_UNAVAILABLE),
+        ApiResult::Success(_) => {
+            panic!("stats without a published relation snapshot must return 503")
         }
-        ApiResult::Error(err) => panic!("stats must succeed: {}", err.error.message),
     }
     match storage::handle_storage_status(State(env.state)).await {
         ApiResult::Success(_) => {}
@@ -383,16 +381,18 @@ async fn retry_queue_clear_is_idempotent() {
 
 #[tokio::test]
 async fn stateless_tools_degrade_without_error() {
-    let fold = tools::fold::handle_fold(Json(cce_api::models::FoldRequest {
+    match tools::fold::handle_fold(Json(cce_api::models::FoldRequest {
         text: "fn main() {}".to_string(),
         language: Some("no-such-language".to_string()),
         file_name: None,
         max_tokens: None,
         mode: None,
     }))
-    .await;
-    assert!(fold.0.success);
-    assert!(!fold.0.structure_known);
+    .await
+    {
+        ApiResult::Success(fold) => assert!(!fold.structure_known),
+        ApiResult::Error(err) => panic!("fold must succeed: {}", err.error.message),
+    }
 
     let diagnose = tools::diagnosis::handle_diagnose(Json(cce_api::models::DiagnoseRequest {
         code: "fn main() {}".to_string(),
@@ -402,7 +402,7 @@ async fn stateless_tools_degrade_without_error() {
     }))
     .await;
     match diagnose {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(response) => assert!(!response.language.is_empty()),
         ApiResult::Error(err) => panic!("diagnose must succeed: {}", err.error.message),
     }
 }
@@ -596,13 +596,12 @@ async fn two_projects_stay_isolated() {
     let root_b = tempfile::TempDir::new().expect("project root b");
     let id_b = create_project_named(&env.state, &root_b.path().to_string_lossy(), "probe-b").await;
     match storage::handle_index_stats(State(env.state.clone()), storage_query(id_b)).await {
-        ApiResult::Success(response) => {
-            assert_eq!(
-                response.statistics.total_entities, 0,
-                "unindexed project must report no entities"
-            );
+        ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::SERVICE_UNAVAILABLE),
+        ApiResult::Success(_) => {
+            panic!(
+                "unindexed project without a relation snapshot must return 503, not fake zero counts"
+            )
         }
-        ApiResult::Error(err) => panic!("stats must succeed: {}", err.error.message),
     }
     match storage::handle_index_stats(State(env.state), storage_query(id_a)).await {
         ApiResult::Success(response) => {
@@ -720,38 +719,65 @@ async fn project_profile_persists_across_cache_invalidation() {
 }
 
 #[tokio::test]
-async fn stateless_compress_and_batch_succeed_on_real_files() {
-    let (_env, root, _id) = seeded_project().await;
-    let file = root
-        .path()
-        .join("src")
-        .join("calls.rs")
-        .to_string_lossy()
-        .to_string();
-    let single = tools::compression::handle_compress(Json(cce_api::models::CompressRequest {
-        file_path: file.clone(),
-        include_entities: true,
-        include_groups: true,
-    }))
+async fn compress_and_batch_succeed_on_project_relative_files() {
+    let (env, _root, id) = seeded_project().await;
+    let file = "src/calls.rs".to_string();
+    let single = tools::compression::handle_compress(
+        State(env.state.clone()),
+        Json(cce_api::models::CompressRequest {
+            project_id: id,
+            file_path: file.clone(),
+            include_entities: true,
+            include_groups: true,
+        }),
+    )
     .await;
     match single {
         ApiResult::Success(response) => {
-            assert!(response.success, "compress must succeed");
-            assert!(response.result.is_some());
+            assert!(
+                !response.semantic_text.is_empty(),
+                "compress must produce text"
+            );
         }
         ApiResult::Error(err) => panic!("compress must succeed: {}", err.error.message),
     }
 
-    let batch =
-        tools::compression::handle_compress_batch(Json(cce_api::models::BatchCompressRequest {
+    let outside = tools::compression::handle_compress(
+        State(env.state.clone()),
+        Json(cce_api::models::CompressRequest {
+            project_id: id,
+            file_path: "../outside.rs".to_string(),
+            include_entities: false,
+            include_groups: false,
+        }),
+    )
+    .await;
+    match outside {
+        ApiResult::Error(err) => assert!(matches!(
+            err.error.code.as_str(),
+            "INVALID_INPUT" | "INVALID_REQUEST"
+        )),
+        ApiResult::Success(_) => panic!("path traversal must be rejected"),
+    }
+
+    let batch = tools::compression::handle_compress_batch(
+        State(env.state),
+        Json(cce_api::models::BatchCompressRequest {
+            project_id: id,
             file_paths: vec![file],
             include_entities: Some(true),
             include_groups: None,
             max_concurrency: 2,
-        }))
-        .await;
-    assert_eq!(batch.0.successes.len(), 1);
-    assert!(batch.0.failures.is_empty());
+        }),
+    )
+    .await;
+    match batch {
+        ApiResult::Success(batch) => {
+            assert_eq!(batch.successes.len(), 1);
+            assert!(batch.failures.is_empty());
+        }
+        ApiResult::Error(err) => panic!("batch compress must succeed: {}", err.error.message),
+    }
 }
 
 #[tokio::test]
@@ -793,7 +819,7 @@ async fn keyword_search_succeeds_on_indexed_project() {
     )
     .await;
     match response {
-        ApiResult::Success(response) => assert!(response.success, "keyword search must succeed"),
+        ApiResult::Success(response) => assert_eq!(response.query, "fixture_caller"),
         ApiResult::Error(err) => panic!("keyword search must succeed: {}", err.error.message),
     }
 }

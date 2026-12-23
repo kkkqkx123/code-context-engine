@@ -5,11 +5,9 @@
 //! - Get all symbols in a file
 //! - Jump to the definition of a symbol
 //!
-//! Successes carry the result in the `result` field plus `relation_info`;
+//! Business fields sit directly at the top level alongside `relation_info`;
 //! failures use the shared error envelope so availability and execution
 //! failures classify identically to the graph endpoints.
-
-use axum::{Json, extract::State};
 
 use super::{
     find_refs_result_from_orch, get_symbols_result_from_orch, goto_definition_result_from_orch,
@@ -19,20 +17,21 @@ use cce_server_shared::services::tools;
 use cce_server_shared::services::tools::ToolAnswer;
 
 use crate::api::SharedContext;
+use crate::api::extract::Json;
 use crate::api::response::{ApiResult, convert_relation_info};
+use axum::extract::State;
 
 /// Map a tool answer onto either the mapped payload with its capability map
 /// or the shared error envelope.
-fn resolve_answer<T, U>(
+fn resolve_answer<T>(
     answer: ToolAnswer<T>,
-    map: impl FnOnce(T) -> U,
-) -> Result<(U, Option<serde_json::Value>), ErrorResponse> {
+) -> Result<(T, Option<cce_api::models::RelationCapabilityInfo>), ErrorResponse> {
     let ToolAnswer {
         result,
         relation_info,
     } = answer;
     match result {
-        Ok(value) => Ok((map(value), relation_info)),
+        Ok(value) => convert_relation_info(relation_info).map(|info| (value, info)),
         Err(failure) => Err(ErrorResponse::new(failure.code, failure.message)),
     }
 }
@@ -52,7 +51,7 @@ fn resolve_answer<T, U>(
     responses(
         (status = 200, body = cce_api::models::FindReferencesResponse, description = "References result"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
-        (status = 502, body = ErrorResponse, description = "References execution failed"),
+        (status = 500, body = ErrorResponse, description = "References execution failed"),
         (status = 503, body = ErrorResponse, description = "Relation index unavailable")
     )
 )]
@@ -74,16 +73,13 @@ pub async fn handle_find_references(
         },
     )
     .await;
-    match resolve_answer(answer, find_refs_result_from_orch) {
-        Ok((result, relation_info)) => match convert_relation_info(relation_info) {
-            Ok(relation_info) => ApiResult::Success(cce_api::models::FindReferencesResponse {
-                success: true,
-                result: Some(result),
-                error: None,
+    match resolve_answer(answer) {
+        Ok((result, relation_info)) => {
+            ApiResult::Success(cce_api::models::FindReferencesResponse {
                 relation_info,
-            }),
-            Err(error) => ApiResult::Error(error),
-        },
+                ..find_refs_result_from_orch(result)
+            })
+        }
         Err(error) => ApiResult::Error(error),
     }
 }
@@ -103,7 +99,7 @@ pub async fn handle_find_references(
     responses(
         (status = 200, body = cce_api::models::GetSymbolsResponse, description = "Symbols result"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
-        (status = 502, body = ErrorResponse, description = "Symbols execution failed"),
+        (status = 500, body = ErrorResponse, description = "Symbols execution failed"),
         (status = 503, body = ErrorResponse, description = "Relation index unavailable")
     )
 )]
@@ -119,16 +115,11 @@ pub async fn handle_get_symbols(
         },
     )
     .await;
-    match resolve_answer(answer, get_symbols_result_from_orch) {
-        Ok((result, relation_info)) => match convert_relation_info(relation_info) {
-            Ok(relation_info) => ApiResult::Success(cce_api::models::GetSymbolsResponse {
-                success: true,
-                result: Some(result),
-                error: None,
-                relation_info,
-            }),
-            Err(error) => ApiResult::Error(error),
-        },
+    match resolve_answer(answer) {
+        Ok((result, relation_info)) => ApiResult::Success(cce_api::models::GetSymbolsResponse {
+            relation_info,
+            ..get_symbols_result_from_orch(result)
+        }),
         Err(error) => ApiResult::Error(error),
     }
 }
@@ -148,7 +139,7 @@ pub async fn handle_get_symbols(
     responses(
         (status = 200, body = cce_api::models::GotoDefinitionResponse, description = "Definition result"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
-        (status = 502, body = ErrorResponse, description = "Definition execution failed"),
+        (status = 500, body = ErrorResponse, description = "Definition execution failed"),
         (status = 503, body = ErrorResponse, description = "Relation index unavailable")
     )
 )]
@@ -168,16 +159,13 @@ pub async fn handle_goto_definition(
         },
     )
     .await;
-    match resolve_answer(answer, goto_definition_result_from_orch) {
-        Ok((result, relation_info)) => match convert_relation_info(relation_info) {
-            Ok(relation_info) => ApiResult::Success(cce_api::models::GotoDefinitionResponse {
-                success: true,
-                result: Some(result),
-                error: None,
+    match resolve_answer(answer) {
+        Ok((result, relation_info)) => {
+            ApiResult::Success(cce_api::models::GotoDefinitionResponse {
                 relation_info,
-            }),
-            Err(error) => ApiResult::Error(error),
-        },
+                ..goto_definition_result_from_orch(result)
+            })
+        }
         Err(error) => ApiResult::Error(error),
     }
 }

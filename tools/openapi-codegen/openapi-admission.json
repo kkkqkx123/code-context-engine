@@ -204,8 +204,7 @@
         "tags": [
           "Search"
         ],
-        "summary": "Handle entity search request using FTS5",
-        "description": "# Endpoint\n\n`POST /api/entities/search`\n\n# Query Syntax\n\nThe shared contract accepts space-separated substring terms combined with\nAND across `name`, `signature` and `scoped_name`; at most 8 terms are used\nand an empty query returns no rows. Result order is backend-defined.\n\nFTS5-only syntax (`auth*`, `\"exact phrase\"`, `AND`/`OR`/`NOT`, `name:main`)\nis a local-backend enhancement and is not portable across backends. Do not\nrely on it when the PostgreSQL branch may serve the request.\n\n# Examples\n\n```json\n{\n  \"query\": \"auth login\",\n  \"project_id\": 1,\n  \"limit\": 20\n}\n```",
+        "summary": "Handle entity search request through the metadata full-text contract",
         "operationId": "handle_entity_search",
         "requestBody": {
           "content": {
@@ -632,6 +631,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "One or more backends failed to clear",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -971,6 +980,16 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Relation snapshot unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -1909,6 +1928,7 @@
           {
             "name": "direction",
             "in": "query",
+            "description": "Traversal direction: `forward` (callees) or `backward` (callers).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1917,6 +1937,7 @@
           {
             "name": "max_depth",
             "in": "query",
+            "description": "Maximum traversal depth (must be at least 1; clamped by project config).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -1980,7 +2001,7 @@
           {
             "name": "include_external",
             "in": "query",
-            "description": "Whether relations pointing outside the project are kept.",
+            "description": "Whether relations pointing outside the project are kept (default false).",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -2029,6 +2050,16 @@
           },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ambiguous symbol seed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2087,6 +2118,7 @@
           {
             "name": "max_depth",
             "in": "query",
+            "description": "Maximum path depth (must be at least 1; clamped by project config).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -2127,6 +2159,16 @@
           },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ambiguous symbol seed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2217,6 +2259,16 @@
               }
             }
           },
+          "409": {
+            "description": "Ambiguous symbol seed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error",
             "content": {
@@ -2291,6 +2343,16 @@
           },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ambiguous symbol seed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2695,6 +2757,16 @@
               }
             }
           },
+          "409": {
+            "description": "Ambiguous symbol seed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error",
             "content": {
@@ -2726,15 +2798,6 @@
         "summary": "Handle function callers request",
         "operationId": "handle_function_callers",
         "parameters": [
-          {
-            "name": "max_depth",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
           {
             "name": "offset",
             "in": "query",
@@ -2783,7 +2846,7 @@
           {
             "name": "domains",
             "in": "query",
-            "description": "Keep only relations in these coarse domains (`call`, `dependency`,\n`structural`, `reference`, `template`, `other`).",
+            "description": "Comma-separated coarse domains; defaults to `call` when omitted.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2792,7 +2855,7 @@
           {
             "name": "include_external",
             "in": "query",
-            "description": "Whether relations pointing outside the project are kept.",
+            "description": "Whether relations pointing outside the project are kept (default false).",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -2811,7 +2874,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "Function id",
+            "description": "Function id or symbol seed",
             "required": true,
             "schema": {
               "type": "string"
@@ -2841,6 +2904,16 @@
           },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ambiguous symbol seed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2881,15 +2954,6 @@
         "operationId": "handle_function_calls",
         "parameters": [
           {
-            "name": "max_depth",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -2937,7 +3001,7 @@
           {
             "name": "domains",
             "in": "query",
-            "description": "Keep only relations in these coarse domains (`call`, `dependency`,\n`structural`, `reference`, `template`, `other`).",
+            "description": "Comma-separated coarse domains; defaults to `call` when omitted.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2946,7 +3010,7 @@
           {
             "name": "include_external",
             "in": "query",
-            "description": "Whether relations pointing outside the project are kept.",
+            "description": "Whether relations pointing outside the project are kept (default false).",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -2965,7 +3029,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "Function id",
+            "description": "Function id or symbol seed",
             "required": true,
             "schema": {
               "type": "string"
@@ -2995,6 +3059,16 @@
           },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ambiguous symbol seed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3090,10 +3164,11 @@
           {
             "name": "hub_percentile",
             "in": "query",
-            "description": "Optional hub-exclusion percentile in `0.0..100.0`; empty disables.",
+            "description": "Optional hub-exclusion percentile in `[0, 100)`; omitted or empty disables.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "number",
+              "format": "double"
             }
           },
           {
@@ -3743,6 +3818,7 @@
           {
             "name": "depth",
             "in": "query",
+            "description": "Traversal depth (default 2, minimum 1).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -3752,6 +3828,7 @@
           {
             "name": "direction",
             "in": "query",
+            "description": "Direction: `out`, `in`, or `both` (default `both`).",
             "required": false,
             "schema": {
               "type": "string"
@@ -5247,7 +5324,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Maximum number of results (default 1000)",
+            "description": "Maximum number of results (default 100, range 1..=1000).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -6671,7 +6748,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompressApiResponse"
+                  "$ref": "#/components/schemas/CompressResult"
                 }
               }
             }
@@ -6686,7 +6763,17 @@
               }
             }
           },
-          "502": {
+          "404": {
+            "description": "Project not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
             "description": "Compression execution failed",
             "content": {
               "application/json": {
@@ -6705,7 +6792,7 @@
           "Tools"
         ],
         "summary": "Handle batch file compression",
-        "description": "Batch semantics keep per-file failures in-band: the response always\nsucceeds as a whole and reports successes and failures side by side.\n\n# Endpoint\n\n`POST /api/tools/compress/batch`",
+        "description": "Batch semantics keep per-file failures in-band with structured error\ndetails; invalid batch-level parameters return a non-200 error envelope.\n\n# Endpoint\n\n`POST /api/tools/compress/batch`",
         "operationId": "handle_compress_batch",
         "requestBody": {
           "content": {
@@ -6719,11 +6806,31 @@
         },
         "responses": {
           "200": {
-            "description": "Batch compression result, errors reported in-band",
+            "description": "Batch compression result, per-file errors reported in-band",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BatchCompressResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid batch request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Project not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6770,7 +6877,7 @@
               }
             }
           },
-          "502": {
+          "500": {
             "description": "Definition execution failed",
             "content": {
               "application/json": {
@@ -6817,7 +6924,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DiagnoseApiResponse"
+                  "$ref": "#/components/schemas/DiagnoseResult"
                 }
               }
             }
@@ -6832,7 +6939,7 @@
               }
             }
           },
-          "502": {
+          "500": {
             "description": "Diagnosis execution failed",
             "content": {
               "application/json": {
@@ -6865,11 +6972,21 @@
         },
         "responses": {
           "200": {
-            "description": "Fold result, errors reported in-band",
+            "description": "Fold result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FoldResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid fold mode or parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6897,7 +7014,7 @@
         },
         "responses": {
           "200": {
-            "description": "Batch fold result, entry errors reported in-band",
+            "description": "Batch fold result, entry issues degrade in-band",
             "content": {
               "application/json": {
                 "schema": {
@@ -6941,7 +7058,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/KeywordSearchApiResponse"
+                  "$ref": "#/components/schemas/KeywordSearchResult"
                 }
               }
             }
@@ -6956,7 +7073,7 @@
               }
             }
           },
-          "502": {
+          "500": {
             "description": "Keyword search execution failed",
             "content": {
               "application/json": {
@@ -7008,7 +7125,7 @@
               }
             }
           },
-          "502": {
+          "500": {
             "description": "References execution failed",
             "content": {
               "application/json": {
@@ -7070,7 +7187,7 @@
               }
             }
           },
-          "502": {
+          "500": {
             "description": "Symbols execution failed",
             "content": {
               "application/json": {
@@ -7348,7 +7465,7 @@
               "string",
               "null"
             ],
-            "description": "Query intent override applied to every sub-query.\nEmpty means auto-detect per sub-query text."
+            "description": "Intent hint applied to every sub-query (\"semantic\", \"keyword\", \"hybrid\",\n\"entity\"); only affects fusion weights when intent-based weights are\nenabled on the server. `None` auto-detects per sub-query text."
           },
           "rerank_max_candidates": {
             "type": [
@@ -7365,7 +7482,8 @@
             },
             "description": "Decomposed sub-queries"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "AstNodeInfo": {
         "type": "object",
@@ -7427,7 +7545,7 @@
         ],
         "properties": {
           "error": {
-            "type": "string"
+            "$ref": "#/components/schemas/ErrorDetail"
           },
           "path": {
             "type": "string"
@@ -7438,6 +7556,7 @@
         "type": "object",
         "description": "Batch compress request",
         "required": [
+          "project_id",
           "file_paths"
         ],
         "properties": {
@@ -7445,7 +7564,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Project-relative file paths inside the project root."
           },
           "include_entities": {
             "type": [
@@ -7462,8 +7582,14 @@
           "max_concurrency": {
             "type": "integer",
             "minimum": 0
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Project ID owning the files (must be positive)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "BatchCompressResponse": {
         "type": "object",
@@ -7597,11 +7723,12 @@
           "text": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "BatchFoldRequest": {
         "type": "object",
-        "description": "Batch file fold request\n\nEntries inherit the global defaults when their own fields are missing.\n`max_concurrency` is reserved for forward compatibility and ignored:\nthe first version always folds sequentially.",
+        "description": "Batch file fold request\n\nEntries inherit the global defaults when their own fields are missing.\n`max_concurrency` bounds concurrent fold workers and must be in 1..=16.",
         "required": [
           "items"
         ],
@@ -7638,7 +7765,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "BatchFoldResponse": {
         "type": "object",
@@ -7753,9 +7881,8 @@
         "type": "object",
         "description": "Call chain node",
         "required": [
-          "function_id",
           "function_name",
-          "file_path",
+          "is_external",
           "depth",
           "relation_type"
         ],
@@ -7772,13 +7899,25 @@
             "minimum": 0
           },
           "file_path": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Project-relative file path; `None` for an external target outside the project."
           },
           "function_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resolved stable symbol id; `None` for an unresolved external target."
           },
           "function_name": {
             "type": "string"
+          },
+          "is_external": {
+            "type": "boolean",
+            "description": "Whether this node is an external target outside the indexed project symbols."
           },
           "relation_type": {
             "type": "string"
@@ -7794,6 +7933,9 @@
           "function_id",
           "function_name",
           "direction",
+          "max_depth",
+          "total",
+          "returned",
           "call_chain"
         ],
         "properties": {
@@ -7812,6 +7954,11 @@
           "function_name": {
             "type": "string"
           },
+          "max_depth": {
+            "type": "integer",
+            "description": "Effective maximum depth after applying project configuration limits.",
+            "minimum": 0
+          },
           "relation_epoch": {
             "type": "integer",
             "format": "int64"
@@ -7826,8 +7973,18 @@
               }
             ]
           },
+          "returned": {
+            "type": "integer",
+            "description": "Number of nodes in this response page.",
+            "minimum": 0
+          },
           "success": {
             "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "description": "Nodes matching the query after filters, before pagination.",
+            "minimum": 0
           }
         }
       },
@@ -7840,6 +7997,7 @@
           "start_function_id",
           "end_function_id",
           "path_found",
+          "path",
           "path_length"
         ],
         "properties": {
@@ -8200,10 +8358,16 @@
         "type": "object",
         "description": "Classification detail response: the relations plus the count returned.",
         "required": [
+          "success",
+          "relation_epoch",
           "relations",
           "returned"
         ],
         "properties": {
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
           "relations": {
             "type": "array",
             "items": {
@@ -8214,6 +8378,9 @@
             "type": "integer",
             "description": "Number of relations in this response (the backend returns at most\nthe requested limit without a pre-pagination total).",
             "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
           }
         }
       },
@@ -8221,10 +8388,16 @@
         "type": "object",
         "description": "Classification statistics response",
         "required": [
+          "success",
+          "relation_epoch",
           "stats",
           "total"
         ],
         "properties": {
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
           "stats": {
             "type": "object",
             "description": "Per-classification counts",
@@ -8235,6 +8408,9 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "success": {
+            "type": "boolean"
           },
           "total": {
             "type": "integer",
@@ -8302,51 +8478,31 @@
           }
         }
       },
-      "CompressApiResponse": {
-        "type": "object",
-        "description": "Single file compression response",
-        "required": [
-          "success"
-        ],
-        "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/CompressResult"
-              }
-            ]
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
       "CompressRequest": {
         "type": "object",
         "description": "Compress request",
         "required": [
+          "project_id",
           "file_path"
         ],
         "properties": {
           "file_path": {
-            "type": "string"
+            "type": "string",
+            "description": "Project-relative file path inside the project root."
           },
           "include_entities": {
             "type": "boolean"
           },
           "include_groups": {
             "type": "boolean"
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Project ID owning the file (must be positive)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CompressResult": {
         "type": "object",
@@ -9015,34 +9171,6 @@
           }
         }
       },
-      "DiagnoseApiResponse": {
-        "type": "object",
-        "description": "AST diagnosis response",
-        "required": [
-          "success"
-        ],
-        "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/DiagnoseResult"
-              }
-            ]
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
       "DiagnoseRequest": {
         "type": "object",
         "description": "Diagnose request",
@@ -9068,7 +9196,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "DiagnoseResult": {
         "type": "object",
@@ -9289,7 +9418,7 @@
               "string",
               "null"
             ],
-            "description": "Filter by entity kind"
+            "description": "Filter by entity kind or comma-separated kinds (e.g. `function` or `function,method`)."
           },
           "limit": {
             "type": "integer",
@@ -9315,7 +9444,8 @@
             "type": "string",
             "description": "Space-separated substring terms, combined with AND over entity name,\nsignature and scoped name; at most 8 terms are used.\n\nFTS5-only syntax (prefix `*`, phrases, boolean operators, field\nqualifiers) is a local-backend enhancement, not portable across\nstorage backends, and must not be relied upon by callers."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "EntitySearchResponse": {
         "type": "object",
@@ -9414,14 +9544,23 @@
               "integer",
               "null"
             ],
-            "format": "int64"
+            "format": "int64",
+            "description": "Zero-based end row in the source file."
           },
           "span_start_row": {
             "type": [
               "integer",
               "null"
             ],
-            "format": "int64"
+            "format": "int64",
+            "description": "Zero-based start row in the source file."
+          },
+          "stable_symbol_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable symbol ID from the relation snapshot symbol key, when available."
           }
         }
       },
@@ -9437,10 +9576,21 @@
             "type": "string"
           },
           "details": {
+            "description": "Native JSON machine-readable detail (never a JSON-encoded string)."
+          },
+          "field": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Request field that caused the rejection, when known."
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Actionable remediation hint for callers."
           },
           "message": {
             "type": "string"
@@ -9632,51 +9782,14 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "FindReferencesResponse": {
         "type": "object",
-        "description": "Find references API response",
+        "description": "Find references response: business fields live directly at the top level.",
         "required": [
-          "success"
-        ],
-        "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "relation_info": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/RelationCapabilityInfo",
-                "description": "Relation capability state when the index is degraded"
-              }
-            ]
-          },
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/FindReferencesResult"
-              }
-            ]
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "FindReferencesResult": {
-        "type": "object",
-        "description": "Find references result payload",
-        "required": [
+          "success",
           "total_count",
           "file_count",
           "references"
@@ -9693,6 +9806,20 @@
               "$ref": "#/components/schemas/GroupedReferences"
             },
             "description": "References grouped by file"
+          },
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo",
+                "description": "Relation capability state when the index is degraded"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
           },
           "symbol": {
             "type": [
@@ -9743,13 +9870,13 @@
           "text": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "FoldResponse": {
         "type": "object",
         "description": "File fold response\n\nDegrade-not-error: unknown language, parse failure, over-limit and empty\ninput all return this shape with a truncated text and\n`structure_known=false`.",
         "required": [
-          "success",
           "folded_text",
           "language",
           "structure_known",
@@ -9782,9 +9909,6 @@
             "minimum": 0
           },
           "structure_known": {
-            "type": "boolean"
-          },
-          "success": {
             "type": "boolean"
           }
         }
@@ -9888,11 +10012,16 @@
         "description": "Function detail response",
         "required": [
           "success",
+          "relation_epoch",
           "function"
         ],
         "properties": {
           "function": {
             "$ref": "#/components/schemas/FunctionInfo"
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
           },
           "relation_info": {
             "oneOf": [
@@ -9970,20 +10099,23 @@
             "type": "integer",
             "format": "int64"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "GetSymbolsResponse": {
         "type": "object",
-        "description": "Get symbols API response",
+        "description": "Get symbols response: business fields live directly at the top level.",
         "required": [
-          "success"
+          "success",
+          "results",
+          "success_count",
+          "fail_count"
         ],
         "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "fail_count": {
+            "type": "integer",
+            "description": "Number of failed operations",
+            "minimum": 0
           },
           "relation_info": {
             "oneOf": [
@@ -9996,41 +10128,15 @@
               }
             ]
           },
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/GetSymbolsResult"
-              }
-            ]
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "GetSymbolsResult": {
-        "type": "object",
-        "description": "Get symbols result payload",
-        "required": [
-          "results",
-          "success_count",
-          "fail_count"
-        ],
-        "properties": {
-          "fail_count": {
-            "type": "integer",
-            "description": "Number of failed operations",
-            "minimum": 0
-          },
           "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FileSymbolResult"
             },
             "description": "Results for each file"
+          },
+          "success": {
+            "type": "boolean"
           },
           "success_count": {
             "type": "integer",
@@ -10075,20 +10181,23 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "GotoDefinitionResponse": {
         "type": "object",
-        "description": "Goto definition API response",
+        "description": "Goto definition response: business fields live directly at the top level.",
         "required": [
-          "success"
+          "success",
+          "definitions"
         ],
         "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "definitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DefinitionCode"
+            },
+            "description": "List of definitions (may be multiple for interface implementations)"
           },
           "relation_info": {
             "oneOf": [
@@ -10101,34 +10210,8 @@
               }
             ]
           },
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/GotoDefinitionResult"
-              }
-            ]
-          },
           "success": {
             "type": "boolean"
-          }
-        }
-      },
-      "GotoDefinitionResult": {
-        "type": "object",
-        "description": "Goto definition result payload",
-        "required": [
-          "definitions"
-        ],
-        "properties": {
-          "definitions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DefinitionCode"
-            },
-            "description": "List of definitions (may be multiple for interface implementations)"
           },
           "symbol": {
             "type": [
@@ -12192,34 +12275,6 @@
           }
         }
       },
-      "KeywordSearchApiResponse": {
-        "type": "object",
-        "description": "Keyword search API response",
-        "required": [
-          "success"
-        ],
-        "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "result": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/KeywordSearchResult"
-              }
-            ]
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
       "KeywordSearchItem": {
         "type": "object",
         "description": "A single keyword search result with raw source snippet",
@@ -12308,7 +12363,8 @@
             "description": "Maximum number of results to return (must be > 0)",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       },
       "KeywordSearchResult": {
         "type": "object",
@@ -13498,7 +13554,6 @@
           "embedding_first_ms",
           "embedding_overhead_ms",
           "embedding_cache_hits",
-          "response_render_ms",
           "vector_search_ms",
           "bm25_retrieval_ms",
           "fusion_ms",
@@ -13569,12 +13624,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Wall-clock time spent enriching and post-processing results.",
-            "minimum": 0
-          },
-          "response_render_ms": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Time spent converting query results into the response DTO.",
             "minimum": 0
           },
           "rewrite_ms": {
@@ -13987,7 +14036,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Content types to exclude (currently only \"test\" / \"tests\" is supported)"
+            "description": "Content types to exclude (canonical values: \"test\", \"generated\", \"dependency\")"
           },
           "exclude_patterns": {
             "type": "array",
@@ -14049,7 +14098,7 @@
               "string",
               "null"
             ],
-            "description": "Query intent override (\"semantic\", \"keyword\", \"hybrid\", \"entity\").\nEmpty means auto-detect."
+            "description": "Intent hint (\"semantic\", \"keyword\", \"hybrid\", \"entity\") that only adjusts\nfusion weights when the server enables intent-based weights; it does not\nchange which recall channels run. `None` means auto-detect."
           },
           "query_type": {
             "type": "string"
@@ -14062,7 +14111,8 @@
             "description": "Per-request rerank max candidates override",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SearchResponse": {
         "type": "object",
@@ -14155,7 +14205,7 @@
           },
           "total": {
             "type": "integer",
-            "description": "Total hits before limiting.",
+            "description": "Number of final hits in this result set after fusion and limiting.\nPrefer `returned` when checking how many items this page contains.",
             "minimum": 0
           }
         }
@@ -14205,7 +14255,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Primary matched entity name (at most one element); `entity_ids` lists\nall contributing entity IDs and may be longer than `entity_names`."
           },
           "entity_scores": {
             "type": "array",
@@ -14604,7 +14655,8 @@
             "format": "float",
             "description": "Weight applied to this sub-query's candidate scores before the\ncross-query merge (`score *= weight`, then scores are clamped to the\nshared `[0, 1]` evidence domain). Must be finite and in `(0, 1]`."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SubQueryStatDto": {
         "type": "object",

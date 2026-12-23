@@ -2,31 +2,22 @@
 //!
 //! Handles read-only operations for project information.
 
-use axum::extract::{Path, State};
-
+use crate::api::extract::Path;
 use crate::api::response::ApiResult;
+use axum::extract::State;
 use cce_api::models::{ErrorResponse, ProjectDetailResponse, ProjectListResponse};
 use cce_server_shared::services::project::{ProjectServiceError, get_project, list_projects};
-use cce_types::error_codes;
 
 /// Map a project service failure onto the HTTP error shape.
 fn project_error(error: ProjectServiceError) -> ErrorResponse {
     match error {
         ProjectServiceError::MetadataUnavailable => {
-            ErrorResponse::new(error_codes::STORAGE_ERROR, "Metadata store not initialized")
+            ErrorResponse::new(error.error_code(), "Metadata store not initialized")
         }
         ProjectServiceError::NotFound(_) => {
-            ErrorResponse::new(error_codes::ENTITY_NOT_FOUND, "Project does not exist")
+            ErrorResponse::new(error.error_code(), "Project does not exist")
         }
-        ProjectServiceError::Invalid(message) => {
-            ErrorResponse::new(error_codes::INVALID_INPUT, message)
-        }
-        ProjectServiceError::Conflict(message) => {
-            ErrorResponse::new(error_codes::CONFLICT, message)
-        }
-        ProjectServiceError::Storage(message) => {
-            ErrorResponse::new(error_codes::STORAGE_ERROR, message)
-        }
+        _ => ErrorResponse::new(error.error_code(), error.to_string()),
     }
 }
 

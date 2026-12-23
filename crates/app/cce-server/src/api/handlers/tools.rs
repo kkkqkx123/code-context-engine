@@ -118,7 +118,35 @@ pub(crate) fn diagnose_result_from_view(
 }
 
 fn symbol_kind_name(kind: cce_orchestrator::SymbolKind) -> String {
-    format!("{kind:?}")
+    use cce_orchestrator::SymbolKind as K;
+    match kind {
+        K::File => "file",
+        K::Module => "module",
+        K::Namespace => "namespace",
+        K::Package => "package",
+        K::Class => "class",
+        K::Method => "method",
+        K::Property => "property",
+        K::Field => "field",
+        K::Constructor => "constructor",
+        K::Enum => "enum",
+        K::Interface => "interface",
+        K::Function => "function",
+        K::Variable => "variable",
+        K::Constant => "constant",
+        K::String => "string",
+        K::Number => "number",
+        K::Boolean => "boolean",
+        K::Array => "array",
+        K::Object => "object",
+        K::Key => "key",
+        K::Null => "null",
+        K::EnumMember => "enum_member",
+        K::Struct => "struct",
+        K::Event => "event",
+        K::Operator => "operator",
+    }
+    .to_string()
 }
 
 fn reference_location_from_orch(
@@ -175,14 +203,16 @@ fn symbol_info_from_orch(value: cce_orchestrator::SymbolInfo) -> cce_api::models
 
 pub(crate) fn find_refs_result_from_orch(
     response: cce_orchestrator::FindReferencesResponse,
-) -> cce_api::models::FindReferencesResult {
+) -> cce_api::models::FindReferencesResponse {
     let cce_orchestrator::FindReferencesResponse {
         symbol,
         total_count,
         file_count,
         references,
     } = response;
-    cce_api::models::FindReferencesResult {
+    cce_api::models::FindReferencesResponse {
+        success: true,
+        relation_info: None,
         symbol,
         total_count,
         file_count,
@@ -209,13 +239,15 @@ pub(crate) fn find_refs_result_from_orch(
 
 pub(crate) fn get_symbols_result_from_orch(
     response: cce_orchestrator::GetSymbolsResponse,
-) -> cce_api::models::GetSymbolsResult {
+) -> cce_api::models::GetSymbolsResponse {
     let cce_orchestrator::GetSymbolsResponse {
         results,
         success_count,
         fail_count,
     } = response;
-    cce_api::models::GetSymbolsResult {
+    cce_api::models::GetSymbolsResponse {
+        success: true,
+        relation_info: None,
         results: results
             .into_iter()
             .map(|entry| {
@@ -243,12 +275,14 @@ pub(crate) fn get_symbols_result_from_orch(
 
 pub(crate) fn goto_definition_result_from_orch(
     response: cce_orchestrator::GotoDefinitionResponse,
-) -> cce_api::models::GotoDefinitionResult {
+) -> cce_api::models::GotoDefinitionResponse {
     let cce_orchestrator::GotoDefinitionResponse {
         symbol,
         definitions,
     } = response;
-    cce_api::models::GotoDefinitionResult {
+    cce_api::models::GotoDefinitionResponse {
+        success: true,
+        relation_info: None,
         symbol,
         definitions: definitions
             .into_iter()

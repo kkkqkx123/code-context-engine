@@ -12,6 +12,17 @@ pub enum SearchServiceError {
     /// A wire value failed to parse (query type, category, intent, ...).
     #[error("invalid query: {0}")]
     InvalidInput(String),
+    /// A malformed query request (empty text or missing sub-queries).
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+    /// Project selector failed validation or lookup.
+    #[error("{message}")]
+    ProjectRequest {
+        /// Wire error code chosen from the project service error.
+        code: &'static str,
+        /// Human-readable failure description.
+        message: String,
+    },
     /// The project entry could not be loaded.
     #[error("failed to load project config: {0}")]
     Project(String),
@@ -31,7 +42,9 @@ impl SearchServiceError {
     pub fn error_code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => cce_types::error_codes::INVALID_INPUT,
-            Self::Project(_) => cce_types::error_codes::ENTITY_NOT_FOUND,
+            Self::InvalidRequest(_) => cce_types::error_codes::INVALID_REQUEST,
+            Self::ProjectRequest { code, .. } => code,
+            Self::Project(_) => cce_types::error_codes::SERVICE_UNAVAILABLE,
             Self::Execution(_) => cce_types::error_codes::QUERY_ERROR,
         }
     }

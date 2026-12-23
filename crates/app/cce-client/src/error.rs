@@ -42,6 +42,8 @@ pub enum ClientError {
         /// Response status, absent when no response was received.
         status: Option<u16>,
         detail: String,
+        /// Server error code when a retryable HTTP status carried a JSON envelope.
+        code: Option<String>,
     },
     /// The server rejected the credentials (401/403).
     Unauthorized {
@@ -65,7 +67,11 @@ pub enum ClientError {
         /// answer ("pass one of the candidate stable IDs") impossible to act
         /// on: the ids were inside a sentence. Keeping it separate lets a
         /// caller render the candidates without re-parsing prose.
-        details: Option<String>,
+        details: Option<serde_json::Value>,
+        /// Offending request field reported by the server.
+        field: Option<String>,
+        /// Actionable remediation hint reported by the server.
+        hint: Option<String>,
     },
     /// A 2xx response whose body does not match the declared response type.
     Protocol {
@@ -86,12 +92,17 @@ impl fmt::Display for ClientError {
                 path,
                 status,
                 detail,
+                code,
             } => {
                 write!(f, "{method} {path} unavailable")?;
                 if let Some(status) = status {
                     write!(f, " with {status}")?;
                 }
-                write!(f, ": {detail}")
+                write!(f, ": {detail}")?;
+                match code {
+                    Some(code) => write!(f, " [{code}]"),
+                    None => Ok(()),
+                }
             }
             ClientError::Unauthorized {
                 method,
@@ -107,12 +118,20 @@ impl fmt::Display for ClientError {
                 code,
                 message,
                 details,
+                field,
+                hint,
             } => {
                 write_failure(f, "rejected", method, path, *status, code, message)?;
-                match details {
-                    Some(details) if !details.is_empty() => write!(f, " ({details})"),
-                    _ => Ok(()),
+                if let Some(field) = field {
+                    write!(f, " (field: {field})")?;
                 }
+                if let Some(details) = details {
+                    write!(f, " ({details})")?;
+                }
+                if let Some(hint) = hint {
+                    write!(f, " [{hint}]")?;
+                }
+                Ok(())
             }
             ClientError::Protocol {
                 method,
@@ -164,9 +183,9 @@ impl ClientError {
     /// Server error code when the failure body carried one.
     pub fn code(&self) -> Option<&str> {
         match self {
-            ClientError::Unauthorized { code, .. } | ClientError::Rejected { code, .. } => {
-                code.as_deref()
-            }
+            ClientError::Unavailable { code, .. }
+            | ClientError::Unauthorized { code, .. }
+            | ClientError::Rejected { code, .. } => code.as_deref(),
             _ => None,
         }
     }
@@ -180,13 +199,29 @@ impl ClientError {
         let Some(details) = self.details() else {
             return Vec::new();
         };
-        serde_json::from_str::<Vec<SymbolCandidate>>(details).unwrap_or_default()
+        serde_json::from_value(details.clone()).unwrap_or_default()
     }
 
     /// Structured detail the server attached, when it sent one.
-    pub fn details(&self) -> Option<&str> {
+    pub fn details(&self) -> Option<&serde_json::Value> {
         match self {
-            ClientError::Rejected { details, .. } => details.as_deref(),
+            ClientError::Rejected { details, .. } => details.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Offending request field reported by the server.
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            ClientError::Rejected { field, .. } => field.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Remediation hint reported by the server.
+    pub fn hint(&self) -> Option<&str> {
+        match self {
+            ClientError::Rejected { hint, .. } => hint.as_deref(),
             _ => None,
         }
     }
@@ -210,7 +245,7 @@ impl ClientError {
         status: u16,
         body: &str,
     ) -> ClientError {
-        let (code, message, details) = parse_error_body(body);
+        let (code, message, details, field, hint) = parse_error_body(body);
         match status {
             401 | 403 => ClientError::Unauthorized {
                 method,
@@ -223,10 +258,8 @@ impl ClientError {
                 method,
                 path: path.to_string(),
                 status: Some(status),
-                detail: match code {
-                    Some(code) => format!("{code}: {message}"),
-                    None => message,
-                },
+                detail: message,
+                code,
             },
             _ => ClientError::Rejected {
                 method,
@@ -235,29 +268,37 @@ impl ClientError {
                 code,
                 message,
                 details,
+                field,
+                hint,
             },
         }
     }
 }
 
-/// Extract the server error code, message and details from a body.
-///
-/// Bodies that are not the contract error envelope stay as raw text so the
-/// detail is never silently dropped. `details` is kept apart from `message`
-/// because callers act on it: an ambiguous-symbol answer carries the candidate
-/// ids there.
-fn parse_error_body(body: &str) -> (Option<String>, String, Option<String>) {
+#[allow(clippy::type_complexity)]
+fn parse_error_body(
+    body: &str,
+) -> (
+    Option<String>,
+    String,
+    Option<serde_json::Value>,
+    Option<String>,
+    Option<String>,
+) {
     match serde_json::from_str::<ErrorResponse>(body) {
-        Ok(error) => {
-            let details = error.error.details.filter(|details| !details.is_empty());
-            (Some(error.error.code), error.error.message, details)
-        }
+        Ok(error) => (
+            Some(error.error.code),
+            error.error.message,
+            error.error.details,
+            error.error.field,
+            error.error.hint,
+        ),
         Err(_) => {
             let trimmed = body.trim();
             if trimmed.is_empty() {
-                (None, "empty response body".to_string(), None)
+                (None, "empty response body".to_string(), None, None, None)
             } else {
-                (None, trimmed.to_string(), None)
+                (None, trimmed.to_string(), None, None, None)
             }
         }
     }
@@ -314,7 +355,7 @@ mod tests {
             "error": {
                 "code": "AMBIGUOUS_SYMBOL",
                 "message": "3 entities match",
-                "details": "[{\"stable_id\":\"sym_a\",\"file_path\":\"a.rs\",\"scoped_name\":\"a::run\",\"kind\":\"function\"}]",
+                "details": [{"stable_id":"sym_a","file_path":"a.rs","scoped_name":"a::run","kind":"function"}],
             },
         })
         .to_string();
@@ -326,7 +367,11 @@ mod tests {
             panic!("expected a rejection");
         };
         assert_eq!(message, "3 entities match");
-        assert!(details.as_deref().is_some_and(|d| d.contains("sym_a")));
+        assert!(
+            details
+                .as_ref()
+                .is_some_and(|d| d.to_string().contains("sym_a"))
+        );
         let candidates = error.symbol_candidates();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].stable_id, "sym_a");
@@ -345,7 +390,10 @@ mod tests {
         })
         .to_string();
         let error = ClientError::from_failure(ApiMethod::Post, "/api/graph/ego", 404, &plain);
-        assert_eq!(error.details(), Some("Seed must be a stable symbol ID"));
+        assert_eq!(
+            error.details(),
+            Some(&serde_json::json!("Seed must be a stable symbol ID"))
+        );
         assert!(error.symbol_candidates().is_empty());
     }
 

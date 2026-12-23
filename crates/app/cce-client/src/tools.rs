@@ -3,10 +3,9 @@
 
 use cce_api::models::{
     BatchCompressRequest, BatchCompressResponse, BatchFoldRequest, BatchFoldResponse,
-    CompressApiResponse, CompressRequest, DiagnoseApiResponse, DiagnoseRequest,
-    FindReferencesRequest, FindReferencesResponse, FoldRequest, FoldResponse, GetSymbolsRequest,
-    GetSymbolsResponse, GotoDefinitionRequest, GotoDefinitionResponse, KeywordSearchApiResponse,
-    KeywordSearchRequest,
+    CompressRequest, CompressResult, DiagnoseRequest, DiagnoseResult, FindReferencesRequest,
+    FindReferencesResponse, FoldRequest, FoldResponse, GetSymbolsRequest, GetSymbolsResponse,
+    GotoDefinitionRequest, GotoDefinitionResponse, KeywordSearchRequest, KeywordSearchResult,
 };
 use cce_api::paths;
 
@@ -15,10 +14,7 @@ use crate::transport::{Client, INTERACTIVE_BUDGET};
 
 impl Client {
     /// Semantic text of one file.
-    pub async fn compress(
-        &self,
-        request: &CompressRequest,
-    ) -> Result<CompressApiResponse, ClientError> {
+    pub async fn compress(&self, request: &CompressRequest) -> Result<CompressResult, ClientError> {
         self.post_json(
             paths::TOOLS_COMPRESS.to_string(),
             request,
@@ -41,10 +37,7 @@ impl Client {
     }
 
     /// Syntax and semantic diagnostics for a code snippet.
-    pub async fn diagnose(
-        &self,
-        request: &DiagnoseRequest,
-    ) -> Result<DiagnoseApiResponse, ClientError> {
+    pub async fn diagnose(&self, request: &DiagnoseRequest) -> Result<DiagnoseResult, ClientError> {
         self.post_json(
             paths::TOOLS_DIAGNOSE.to_string(),
             request,
@@ -76,7 +69,7 @@ impl Client {
     pub async fn keyword_search(
         &self,
         request: &KeywordSearchRequest,
-    ) -> Result<KeywordSearchApiResponse, ClientError> {
+    ) -> Result<KeywordSearchResult, ClientError> {
         self.post_json(
             paths::TOOLS_KEYWORD_SEARCH.to_string(),
             request,

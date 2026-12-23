@@ -18,7 +18,7 @@ pub async fn classification_relation_details(
     project_id: i64,
     category: ClassificationCategory,
     limit: usize,
-) -> Result<Vec<cce_api::models::ClassificationRelation>, RelationServiceError> {
+) -> Result<(Vec<cce_api::models::ClassificationRelation>, i64), RelationServiceError> {
     let access = relation_access(state, project_id).await?;
     let probe = category.into_probe();
     let relations = access
@@ -65,7 +65,7 @@ pub async fn classification_relation_details(
             }
         })
         .collect();
-    Ok(details)
+    Ok((details, access.snapshot.relation_epoch))
 }
 
 /// Counts of resolved relations grouped by external classification.
@@ -89,7 +89,11 @@ pub async fn classification_stats(
             (label.label().to_string(), count)
         })
         .collect();
-    Ok(ClassificationStats { stats, total })
+    Ok(ClassificationStats {
+        stats,
+        total,
+        relation_epoch: access.snapshot.relation_epoch,
+    })
 }
 
 /// Entity and relation counts of the project's most recent relation snapshot.
@@ -174,4 +178,26 @@ pub(crate) fn describe_edge(snapshot: &PublishedSnapshot, relation: ResolvedRela
         is_external: relation.is_external,
         start_line: relation.span.start_position.row as u32,
     }
+}
+
+/// Resolve symbol-key stable IDs for metadata entity ids from the relation snapshot.
+///
+/// Returns an empty map when the relation snapshot is unavailable so callers can
+/// omit the optional field instead of inventing a placeholder identifier.
+pub async fn stable_symbol_ids(
+    state: &SharedContext,
+    project_id: i64,
+    entity_ids: &[i64],
+) -> std::collections::HashMap<i64, String> {
+    let Ok(access) = relation_access(state, project_id).await else {
+        return std::collections::HashMap::new();
+    };
+    entity_ids
+        .iter()
+        .filter(|id| **id >= 0)
+        .filter_map(|id| {
+            let entity_id = EntityId(*id as u64);
+            stable_id(access.snapshot.index.as_ref(), entity_id).map(|sid| (*id, sid))
+        })
+        .collect()
 }

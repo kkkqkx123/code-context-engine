@@ -57,7 +57,12 @@ impl EntityView {
         }
     }
 
-    pub(crate) fn number(&self, input: &Entity<InputState>, fallback: usize, cx: &Context<Self>) -> usize {
+    pub(crate) fn number(
+        &self,
+        input: &Entity<InputState>,
+        fallback: usize,
+        cx: &Context<Self>,
+    ) -> usize {
         input
             .read(cx)
             .value()
@@ -201,8 +206,7 @@ impl EntityView {
             }
             1 => {
                 let filter = self.filter(cx);
-                let task =
-                    entity_service::calls(cx, client, project_id, symbol, depth, limit, filter);
+                let task = entity_service::calls(cx, client, project_id, symbol, limit, filter);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.finish(outcome.map(EntityAnswer::Calls), cx);
                     cx.notify();
@@ -210,8 +214,7 @@ impl EntityView {
             }
             2 => {
                 let filter = self.filter(cx);
-                let task =
-                    entity_service::callers(cx, client, project_id, symbol, depth, limit, filter);
+                let task = entity_service::callers(cx, client, project_id, symbol, limit, filter);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.finish(outcome.map(EntityAnswer::Callers), cx);
                     cx.notify();
