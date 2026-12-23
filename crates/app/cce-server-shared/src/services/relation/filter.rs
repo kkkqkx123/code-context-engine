@@ -3,6 +3,9 @@
 use std::sync::Arc;
 
 use cce_orchestrator::query::{RelationQueryOptions, RelationSearcher};
+use cce_types::RelationType;
+
+use super::error::RelationServiceError;
 
 use crate::runtime::{PublishedSnapshot, RelationRuntime};
 
@@ -55,6 +58,22 @@ impl RelationFilterSpec {
                 .with_limit(limit),
         )
     }
+}
+
+/// Reject relation domain labels outside the closed vocabulary.
+///
+/// An unknown label would otherwise match nothing and masquerade as an empty
+/// result, hiding a caller typo.
+pub(crate) fn validate_relation_domains(domains: &[String]) -> Result<(), RelationServiceError> {
+    for domain in domains {
+        if !RelationType::is_known_domain(domain) {
+            return Err(RelationServiceError::InvalidInput(format!(
+                "unknown relation domain '{domain}'; valid domains: {}",
+                RelationType::DOMAINS.join(", ")
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Split a comma-separated parameter value into trimmed non-empty items.

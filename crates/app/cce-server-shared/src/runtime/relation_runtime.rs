@@ -653,6 +653,31 @@ pub struct RelationCapabilityInfo {
     pub rebuild_required: bool,
 }
 
+impl From<&RelationCapabilityInfo> for cce_api::models::RelationCapabilityInfo {
+    fn from(info: &RelationCapabilityInfo) -> Self {
+        Self {
+            enabled: info.enabled,
+            available: info.available,
+            state: format!("{:?}", info.state),
+            relation_epoch: info.relation_epoch,
+            relation_rebuilding: info.relation_rebuilding,
+            entity_count: info.entity_count,
+            relation_count: info.relation_count,
+            integrity: info.integrity.map(|i| format!("{:?}", i)),
+            last_error: info.last_error.clone(),
+            failure_count: info.failure_count,
+            stale: info.stale,
+            stale_reason: info.stale_reason.clone(),
+            last_successful_epoch: info.last_successful_epoch,
+            pending_operation_id: info.pending_operation_id.clone(),
+            active_epoch: info.active_epoch,
+            runtime_epoch: info.runtime_epoch,
+            snapshot_integrity: info.snapshot_integrity.map(|i| format!("{:?}", i)),
+            rebuild_required: info.rebuild_required,
+        }
+    }
+}
+
 impl RelationCapabilityInfo {
     /// Convert to JSON-serializable map for API responses
     pub fn to_json_map(&self) -> serde_json::Value {

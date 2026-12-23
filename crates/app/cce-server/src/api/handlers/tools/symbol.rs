@@ -5,32 +5,35 @@
 //! - Get all symbols in a file
 //! - Jump to the definition of a symbol
 //!
-//! Responses use the shared cce-api wire models: the orchestrator result is
-//! carried in the `result` field and `relation_info` reports the relation
-//! capability state, keeping the response shape consistent with the frontend.
+//! Successes carry the result in the `result` field plus `relation_info`;
+//! failures use the shared error envelope so availability and execution
+//! failures classify identically to the graph endpoints.
 
 use axum::{Json, extract::State};
 
 use super::{
     find_refs_result_from_orch, get_symbols_result_from_orch, goto_definition_result_from_orch,
 };
+use cce_api::models::ErrorResponse;
 use cce_server_shared::services::tools;
 use cce_server_shared::services::tools::ToolAnswer;
 
 use crate::api::SharedContext;
+use crate::api::response::{ApiResult, convert_relation_info};
 
-/// Map a tool answer onto one of the wire response envelopes.
-pub(crate) fn answer_fields<T, U>(
+/// Map a tool answer onto either the mapped payload with its capability map
+/// or the shared error envelope.
+fn resolve_answer<T, U>(
     answer: ToolAnswer<T>,
     map: impl FnOnce(T) -> U,
-) -> (bool, Option<U>, Option<String>, Option<serde_json::Value>) {
+) -> Result<(U, Option<serde_json::Value>), ErrorResponse> {
     let ToolAnswer {
         result,
         relation_info,
     } = answer;
     match result {
-        Ok(value) => (true, Some(map(value)), None, relation_info),
-        Err(error) => (false, None, Some(error), relation_info),
+        Ok(value) => Ok((map(value), relation_info)),
+        Err(failure) => Err(ErrorResponse::new(failure.code, failure.message)),
     }
 }
 
@@ -47,13 +50,16 @@ pub(crate) fn answer_fields<T, U>(
     post, path = "/api/tools/references", tag = "Tools",
     request_body = cce_api::models::FindReferencesRequest,
     responses(
-        (status = 200, body = cce_api::models::FindReferencesResponse, description = "References result, errors reported in-band")
+        (status = 200, body = cce_api::models::FindReferencesResponse, description = "References result"),
+        (status = 400, body = ErrorResponse, description = "Invalid request"),
+        (status = 502, body = ErrorResponse, description = "References execution failed"),
+        (status = 503, body = ErrorResponse, description = "Relation index unavailable")
     )
 )]
 pub async fn handle_find_references(
     State(state): State<SharedContext>,
     Json(request): Json<cce_api::models::FindReferencesRequest>,
-) -> Json<cce_api::models::FindReferencesResponse> {
+) -> ApiResult<cce_api::models::FindReferencesResponse> {
     let answer = tools::find_references(
         &state,
         request.project_id,
@@ -68,13 +74,18 @@ pub async fn handle_find_references(
         },
     )
     .await;
-    let (success, result, error, relation_info) = answer_fields(answer, find_refs_result_from_orch);
-    Json(cce_api::models::FindReferencesResponse {
-        success,
-        result,
-        error,
-        relation_info,
-    })
+    match resolve_answer(answer, find_refs_result_from_orch) {
+        Ok((result, relation_info)) => match convert_relation_info(relation_info) {
+            Ok(relation_info) => ApiResult::Success(cce_api::models::FindReferencesResponse {
+                success: true,
+                result: Some(result),
+                error: None,
+                relation_info,
+            }),
+            Err(error) => ApiResult::Error(error),
+        },
+        Err(error) => ApiResult::Error(error),
+    }
 }
 
 // ============================================================================
@@ -90,13 +101,16 @@ pub async fn handle_find_references(
     post, path = "/api/tools/symbols", tag = "Tools",
     request_body = cce_api::models::GetSymbolsRequest,
     responses(
-        (status = 200, body = cce_api::models::GetSymbolsResponse, description = "Symbols result, errors reported in-band")
+        (status = 200, body = cce_api::models::GetSymbolsResponse, description = "Symbols result"),
+        (status = 400, body = ErrorResponse, description = "Invalid request"),
+        (status = 502, body = ErrorResponse, description = "Symbols execution failed"),
+        (status = 503, body = ErrorResponse, description = "Relation index unavailable")
     )
 )]
 pub async fn handle_get_symbols(
     State(state): State<SharedContext>,
     Json(request): Json<cce_api::models::GetSymbolsRequest>,
-) -> Json<cce_api::models::GetSymbolsResponse> {
+) -> ApiResult<cce_api::models::GetSymbolsResponse> {
     let answer = tools::get_symbols(
         &state,
         request.project_id,
@@ -105,14 +119,18 @@ pub async fn handle_get_symbols(
         },
     )
     .await;
-    let (success, result, error, relation_info) =
-        answer_fields(answer, get_symbols_result_from_orch);
-    Json(cce_api::models::GetSymbolsResponse {
-        success,
-        result,
-        error,
-        relation_info,
-    })
+    match resolve_answer(answer, get_symbols_result_from_orch) {
+        Ok((result, relation_info)) => match convert_relation_info(relation_info) {
+            Ok(relation_info) => ApiResult::Success(cce_api::models::GetSymbolsResponse {
+                success: true,
+                result: Some(result),
+                error: None,
+                relation_info,
+            }),
+            Err(error) => ApiResult::Error(error),
+        },
+        Err(error) => ApiResult::Error(error),
+    }
 }
 
 // ============================================================================
@@ -128,13 +146,16 @@ pub async fn handle_get_symbols(
     post, path = "/api/tools/definition", tag = "Tools",
     request_body = cce_api::models::GotoDefinitionRequest,
     responses(
-        (status = 200, body = cce_api::models::GotoDefinitionResponse, description = "Definition result, errors reported in-band")
+        (status = 200, body = cce_api::models::GotoDefinitionResponse, description = "Definition result"),
+        (status = 400, body = ErrorResponse, description = "Invalid request"),
+        (status = 502, body = ErrorResponse, description = "Definition execution failed"),
+        (status = 503, body = ErrorResponse, description = "Relation index unavailable")
     )
 )]
 pub async fn handle_goto_definition(
     State(state): State<SharedContext>,
     Json(request): Json<cce_api::models::GotoDefinitionRequest>,
-) -> Json<cce_api::models::GotoDefinitionResponse> {
+) -> ApiResult<cce_api::models::GotoDefinitionResponse> {
     let answer = tools::goto_definition(
         &state,
         request.project_id,
@@ -147,12 +168,16 @@ pub async fn handle_goto_definition(
         },
     )
     .await;
-    let (success, result, error, relation_info) =
-        answer_fields(answer, goto_definition_result_from_orch);
-    Json(cce_api::models::GotoDefinitionResponse {
-        success,
-        result,
-        error,
-        relation_info,
-    })
+    match resolve_answer(answer, goto_definition_result_from_orch) {
+        Ok((result, relation_info)) => match convert_relation_info(relation_info) {
+            Ok(relation_info) => ApiResult::Success(cce_api::models::GotoDefinitionResponse {
+                success: true,
+                result: Some(result),
+                error: None,
+                relation_info,
+            }),
+            Err(error) => ApiResult::Error(error),
+        },
+        Err(error) => ApiResult::Error(error),
+    }
 }

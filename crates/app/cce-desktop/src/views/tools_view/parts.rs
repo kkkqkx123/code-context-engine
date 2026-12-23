@@ -187,7 +187,7 @@ impl ToolsView {
                 }
                 surface(cx)
                     .child(hint(
-                        SharedString::from(format!("{} {}", result.total, t("tools.hits", locale))),
+                        SharedString::from(format!("{} {}", result.returned, t("tools.hits", locale))),
                         cx,
                     ))
                     .child(data_grid(PanelKind::Tools, &columns, &rows, &mut *cx))

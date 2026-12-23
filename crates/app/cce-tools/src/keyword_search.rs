@@ -231,17 +231,17 @@ where
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        let total = keyword_results.len();
+        let returned = keyword_results.len();
 
         tracing::trace!(
             "Keyword search '{}' — {} results with source snippets",
             request.query,
-            total
+            returned
         );
 
         Ok(KeywordSearchResponse {
             query: request.query,
-            total,
+            returned,
             results: keyword_results,
         })
     }

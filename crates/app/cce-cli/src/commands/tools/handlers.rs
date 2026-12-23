@@ -315,7 +315,7 @@ pub async fn execute_keyword_search_with_client(
     let response = client.keyword_search(&request).await?;
 
     if let (true, Some(result)) = (response.success, response.result) {
-        print_success(&format!("Found {} results", result.total));
+        print_success(&format!("Found {} results", result.returned));
         println!();
 
         if result.results.is_empty() {

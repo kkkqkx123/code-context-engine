@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+use super::response::RelationCapabilityInfo;
 use utoipa::{IntoParams, ToSchema};
 
 /// Default page size for contract listings.
@@ -140,7 +142,7 @@ pub struct GraphContractNodesResponse {
     /// Matching nodes before pagination.
     pub total_nodes: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Contract neighborhood response.
@@ -154,7 +156,7 @@ pub struct GraphContractNeighborhoodResponse {
     /// Whether the per-direction edge limit dropped any edge.
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Contract impact response.
@@ -168,7 +170,7 @@ pub struct GraphContractImpactResponse {
     /// Whether the node budget stopped the walk early.
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Unresolved reference listing response.
@@ -179,5 +181,5 @@ pub struct GraphContractUnresolvedResponse {
     pub unresolved: Vec<ContractUnresolved>,
     pub total: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }

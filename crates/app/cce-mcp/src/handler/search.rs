@@ -199,6 +199,29 @@ pub struct KeywordSearchArgs {
 }
 
 /// Run a hybrid search tool call.
+/// Reject tuning values outside the range the HTTP surface accepts.
+fn validate_tuning(
+    tool: &str,
+    min_score: Option<f32>,
+    rerank_max_candidates: Option<usize>,
+) -> Result<(), CallToolResult> {
+    if let Some(score) = min_score
+        && (!score.is_finite() || !(0.0..=1.0).contains(&score))
+    {
+        return Err(tool_failure(
+            error_codes::INVALID_INPUT,
+            format!("{tool} failed: min_score must be finite and in [0, 1]"),
+        ));
+    }
+    if rerank_max_candidates == Some(0) {
+        return Err(tool_failure(
+            error_codes::INVALID_INPUT,
+            format!("{tool} failed: rerank_max_candidates must be at least 1"),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn search(
     state: &Arc<SharedContext>,
     args: SearchArgs,
@@ -207,6 +230,9 @@ pub async fn search(
     // service together with the HTTP surface, so both transports observe
     // the same runtime parameters and expansion behavior. Items reuse the
     // shared API DTO shape instead of a parallel MCP-only mapping.
+    if let Err(failure) = validate_tuning("search", args.min_score, args.rerank_max_candidates) {
+        return Ok(failure);
+    }
     let service = SearchService::new(state);
     let sources = match SearchService::parse_search_sources(
         args.query_type.as_deref().unwrap_or("hybrid"),
@@ -287,6 +313,7 @@ pub async fn search(
         Ok(outcome) => Ok(CallToolResult::success(vec![ContentBlock::text(
             json!({
                 "total": outcome.total,
+                "returned": outcome.items.len(),
                 "elapsed_ms": outcome.elapsed_ms,
                 "sources": outcome.sources,
                 "failed_sub_queries": outcome.failed_sub_queries,
@@ -303,7 +330,7 @@ pub async fn search(
             .to_string(),
         )])),
         Err(error) => Ok(tool_failure(
-            error_codes::QUERY_ERROR,
+            error.error_code(),
             format!("search failed: {error}"),
         )),
     }
@@ -328,6 +355,14 @@ pub async fn aggregated_search(
         ))
     };
 
+    if let Err(failure) = validate_tuning(
+        "aggregated_search",
+        args.min_score,
+        args.rerank_max_candidates,
+    ) {
+        return Ok(failure);
+    }
+
     let mut sub_queries = Vec::with_capacity(args.sub_queries.len());
     for sub in &args.sub_queries {
         if sub.text.trim().is_empty() {
@@ -340,10 +375,17 @@ pub async fn aggregated_search(
             Ok(sources) => sources,
             Err(error) => return fail(error.to_string()),
         };
+        let weight = sub.weight.unwrap_or(1.0);
+        if !weight.is_finite() || weight <= 0.0 || weight > 1.0 {
+            return fail(format!(
+                "invalid weight in sub-query '{}': must be finite and in (0, 1]",
+                sub.text
+            ));
+        }
         sub_queries.push(SubQuerySpec {
             text: sub.text.clone(),
             sources,
-            weight: sub.weight.unwrap_or(1.0),
+            weight,
         });
     }
     let mut exclude_content_types = Vec::new();
@@ -397,6 +439,7 @@ pub async fn aggregated_search(
         Ok(outcome) => Ok(CallToolResult::success(vec![ContentBlock::text(
             json!({
                 "total": outcome.total,
+                "returned": outcome.items.len(),
                 "elapsed_ms": outcome.elapsed_ms,
                 "sources": outcome.sources,
                 "failed_sub_queries": outcome.failed_sub_queries,
@@ -414,7 +457,7 @@ pub async fn aggregated_search(
             .to_string(),
         )])),
         Err(error) => Ok(tool_failure(
-            error_codes::QUERY_ERROR,
+            error.error_code(),
             format!("aggregated_search failed: {error}"),
         )),
     }
@@ -474,7 +517,7 @@ pub async fn file_search(
     match service.run_file_search(args.project_id, spec).await {
         Ok(outcome) => Ok(CallToolResult::success(vec![ContentBlock::text(
             json!({
-                "total": outcome.total,
+                "returned": outcome.total,
                 "items": outcome.items.iter().map(|item| json!({
                     "path": item.path,
                     "size_bytes": item.size_bytes,
@@ -484,7 +527,7 @@ pub async fn file_search(
             .to_string(),
         )])),
         Err(error) => Ok(tool_failure(
-            error_codes::QUERY_ERROR,
+            error.error_code(),
             format!("file search failed: {error}"),
         )),
     }
@@ -495,13 +538,33 @@ pub async fn keyword_search(
     state: &Arc<SharedContext>,
     args: KeywordSearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
+    let top_n = args.top_n.unwrap_or(10);
+    if !(1..=100).contains(&top_n) {
+        return Ok(tool_failure(
+            error_codes::INVALID_INPUT,
+            format!("keyword_search failed: top_n must be in 1..=100, got {top_n}"),
+        ));
+    }
+    let operator = match args.term_operator.as_deref().map(str::trim) {
+        None | Some("") => KeywordOperator::Or,
+        Some(value) if value.eq_ignore_ascii_case("or") => KeywordOperator::Or,
+        Some(value) if value.eq_ignore_ascii_case("and") => KeywordOperator::And,
+        Some(other) => {
+            return Ok(tool_failure(
+                error_codes::INVALID_INPUT,
+                format!(
+                    "keyword_search failed: term_operator must be 'or' or 'and', got '{other}'"
+                ),
+            ));
+        }
+    };
     let spec = KeywordSpec {
         query: args.query.clone(),
-        top_n: args.top_n.unwrap_or(10),
+        top_n,
         project_id: args.project_id,
         epoch: None,
         offset: args.offset.unwrap_or(0),
-        operator: KeywordOperator::parse(args.term_operator.as_deref()),
+        operator,
     };
     match tools::keyword_search(state, spec).await {
         Ok(response) => {
@@ -523,7 +586,7 @@ pub async fn keyword_search(
             Ok(CallToolResult::success(vec![ContentBlock::text(
                 json!({
                     "query": response.query,
-                    "total": response.total,
+                    "returned": response.returned,
                     "results": results,
                 })
                 .to_string(),

@@ -44,22 +44,22 @@ fn edge_node(edge: &CallEdge, callers: bool) -> CallChainNode {
             function_id: entity.stable_id.clone(),
             function_name: entity.name.clone(),
             file_path: entity.file_path.clone(),
-            depth: 0,
+            depth: 1,
             relation_type: edge.relation_type.clone(),
-            call_line: None,
+            call_line: Some(edge.start_line as usize + 1),
         },
         None => CallChainNode {
             function_id: format!("external:{}", edge.target_name),
             function_name: edge.target_name.clone(),
             file_path: "Unknown".to_string(),
-            depth: 0,
+            depth: 1,
             relation_type: edge.relation_type.clone(),
-            call_line: None,
+            call_line: Some(edge.start_line as usize + 1),
         },
     }
 }
 
-fn stamp_fields(stamp: RelationStamp) -> (i64, Option<serde_json::Value>) {
+fn stamp_fields(stamp: RelationStamp) -> (i64, Option<cce_api::models::RelationCapabilityInfo>) {
     (stamp.relation_epoch, stamp.stale)
 }
 

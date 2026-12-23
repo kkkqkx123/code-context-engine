@@ -3,6 +3,7 @@
 use super::access::*;
 use super::classification::*;
 use super::error::*;
+use super::filter::validate_relation_domains;
 use super::stats::*;
 use super::types::*;
 
@@ -29,6 +30,7 @@ pub async fn callees(
     seed: &str,
     options: &RelationQueryOptions,
 ) -> Result<CallEdges, RelationServiceError> {
+    validate_relation_domains(&options.relation_domains)?;
     let access = relation_access(state, project_id).await?;
     let entity_id = resolve_seed_in(&access.snapshot, seed)?;
     let filtered = access.searcher.filter_callees(entity_id, options);
@@ -54,6 +56,7 @@ pub async fn callers(
     seed: &str,
     options: &RelationQueryOptions,
 ) -> Result<CallEdges, RelationServiceError> {
+    validate_relation_domains(&options.relation_domains)?;
     let access = relation_access(state, project_id).await?;
     let entity_id = resolve_seed_in(&access.snapshot, seed)?;
     let filtered = access.searcher.filter_callers(entity_id, options);
@@ -83,6 +86,7 @@ pub async fn call_chain(
     direction: CallDirection,
     options: RelationQueryOptions,
 ) -> Result<CallChainPage, RelationServiceError> {
+    validate_relation_domains(&options.relation_domains)?;
     let access = relation_access(state, project_id).await?;
     let config = relation_config(state, project_id).await?;
     if !config.index.resolve_call_chains {

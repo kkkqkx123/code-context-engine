@@ -112,7 +112,7 @@ pub async fn file_outline(
                 payload.to_string(),
             )]))
         }
-        Err(message) => Ok(tool_failure(error_codes::QUERY_ERROR, message)),
+        Err(failure) => Ok(tool_failure(failure.code, failure.message)),
     }
 }
 

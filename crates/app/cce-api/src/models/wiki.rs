@@ -9,6 +9,8 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+use super::response::RelationCapabilityInfo;
 use utoipa::{IntoParams, ToSchema};
 
 /// Query parameters of the wiki context export.
@@ -295,7 +297,7 @@ pub struct WikiContextResponse {
     pub relation_epoch: i64,
     /// Staleness payload when the relation index is degraded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Baseline hashes for an incremental invalidation diff.
@@ -336,5 +338,5 @@ pub struct WikiDiffResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_relation_epoch: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }

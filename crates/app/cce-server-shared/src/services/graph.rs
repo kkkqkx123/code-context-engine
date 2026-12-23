@@ -16,7 +16,7 @@ use crate::context::SharedContext;
 
 use super::relation::{
     RelationServiceError, RelationStamp, entity_ref, relation_access, relation_config,
-    resolve_seed_in, stable_id,
+    resolve_seed_in, stable_id, validate_relation_domains,
 };
 
 /// Maximum number of seeds accepted by an explicit subgraph request.
@@ -272,6 +272,7 @@ pub async fn ego(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
+    validate_relation_domains(&filter.domains)?;
     let access = relation_access(state, project_id).await?;
     let max_depth = relation_config(state, project_id).await?.max_call_depth;
     let entity_id = resolve_seed_in(&access.snapshot, seed)?;
@@ -303,6 +304,7 @@ pub async fn path(
     max_depth: usize,
     filter: &GraphFilterSpec,
 ) -> Result<GraphPath, RelationServiceError> {
+    validate_relation_domains(&filter.domains)?;
     let access = relation_access(state, project_id).await?;
     let limit = relation_config(state, project_id).await?.max_call_depth;
     let start = resolve_seed_in(&access.snapshot, start_seed)?;
@@ -331,6 +333,7 @@ pub async fn subgraph(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
+    validate_relation_domains(&filter.domains)?;
     if seeds.is_empty() || seeds.len() > MAX_SUBGRAPH_IDS {
         return Err(RelationServiceError::InvalidInput(format!(
             "ids must list 1-{MAX_SUBGRAPH_IDS} stable symbol IDs"
@@ -361,6 +364,7 @@ pub async fn components(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<ComponentGroups, RelationServiceError> {
+    validate_relation_domains(&filter.domains)?;
     if page.limit == 0 || page.limit > MAX_COMPONENTS {
         return Err(RelationServiceError::InvalidInput(format!(
             "limit must be within 1-{MAX_COMPONENTS}"
@@ -403,6 +407,7 @@ pub async fn communities(
     page: GraphPageSpec,
     options: CommunityOptionsSpec,
 ) -> Result<CommunityGroups, RelationServiceError> {
+    validate_relation_domains(&filter.domains)?;
     if page.limit == 0 || page.limit > MAX_COMPONENTS {
         return Err(RelationServiceError::InvalidInput(format!(
             "limit must be within 1-{MAX_COMPONENTS}"
@@ -454,6 +459,7 @@ pub async fn export(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
+    validate_relation_domains(&filter.domains)?;
     if limit == 0 || limit > MAX_EXPORT_NODES {
         return Err(RelationServiceError::InvalidInput(format!(
             "limit must be within 1-{MAX_EXPORT_NODES}"

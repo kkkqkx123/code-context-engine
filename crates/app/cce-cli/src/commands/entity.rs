@@ -140,7 +140,7 @@ struct EntitySearchParams<'a> {
     query: &'a str,
     project_id: Option<i64>,
     project_path: Option<String>,
-    limit: i64,
+    limit: usize,
     kind: &'a Option<String>,
 }
 
@@ -193,22 +193,6 @@ async fn get_function(
         println!("  Signature:    {}", func.signature);
         println!("  File:         {}", func.file_path);
         println!("  Lines:        {}-{}", func.start_line, func.end_line);
-
-        if !func.parameters.is_empty() {
-            println!("  Parameters:");
-            for param in &func.parameters {
-                let type_str = param
-                    .type_name
-                    .as_ref()
-                    .map(|t| format!(": {}", t))
-                    .unwrap_or_default();
-                println!("    - {}{}", param.name, type_str);
-            }
-        }
-
-        if let Some(ref return_type) = func.return_type {
-            println!("  Return type:  {}", return_type);
-        }
 
         if let Some(ref doc) = func.doc_comment {
             println!("  Doc comment:  {}", truncate(doc, 80));
@@ -526,7 +510,7 @@ async fn search_entities(
     if matches!(format, crate::cli::OutputFormat::Json) {
         print_output(format, &response);
     } else if response.success {
-        print_success(&format!("Found {} entities", response.total));
+        print_success(&format!("Found {} entities", response.returned));
         println!();
 
         if response.items.is_empty() {
@@ -763,7 +747,7 @@ pub enum EntityCommands {
 
         /// Maximum number of results
         #[arg(short, long, default_value = "20")]
-        limit: i64,
+        limit: usize,
 
         /// Filter by entity kind (optional)
         #[arg(long)]

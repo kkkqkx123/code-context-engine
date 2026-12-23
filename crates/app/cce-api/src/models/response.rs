@@ -55,6 +55,51 @@ impl ErrorResponse {
     }
 }
 
+/// Relation capability state carried by relation queries when the served
+/// snapshot is stale. Mirrors the runtime capability info field for field;
+/// absent on a response means the snapshot was fresh at query time.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct RelationCapabilityInfo {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub relation_epoch: i64,
+    #[serde(default)]
+    pub relation_rebuilding: bool,
+    #[serde(default)]
+    pub entity_count: usize,
+    #[serde(default)]
+    pub relation_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub failure_count: u32,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<String>,
+    #[serde(default)]
+    pub last_successful_epoch: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_operation_id: Option<String>,
+    /// Canonical relation epoch active in storage.
+    #[serde(default)]
+    pub active_epoch: i64,
+    /// Relation epoch currently served by the runtime.
+    #[serde(default)]
+    pub runtime_epoch: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_integrity: Option<String>,
+    #[serde(default)]
+    pub rebuild_required: bool,
+}
+
 /// Error detail structure
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ErrorDetail {

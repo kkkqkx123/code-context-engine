@@ -5,6 +5,8 @@
 //! orchestrator graph service.
 
 use serde::{Deserialize, Serialize};
+
+use super::response::RelationCapabilityInfo;
 use utoipa::{IntoParams, ToSchema};
 
 /// Maximum length of a stable entity id accepted by graph endpoints.
@@ -313,7 +315,7 @@ pub struct GraphSubgraphResponse {
     #[serde(default)]
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Path response.
@@ -327,7 +329,7 @@ pub struct GraphPathResponse {
     #[serde(default)]
     pub edges: Vec<GraphEdge>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Connected components response (stable id groups).
@@ -340,7 +342,7 @@ pub struct GraphComponentsResponse {
     #[serde(default)]
     pub total_components: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Community query parameters.
@@ -389,7 +391,7 @@ pub struct GraphCommunitiesResponse {
     #[serde(default)]
     pub total_communities: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// File impact response.
@@ -404,7 +406,7 @@ pub struct GraphImpactResponse {
     pub indirect_dependents: Vec<String>,
     pub impact_score: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Entity impact response.
@@ -419,7 +421,7 @@ pub struct GraphEntityImpactResponse {
     pub indirect_dependents: Vec<String>,
     pub impact_score: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// One dependency cycle: the members in traversal order, last member calling
@@ -445,7 +447,7 @@ pub struct GraphCyclesResponse {
     #[serde(default)]
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// One relation inside a structural answer.
@@ -480,7 +482,7 @@ pub struct GraphStructuralResponse {
     #[serde(default)]
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 fn default_edge_weight() -> f32 {
@@ -570,5 +572,5 @@ pub struct GraphModuleResponse {
     /// Module-level edges originating at the file.
     pub imports: Vec<ModuleRelation>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }

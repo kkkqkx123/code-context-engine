@@ -33,12 +33,12 @@ pub(crate) fn keyword_result_from_orch(
 ) -> cce_api::models::KeywordSearchResult {
     let cce_orchestrator::KeywordSearchResponse {
         query,
-        total,
+        returned,
         results,
     } = response;
     cce_api::models::KeywordSearchResult {
         query,
-        total,
+        returned,
         results: results
             .into_iter()
             .map(|item| {

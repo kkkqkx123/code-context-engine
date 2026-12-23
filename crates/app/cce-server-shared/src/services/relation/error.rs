@@ -69,8 +69,13 @@ pub fn relation_error_parts(
         RelationServiceError::InvalidInput(message) => {
             (error_codes::INVALID_REQUEST, message.clone(), None)
         }
-        RelationServiceError::Project(message) | RelationServiceError::Execution(message) => {
-            (error_codes::INTERNAL_ERROR, message.clone(), None)
+        RelationServiceError::Project(message) => (
+            error_codes::ENTITY_NOT_FOUND,
+            message.clone(),
+            None,
+        ),
+        RelationServiceError::Execution(message) => {
+            (error_codes::QUERY_ERROR, message.clone(), None)
         }
         RelationServiceError::UnknownSeed(seed) => (
             error_codes::ENTITY_NOT_FOUND,

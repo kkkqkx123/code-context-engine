@@ -56,7 +56,11 @@ pub struct SearchRequest {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SearchResponse {
     pub success: bool,
+    /// Total hits before limiting.
     pub total: usize,
+    /// Number of items in this response (after limiting).
+    #[serde(default)]
+    pub returned: usize,
     pub items: Vec<SearchResultItem>,
     pub elapsed_ms: u64,
     #[serde(default)]

@@ -3,7 +3,7 @@
 use cce_api::models::{
     CallChainDirectionParams, CallChainQueryParams, CallChainResponse, CallPathQuery,
     CallPathResponse, ClassImplementationsResponse, ClassInheritanceResponse,
-    ClassificationQueryParams, ClassificationRelation, ClassificationStatsResponse,
+    ClassificationQueryParams, ClassificationRelationsResponse, ClassificationStatsResponse,
     FunctionCallersResponse, FunctionCallsResponse, FunctionDetailResponse,
 };
 use cce_api::paths;
@@ -128,7 +128,7 @@ impl Client {
         project_id: i64,
         classification: &str,
         params: &ClassificationQueryParams,
-    ) -> Result<Vec<ClassificationRelation>, ClientError> {
+    ) -> Result<ClassificationRelationsResponse, ClientError> {
         self.get_json_query(
             id_scoped(
                 paths::CLASSIFICATION_DETAIL_TEMPLATE,

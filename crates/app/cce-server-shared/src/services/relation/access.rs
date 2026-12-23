@@ -22,7 +22,9 @@ impl RelationAccess {
         let info = self.runtime.get_capability_info().await;
         RelationStamp {
             relation_epoch: self.snapshot.relation_epoch,
-            stale: info.stale.then(|| info.to_json_map()),
+            stale: info
+                .stale
+                .then(|| cce_api::models::RelationCapabilityInfo::from(&info)),
         }
     }
 }

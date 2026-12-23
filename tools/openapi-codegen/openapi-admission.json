@@ -5280,10 +5280,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ClassificationRelation"
-                  }
+                  "$ref": "#/components/schemas/ClassificationRelationsResponse"
                 }
               }
             }
@@ -6670,11 +6667,31 @@
         },
         "responses": {
           "200": {
-            "description": "Compression result, errors reported in-band",
+            "description": "Compression result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CompressApiResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Compression execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6688,7 +6705,7 @@
           "Tools"
         ],
         "summary": "Handle batch file compression",
-        "description": "# Endpoint\n\n`POST /api/tools/compress/batch`",
+        "description": "Batch semantics keep per-file failures in-band: the response always\nsucceeds as a whole and reports successes and failures side by side.\n\n# Endpoint\n\n`POST /api/tools/compress/batch`",
         "operationId": "handle_compress_batch",
         "requestBody": {
           "content": {
@@ -6734,11 +6751,41 @@
         },
         "responses": {
           "200": {
-            "description": "Definition result, errors reported in-band",
+            "description": "Definition result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GotoDefinitionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Definition execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Relation index unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6766,11 +6813,31 @@
         },
         "responses": {
           "200": {
-            "description": "Diagnosis result, errors reported in-band",
+            "description": "Diagnosis result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DiagnoseApiResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Diagnosis execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6870,11 +6937,31 @@
         },
         "responses": {
           "200": {
-            "description": "Keyword search result, errors reported in-band",
+            "description": "Keyword search result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/KeywordSearchApiResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Keyword search execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6902,11 +6989,41 @@
         },
         "responses": {
           "200": {
-            "description": "References result, errors reported in-band",
+            "description": "References result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FindReferencesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "References execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Relation index unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6934,11 +7051,41 @@
         },
         "responses": {
           "200": {
-            "description": "Symbols result, errors reported in-band",
+            "description": "Symbols result",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GetSymbolsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Symbols execution failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Relation index unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7669,7 +7816,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -7707,7 +7863,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "start_function_id": {
             "type": "string"
           },
@@ -7859,7 +8024,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -7899,7 +8073,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -8010,6 +8193,27 @@
           "relation_type": {
             "type": "string",
             "description": "Wire name of the relation type, e.g. `call.method`."
+          }
+        }
+      },
+      "ClassificationRelationsResponse": {
+        "type": "object",
+        "description": "Classification detail response: the relations plus the count returned.",
+        "required": [
+          "relations",
+          "returned"
+        ],
+        "properties": {
+          "relations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassificationRelation"
+            }
+          },
+          "returned": {
+            "type": "integer",
+            "description": "Number of relations in this response (the backend returns at most\nthe requested limit without a pre-pagination total).",
+            "minimum": 0
           }
         }
       },
@@ -8186,6 +8390,7 @@
         "description": "Config info response",
         "required": [
           "initialized",
+          "config_version",
           "database",
           "embedder",
           "config",
@@ -8194,6 +8399,12 @@
         "properties": {
           "config": {
             "description": "Full active global configuration snapshot (read-only, free-form)"
+          },
+          "config_version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic generation of the active global configuration.",
+            "minimum": 0
           },
           "database": {
             "description": "Active database configuration (free-form)"
@@ -9082,8 +9293,8 @@
           },
           "limit": {
             "type": "integer",
-            "format": "int64",
-            "description": "Maximum number of results"
+            "description": "Maximum number of results",
+            "minimum": 0
           },
           "project_id": {
             "type": [
@@ -9111,7 +9322,7 @@
         "description": "Entity search response",
         "required": [
           "success",
-          "total",
+          "returned",
           "items",
           "elapsed_ms"
         ],
@@ -9127,12 +9338,13 @@
               "$ref": "#/components/schemas/EntitySearchResult"
             }
           },
+          "returned": {
+            "type": "integer",
+            "description": "Number of results in this response. The metadata backend pages by\nlimit without a total count, so no pre-pagination total exists.",
+            "minimum": 0
+          },
           "success": {
             "type": "boolean"
-          },
-          "total": {
-            "type": "integer",
-            "minimum": 0
           }
         }
       },
@@ -9436,7 +9648,15 @@
             ]
           },
           "relation_info": {
-            "description": "Relation capability state when the index is degraded"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo",
+                "description": "Relation capability state when the index is degraded"
+              }
+            ]
           },
           "result": {
             "oneOf": [
@@ -9597,7 +9817,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -9635,7 +9864,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -9656,7 +9894,16 @@
           "function": {
             "$ref": "#/components/schemas/FunctionInfo"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -9669,7 +9916,6 @@
           "id",
           "name",
           "signature",
-          "parameters",
           "file_path",
           "start_line",
           "end_line"
@@ -9695,18 +9941,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "parameters": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ParameterInfo"
-            }
-          },
-          "return_type": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "signature": {
             "type": "string"
@@ -9752,7 +9986,15 @@
             ]
           },
           "relation_info": {
-            "description": "Relation capability state when the index is degraded"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo",
+                "description": "Relation capability state when the index is degraded"
+              }
+            ]
           },
           "result": {
             "oneOf": [
@@ -9849,7 +10091,15 @@
             ]
           },
           "relation_info": {
-            "description": "Relation capability state when the index is degraded"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo",
+                "description": "Relation capability state when the index is degraded"
+              }
+            ]
           },
           "result": {
             "oneOf": [
@@ -9908,7 +10158,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -9969,7 +10228,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -10002,7 +10270,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "start": {
             "$ref": "#/components/schemas/ContractNode"
           },
@@ -10046,7 +10323,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -10076,7 +10362,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -10101,7 +10396,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -10156,7 +10460,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -10272,7 +10585,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -10315,7 +10637,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -10361,7 +10692,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -10437,7 +10777,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }
@@ -10466,7 +10815,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "relations": {
             "type": "array",
             "items": {
@@ -10513,7 +10871,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           },
@@ -11948,7 +12315,7 @@
         "description": "Keyword search result payload",
         "required": [
           "query",
-          "total",
+          "returned",
           "results"
         ],
         "properties": {
@@ -11963,9 +12330,9 @@
             },
             "description": "Search results with raw source snippets"
           },
-          "total": {
+          "returned": {
             "type": "integer",
-            "description": "Total number of results returned",
+            "description": "Number of results in this response. The BM25 backend pages by\noffset/top_n without a total count, so no pre-pagination total exists.",
             "minimum": 0
           }
         }
@@ -12389,24 +12756,6 @@
           "target": {
             "type": "string",
             "description": "Raw relation target as written in the source."
-          }
-        }
-      },
-      "ParameterInfo": {
-        "type": "object",
-        "description": "Parameter information",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "type_name": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -13328,6 +13677,91 @@
           }
         }
       },
+      "RelationCapabilityInfo": {
+        "type": "object",
+        "description": "Relation capability state carried by relation queries when the served\nsnapshot is stale. Mirrors the runtime capability info field for field;\nabsent on a response means the snapshot was fresh at query time.",
+        "properties": {
+          "active_epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Canonical relation epoch active in storage."
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "entity_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failure_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "integrity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_successful_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending_operation_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rebuild_required": {
+            "type": "boolean"
+          },
+          "relation_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_rebuilding": {
+            "type": "boolean"
+          },
+          "runtime_epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Relation epoch currently served by the runtime."
+          },
+          "snapshot_integrity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "stale_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
       "RelationHealthStatus": {
         "type": "object",
         "description": "Relation-runtime diagnostics carried by the health response.\n\nOnly in-flight full rebuilds are reported: a rebuild releases the resident\ngeneration, so operators need a way to attribute a temporary capability\ndip to an ongoing rebuild instead of a fault.",
@@ -13684,6 +14118,11 @@
             "type": "boolean",
             "description": "True when the serving relation snapshot reports itself stale."
           },
+          "returned": {
+            "type": "integer",
+            "description": "Number of items in this response (after limiting).",
+            "minimum": 0
+          },
           "sources_used": {
             "type": "array",
             "items": {
@@ -13716,6 +14155,7 @@
           },
           "total": {
             "type": "integer",
+            "description": "Total hits before limiting.",
             "minimum": 0
           }
         }
@@ -14532,6 +14972,17 @@
           }
         }
       },
+      "WatchMode": {
+        "type": "string",
+        "description": "Runtime mode reported by the watch coordinator.\n\n`periodic_scan` is the degraded mode entered after an event storm; it is\ndistinct from `stopped` so callers can tell a fresh project from a\ntemporarily downgraded one. Serialized as snake_case strings so the value\nstays readable in the OpenAPI contract and the CLI JSON output.",
+        "enum": [
+          "stopped",
+          "file_watch",
+          "periodic_scan",
+          "paused",
+          "error"
+        ]
+      },
       "WatchStatus": {
         "type": "object",
         "description": "Watch status",
@@ -14557,6 +15008,10 @@
             "type": "integer",
             "description": "Number of events processed",
             "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/WatchMode",
+            "description": "Current runtime mode of the watch coordinator"
           },
           "relation_epoch": {
             "type": [
@@ -14769,7 +15224,15 @@
             "format": "int64"
           },
           "relation_info": {
-            "description": "Staleness payload when the relation index is degraded."
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo",
+                "description": "Staleness payload when the relation index is degraded."
+              }
+            ]
           },
           "success": {
             "type": "boolean"
@@ -14920,7 +15383,16 @@
             "type": "integer",
             "format": "int64"
           },
-          "relation_info": {},
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
           "success": {
             "type": "boolean"
           }

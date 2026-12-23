@@ -11,7 +11,10 @@ use cce_api::models::{
 };
 use cce_types::error_codes;
 
+use cce_utils::text::is_blank;
+
 use crate::api::response::ApiResult;
+use crate::api::validation;
 use cce_server_shared::services::project;
 use cce_storage_common::MetadataStorage;
 
@@ -62,10 +65,17 @@ pub async fn handle_entity_search(
     let start = std::time::Instant::now();
 
     // Validate query
-    if request.query.is_empty() {
+    if is_blank(&request.query) {
         return EntitySearchApiResponse::Error(ErrorResponse::new(
             error_codes::INVALID_REQUEST,
             "Search query cannot be empty",
+        ));
+    }
+
+    if let Err(e) = validation::validate_limit(request.limit, 100) {
+        return EntitySearchApiResponse::Error(ErrorResponse::new(
+            error_codes::INVALID_INPUT,
+            e.to_string(),
         ));
     }
 
@@ -96,14 +106,14 @@ pub async fn handle_entity_search(
     };
     let service = cce_server_shared::services::search::SearchService::new(&state);
     let results = match service
-        .run_entity_search(project_id, &request.query, db_limit)
+        .run_entity_search(project_id, &request.query, db_limit as i64)
         .await
     {
         Ok(records) => records,
         Err(e) => {
             tracing::error!("FTS5 search failed: {}", e);
             return EntitySearchApiResponse::Error(ErrorResponse::new(
-                error_codes::QUERY_ERROR,
+                e.error_code(),
                 format!("Search failed: {}", e),
             ));
         }
@@ -114,7 +124,7 @@ pub async fn handle_entity_search(
         results
             .into_iter()
             .filter(|r| r.kind == *kind_filter)
-            .take(request.limit.max(1) as usize)
+            .take(request.limit)
             .collect::<Vec<_>>()
     } else {
         results
@@ -172,7 +182,7 @@ pub async fn handle_entity_search(
 
     EntitySearchApiResponse::Success(EntitySearchResponse {
         success: true,
-        total,
+        returned: items.len(),
         items,
         elapsed_ms,
     })

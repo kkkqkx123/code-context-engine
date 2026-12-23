@@ -19,7 +19,7 @@ pub struct EntityView {
     /// Classification category used by the detail query.
     pub(crate) category: Entity<InputState>,
     /// Typed detail rows of the selected classification.
-    pub(crate) detail: Load<Vec<ClassificationRelation>>,
+    pub(crate) detail: Load<ClassificationRelationsResponse>,
     /// Relation epoch the current answer came from.
     pub(crate) served_epoch: Option<i64>,
     pub(crate) answer: Load<EntityAnswer>,

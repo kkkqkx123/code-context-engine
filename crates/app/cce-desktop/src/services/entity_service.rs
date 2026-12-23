@@ -6,7 +6,7 @@
 use cce_api::models::{
     CallChainDirectionParams, CallChainQueryParams, CallChainResponse, CallPathQuery,
     CallPathResponse, ClassImplementationsResponse, ClassInheritanceResponse,
-    ClassificationQueryParams, ClassificationRelation, ClassificationStatsResponse,
+    ClassificationQueryParams, ClassificationRelationsResponse, ClassificationStatsResponse,
     FunctionCallersResponse, FunctionCallsResponse, FunctionDetailResponse,
 };
 use cce_client::{Client, ClientError};
@@ -213,7 +213,7 @@ pub fn classification_relations(
     project_id: i64,
     classification: String,
     limit: usize,
-) -> Task<Result<Vec<ClassificationRelation>, ClientError>> {
+) -> Task<Result<ClassificationRelationsResponse, ClientError>> {
     runtime::spawn(cx, async move {
         client
             .classification_relations(

@@ -39,8 +39,6 @@ pub async fn handle_function_detail(
                 id,
                 name: detail.entity.name,
                 signature: detail.signature,
-                parameters: Vec::new(),
-                return_type: None,
                 file_path: detail.entity.file_path,
                 start_line: detail.start_line,
                 end_line: detail.end_line,

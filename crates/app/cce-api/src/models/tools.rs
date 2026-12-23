@@ -5,6 +5,8 @@
 //! server handlers; domain types never leak onto the wire.
 
 use serde::{Deserialize, Serialize};
+
+use super::response::RelationCapabilityInfo;
 use utoipa::ToSchema;
 
 // ============================================================================
@@ -344,7 +346,7 @@ pub struct GetSymbolsResponse {
     pub error: Option<String>,
     /// Relation capability state when the index is degraded
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Find references request
@@ -441,7 +443,7 @@ pub struct FindReferencesResponse {
     pub error: Option<String>,
     /// Relation capability state when the index is degraded
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Goto definition request
@@ -506,7 +508,7 @@ pub struct GotoDefinitionResponse {
     pub error: Option<String>,
     /// Relation capability state when the index is degraded
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 // ============================================================================
@@ -568,8 +570,9 @@ pub struct KeywordSearchItem {
 pub struct KeywordSearchResult {
     /// The original query
     pub query: String,
-    /// Total number of results returned
-    pub total: usize,
+    /// Number of results in this response. The BM25 backend pages by
+    /// offset/top_n without a total count, so no pre-pagination total exists.
+    pub returned: usize,
     /// Search results with raw source snippets
     pub results: Vec<KeywordSearchItem>,
 }

@@ -6,7 +6,7 @@
 
 use cce_api::models::{
     CallChainResponse, CallPathResponse, ClassImplementationsResponse, ClassInheritanceResponse,
-    ClassificationRelation, ClassificationStatsResponse, EntitySearchResponse,
+    ClassificationRelationsResponse, ClassificationStatsResponse, EntitySearchResponse,
     FunctionCallersResponse, FunctionCallsResponse, FunctionDetailResponse,
 };
 use gpui_kit::component::{

@@ -19,7 +19,7 @@ pub use compress::{BatchCompressSpec, CompressSpec, compress, compress_batch};
 pub use diagnose::{
     AstNodeView, DiagnosisSpec, DiagnosisView, DiagnosticView, PositionView, SpanView, diagnose,
 };
-pub use error::{ToolAnswer, ToolsServiceError};
+pub use error::{ToolAnswer, ToolFailure, ToolsServiceError};
 pub use file_io::{ReadFileView, read_file};
 pub use fold::{FoldBatchItemSpec, FoldBatchSpec, FoldSpec, fold, fold_batch};
 pub use keyword::{KeywordOperator, KeywordSpec, keyword_search};

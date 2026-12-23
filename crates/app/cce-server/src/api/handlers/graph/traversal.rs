@@ -256,12 +256,26 @@ pub async fn handle_graph_communities(
         params.include_external,
     );
     let page = parse_graph_pagination(params.offset, params.limit);
+    if !params.resolution.is_finite() || params.resolution <= 0.0 {
+        return ApiResult::Error(ErrorResponse::new(
+            error_codes::INVALID_REQUEST,
+            "resolution must be finite and positive",
+        ));
+    }
     let hub_percentile = {
         let raw = params.hub_percentile.trim();
         if raw.is_empty() {
             None
         } else {
-            raw.parse::<f64>().ok()
+            match raw.parse::<f64>() {
+                Ok(value) if (0.0..=100.0).contains(&value) => Some(value),
+                _ => {
+                    return ApiResult::Error(ErrorResponse::new(
+                        error_codes::INVALID_REQUEST,
+                        "hub_percentile must be a number in [0, 100]",
+                    ));
+                }
+            }
         }
     };
     let options = cce_server_shared::services::graph::CommunityOptionsSpec {

@@ -1,6 +1,8 @@
 //! Entity query models
 
 use serde::{Deserialize, Serialize};
+
+use super::response::RelationCapabilityInfo;
 use utoipa::{IntoParams, ToSchema};
 
 /// Function detail response
@@ -9,7 +11,7 @@ pub struct FunctionDetailResponse {
     pub success: bool,
     pub function: FunctionInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Function information
@@ -19,22 +21,11 @@ pub struct FunctionInfo {
     pub id: String,
     pub name: String,
     pub signature: String,
-    pub parameters: Vec<ParameterInfo>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub return_type: Option<String>,
     pub file_path: String,
     pub start_line: u32,
     pub end_line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doc_comment: Option<String>,
-}
-
-/// Parameter information
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct ParameterInfo {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub type_name: Option<String>,
 }
 
 /// Function calls response
@@ -47,7 +38,7 @@ pub struct FunctionCallsResponse {
     pub callees: Vec<CallChainNode>,
     pub total_callees: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Function callers response
@@ -60,7 +51,7 @@ pub struct FunctionCallersResponse {
     pub callers: Vec<CallChainNode>,
     pub total_callers: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Call chain node
@@ -85,7 +76,7 @@ pub struct CallChainResponse {
     pub direction: String,
     pub call_chain: Vec<CallChainNode>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Call path query parameters
@@ -110,7 +101,7 @@ pub struct CallPathResponse {
     pub path: Vec<CallChainNode>,
     pub path_length: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Class inheritance response
@@ -123,7 +114,7 @@ pub struct ClassInheritanceResponse {
     pub base_classes: Vec<ClassRelation>,
     pub derived_classes: Vec<ClassRelation>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Class relation
@@ -145,7 +136,7 @@ pub struct ClassImplementationsResponse {
     pub implemented_interfaces: Vec<InterfaceRelation>,
     pub implementing_classes: Vec<ClassRelation>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<serde_json::Value>,
+    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Interface relation
@@ -252,6 +243,15 @@ pub struct ClassificationStatsResponse {
     pub total: usize,
 }
 
+/// Classification detail response: the relations plus the count returned.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ClassificationRelationsResponse {
+    pub relations: Vec<ClassificationRelation>,
+    /// Number of relations in this response (the backend returns at most
+    /// the requested limit without a pre-pagination total).
+    pub returned: usize,
+}
+
 /// One resolved relation in an external-call classification detail view.
 ///
 /// This is a deliberate projection of the indexer's `ResolvedRelation`: only
@@ -302,7 +302,7 @@ pub struct EntitySearchRequest {
     pub project_path: Option<String>,
     /// Maximum number of results
     #[serde(default = "default_entity_search_limit")]
-    pub limit: i64,
+    pub limit: usize,
     /// Filter by entity kind
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind_filter: Option<String>,
@@ -337,7 +337,9 @@ pub struct EntitySearchResult {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EntitySearchResponse {
     pub success: bool,
-    pub total: usize,
+    /// Number of results in this response. The metadata backend pages by
+    /// limit without a total count, so no pre-pagination total exists.
+    pub returned: usize,
     pub items: Vec<EntitySearchResult>,
     pub elapsed_ms: u64,
 }
@@ -362,6 +364,6 @@ fn default_direction() -> String {
     "down".to_string()
 }
 
-fn default_entity_search_limit() -> i64 {
+fn default_entity_search_limit() -> usize {
     20
 }

@@ -53,7 +53,7 @@ pub struct CallChainArgs {
     /// Pagination offset into the chain nodes (default 0).
     #[serde(default)]
     pub offset: Option<usize>,
-    /// Pagination limit for chain nodes. Defaults to the full chain.
+    /// Pagination limit for chain nodes (default 20, matching HTTP).
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -156,7 +156,7 @@ pub async fn call_chain(
         relation::call_domain_options()
             .with_max_depth(max_depth)
             .with_offset(args.offset.unwrap_or(0))
-            .with_limit(args.limit.unwrap_or(usize::MAX)),
+            .with_limit(args.limit.unwrap_or(20)),
     );
     let page =
         match relation::call_chain(state, args.project_id, &args.entity_id, direction, options)

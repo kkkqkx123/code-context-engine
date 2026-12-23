@@ -16,9 +16,9 @@ pub async fn find_references(
 ) -> ToolAnswer<FindReferencesResponse> {
     let (snapshot, capability) = match relation_tool_context(state, project_id).await {
         Ok(context) => context,
-        Err((relation_info, message)) => {
+        Err((relation_info, failure)) => {
             return ToolAnswer {
-                result: Err(message),
+                result: Err(failure),
                 relation_info,
             };
         }
@@ -33,7 +33,7 @@ pub async fn find_references(
         result: tool
             .find_references(request)
             .await
-            .map_err(|error| error.to_string()),
+            .map_err(|error| ToolFailure::execution(error.to_string())),
         relation_info: Some(capability),
     }
 }
@@ -46,16 +46,18 @@ pub async fn get_symbols(
 ) -> ToolAnswer<GetSymbolsResponse> {
     let (snapshot, capability) = match relation_tool_context(state, project_id).await {
         Ok(context) => context,
-        Err((relation_info, message)) => {
+        Err((relation_info, failure)) => {
             return ToolAnswer {
-                result: Err(message),
+                result: Err(failure),
                 relation_info,
             };
         }
     };
     let tool = GetSymbolsTool::new(snapshot.index.clone());
     ToolAnswer {
-        result: tool.get_symbols(request).map_err(|error| error.to_string()),
+        result: tool
+            .get_symbols(request)
+            .map_err(|error| ToolFailure::execution(error.to_string())),
         relation_info: Some(capability),
     }
 }
@@ -68,9 +70,9 @@ pub async fn goto_definition(
 ) -> ToolAnswer<GotoDefinitionResponse> {
     let (snapshot, capability) = match relation_tool_context(state, project_id).await {
         Ok(context) => context,
-        Err((relation_info, message)) => {
+        Err((relation_info, failure)) => {
             return ToolAnswer {
-                result: Err(message),
+                result: Err(failure),
                 relation_info,
             };
         }
@@ -85,7 +87,7 @@ pub async fn goto_definition(
         result: tool
             .goto_definition(request)
             .await
-            .map_err(|error| error.to_string()),
+            .map_err(|error| ToolFailure::execution(error.to_string())),
         relation_info: Some(capability),
     }
 }

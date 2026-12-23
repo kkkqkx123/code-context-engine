@@ -113,13 +113,13 @@ pub async fn graph_ego(
     };
     let page = GraphPageSpec {
         offset: args.offset.unwrap_or(0),
-        limit: args.limit.unwrap_or(500),
+        limit: args.limit.unwrap_or(2000),
     };
     match graph::ego(
         state,
         args.project_id,
         &args.entity_id,
-        args.depth.unwrap_or(1),
+        args.depth.unwrap_or(2),
         direction,
         &filter,
         page,

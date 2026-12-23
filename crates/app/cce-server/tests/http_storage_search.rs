@@ -401,7 +401,10 @@ async fn stateless_tools_degrade_without_error() {
         include_ast: false,
     }))
     .await;
-    assert!(diagnose.0.success);
+    match diagnose {
+        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Error(err) => panic!("diagnose must succeed: {}", err.error.message),
+    }
 }
 
 // ---- Indexed success paths (fixture-backed) ----
@@ -731,12 +734,13 @@ async fn stateless_compress_and_batch_succeed_on_real_files() {
         include_groups: true,
     }))
     .await;
-    assert!(
-        single.0.success,
-        "compress must succeed, got {:?}",
-        single.0.error
-    );
-    assert!(single.0.result.is_some());
+    match single {
+        ApiResult::Success(response) => {
+            assert!(response.success, "compress must succeed");
+            assert!(response.result.is_some());
+        }
+        ApiResult::Error(err) => panic!("compress must succeed: {}", err.error.message),
+    }
 
     let batch =
         tools::compression::handle_compress_batch(Json(cce_api::models::BatchCompressRequest {
@@ -788,11 +792,10 @@ async fn keyword_search_succeeds_on_indexed_project() {
         }),
     )
     .await;
-    assert!(
-        response.0.success,
-        "keyword search must succeed, got {:?}",
-        response.0.error
-    );
+    match response {
+        ApiResult::Success(response) => assert!(response.success, "keyword search must succeed"),
+        ApiResult::Error(err) => panic!("keyword search must succeed: {}", err.error.message),
+    }
 }
 
 #[tokio::test]
@@ -812,11 +815,10 @@ async fn get_symbols_succeeds_on_indexed_project() {
         }),
     )
     .await;
-    assert!(
-        response.0.success,
-        "symbols must succeed, got {:?}",
-        response.0.error
-    );
+    match response {
+        ApiResult::Success(response) => assert!(response.success, "symbols must succeed"),
+        ApiResult::Error(err) => panic!("symbols must succeed: {}", err.error.message),
+    }
 }
 
 #[tokio::test]

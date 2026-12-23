@@ -28,16 +28,31 @@ use crate::api::response::ApiResult;
 /// Unified response type for search handlers
 pub type SearchApiResponse = ApiResult<SearchResponse>;
 
+/// Validate the shared tuning knobs that arrive as raw wire values.
+fn validate_shared_fields(
+    min_score: Option<f32>,
+    rerank_max_candidates: Option<usize>,
+) -> Result<(), ErrorResponse> {
+    if let Some(score) = min_score
+        && (!score.is_finite() || !(0.0..=1.0).contains(&score))
+    {
+        return Err(ErrorResponse::new(
+            error_codes::INVALID_INPUT,
+            "min_score must be finite and in [0, 1]",
+        ));
+    }
+    if rerank_max_candidates == Some(0) {
+        return Err(ErrorResponse::new(
+            error_codes::INVALID_INPUT,
+            "rerank_max_candidates must be at least 1",
+        ));
+    }
+    Ok(())
+}
+
 /// Map a service failure to the transport error shape.
 fn service_error(error: SearchServiceError) -> ErrorResponse {
-    match error {
-        SearchServiceError::InvalidInput(message) | SearchServiceError::Project(message) => {
-            ErrorResponse::new(error_codes::INVALID_INPUT, message)
-        }
-        SearchServiceError::Execution(message) => {
-            ErrorResponse::new(error_codes::QUERY_ERROR, message)
-        }
-    }
+    ErrorResponse::new(error.error_code(), error.to_string())
 }
 
 /// Handle search request
@@ -83,6 +98,10 @@ pub async fn handle_search(
             error_codes::INVALID_INPUT,
             e.to_string(),
         ));
+    }
+
+    if let Err(e) = validate_shared_fields(request.min_score, request.rerank_max_candidates) {
+        return SearchApiResponse::Error(e);
     }
 
     // Validate query
@@ -165,6 +184,7 @@ pub async fn handle_search(
             let mut response = SearchResponse {
                 success: true,
                 total: outcome.total,
+                returned: outcome.items.len(),
                 items: outcome.items,
                 elapsed_ms: start.elapsed().as_millis() as u64,
                 sources_used: outcome.sources,
@@ -242,6 +262,10 @@ pub async fn handle_aggregated_search(
             error_codes::INVALID_INPUT,
             e.to_string(),
         ));
+    }
+
+    if let Err(e) = validate_shared_fields(request.min_score, request.rerank_max_candidates) {
+        return SearchApiResponse::Error(e);
     }
 
     // Validate glob patterns
@@ -341,6 +365,7 @@ pub async fn handle_aggregated_search(
             let mut response = SearchResponse {
                 success: true,
                 total: outcome.total,
+                returned: outcome.items.len(),
                 items: outcome.items,
                 elapsed_ms: start.elapsed().as_millis() as u64,
                 sources_used: outcome.sources,

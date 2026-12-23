@@ -26,6 +26,17 @@ impl From<EngineError> for SearchServiceError {
     }
 }
 
+impl SearchServiceError {
+    /// Stable wire error code shared by the HTTP and MCP surfaces.
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            Self::InvalidInput(_) => cce_types::error_codes::INVALID_INPUT,
+            Self::Project(_) => cce_types::error_codes::ENTITY_NOT_FOUND,
+            Self::Execution(_) => cce_types::error_codes::QUERY_ERROR,
+        }
+    }
+}
+
 /// Filter and tuning knobs shared by single and aggregated queries.
 #[derive(Debug, Clone, Default)]
 pub struct SharedQueryFields {

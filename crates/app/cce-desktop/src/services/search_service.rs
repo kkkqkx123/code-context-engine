@@ -161,7 +161,7 @@ pub fn run_entity(
     client: Client,
     project_id: i64,
     query: String,
-    limit: i64,
+    limit: usize,
 ) -> Task<Result<EntitySearchResponse, ClientError>> {
     runtime::spawn(cx, async move {
         let request = EntitySearchRequest {

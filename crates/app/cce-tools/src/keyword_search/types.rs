@@ -52,8 +52,9 @@ pub struct KeywordSearchItem {
 pub struct KeywordSearchResponse {
     /// The original query
     pub query: String,
-    /// Total number of results returned
-    pub total: usize,
+    /// Number of results in this response (the backend pages by
+    /// offset/top_n without a total count).
+    pub returned: usize,
     /// Search results with raw source snippets
     pub results: Vec<KeywordSearchItem>,
 }

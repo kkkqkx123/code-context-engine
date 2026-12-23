@@ -11,8 +11,8 @@ pub struct EntityRef {
 #[derive(Debug, Clone)]
 pub struct RelationStamp {
     pub relation_epoch: i64,
-    /// Capability map when the served snapshot lags the latest publication.
-    pub stale: Option<serde_json::Value>,
+    /// Capability state when the served snapshot lags the latest publication.
+    pub stale: Option<cce_api::models::RelationCapabilityInfo>,
 }
 
 /// One call edge described by resolved endpoints.

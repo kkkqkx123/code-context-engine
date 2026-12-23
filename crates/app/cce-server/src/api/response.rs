@@ -6,7 +6,7 @@
 //! status codes in one place instead of being duplicated in every handler.
 
 use axum::{Json, http::StatusCode, response::IntoResponse};
-use cce_api::models::ErrorResponse;
+use cce_api::models::{ErrorResponse, RelationCapabilityInfo};
 use cce_server_shared::services::relation::{RelationServiceError, relation_error_parts};
 use cce_types::error_codes;
 use serde::Serialize;
@@ -36,6 +36,24 @@ impl<T: Serialize> IntoResponse for ApiResult<T> {
     }
 }
 
+/// Convert a capability-map payload onto the typed relation info.
+///
+/// A payload that does not match the wire shape is a server defect, so it
+/// surfaces as an internal error instead of being silently dropped.
+pub fn convert_relation_info(
+    value: Option<serde_json::Value>,
+) -> Result<Option<RelationCapabilityInfo>, ErrorResponse> {
+    match value {
+        None => Ok(None),
+        Some(value) => serde_json::from_value(value).map(Some).map_err(|error| {
+            ErrorResponse::new(
+                error_codes::INTERNAL_ERROR,
+                format!("invalid relation capability payload: {error}"),
+            )
+        }),
+    }
+}
+
 /// Map a relation service failure onto the HTTP error contract.
 ///
 /// Availability stays a transport concern: the service reports the runtime
@@ -49,15 +67,24 @@ pub fn relation_error(error: RelationServiceError) -> ErrorResponse {
 }
 
 /// Map an API error code to an HTTP status code.
+///
+/// Every code in the shared table maps to a deliberate status; only a code
+/// outside the table falls through to 500.
 fn status_for_code(code: &str) -> StatusCode {
     match code {
         error_codes::INVALID_REQUEST
         | error_codes::INVALID_INPUT
-        | error_codes::AMBIGUOUS_SYMBOL => StatusCode::BAD_REQUEST,
+        | error_codes::AMBIGUOUS_SYMBOL
+        | error_codes::PARSE_ERROR => StatusCode::BAD_REQUEST,
         error_codes::ENTITY_NOT_FOUND => StatusCode::NOT_FOUND,
-        error_codes::SERVICE_UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
+        error_codes::TOOL_DISABLED => StatusCode::FORBIDDEN,
         error_codes::CONFLICT => StatusCode::CONFLICT,
         error_codes::NOT_IMPLEMENTED => StatusCode::NOT_IMPLEMENTED,
+        error_codes::BUDGET_EXHAUSTED => StatusCode::TOO_MANY_REQUESTS,
+        error_codes::SERVICE_UNAVAILABLE
+        | error_codes::INDEX_NOT_INITIALIZED
+        | error_codes::STORAGE_ERROR => StatusCode::SERVICE_UNAVAILABLE,
+        error_codes::QUERY_ERROR => StatusCode::BAD_GATEWAY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -65,6 +92,42 @@ fn status_for_code(code: &str) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_shared_code_maps_deliberately() {
+        assert_eq!(
+            status_for_code(error_codes::PARSE_ERROR),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status_for_code(error_codes::TOOL_DISABLED),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status_for_code(error_codes::BUDGET_EXHAUSTED),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            status_for_code(error_codes::INDEX_NOT_INITIALIZED),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            status_for_code(error_codes::STORAGE_ERROR),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            status_for_code(error_codes::QUERY_ERROR),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status_for_code(error_codes::INTERNAL_ERROR),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            status_for_code("UNLISTED"),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[test]
     fn ambiguous_seed_is_a_client_rejection() {

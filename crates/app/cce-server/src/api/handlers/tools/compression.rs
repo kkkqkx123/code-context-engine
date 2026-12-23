@@ -7,9 +7,11 @@ use axum::Json;
 
 use cce_api::models::{
     BatchCompressFailure, BatchCompressRequest, BatchCompressResponse, BatchCompressSuccess,
-    CompressApiResponse, CompressRequest, CompressResult,
+    CompressApiResponse, CompressRequest, CompressResult, ErrorResponse,
 };
 use cce_server_shared::services::tools::{self, BatchCompressSpec, CompressSpec};
+
+use crate::api::response::ApiResult;
 
 fn to_compress_result(response: cce_orchestrator::CompressionResponse) -> CompressResult {
     CompressResult {
@@ -32,30 +34,33 @@ fn to_compress_result(response: cce_orchestrator::CompressionResponse) -> Compre
     post, path = "/api/tools/compress", tag = "Tools",
     request_body = CompressRequest,
     responses(
-        (status = 200, body = CompressApiResponse, description = "Compression result, errors reported in-band")
+        (status = 200, body = CompressApiResponse, description = "Compression result"),
+        (status = 400, body = ErrorResponse, description = "Invalid request"),
+        (status = 502, body = ErrorResponse, description = "Compression execution failed")
     )
 )]
-pub async fn handle_compress(Json(request): Json<CompressRequest>) -> Json<CompressApiResponse> {
+pub async fn handle_compress(
+    Json(request): Json<CompressRequest>,
+) -> ApiResult<CompressApiResponse> {
     let spec = CompressSpec {
         file_path: request.file_path,
         include_entities: request.include_entities,
         include_groups: request.include_groups,
     };
     match tools::compress(spec).await {
-        Ok(response) => Json(CompressApiResponse {
+        Ok(response) => ApiResult::Success(CompressApiResponse {
             success: true,
             result: Some(to_compress_result(response)),
             error: None,
         }),
-        Err(error) => Json(CompressApiResponse {
-            success: false,
-            result: None,
-            error: Some(error.to_string()),
-        }),
+        Err(error) => ApiResult::Error(ErrorResponse::new(error.error_code(), error.to_string())),
     }
 }
 
 /// Handle batch file compression
+///
+/// Batch semantics keep per-file failures in-band: the response always
+/// succeeds as a whole and reports successes and failures side by side.
 ///
 /// # Endpoint
 ///

@@ -197,8 +197,9 @@ impl EntityView {
                         loading_row(t("entity.detailLoading", locale), cx).into_any_element()
                     }
                     Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
-                    Load::Ready(rows) => {
-                        let rows: Vec<Vec<Cell>> = rows
+                    Load::Ready(response) => {
+                        let rows: Vec<Vec<Cell>> = response
+                            .relations
                             .iter()
                             .map(|row| {
                                 vec![

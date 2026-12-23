@@ -536,6 +536,25 @@ impl RelationType {
         )
     }
 
+    /// All coarse domain labels a query filter may name.
+    ///
+    /// `other` is included because `domain()` legitimately produces it for
+    /// variants without a category yet. This list is the validation
+    /// vocabulary for wire filters; an unknown label is a caller error.
+    pub const DOMAINS: [&'static str; 6] = [
+        "call",
+        "dependency",
+        "structural",
+        "reference",
+        "template",
+        "other",
+    ];
+
+    /// Whether the label names a known relation domain.
+    pub fn is_known_domain(label: &str) -> bool {
+        Self::DOMAINS.contains(&label)
+    }
+
     /// Check if this is a constructor call (including component instantiation)
     pub fn is_constructor_call(&self) -> bool {
         matches!(self, RelationType::ConstructorCall)

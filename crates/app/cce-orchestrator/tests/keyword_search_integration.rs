@@ -156,7 +156,7 @@ async fn test_keyword_search_full_flow_with_snippets() {
         .expect("Search should succeed");
 
     assert_eq!(
-        response.total, 1,
+        response.returned, 1,
         "Only parse_query chunk should match content"
     );
     let item = &response.results[0];
@@ -231,7 +231,7 @@ async fn test_keyword_search_project_scoping() {
         .await
         .expect("Search should succeed");
     assert_eq!(
-        response.total, 1,
+        response.returned, 1,
         "Only project-scoped result should be returned"
     );
 }
@@ -301,7 +301,7 @@ async fn test_keyword_search_epoch_filtering() {
         .search(request("parser", 10, env.project_id, Some(2)))
         .await
         .expect("Search should succeed");
-    assert_eq!(response.total, 1, "Epoch 2 should filter out v1");
+    assert_eq!(response.returned, 1, "Epoch 2 should filter out v1");
     assert_eq!(response.results[0].chunk_id, "chunk_v2");
 }
 
@@ -342,9 +342,9 @@ async fn test_keyword_search_keeps_title_only_hits() {
     // Title-only hits are kept: a title/keywords hit does not require the
     // query term to appear verbatim in the source snippet.
     assert_eq!(
-        response.total, 1,
-        "Title-only hits must be kept, got total: {}",
-        response.total
+        response.returned, 1,
+        "Title-only hits must be kept, got returned: {}",
+        response.returned
     );
     assert_eq!(response.results[0].chunk_id, "chunk_title_only");
     assert_eq!(
@@ -408,7 +408,7 @@ async fn test_keyword_search_sorted_by_score() {
         .search(request("cache", 10, env.project_id, None))
         .await
         .expect("Search should succeed");
-    assert_eq!(response.total, 2);
+    assert_eq!(response.returned, 2);
     let scores: Vec<f32> = response.results.iter().map(|item| item.score).collect();
     assert!(
         scores.windows(2).all(|w| w[0] >= w[1]),
