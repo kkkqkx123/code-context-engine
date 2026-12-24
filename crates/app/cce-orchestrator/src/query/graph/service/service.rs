@@ -132,7 +132,7 @@ impl GraphService {
         }
         for id in &wanted {
             for relation in self.searcher.get_callees(*id) {
-                if !Self::relation_passes_filter(&relation, filter) {
+                if !filter.accepts_relation(&relation) {
                     continue;
                 }
                 if let Some(target) = relation.callee_id {
@@ -144,7 +144,7 @@ impl GraphService {
                 }
             }
         }
-        Ok(paginate_graph(builder.finish(), filter, pagination))
+        Ok(paginate_graph(builder.finish(), pagination))
     }
 
     /// Connected components over internal edges (union-find).
@@ -188,7 +188,7 @@ impl GraphService {
         }
         index.for_each_resolved_relation(|caller, relations| {
             for relation in relations {
-                if !Self::relation_passes_filter(relation, filter) {
+                if !filter.accepts_relation(relation) {
                     continue;
                 }
                 if let Some(callee) = relation.callee_id
@@ -329,7 +329,7 @@ impl GraphService {
                 return;
             }
             for relation in relations {
-                if !Self::relation_passes_filter(relation, filter) {
+                if !filter.accepts_relation(relation) {
                     continue;
                 }
                 let Some(callee) = relation.callee_id else {
@@ -350,11 +350,15 @@ impl GraphService {
                 edges.push((caller, callee, weight));
             }
         });
-        let structural_allowed = filter.relation_domains.is_empty()
+        let structural_allowed = (filter.relation_domains.is_empty()
             || filter
                 .relation_domains
                 .iter()
-                .any(|domain| domain == "structural");
+                .any(|domain| domain == "structural"))
+            && (filter.relation_types.is_empty()
+                || filter
+                    .relation_types
+                    .contains(&cce_types::RelationType::Inheritance));
         if structural_allowed {
             let containment_weight = edge_load(&cce_types::RelationType::Inheritance, 1);
             if containment_weight.is_finite() && containment_weight > 0.0 {
@@ -402,7 +406,7 @@ impl GraphService {
             }
             for (neighbor, edge) in self.neighbors(current, direction) {
                 let (_, relation) = &edge;
-                if !Self::relation_passes_filter(relation, filter) {
+                if !filter.accepts_relation(relation) {
                     continue;
                 }
                 builder.insert_edge(edge);
@@ -412,7 +416,7 @@ impl GraphService {
                 }
             }
         }
-        Ok(paginate_graph(builder.finish(), filter, pagination))
+        Ok(paginate_graph(builder.finish(), pagination))
     }
 
     /// Full project export capped at `limit` nodes in entity order.
@@ -424,9 +428,10 @@ impl GraphService {
 
     /// Full project export with hub-first ordering, filtering and pagination.
     ///
-    /// `limit` caps the hub set before filtering; `pagination` slices the
-    /// materialized subgraph afterwards. Totals reflect the filtered hub set
-    /// before pagination.
+    /// Relations are filtered before ranking; each node's degree is the sum of
+    /// accepted inbound and outbound edges. `limit` caps the selected hub set
+    /// and `pagination` slices the induced subgraph afterwards. Totals reflect
+    /// the selected hub set before pagination.
     pub fn export_full_with_options(
         &self,
         limit: usize,
@@ -439,8 +444,18 @@ impl GraphService {
             degrees.insert(id, 0);
         });
         index.for_each_resolved_relation(|caller, relations| {
-            if let Some(count) = degrees.get_mut(&caller) {
-                *count = relations.len();
+            for relation in relations {
+                if !filter.accepts_relation(relation) {
+                    continue;
+                }
+                if let Some(count) = degrees.get_mut(&caller) {
+                    *count += 1;
+                }
+                if let Some(callee) = relation.callee_id
+                    && let Some(count) = degrees.get_mut(&callee)
+                {
+                    *count += 1;
+                }
             }
         });
         let mut ids: Vec<EntityId> = degrees.keys().copied().collect();
@@ -462,20 +477,5 @@ impl GraphService {
     ) -> std::collections::HashMap<cce_types::EntityId, cce_codegraph::graph_metrics::EntityMetrics>
     {
         cce_codegraph::graph_metrics::compute_metrics(self.searcher.query().index())
-    }
-
-    /// Whether a stored relation survives the graph filter.
-    pub(crate) fn relation_passes_filter(
-        relation: &cce_types::ResolvedRelation,
-        filter: &GraphFilter,
-    ) -> bool {
-        if !filter.include_external && relation.is_external {
-            return false;
-        }
-        if filter.relation_domains.is_empty() {
-            return true;
-        }
-        let domain = relation.relation_type.domain();
-        filter.relation_domains.iter().any(|d| d == domain)
     }
 }

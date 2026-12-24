@@ -290,32 +290,14 @@ impl RelationSearcher {
         options: &PathQueryOptions,
         filter: &GraphFilter,
     ) -> Result<Option<Vec<CallChainNode>>> {
-        if filter.relation_types.is_empty() {
-            self.query
-                .find_call_chain_in_domains(
-                    start_id,
-                    end_id,
-                    options.max_depth,
-                    options.max_nodes,
-                    filter.relation_domains.clone(),
-                    filter.include_external,
-                )
-                .map_err(Into::into)
-        } else {
-            self.query
-                .find_call_chain_with_types(
-                    start_id,
-                    end_id,
-                    options.max_depth,
-                    options.max_nodes,
-                    filter
-                        .relation_types
-                        .iter()
-                        .filter_map(|t| serde_json::from_str(&format!("\"{t}\"")).ok())
-                        .collect(),
-                    filter.include_external,
-                )
-                .map_err(Into::into)
-        }
+        self.query
+            .find_call_chain_filtered(
+                start_id,
+                end_id,
+                options.max_depth,
+                options.max_nodes,
+                filter.clone(),
+            )
+            .map_err(Into::into)
     }
 }

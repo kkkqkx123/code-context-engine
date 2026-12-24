@@ -31,7 +31,7 @@ pub use classification::{
 };
 pub use error::{RelationErrorParts, RelationServiceError, SymbolCandidate, relation_error_parts};
 pub use filter::RelationFilterSpec;
-pub(crate) use filter::validate_relation_domains;
+pub(crate) use filter::{validate_relation_domains, validate_relation_types};
 pub use hierarchy::{class_hierarchy, class_implementations, function_detail};
 pub use stats::{
     classification_relation_details, classification_stats, entity_file_path, file_relation_count,

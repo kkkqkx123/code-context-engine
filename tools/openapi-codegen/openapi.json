@@ -10176,13 +10176,13 @@
               }
             ]
           },
+          "returned_cycles": {
+            "type": "integer",
+            "description": "Number of cycles returned in this bounded probe; not the true project\ntotal. `truncated` indicates the probe reached `limit`.",
+            "minimum": 0
+          },
           "success": {
             "type": "boolean"
-          },
-          "total_cycles": {
-            "type": "integer",
-            "description": "Detected count up to one probe past `limit`; a lower bound, not the\ntrue project total. Equals the reported length unless truncated.",
-            "minimum": 0
           },
           "truncated": {
             "type": "boolean",

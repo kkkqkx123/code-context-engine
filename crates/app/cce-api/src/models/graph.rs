@@ -455,10 +455,10 @@ pub struct GraphCyclesResponse {
     pub relation_epoch: i64,
     pub level: String,
     pub cycles: Vec<GraphCycle>,
-    /// Detected count up to one probe past `limit`; a lower bound, not the
-    /// true project total. Equals the reported length unless truncated.
+    /// Number of cycles returned in this bounded probe; not the true project
+    /// total. `truncated` indicates the probe reached `limit`.
     #[serde(default)]
-    pub total_cycles: usize,
+    pub returned_cycles: usize,
     /// Whether more cycles exist than were reported.
     #[serde(default)]
     pub truncated: bool,

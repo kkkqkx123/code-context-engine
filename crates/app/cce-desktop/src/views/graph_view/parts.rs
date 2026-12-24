@@ -94,7 +94,7 @@ impl GraphView {
                     &rows,
                     Some(format!(
                         "{} · {} · truncated={}",
-                        response.total_cycles, response.level, response.truncated
+                        response.returned_cycles, response.level, response.truncated
                     )),
                     cx,
                 )

@@ -166,54 +166,8 @@ pub struct SubGraph {
     pub edges: Vec<GraphEdge>,
 }
 
-/// Filter for graph expansion and materialization.
-#[derive(Debug, Clone, Default)]
-pub struct GraphFilter {
-    /// Keep only relations in these coarse domains. Empty means no filtering.
-    pub relation_domains: Vec<String>,
-    /// Keep only relations whose exact type is in this set. Empty means no
-    /// fine-grained filtering. Applied after `relation_domains`.
-    pub relation_types: Vec<String>,
-    /// Whether to keep edges pointing outside the indexed project.
-    pub include_external: bool,
-}
-
-impl GraphFilter {
-    /// Create a filter that keeps everything.
-    pub fn allow_all() -> Self {
-        Self {
-            relation_domains: Vec::new(),
-            relation_types: Vec::new(),
-            include_external: true,
-        }
-    }
-
-    /// Whether the filter drops nothing.
-    pub fn is_empty(&self) -> bool {
-        self.relation_domains.is_empty() && self.relation_types.is_empty() && self.include_external
-    }
-
-    /// Whether a materialized edge passes the filter.
-    pub fn matches_edge(&self, edge: &GraphEdge) -> bool {
-        if !self.include_external && edge.is_external {
-            return false;
-        }
-        if !self.relation_domains.is_empty()
-            && !self
-                .relation_domains
-                .iter()
-                .any(|domain| domain == &edge.domain)
-        {
-            return false;
-        }
-        if !self.relation_types.is_empty()
-            && !self.relation_types.iter().any(|t| t == &edge.relation)
-        {
-            return false;
-        }
-        true
-    }
-}
+/// Single relation filter decision shared by traversal and materialization.
+pub use cce_types::RelationGraphFilter as GraphFilter;
 
 /// Pagination over a materialized subgraph.
 ///

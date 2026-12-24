@@ -135,7 +135,7 @@ pub async fn handle_graph_cycles(
                 .into_iter()
                 .map(|members| GraphCycle { members })
                 .collect(),
-            total_cycles: report.total,
+            returned_cycles: report.returned_cycles,
             truncated: report.truncated,
             relation_info: report.stamp.stale,
         }),

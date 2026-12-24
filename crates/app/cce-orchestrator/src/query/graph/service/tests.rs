@@ -97,7 +97,6 @@ fn pagination_addresses_nodes_only() {
 
     let page = paginate_graph(
         graph,
-        &GraphFilter::allow_all(),
         GraphPagination {
             offset: 0,
             limit: 2,
@@ -129,7 +128,6 @@ fn pagination_addresses_nodes_only() {
                 edge("n2", "n3", "call.direct"),
             ],
         },
-        &GraphFilter::allow_all(),
         GraphPagination {
             offset: 2,
             limit: 2,
@@ -161,7 +159,6 @@ fn pagination_never_yields_dangling_edges() {
     };
     let page = paginate_graph(
         graph,
-        &GraphFilter::allow_all(),
         GraphPagination {
             offset: 0,
             limit: 1,
@@ -444,6 +441,156 @@ fn test_communities_empty_is_empty() {
     let service = empty_service();
     let groups = service.communities().expect("communities");
     assert!(groups.is_empty());
+}
+
+/// Service over a mixed graph: `1 -DirectCall-> 2 -Inheritance-> 3 -DirectCall-> 4`
+/// plus `3 -DirectCall-> 2` to give node 2 a higher inbound degree.
+fn mixed_service() -> GraphService {
+    use cce_codegraph::index::EntityIndexOps;
+
+    let base = cce_codegraph::RelationIndex::new();
+    for (id, name) in [(1u64, "a"), (2, "b"), (3, "c"), (4, "d")] {
+        base.add_function_with_path(EntityId(id), entity(id, name), "src/lib.rs".into());
+    }
+    for (from, to, relation_type) in [
+        (1u64, 2u64, RelationType::DirectCall),
+        (2, 3, RelationType::Inheritance),
+        (3, 4, RelationType::DirectCall),
+        (3, 2, RelationType::DirectCall),
+    ] {
+        base.add_resolved_relation(cce_types::ResolvedRelation {
+            caller: EntityId(from),
+            callee_id: Some(EntityId(to)),
+            callee_name: format!("fn{to}"),
+            relation_type,
+            span: Span::default(),
+            is_external: false,
+            external_type: None,
+            callee_symbol: None,
+            stdlib_category: None,
+            owner_type: None,
+            call_context: cce_types::relation::CallContext::Direct,
+            overload_signature: None,
+            call_frequency: 1,
+            cfg_condition: None,
+        });
+    }
+    GraphService::new(Arc::new(RelationSearcher::new(Arc::new(
+        CallChainQuery::from_index(base),
+    ))))
+}
+
+#[test]
+fn filter_intersects_domains_and_types_at_traversal_entry() {
+    let service = mixed_service();
+    let pagination = GraphPagination {
+        offset: 0,
+        limit: 10,
+    };
+    let call_direct = GraphFilter {
+        relation_domains: vec!["call".to_string()],
+        relation_types: vec![RelationType::DirectCall],
+        include_external: true,
+    };
+    assert_eq!(
+        service
+            .connected_components_with_options(&call_direct, pagination)
+            .expect("components")
+            .total_components,
+        1
+    );
+    let call_inheritance = GraphFilter {
+        relation_domains: vec!["call".to_string()],
+        relation_types: vec![RelationType::Inheritance],
+        include_external: true,
+    };
+    assert_eq!(
+        service
+            .connected_components_with_options(&call_inheritance, pagination)
+            .expect("components")
+            .total_components,
+        4
+    );
+    let types_only = GraphFilter {
+        relation_domains: Vec::new(),
+        relation_types: vec![RelationType::DirectCall, RelationType::Inheritance],
+        include_external: true,
+    };
+    assert_eq!(
+        service
+            .connected_components_with_options(&types_only, pagination)
+            .expect("components")
+            .total_components,
+        1
+    );
+}
+
+#[test]
+fn filtered_path_respects_domain_and_type_conjunction() {
+    let service = mixed_service();
+    let domain_and_type = GraphFilter {
+        relation_domains: vec!["call".to_string()],
+        relation_types: vec![RelationType::DirectCall, RelationType::Inheritance],
+        include_external: true,
+    };
+    assert!(
+        service
+            .shortest_path_with_options(EntityId(1), EntityId(4), 5, &domain_and_type)
+            .expect("path")
+            .is_none()
+    );
+    let types_only = GraphFilter {
+        relation_domains: Vec::new(),
+        relation_types: vec![RelationType::DirectCall, RelationType::Inheritance],
+        include_external: true,
+    };
+    assert!(
+        service
+            .shortest_path_with_options(EntityId(1), EntityId(4), 5, &types_only)
+            .expect("path")
+            .is_some()
+    );
+}
+
+#[test]
+fn export_filters_before_ranking_by_total_degree() {
+    let service = mixed_service();
+    let call_only = GraphFilter {
+        relation_domains: vec!["call".to_string()],
+        relation_types: Vec::new(),
+        include_external: true,
+    };
+    let paged = service
+        .export_full_with_options(
+            3,
+            &call_only,
+            GraphPagination {
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect("export");
+    // Filtered edges are 1->2, 3->2, 3->4; total degrees are 2=2, 3=2,
+    // 1=1, 4=1. The top three hubs are {2, 3, 1}, so the induced subgraph
+    // keeps both call edges into node 2 and drops the inheritance edge.
+    assert_eq!(paged.total_nodes, 3);
+    assert_eq!(paged.total_edges, 2);
+    assert_eq!(paged.edges.len(), 2);
+    assert!(paged.edges.iter().all(|edge| edge.domain == "call"));
+    let targets: HashSet<&str> = paged
+        .edges
+        .iter()
+        .map(|edge| edge.target.as_str())
+        .collect();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(
+        paged
+            .edges
+            .iter()
+            .filter(|edge| edge.target == *targets.iter().next().expect("hub"))
+            .count(),
+        2
+    );
 }
 
 fn edge(source: &str, target: &str, relation: &str) -> GraphEdge {

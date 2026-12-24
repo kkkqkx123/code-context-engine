@@ -29,16 +29,17 @@
 
 ## 通用过滤参数
 
-`domains` 与 `include_external` 在除 `components` 外的所有图端点上一致生效：
+`domains`、`relation_types` 与 `include_external` 在遍历类图端点上一致生效：
 
 | 字段 | 类型 | 默认值 | 描述 |
 |------|------|--------|------|
 | `domains` | string | `""`（不过滤） | 逗号分隔的粗粒度关系域 |
+| `relation_types` | string | `""`（不过滤） | 逗号分隔的精确关系类型 |
 | `include_external` | bool | `true` | 是否保留指向项目外部的边 |
 
-关系域取值：`call`、`dependency`、`structural`、`reference`、`template`、`other`。空值表示所有域都保留。
+关系域取值：`call`、`dependency`、`structural`、`reference`、`template`、`other`。精确关系类型取 `RelationType` 的序列化名称（如 `call.direct`、`dependency.import.standard`、`inheritance`）；未知取值返回 `400`，不会静默落空。
 
-**域过滤约束的是遍历本身，而不只是返回结果**：`domains=call` 下的最短路径不会穿越 dependency 边，连通分量也会按 call 边重新划分分区，而不是把同一分区换个皮。
+三项条件取交集并在遍历入口统一判定：**过滤约束的是遍历本身，而不只是返回结果**。`domains=call&relation_types=inheritance` 不保留任何边，`domains=call` 下的最短路径不会穿越 dependency 边，连通分量也会按 call 边重新划分分区。
 
 ---
 
@@ -49,6 +50,7 @@
 - 边不会再独立地做一次 `offset`/`limit`（那会让第二页起几乎恒返回 0 条边，并可能返回指向缺失节点的悬空边）。
 - `total_nodes` 为分页前（过滤后）的节点数。
 - `total_edges` 为分页前（过滤后、整节点集上）的边数。
+- `truncated` 仅由节点分页决定（`total_nodes > nodes.len()`）；边不独立分页，因此不能据 `total_edges > edges.len()` 判断截断。
 
 ---
 
@@ -66,6 +68,7 @@
 | `offset` | number | 否 | `0` | 节点分页偏移 |
 | `limit` | number | 否 | `2000` | 节点分页上限 |
 | `domains` | string | 否 | `""` | 关系域过滤 |
+| `relation_types` | string | 否 | `""` | 精确关系类型过滤（与 `domains` 取交集） |
 | `include_external` | bool | 否 | `true` | 保留外部边 |
 
 单次 ego 遍历最多展开 10000 个节点。
@@ -88,6 +91,7 @@
 | `end` | string | **是** | - | 终点符号种子 |
 | `max_depth` | number | 否 | `10` | 最大搜索深度（受项目 `max_call_depth` 限制） |
 | `domains` | string | 否 | `""` | 关系域过滤 |
+| `relation_types` | string | 否 | `""` | 精确关系类型过滤（与 `domains` 取交集） |
 | `include_external` | bool | 否 | `true` | 是否允许穿越外部边 |
 
 ### 响应
@@ -107,6 +111,7 @@
 | `ids` | string | **是** | - | 逗号分隔的符号种子（1–200 个，超出返回 `400`） |
 | `offset` / `limit` | number | 否 | `0` / `2000` | 节点分页 |
 | `domains` | string | 否 | `""` | 关系域过滤 |
+| `relation_types` | string | 否 | `""` | 精确关系类型过滤（与 `domains` 取交集） |
 | `include_external` | bool | 否 | `true` | 保留外部边 |
 
 ### 响应
@@ -126,6 +131,7 @@
 | `offset` | number | 否 | `0` | 分量分页偏移 |
 | `limit` | number | 否 | `2000` | 分量分页上限（1–5000，超出返回 `400`） |
 | `domains` | string | 否 | `""` | 关系域过滤（仅通过过滤的边参与合并） |
+| `relation_types` | string | 否 | `""` | 精确关系类型过滤（与 `domains` 取交集） |
 | `include_external` | bool | 否 | `true` | 保留外部边 |
 
 ### 响应
@@ -136,7 +142,7 @@
 
 ## GET /api/project/{project_id}/graph/export
 
-导出关系图，按 hub 优先（出度降序）截断。
+导出关系图：先按过滤条件筛出有效边，再按过滤后图的节点总度（入度+出度）降序选 hub 并截断，同度按稳定 ID 升序。
 
 ### 请求参数
 
@@ -145,6 +151,7 @@
 | `limit` | number | 否 | `2000` | 最大导出节点数（1–10000，超出返回 `400`） |
 | `offset` | number | 否 | `0` | 节点分页偏移 |
 | `domains` | string | 否 | `""` | 关系域过滤 |
+| `relation_types` | string | 否 | `""` | 精确关系类型过滤（与 `domains` 取交集） |
 | `include_external` | bool | 否 | `true` | 保留外部边 |
 
 ### 响应
@@ -225,12 +232,12 @@
 |------|------|------|
 | `level` | string | 实际使用的层级 |
 | `cycles` | GraphCycle[] | 每个环的成员按遍历顺序排列，末成员回到首个成员 |
-| `total_cycles` | number | 本次探测到的环数 |
-| `truncated` | bool | 是否存在超出 `limit` 的环 |
+| `returned_cycles` | number | 本次有界探测返回的环数（等于 `cycles.length`） |
+| `truncated` | bool | 探测触及 `limit`，可能存在更多环 |
 
 `cycles[].members` 在 `level=entity` 时为稳定符号 ID，`level=file` 时为项目相对路径。
 
-环检测使用显式栈的迭代 DFS，深调用链不会栈溢出。
+环检测是有界探测，使用显式栈的迭代 DFS，深调用链不会栈溢出；不提供全量环总数。
 
 ---
 

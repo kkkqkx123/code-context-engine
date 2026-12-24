@@ -2708,12 +2708,12 @@ export interface components {
             /** Format: int64 */
             relation_epoch: number;
             relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             /**
-             * @description Detected count up to one probe past `limit`; a lower bound, not the
-             *     true project total. Equals the reported length unless truncated.
+             * @description Number of cycles returned in this bounded probe; not the true project
+             *     total. `truncated` indicates the probe reached `limit`.
              */
-            total_cycles?: number;
+            returned_cycles?: number;
+            success: boolean;
             /** @description Whether more cycles exist than were reported. */
             truncated?: boolean;
         };

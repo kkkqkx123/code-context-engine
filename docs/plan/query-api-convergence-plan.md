@@ -63,6 +63,8 @@
 - search 响应新增 `returned`（total 已是真值，保持不变）。
 - entity-search 与 keyword-search 的后端无法廉价给出真值总数，故将其字段更名
   为 `returned`（DTO、内部工具类型、MCP 载荷键、CLI 与桌面端消费方同步改）。
+- 图环检测同为有界探测，字段命名为 `returned_cycles` 而非 `total_cycles`，
+  `truncated` 表示探测触及 `limit`，不提供全量环总数。
 
 ### 任务三：参数校验与默认值对齐
 

@@ -84,6 +84,26 @@ pub(crate) fn validate_relation_domains(domains: &[String]) -> Result<(), Relati
     Ok(())
 }
 
+/// Reject relation type labels outside the closed `RelationType` vocabulary.
+///
+/// Parsing goes through the canonical string parser rather than JSON string
+/// interpolation, so malformed labels are rejected and never silently dropped.
+pub(crate) fn validate_relation_types(
+    types: &[String],
+) -> Result<Vec<RelationType>, RelationServiceError> {
+    types
+        .iter()
+        .map(|label| {
+            RelationType::parse_label(label).ok_or_else(|| {
+                RelationServiceError::InvalidInput(format!(
+                    "unknown relation type '{label}'; valid types: {}",
+                    RelationType::LABELS.join(", ")
+                ))
+            })
+        })
+        .collect()
+}
+
 /// Split a comma-separated parameter value into trimmed non-empty items.
 pub(crate) fn parse_list(raw: &str) -> Vec<String> {
     raw.split(',')

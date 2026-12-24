@@ -385,11 +385,8 @@ pub async fn execute_with_client(
                             ""
                         };
                         print_success(&format!(
-                            "{} of {} {}-level cycles{truncated} (epoch {})",
-                            response.cycles.len(),
-                            response.total_cycles,
-                            response.level,
-                            response.relation_epoch
+                            "{} {}-level cycles{truncated} (epoch {})",
+                            response.returned_cycles, response.level, response.relation_epoch
                         ));
                         for (index, cycle) in response.cycles.iter().enumerate() {
                             println!("  cycle {index}: {}", cycle.members.join(" -> "));

@@ -16,7 +16,7 @@ use crate::context::SharedContext;
 
 use super::relation::{
     RelationServiceError, RelationStamp, entity_ref, relation_access, relation_config,
-    resolve_seed_in, stable_id, validate_relation_domains,
+    resolve_seed_in, stable_id, validate_relation_domains, validate_relation_types,
 };
 
 /// Maximum number of seeds accepted by an explicit subgraph request.
@@ -46,12 +46,13 @@ pub struct GraphFilterSpec {
 }
 
 impl GraphFilterSpec {
-    fn to_filter(&self) -> GraphFilter {
-        GraphFilter {
+    fn to_filter(&self) -> Result<GraphFilter, RelationServiceError> {
+        validate_relation_domains(&self.domains)?;
+        Ok(GraphFilter {
             relation_domains: self.domains.clone(),
-            relation_types: self.relation_types.clone(),
+            relation_types: validate_relation_types(&self.relation_types)?,
             include_external: self.include_external,
-        }
+        })
     }
 }
 
@@ -146,9 +147,12 @@ pub struct GraphView {
 }
 
 impl GraphView {
-    /// Whether pagination dropped any node or edge.
+    /// Whether pagination dropped any node.
+    ///
+    /// Edges are induced on the returned node page and are never paginated
+    /// independently, so a smaller edge list never means truncation.
     pub fn truncated(&self) -> bool {
-        self.total_nodes > self.nodes.len() || self.total_edges > self.edges.len()
+        self.total_nodes > self.nodes.len()
     }
 }
 
@@ -211,7 +215,7 @@ impl CommunityOptionsSpec {
 #[derive(Debug, Clone)]
 pub struct CycleReport {
     pub cycles: Vec<Vec<String>>,
-    pub total: usize,
+    pub returned_cycles: usize,
     pub truncated: bool,
     pub stamp: RelationStamp,
 }
@@ -331,7 +335,7 @@ pub async fn ego(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
-    validate_relation_domains(&filter.domains)?;
+    let filter = filter.to_filter()?;
     if depth == 0 {
         return Err(RelationServiceError::InvalidInput(
             "depth must be at least 1".to_string(),
@@ -347,7 +351,7 @@ pub async fn ego(
             entity_id,
             depth.min(max_depth),
             direction.into_direction(),
-            &filter.to_filter(),
+            &filter,
             page.to_pagination(),
         )
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
@@ -369,7 +373,7 @@ pub async fn path(
     max_depth: usize,
     filter: &GraphFilterSpec,
 ) -> Result<GraphPath, RelationServiceError> {
-    validate_relation_domains(&filter.domains)?;
+    let filter = filter.to_filter()?;
     if max_depth == 0 {
         return Err(RelationServiceError::InvalidInput(
             "max_depth must be at least 1".to_string(),
@@ -381,7 +385,7 @@ pub async fn path(
     let end = resolve_seed_in(&access.snapshot, end_seed)?;
     let stamp = access.stamp().await;
     let path = GraphService::new(access.searcher)
-        .shortest_path_with_options(start, end, max_depth.min(limit), &filter.to_filter())
+        .shortest_path_with_options(start, end, max_depth.min(limit), &filter)
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
     let (found, nodes, edges) = match path {
         Some(graph) => (true, graph.nodes, graph.edges),
@@ -403,7 +407,7 @@ pub async fn subgraph(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
-    validate_relation_domains(&filter.domains)?;
+    let filter = filter.to_filter()?;
     validate_page_limit(page)?;
     if seeds.is_empty() || seeds.len() > MAX_SUBGRAPH_IDS {
         return Err(RelationServiceError::InvalidInput(format!(
@@ -417,7 +421,7 @@ pub async fn subgraph(
         .collect::<Result<Vec<_>, _>>()?;
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
-        .subgraph_with_options(&entity_ids, &filter.to_filter(), page.to_pagination())
+        .subgraph_with_options(&entity_ids, &filter, page.to_pagination())
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
     Ok(GraphView {
         total_nodes: paged.total_nodes,
@@ -435,7 +439,7 @@ pub async fn components(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<ComponentGroups, RelationServiceError> {
-    validate_relation_domains(&filter.domains)?;
+    let filter = filter.to_filter()?;
     if page.limit == 0 || page.limit > MAX_COMPONENTS {
         return Err(RelationServiceError::InvalidInput(format!(
             "limit must be within 1-{MAX_COMPONENTS}"
@@ -444,7 +448,7 @@ pub async fn components(
     let access = relation_access(state, project_id).await?;
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
-        .connected_components_with_options(&filter.to_filter(), page.to_pagination())
+        .connected_components_with_options(&filter, page.to_pagination())
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
     let components = paged
         .components
@@ -478,7 +482,7 @@ pub async fn communities(
     page: GraphPageSpec,
     options: CommunityOptionsSpec,
 ) -> Result<CommunityGroups, RelationServiceError> {
-    validate_relation_domains(&filter.domains)?;
+    let filter = filter.to_filter()?;
     if !options.resolution.is_finite() || options.resolution <= 0.0 {
         return Err(RelationServiceError::InvalidInput(
             "resolution must be finite and positive".to_string(),
@@ -499,11 +503,7 @@ pub async fn communities(
     let access = relation_access(state, project_id).await?;
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
-        .communities_detailed_with_options(
-            &filter.to_filter(),
-            page.to_pagination(),
-            options.to_options(),
-        )
+        .communities_detailed_with_options(&filter, page.to_pagination(), options.to_options())
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
     let communities = paged
         .communities
@@ -542,7 +542,7 @@ pub async fn export(
     filter: &GraphFilterSpec,
     page: GraphPageSpec,
 ) -> Result<GraphView, RelationServiceError> {
-    validate_relation_domains(&filter.domains)?;
+    let filter = filter.to_filter()?;
     if limit == 0 || limit > MAX_EXPORT_NODES {
         return Err(RelationServiceError::InvalidInput(format!(
             "limit must be within 1-{MAX_EXPORT_NODES}"
@@ -551,7 +551,7 @@ pub async fn export(
     let access = relation_access(state, project_id).await?;
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
-        .export_full_with_options(limit, &filter.to_filter(), page.to_pagination())
+        .export_full_with_options(limit, &filter, page.to_pagination())
         .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
     Ok(GraphView {
         total_nodes: paged.total_nodes,
@@ -652,11 +652,11 @@ pub async fn cycles(
             .collect::<Vec<_>>()
     };
     let truncated = cycles.len() > limit;
-    let total = if truncated { probe } else { cycles.len() };
     cycles.truncate(limit);
+    let returned_cycles = cycles.len();
     Ok(CycleReport {
         cycles,
-        total,
+        returned_cycles,
         truncated,
         stamp: access.stamp().await,
     })
@@ -781,5 +781,77 @@ mod tests {
         assert_eq!(ImpactScope::parse("Entity"), Some(ImpactScope::Entity));
         assert_eq!(ImpactScope::parse("file"), Some(ImpactScope::File));
         assert_eq!(ImpactScope::parse("project"), None);
+    }
+
+    #[test]
+    fn graph_filter_spec_validates_domains_and_types() {
+        let spec = GraphFilterSpec {
+            domains: vec!["call".to_string()],
+            relation_types: vec!["call.direct".to_string(), "inheritance".to_string()],
+            include_external: false,
+        };
+        let filter = spec.to_filter().expect("valid filter");
+        assert_eq!(filter.relation_domains, vec!["call".to_string()]);
+        assert_eq!(
+            filter.relation_types,
+            vec![
+                cce_types::RelationType::DirectCall,
+                cce_types::RelationType::Inheritance
+            ]
+        );
+        assert!(!filter.include_external);
+
+        let bad_type = GraphFilterSpec {
+            relation_types: vec!["call.direct\" OR true".to_string()],
+            ..GraphFilterSpec::default()
+        };
+        let error = bad_type.to_filter().expect_err("invalid type");
+        assert!(matches!(error, RelationServiceError::InvalidInput(_)));
+        assert!(error.to_string().contains("valid types:"));
+
+        let bad_domain = GraphFilterSpec {
+            domains: vec!["calls".to_string()],
+            ..GraphFilterSpec::default()
+        };
+        assert!(matches!(
+            bad_domain.to_filter(),
+            Err(RelationServiceError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn graph_view_truncation_only_considers_nodes() {
+        let view = GraphView {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            total_nodes: 4,
+            total_edges: 9,
+            stamp: RelationStamp {
+                relation_epoch: 1,
+                stale: None,
+            },
+        };
+        assert!(view.truncated());
+        let full_page = GraphView {
+            nodes: (0..4)
+                .map(|index| cce_orchestrator::query::GraphNode {
+                    id: format!("n{index}"),
+                    label: format!("n{index}"),
+                    kind: "function".to_string(),
+                    source_file: String::new(),
+                    source_location: String::new(),
+                    scoped_name: None,
+                    signature: None,
+                })
+                .collect(),
+            edges: Vec::new(),
+            total_nodes: 4,
+            total_edges: 9,
+            stamp: RelationStamp {
+                relation_epoch: 1,
+                stale: None,
+            },
+        };
+        assert!(!full_page.truncated());
     }
 }

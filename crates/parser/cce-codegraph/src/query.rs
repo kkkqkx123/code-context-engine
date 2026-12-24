@@ -43,7 +43,7 @@ use super::index::snapshot_index::{LayeredSnapshotIndex, RelationSnapshotIndex};
 use super::index::snapshot_query::{
     SnapshotEntityQueryOps, SnapshotHierarchyQueryOps, SnapshotRelationQueryOps,
 };
-use cce_types::{EntityId, RelationType, ResolvedRelation};
+use cce_types::{EntityId, RelationGraphFilter, RelationType, ResolvedRelation};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -569,16 +569,15 @@ impl CallChainQuery {
         traverser.find_path(start_id, end_id)
     }
 
-    /// Find call chain path between two EntityIds, crossing only edges in the
-    /// given coarse relation domains.
-    pub fn find_call_chain_in_domains(
+    /// Find call chain path between two EntityIds, crossing only edges accepted
+    /// by the single relation filter.
+    pub fn find_call_chain_filtered(
         &self,
         start_id: EntityId,
         end_id: EntityId,
         max_depth: usize,
         max_nodes: usize,
-        relation_domains: Vec<String>,
-        include_external: bool,
+        filter: RelationGraphFilter,
     ) -> Result<Option<Vec<CallChainNode>>, RelationQueryError> {
         let config = TraversalConfig::new()
             .with_max_depth(max_depth)
@@ -586,32 +585,7 @@ impl CallChainQuery {
             .with_include_start_node(true)
             .with_stop_on_cycles(true)
             .with_direction(TraversalDirection::Forward)
-            .with_relation_domains(relation_domains)
-            .with_include_external(include_external);
-
-        let traverser = CallChainTraverser::new(self.index.as_ref(), config);
-        traverser.find_path(start_id, end_id)
-    }
-
-    /// Find call chain path between two EntityIds, crossing only edges whose
-    /// exact relation type is in the given set.
-    pub fn find_call_chain_with_types(
-        &self,
-        start_id: EntityId,
-        end_id: EntityId,
-        max_depth: usize,
-        max_nodes: usize,
-        relation_types: Vec<RelationType>,
-        include_external: bool,
-    ) -> Result<Option<Vec<CallChainNode>>, RelationQueryError> {
-        let config = TraversalConfig::new()
-            .with_max_depth(max_depth)
-            .with_max_nodes(max_nodes)
-            .with_include_start_node(true)
-            .with_stop_on_cycles(true)
-            .with_direction(TraversalDirection::Forward)
-            .with_relation_types(relation_types)
-            .with_include_external(include_external);
+            .with_filter(filter);
 
         let traverser = CallChainTraverser::new(self.index.as_ref(), config);
         traverser.find_path(start_id, end_id)

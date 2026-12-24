@@ -2,22 +2,15 @@
 
 use std::collections::HashSet;
 
-use super::super::model::{
-    GraphEdge, GraphFilter, GraphNode, GraphPagination, PagedSubGraph, SubGraph,
-};
+use super::super::model::{GraphNode, GraphPagination, PagedSubGraph, SubGraph};
 
-pub(crate) fn paginate_graph(
-    graph: SubGraph,
-    filter: &GraphFilter,
-    pagination: GraphPagination,
-) -> PagedSubGraph {
-    let filtered_edges: Vec<GraphEdge> = graph
-        .edges
-        .into_iter()
-        .filter(|edge| filter.matches_edge(edge))
-        .collect();
+/// Slice nodes and return the edges induced on that page.
+///
+/// All edge filtering happens at the traversal entry; this step only applies
+/// node pagination and reports totals before pagination.
+pub(crate) fn paginate_graph(graph: SubGraph, pagination: GraphPagination) -> PagedSubGraph {
     let total_nodes = graph.nodes.len();
-    let total_edges = filtered_edges.len();
+    let total_edges = graph.edges.len();
     let nodes: Vec<GraphNode> = graph
         .nodes
         .into_iter()
@@ -25,7 +18,8 @@ pub(crate) fn paginate_graph(
         .take(pagination.limit)
         .collect();
     let surviving: HashSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
-    let edges: Vec<GraphEdge> = filtered_edges
+    let edges = graph
+        .edges
         .into_iter()
         .filter(|edge| {
             surviving.contains(edge.source.as_str()) && surviving.contains(edge.target.as_str())

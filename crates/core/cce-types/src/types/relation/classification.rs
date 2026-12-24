@@ -555,6 +555,54 @@ impl RelationType {
         Self::DOMAINS.contains(&label)
     }
 
+    /// Every wire label accepted by `FromStr` and produced by `Display`.
+    pub const LABELS: [&'static str; 39] = [
+        "call.direct",
+        "call.method",
+        "call.method.static",
+        "call.method.chained",
+        "call.constructor",
+        "call.pointer",
+        "call.callback",
+        "call.generic",
+        "call.macro",
+        "call.goroutine",
+        "call.deferred",
+        "call.async",
+        "call.higher_order",
+        "dependency.include",
+        "dependency.import.standard",
+        "dependency.import.named",
+        "dependency.import.default",
+        "dependency.import.namespace",
+        "dependency.import.dynamic",
+        "dependency.use",
+        "dependency.using",
+        "dependency.macro",
+        "dependency.module",
+        "inheritance",
+        "implementation",
+        "trait_bound",
+        "contains",
+        "impl_association",
+        "embedding",
+        "mixin",
+        "trait_inheritance",
+        "protocol_implementation",
+        "type_reference",
+        "field_access",
+        "reference.function",
+        "contains.element",
+        "reference.template",
+        "parameter.binding",
+        "callback.event",
+    ];
+
+    /// Parse a wire label into its canonical relation type.
+    pub fn parse_label(label: &str) -> Option<Self> {
+        label.parse().ok()
+    }
+
     /// Check if this is a constructor call (including component instantiation)
     pub fn is_constructor_call(&self) -> bool {
         matches!(self, RelationType::ConstructorCall)
@@ -751,5 +799,17 @@ mod tests {
             RelationType::ImportStandard
         );
         assert!(RelationType::from_str("unknown").is_err());
+    }
+
+    #[test]
+    fn labels_round_trip_through_display_and_serde() {
+        for label in RelationType::LABELS {
+            let parsed = RelationType::parse_label(label).expect("known relation label");
+            assert_eq!(parsed.to_string(), label);
+            assert_eq!(
+                serde_json::to_value(parsed).expect("serialize relation type"),
+                serde_json::Value::String(label.to_string())
+            );
+        }
     }
 }

@@ -362,7 +362,7 @@ function cyclesResponse(level: string): GraphCyclesResponse {
 		relation_epoch: GRAPH_EPOCH,
 		level: resolved,
 		cycles,
-		total_cycles: cycles.length,
+		returned_cycles: cycles.length,
 		truncated: false,
 	};
 }

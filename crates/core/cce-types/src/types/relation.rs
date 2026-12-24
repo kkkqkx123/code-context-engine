@@ -24,6 +24,7 @@
 
 pub mod canonical;
 pub mod classification;
+pub mod graph_filter;
 pub mod resolution;
 pub mod resolved;
 pub mod snapshot_artifact;
@@ -42,6 +43,7 @@ pub use canonical::{
     normalize_project_path,
 };
 pub use classification::{ExternalCallType, RelationLevel, RelationType};
+pub use graph_filter::RelationGraphFilter;
 pub use resolution::{
     RelationCapture, RelationVerificationStatus, VirtualRelation, VirtualSymbolId,
 };

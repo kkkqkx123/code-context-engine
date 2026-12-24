@@ -8,7 +8,7 @@ use crate::error::RelationQueryError;
 use crate::index::core::{CallChainNode, RelationIndex};
 use crate::index::snapshot_query::SnapshotQueryIndex;
 use cce_types::relation::CallContext;
-use cce_types::{EntityId, RelationType, ResolvedRelation};
+use cce_types::{EntityId, RelationGraphFilter, RelationType};
 use std::collections::{HashSet, VecDeque};
 
 /// Type alias for path elements in BFS queue
@@ -44,14 +44,8 @@ pub struct TraversalConfig {
     pub debug: bool,
     /// Maximum number of nodes to visit (safety limit)
     pub max_nodes: usize,
-    /// Keep only edges whose coarse domain is in this set. Empty means every
-    /// domain.
-    pub relation_domains: Vec<String>,
-    /// Keep only edges whose exact relation type is in this set. Empty means
-    /// no fine-grained filtering. Applied after `relation_domains`.
-    pub relation_types: Vec<RelationType>,
-    /// Whether edges pointing outside the indexed project may be crossed.
-    pub include_external: bool,
+    /// Single filter decision for domains, exact types and project boundary.
+    pub filter: RelationGraphFilter,
     /// Whether to use bidirectional BFS for path finding. Defaults to true.
     pub use_bidirectional: bool,
 }
@@ -65,9 +59,7 @@ impl Default for TraversalConfig {
             direction: TraversalDirection::Forward,
             debug: false,
             max_nodes: 10000,
-            relation_domains: Vec::new(),
-            relation_types: Vec::new(),
-            include_external: true,
+            filter: RelationGraphFilter::allow_all(),
             use_bidirectional: true,
         }
     }
@@ -115,21 +107,27 @@ impl TraversalConfig {
         self
     }
 
+    /// Restrict traversal with one shared relation filter.
+    pub fn with_filter(mut self, filter: RelationGraphFilter) -> Self {
+        self.filter = filter;
+        self
+    }
+
     /// Restrict traversal to the given coarse relation domains.
     pub fn with_relation_domains(mut self, domains: Vec<String>) -> Self {
-        self.relation_domains = domains;
+        self.filter.relation_domains = domains;
         self
     }
 
     /// Set whether edges pointing outside the indexed project may be crossed.
     pub fn with_include_external(mut self, include_external: bool) -> Self {
-        self.include_external = include_external;
+        self.filter.include_external = include_external;
         self
     }
 
     /// Restrict traversal to the given exact relation types.
     pub fn with_relation_types(mut self, types: Vec<RelationType>) -> Self {
-        self.relation_types = types;
+        self.filter.relation_types = types;
         self
     }
 
@@ -149,26 +147,6 @@ impl TraversalConfig {
         }
         Ok(())
     }
-}
-
-/// Whether a stored relation survives the traversal filter.
-fn relation_passes_filter(relation: &ResolvedRelation, config: &TraversalConfig) -> bool {
-    if !config.include_external && relation.is_external {
-        return false;
-    }
-    if !config.relation_domains.is_empty()
-        && !config
-            .relation_domains
-            .iter()
-            .any(|domain| *domain == relation.relation_type.domain())
-    {
-        return false;
-    }
-    if !config.relation_types.is_empty() && !config.relation_types.contains(&relation.relation_type)
-    {
-        return false;
-    }
-    true
 }
 
 /// Generic graph traversal for call chains.
@@ -289,7 +267,7 @@ impl<'a, I: SnapshotQueryIndex> CallChainTraverser<'a, I> {
                             self.index.get_resolved_relations_by_caller(current_id)
                         {
                             for relation in relations.iter() {
-                                if !relation_passes_filter(relation, &self.config) {
+                                if !self.config.filter.accepts_relation(relation) {
                                     continue;
                                 }
                                 if let Some(callee_id) = relation.callee_id {
@@ -309,7 +287,7 @@ impl<'a, I: SnapshotQueryIndex> CallChainTraverser<'a, I> {
                     }
                     TraversalDirection::Backward => {
                         for relation in self.index.get_relations_to_entity(current_id) {
-                            if !relation_passes_filter(&relation, &self.config) {
+                            if !self.config.filter.accepts_relation(&relation) {
                                 continue;
                             }
                             let call_line =
@@ -412,7 +390,7 @@ impl<'a, I: SnapshotQueryIndex> CallChainTraverser<'a, I> {
             // Expand path with calls from current function
             if let Some(relations) = self.index.get_resolved_relations_by_caller(*last_id) {
                 for relation in relations.iter() {
-                    if !relation_passes_filter(relation, &self.config) {
+                    if !self.config.filter.accepts_relation(relation) {
                         continue;
                     }
                     if let Some(callee_id) = relation.callee_id {

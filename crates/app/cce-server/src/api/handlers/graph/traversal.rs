@@ -71,7 +71,7 @@ pub async fn handle_graph_ego(
         total_edges,
         stamp,
     } = graph;
-    let truncated = total_nodes > nodes.len() || total_edges > edges.len();
+    let truncated = total_nodes > nodes.len();
     let (nodes, edges) = match convert_graph(nodes, edges) {
         Ok(pair) => pair,
         Err(error) => return ApiResult::Error(error),
@@ -180,7 +180,7 @@ pub async fn handle_graph_subgraph(
         total_edges,
         stamp,
     } = graph;
-    let truncated = total_nodes > nodes.len() || total_edges > edges.len();
+    let truncated = total_nodes > nodes.len();
     let (nodes, edges) = match convert_graph(nodes, edges) {
         Ok(pair) => pair,
         Err(error) => return ApiResult::Error(error),
@@ -315,7 +315,7 @@ pub async fn handle_graph_export(
         total_edges,
         stamp,
     } = graph;
-    let truncated = total_nodes > nodes.len() || total_edges > edges.len();
+    let truncated = total_nodes > nodes.len();
     let (nodes, edges) = match convert_graph(nodes, edges) {
         Ok(pair) => pair,
         Err(error) => return ApiResult::Error(error),
