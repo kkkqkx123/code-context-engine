@@ -608,3 +608,101 @@ fn edge(source: &str, target: &str, relation: &str) -> GraphEdge {
         edge_id: crate::query::graph::model::edge_id(source, target, relation),
     }
 }
+
+#[test]
+fn analysis_projection_matches_streaming_results() {
+    use cce_codegraph::graph_analysis::build_default_analysis_snapshot;
+    use cce_codegraph::index::EntityIndexOps;
+    use cce_codegraph::index::snapshot_index::{LayeredSnapshotIndex, RelationSnapshotIndex};
+
+    let mut base = cce_codegraph::RelationIndex::new();
+    for (id, name) in [(1u64, "a"), (2, "b"), (3, "c"), (4, "d")] {
+        base.add_function_with_path(EntityId(id), entity(id, name), "src/lib.rs".into());
+    }
+    for (from, to) in [(1u64, 2u64), (2, 3), (3, 4), (1, 2)] {
+        base.add_resolved_relation(cce_types::ResolvedRelation {
+            caller: EntityId(from),
+            callee_id: Some(EntityId(to)),
+            callee_name: format!("fn{to}"),
+            relation_type: RelationType::DirectCall,
+            span: Span::default(),
+            is_external: false,
+            external_type: None,
+            callee_symbol: None,
+            stdlib_category: None,
+            owner_type: None,
+            call_context: cce_types::relation::CallContext::Direct,
+            overload_signature: None,
+            call_frequency: 1,
+            cfg_condition: None,
+        });
+    }
+    let base_view = Arc::new(LayeredSnapshotIndex::new(Arc::new(
+        RelationSnapshotIndex::from_index_owned(&mut base),
+    )));
+    let analysis = Arc::new(build_default_analysis_snapshot(&base_view));
+    let projected_view = Arc::new((*base_view).clone().with_analysis(Some(analysis)));
+    let projected = GraphService::new(Arc::new(RelationSearcher::from_query(
+        CallChainQuery::from_snapshot(projected_view),
+    )));
+    let streaming = GraphService::new(Arc::new(RelationSearcher::from_query(
+        CallChainQuery::from_snapshot(base_view),
+    )));
+
+    let filter = GraphFilter::allow_all();
+    let pagination = GraphPagination {
+        offset: 0,
+        limit: 10,
+    };
+    let projected_components = projected
+        .connected_components_with_options(&filter, pagination)
+        .expect("projected components");
+    let streaming_components = streaming
+        .connected_components_with_options(&filter, pagination)
+        .expect("streaming components");
+    assert_eq!(
+        projected_components.components,
+        streaming_components.components
+    );
+    assert_eq!(
+        projected_components.total_components,
+        streaming_components.total_components
+    );
+
+    let options = crate::query::graph::model::GraphCommunityOptions::default();
+    let projected_communities = projected
+        .communities_detailed_with_options(&filter, pagination, options)
+        .expect("projected communities");
+    let streaming_communities = streaming
+        .communities_detailed_with_options(&filter, pagination, options)
+        .expect("streaming communities");
+    let projected_groups: Vec<Vec<EntityId>> = projected_communities
+        .communities
+        .iter()
+        .map(|community| community.members.clone())
+        .collect();
+    let streaming_groups: Vec<Vec<EntityId>> = streaming_communities
+        .communities
+        .iter()
+        .map(|community| community.members.clone())
+        .collect();
+    assert_eq!(projected_groups, streaming_groups);
+
+    let projected_export = projected
+        .export_full_with_options(10, &filter, pagination)
+        .expect("projected export");
+    let streaming_export = streaming
+        .export_full_with_options(10, &filter, pagination)
+        .expect("streaming export");
+    assert_eq!(projected_export.total_nodes, streaming_export.total_nodes);
+    assert_eq!(projected_export.total_edges, streaming_export.total_edges);
+
+    let projected_metrics = projected.compute_metrics().expect("projected metrics");
+    let streaming_metrics = streaming.compute_metrics().expect("streaming metrics");
+    assert_eq!(projected_metrics.len(), streaming_metrics.len());
+    for (id, metrics) in &streaming_metrics {
+        let projected = &projected_metrics[id];
+        assert!((projected.degree_centrality - metrics.degree_centrality).abs() < 1e-9);
+        assert!((projected.pagerank - metrics.pagerank).abs() < 1e-9);
+    }
+}

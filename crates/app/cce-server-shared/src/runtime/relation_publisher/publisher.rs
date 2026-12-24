@@ -13,6 +13,7 @@ use cce_types::relation::RelationSnapshotStore;
 use cce_types::{CanonicalSnapshotArtifact, SnapshotDelta, StorageError};
 
 use super::super::SnapshotIntegrity;
+use super::super::relation_analysis::{load_or_build_analysis, persist_analysis};
 
 #[async_trait]
 impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
@@ -73,6 +74,13 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                         LayeredSnapshotIndex::new(Arc::new(index))
                             .with_contract_opt(contract_graph),
                     );
+                    let analysis =
+                        load_or_build_analysis(&self.store, project_id, active_epoch, &layered)
+                            .await;
+                    if let Some(analysis) = analysis.as_ref() {
+                        persist_analysis(&self.store, project_id, active_epoch, analysis).await;
+                    }
+                    let layered = Arc::new((*layered).clone().with_analysis(analysis));
                     self.runtime
                         .publish_layered_snapshot(layered, active_epoch, integrity, None)
                         .await;
@@ -200,6 +208,11 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
             cce_codegraph::index::LayeredSnapshotIndex::new(Arc::clone(&published))
                 .with_contract_opt(contract_graph),
         );
+        let analysis = load_or_build_analysis(&self.store, project_id, epoch, &layered).await;
+        if let Some(analysis) = analysis.as_ref() {
+            persist_analysis(&self.store, project_id, epoch, analysis).await;
+        }
+        let layered = Arc::new((*layered).clone().with_analysis(analysis));
         if !project_candidate {
             self.runtime
                 .publish_layered_snapshot(
@@ -313,7 +326,8 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                     (Ok(base), Ok(deltas)) => LayeredSnapshotIndex::with_deltas(
                         Arc::new(base),
                         deltas.into_iter().map(Arc::new).collect(),
-                    ),
+                    )
+                    .map_err(|error| StorageError::Validation(error.to_string()))?,
                     (Err(error), _) | (_, Err(error)) => {
                         self.runtime.report_failure(error.to_string()).await;
                         return Err(error);
@@ -382,19 +396,31 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         // runtime `LayeredSnapshotIndex` traverses the full chain at query
         // time without an O(project) merge.
         let delta_arc = Arc::new(delta);
-        let layered = if scoped_base.deltas.is_empty() {
-            Arc::new(
-                LayeredSnapshotIndex::with_delta(Arc::clone(&scoped_base.base), delta_arc)
-                    .with_contract_opt(contract_graph),
-            )
+        if scoped_base.deltas.len() >= cce_codegraph::index::LAYERED_CHAIN_COMPACTION_THRESHOLD {
+            let error = StorageError::Validation(format!(
+                "layered delta chain of epoch {active_epoch} is already at its {} layer limit; \
+                 compact before publishing another delta",
+                cce_codegraph::index::LAYERED_CHAIN_COMPACTION_THRESHOLD
+            ));
+            self.runtime.report_failure(error.to_string()).await;
+            return Err(error);
+        }
+        let base_layered = if scoped_base.deltas.is_empty() {
+            LayeredSnapshotIndex::with_delta(Arc::clone(&scoped_base.base), delta_arc)
+                .with_contract_opt(contract_graph)
         } else {
             let mut deltas = scoped_base.deltas.clone();
             deltas.push(delta_arc);
-            Arc::new(
-                LayeredSnapshotIndex::with_deltas(Arc::clone(&scoped_base.base), deltas)
-                    .with_contract_opt(contract_graph),
-            )
+            LayeredSnapshotIndex::with_deltas(Arc::clone(&scoped_base.base), deltas)
+                .map_err(|error| StorageError::Validation(error.to_string()))?
+                .with_contract_opt(contract_graph)
         };
+        let base_layered = Arc::new(base_layered);
+        let analysis = load_or_build_analysis(&self.store, project_id, epoch, &base_layered).await;
+        if let Some(analysis) = analysis.as_ref() {
+            persist_analysis(&self.store, project_id, epoch, analysis).await;
+        }
+        let layered = Arc::new((*base_layered).clone().with_analysis(analysis));
 
         let project_candidate = self.has_project_publication_candidate(project_id).await?;
         if !project_candidate {

@@ -443,23 +443,24 @@ impl LayeredSnapshotIndex {
         let base = &self.base;
         let merged = RelationIndex::new();
         let mut staged = Vec::new();
-        base.for_each_entity(|id, entity| {
+        base.for_each_entity_complete(|id, entity| {
             staged.push((id, entity.clone()));
         });
         trace_stage("for_each_entity");
         merged.insert_functions_bulk(staged);
         trace_stage("insert_functions_bulk");
-        base.for_each_relation_group(|caller, relations| {
+        base.for_each_relation_group_complete(|caller, relations| {
             merged
                 .resolved_relation_index
                 .insert(caller, RelationEdgeSet::from_edges(relations));
+            true
         });
-        base.for_each_file_relation(|path, relations| {
+        base.for_each_file_relation_complete(|path, relations| {
             merged
                 .file_relation_index
                 .insert(path.to_string(), RelationEdgeSet::from_edges(relations));
         });
-        base.for_each_file_record(|path, record| {
+        base.for_each_file_record_complete(|path, record| {
             merged
                 .file_records
                 .write()

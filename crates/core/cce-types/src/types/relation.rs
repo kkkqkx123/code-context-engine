@@ -31,6 +31,7 @@ pub mod snapshot_artifact;
 pub mod snapshot_shard;
 pub mod snapshot_store;
 pub mod target;
+pub mod weights;
 
 pub use canonical::{
     AddedEntity, CanonicalDependency, CanonicalEntity, CanonicalExport, CanonicalFile,
@@ -61,6 +62,7 @@ pub use snapshot_shard::{
 };
 pub use snapshot_store::{RelationSnapshotManifest, RelationSnapshotState, RelationSnapshotStore};
 pub use target::RelationTarget;
+pub use weights::{call_frequency_weight, edge_load, edge_weight};
 
 /// Call context for enhanced call graph information
 ///

@@ -243,13 +243,15 @@ fn main() {
             let _ = LayeredSnapshotIndex::with_deltas(
                 Arc::new(RelationSnapshotIndex::from_index_shared(&index)),
                 vec![],
-            );
+            )
+            .expect("delta chain within the compaction threshold");
         });
         row(&format!("layered wrap x{files}"), view_ms, "view");
         let view = LayeredSnapshotIndex::with_deltas(
             Arc::new(RelationSnapshotIndex::from_index_shared(&index)),
             vec![],
-        );
+        )
+        .expect("delta chain within the compaction threshold");
         let canon_ms = bench_ms(2, || {
             let _ = view.to_canonical_snapshot("bench-fp".to_string());
         });

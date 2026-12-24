@@ -208,7 +208,8 @@ fn main() {
             let _ = LayeredSnapshotIndex::with_deltas(
                 Arc::new(RelationSnapshotIndex::from_index_shared(&base)),
                 vec![Arc::new(delta.clone())],
-            );
+            )
+            .expect("delta chain within the compaction threshold");
         })
         .as_secs_f64()
             * 1000.0;

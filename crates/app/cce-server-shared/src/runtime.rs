@@ -1,6 +1,7 @@
 pub mod bootstrap;
 pub mod gc_worker;
 pub mod recovery;
+pub mod relation_analysis;
 pub mod relation_publisher;
 #[cfg(test)]
 mod relation_publisher_tests;

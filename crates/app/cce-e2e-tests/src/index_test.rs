@@ -151,10 +151,13 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
                 } else {
                     let mut deltas = view.deltas.clone();
                     deltas.push(delta_arc);
-                    Arc::new(cce_codegraph::index::LayeredSnapshotIndex::with_deltas(
-                        Arc::clone(&view.base),
-                        deltas,
-                    ))
+                    Arc::new(
+                        cce_codegraph::index::LayeredSnapshotIndex::with_deltas(
+                            Arc::clone(&view.base),
+                            deltas,
+                        )
+                        .expect("delta chain within the compaction threshold"),
+                    )
                 }
             }
             None => Arc::new(cce_codegraph::index::LayeredSnapshotIndex::empty()),

@@ -855,7 +855,7 @@ async fn compute_graph_metrics(
     let (entity_metrics, communities, signatures, per_file_metrics) =
         tokio::task::spawn_blocking(move || {
             let graph = GraphService::new(searcher);
-            let entity_metrics = graph.compute_metrics();
+            let entity_metrics = graph.compute_metrics().map_err(|error| error.to_string())?;
             let detailed = graph
                 .communities_detailed_with_options(
                     &cce_orchestrator::query::GraphFilter::allow_all(),

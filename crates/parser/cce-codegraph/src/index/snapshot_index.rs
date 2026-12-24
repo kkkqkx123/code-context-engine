@@ -17,8 +17,8 @@ use std::sync::Arc;
 use cce_types::relation::RelationSnapshotStore;
 use cce_types::{
     CanonicalSnapshotArtifact, Entity, EntityId, ExternalCallType, FileInfo, ImportTable,
-    RelationSnapshotState, ResolvedRelation, ShardQueryConfig, SnapshotArtifactHeader,
-    SnapshotArtifactOptions, SnapshotBuildMetadata, StorageError,
+    RelationAnalysisSnapshot, RelationSnapshotState, ResolvedRelation, ShardQueryConfig,
+    SnapshotArtifactHeader, SnapshotArtifactOptions, SnapshotBuildMetadata, StorageError,
 };
 use dashmap::DashMap;
 use parking_lot::RwLock;
@@ -990,8 +990,8 @@ impl RelationSnapshotIndex {
                 }
             }
             SnapshotBacking::Sharded(_) => self.shard_read("for_each_file_record", |s| {
-                for shard_id in s.all_shard_ids() {
-                    let shard = s.load_shard(shard_id)?;
+                let shards = s.load_shards(&s.all_shard_ids())?;
+                for shard in shards {
                     for (path, record) in shard.file_records.read().iter() {
                         visit(path, record);
                     }
@@ -1009,8 +1009,8 @@ impl RelationSnapshotIndex {
                 }
             }
             SnapshotBacking::Sharded(_) => self.shard_read("for_each_entity", |s| {
-                for shard_id in s.all_shard_ids() {
-                    let shard = s.load_shard(shard_id)?;
+                let shards = s.load_shards(&s.all_shard_ids())?;
+                for shard in shards {
                     for entry in shard.function_index.iter() {
                         visit(*entry.key(), entry.value());
                     }
@@ -1031,14 +1031,102 @@ impl RelationSnapshotIndex {
                 }
             }
             SnapshotBacking::Sharded(_) => self.shard_read("for_each_relation_group", |s| {
-                for shard_id in s.all_shard_ids() {
-                    let shard = s.load_shard(shard_id)?;
+                let shards = s.load_shards(&s.all_shard_ids())?;
+                for shard in shards {
                     for entry in shard.resolved_relation_index.iter() {
                         visit(*entry.key(), &entry.value().edges);
                     }
                 }
                 Ok(())
             }),
+        }
+    }
+
+    /// Publish-time scan over every entity, bypassing the per-query shard
+    /// budget. Only precomputation and verification paths call this; queries
+    /// must stay on the budgeted [`Self::for_each_entity`].
+    pub(crate) fn for_each_entity_complete<F: FnMut(EntityId, &Entity)>(&self, mut visit: F) {
+        self.for_each_entity_until(|id, entity| {
+            visit(id, entity);
+            true
+        });
+    }
+
+    /// Publish-time scan over every entity that stops as soon as the visitor
+    /// returns `false`. Returns `false` when the visitor stopped the scan.
+    pub(crate) fn for_each_entity_until<F: FnMut(EntityId, &Entity) -> bool>(
+        &self,
+        mut visit: F,
+    ) -> bool {
+        match &self.backing {
+            SnapshotBacking::InMemory(index) => {
+                for entry in index.function_index.iter() {
+                    if !visit(*entry.key(), entry.value()) {
+                        return false;
+                    }
+                }
+                true
+            }
+            SnapshotBacking::Sharded(_) => self.shard_read("for_each_entity_until", |s| {
+                for shard_id in s.all_shard_ids() {
+                    let shard = s.load_shard(shard_id)?;
+                    for entry in shard.function_index.iter() {
+                        if !visit(*entry.key(), entry.value()) {
+                            return Ok(false);
+                        }
+                    }
+                }
+                Ok(true)
+            }),
+        }
+    }
+
+    /// Publish-time scan over every relation group, bypassing the per-query
+    /// shard budget.
+    pub(crate) fn for_each_relation_group_complete<
+        F: FnMut(EntityId, &[ResolvedRelation]) -> bool,
+    >(
+        &self,
+        mut visit: F,
+    ) -> bool {
+        match &self.backing {
+            SnapshotBacking::InMemory(index) => {
+                for entry in index.resolved_relation_index.iter() {
+                    if !visit(*entry.key(), &entry.value().edges) {
+                        return false;
+                    }
+                }
+                true
+            }
+            SnapshotBacking::Sharded(_) => {
+                self.shard_read("for_each_relation_group_complete", |s| {
+                    for shard_id in s.all_shard_ids() {
+                        let shard = s.load_shard(shard_id)?;
+                        for entry in shard.resolved_relation_index.iter() {
+                            if !visit(*entry.key(), &entry.value().edges) {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                    Ok(true)
+                })
+            }
+        }
+    }
+
+    /// Number of shards in a sharded backing, or `None` for an in-memory view.
+    pub(crate) fn scan_shard_count(&self) -> Option<usize> {
+        match &self.backing {
+            SnapshotBacking::InMemory(_) => None,
+            SnapshotBacking::Sharded(sharded) => Some(sharded.all_shard_ids().len()),
+        }
+    }
+
+    /// Per-query shard budget of the backing store.
+    pub fn shard_query_limit(&self) -> usize {
+        match &self.backing {
+            SnapshotBacking::InMemory(_) => cce_types::relation::DEFAULT_SHARD_QUERY_SHARDS,
+            SnapshotBacking::Sharded(sharded) => sharded.config.shard_query_shards,
         }
     }
 
@@ -1050,10 +1138,57 @@ impl RelationSnapshotIndex {
                 }
             }
             SnapshotBacking::Sharded(_) => self.shard_read("for_each_file_relation", |s| {
-                for shard_id in s.all_shard_ids() {
-                    let shard = s.load_shard(shard_id)?;
+                let shards = s.load_shards(&s.all_shard_ids())?;
+                for shard in shards {
                     for entry in shard.file_relation_index.iter() {
                         visit(entry.key(), &entry.value().edges);
+                    }
+                }
+                Ok(())
+            }),
+        }
+    }
+
+    /// Publish-time scan over every file relation group, bypassing the
+    /// per-query shard budget.
+    pub(crate) fn for_each_file_relation_complete<F: FnMut(&str, &[ResolvedRelation])>(
+        &self,
+        mut visit: F,
+    ) {
+        match &self.backing {
+            SnapshotBacking::InMemory(index) => {
+                for entry in index.file_relation_index.iter() {
+                    visit(entry.key(), &entry.value().edges);
+                }
+            }
+            SnapshotBacking::Sharded(_) => {
+                self.shard_read("for_each_file_relation_complete", |s| {
+                    for shard_id in s.all_shard_ids() {
+                        let shard = s.load_shard(shard_id)?;
+                        for entry in shard.file_relation_index.iter() {
+                            visit(entry.key(), &entry.value().edges);
+                        }
+                    }
+                    Ok(())
+                })
+            }
+        }
+    }
+
+    /// Publish-time scan over every file record, bypassing the per-query
+    /// shard budget.
+    pub(crate) fn for_each_file_record_complete<F: FnMut(&str, &FileRecord)>(&self, mut visit: F) {
+        match &self.backing {
+            SnapshotBacking::InMemory(index) => {
+                for (path, record) in index.file_records.read().iter() {
+                    visit(path, record);
+                }
+            }
+            SnapshotBacking::Sharded(_) => self.shard_read("for_each_file_record_complete", |s| {
+                for shard_id in s.all_shard_ids() {
+                    let shard = s.load_shard(shard_id)?;
+                    for (path, record) in shard.file_records.read().iter() {
+                        visit(path, record);
                     }
                 }
                 Ok(())
@@ -1159,7 +1294,11 @@ where
     result.into_iter().collect()
 }
 
-/// Recommended upper bound for a [`LayeredSnapshotIndex`] delta chain.
+/// Hard upper bound for a [`LayeredSnapshotIndex`] delta chain.
+///
+/// A chain longer than this is rejected at construction time: every read
+/// would otherwise replay every layer, so the bound is a consistency
+/// constraint that forces callers to compact into a fresh base snapshot.
 pub const LAYERED_CHAIN_COMPACTION_THRESHOLD: usize = 20;
 
 /// Immutable base snapshot overlaid with an ordered chain of incremental deltas.
@@ -1169,6 +1308,8 @@ pub struct LayeredSnapshotIndex {
     pub deltas: Vec<Arc<cce_types::SnapshotDelta>>,
     /// Contract graph resolved from the build's semantic facts.
     pub contract: Option<Arc<cce_contract::ContractGraph>>,
+    /// Whole-graph analysis precomputed when the epoch was published.
+    pub analysis: Option<Arc<RelationAnalysisSnapshot>>,
 }
 
 impl LayeredSnapshotIndex {
@@ -1177,6 +1318,7 @@ impl LayeredSnapshotIndex {
             base,
             deltas: Vec::new(),
             contract: None,
+            analysis: None,
         }
     }
 
@@ -1188,25 +1330,47 @@ impl LayeredSnapshotIndex {
             base,
             deltas: vec![delta],
             contract: None,
+            analysis: None,
         }
     }
 
+    /// Build a layered view over a delta chain.
+    ///
+    /// Chains longer than [`LAYERED_CHAIN_COMPACTION_THRESHOLD`] are rejected:
+    /// the caller must compact the chain into a fresh base epoch first.
     pub fn with_deltas(
         base: Arc<RelationSnapshotIndex>,
         deltas: Vec<Arc<cce_types::SnapshotDelta>>,
-    ) -> Self {
+    ) -> Result<Self, IndexError> {
         if deltas.len() > LAYERED_CHAIN_COMPACTION_THRESHOLD {
-            tracing::warn!(
-                chain_len = deltas.len(),
-                threshold = LAYERED_CHAIN_COMPACTION_THRESHOLD,
-                "layered delta chain exceeds the compaction threshold; compact into a fresh base snapshot"
-            );
+            return Err(IndexError::InvalidOperation(format!(
+                "layered delta chain has {} layers, limit is {}; compact into a fresh base snapshot",
+                deltas.len(),
+                LAYERED_CHAIN_COMPACTION_THRESHOLD
+            )));
         }
-        Self {
+        Ok(Self {
             base,
             deltas,
             contract: None,
-        }
+            analysis: None,
+        })
+    }
+
+    /// Attach the precomputed analysis snapshot of this generation.
+    pub fn with_analysis(mut self, analysis: Option<Arc<RelationAnalysisSnapshot>>) -> Self {
+        self.analysis = analysis;
+        self
+    }
+
+    /// Precomputed analysis snapshot of this generation, when available.
+    pub fn analysis_snapshot(&self) -> Option<Arc<RelationAnalysisSnapshot>> {
+        self.analysis.as_ref().map(Arc::clone)
+    }
+
+    /// Per-query shard budget inherited from the base snapshot.
+    pub fn shard_query_limit(&self) -> usize {
+        self.base.shard_query_limit()
     }
 
     /// Attach the contract graph resolved during the build.
@@ -1238,7 +1402,7 @@ impl LayeredSnapshotIndex {
     }
 
     pub fn should_compact(&self) -> bool {
-        self.deltas.len() > LAYERED_CHAIN_COMPACTION_THRESHOLD
+        self.deltas.len() >= LAYERED_CHAIN_COMPACTION_THRESHOLD
     }
 
     pub fn empty() -> Self {

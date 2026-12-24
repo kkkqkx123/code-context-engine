@@ -170,9 +170,11 @@ fn main() {
         let chain_deltas: Vec<_> = deltas[..chain].to_vec();
         let view_ms = bench_ms(5, || {
             let _ =
-                LayeredSnapshotIndex::with_deltas(Arc::clone(&base_snapshot), chain_deltas.clone());
+                LayeredSnapshotIndex::with_deltas(Arc::clone(&base_snapshot), chain_deltas.clone())
+                    .expect("delta chain within the compaction threshold");
         });
-        let layered = LayeredSnapshotIndex::with_deltas(Arc::clone(&base_snapshot), chain_deltas);
+        let layered = LayeredSnapshotIndex::with_deltas(Arc::clone(&base_snapshot), chain_deltas)
+            .expect("delta chain within the compaction threshold");
         let lookup_ms = bench_ms(20, || {
             let _ = layered.contains_entity(EntityId(1));
         });

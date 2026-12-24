@@ -89,6 +89,17 @@ pub enum QueryError {
         /// Human-readable description of the failure
         message: String,
     },
+
+    /// A graph-wide analysis exceeded its configured budget and was refused.
+    #[error("Graph analysis budget exhausted: {resource} needs {required}, limit is {limit}")]
+    BudgetExhausted {
+        /// Budget dimension that ran out (`shards`, `nodes`, or `edges`).
+        resource: String,
+        /// Configured limit.
+        limit: usize,
+        /// Amount the operation needed.
+        required: usize,
+    },
 }
 
 impl From<RelationQueryError> for QueryError {
@@ -196,6 +207,7 @@ impl QueryError {
             Self::IndexNotAvailable(_) => "QUERY_INDEX_NOT_AVAILABLE",
             Self::Rerank(_) => "QUERY_RERANK_ERROR",
             Self::Retryable { .. } => "QUERY_RETRYABLE_ERROR",
+            Self::BudgetExhausted { .. } => cce_types::error_codes::BUDGET_EXHAUSTED,
         }
     }
 
@@ -236,6 +248,10 @@ impl QueryError {
             QueryError::NotFound(msg) if msg.contains("entity") => {
                 Some("The entity may have been deleted or the index needs rebuilding".to_string())
             }
+            QueryError::BudgetExhausted { resource, .. } => Some(format!(
+                "The full-graph scan exceeded its {resource} budget; raise the relation budget \
+                 configuration or query the unfiltered projection backed by the published analysis snapshot"
+            )),
             _ => None,
         }
     }
@@ -274,7 +290,8 @@ impl ErrorClassify for QueryError {
             | QueryError::Traversal(_)
             | QueryError::PathNotFound { .. }
             | QueryError::Invalid(_)
-            | QueryError::IndexNotAvailable(_) => false,
+            | QueryError::IndexNotAvailable(_)
+            | QueryError::BudgetExhausted { .. } => false,
         }
     }
 

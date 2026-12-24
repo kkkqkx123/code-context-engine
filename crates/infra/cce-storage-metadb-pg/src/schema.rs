@@ -1,4 +1,4 @@
-pub const POSTGRES_SCHEMA_VERSION: i64 = 6;
+pub const POSTGRES_SCHEMA_VERSION: i64 = 7;
 
 /// Incremental migration bringing pre-V2 databases to the current shape.
 /// Fresh databases get the column from `V1_DDL` directly.
@@ -62,6 +62,20 @@ CREATE TABLE IF NOT EXISTS contract_graph (
     node_count BIGINT NOT NULL,
     edge_count BIGINT NOT NULL,
     unresolved_count BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (project_id, relation_epoch),
+    FOREIGN KEY (project_id, relation_epoch)
+        REFERENCES relation_snapshot_manifest (project_id, relation_epoch) ON DELETE CASCADE
+);
+"#;
+
+/// Whole-graph analysis snapshot persisted alongside one relation epoch and
+/// removed together with its manifest.
+pub const V7_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS relation_analysis (
+    project_id BIGINT NOT NULL,
+    relation_epoch BIGINT NOT NULL,
+    payload_json TEXT NOT NULL,
     created_at BIGINT NOT NULL,
     PRIMARY KEY (project_id, relation_epoch),
     FOREIGN KEY (project_id, relation_epoch)

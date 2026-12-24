@@ -198,6 +198,16 @@ pub fn create_tables(conn: &Connection) -> Result<(), StorageError> {
             FOREIGN KEY(project_id, relation_epoch)
                 REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
                 ON DELETE CASCADE
+         );
+         CREATE TABLE IF NOT EXISTS relation_analysis (
+            project_id INTEGER NOT NULL,
+            relation_epoch INTEGER NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY(project_id, relation_epoch),
+            FOREIGN KEY(project_id, relation_epoch)
+                REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
+                ON DELETE CASCADE
          );",
     )
     .map_err(|error| {

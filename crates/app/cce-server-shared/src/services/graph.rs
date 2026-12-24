@@ -316,6 +316,21 @@ pub fn to_wire_graph(
     Ok((nodes, edges))
 }
 
+fn map_graph_query_error(error: cce_orchestrator::query::QueryError) -> RelationServiceError {
+    match error {
+        cce_orchestrator::query::QueryError::BudgetExhausted {
+            resource,
+            limit,
+            required,
+        } => RelationServiceError::BudgetExhausted {
+            resource,
+            limit,
+            required,
+        },
+        other => RelationServiceError::Execution(other.to_string()),
+    }
+}
+
 fn validate_page_limit(page: GraphPageSpec) -> Result<(), RelationServiceError> {
     if page.limit == 0 {
         return Err(RelationServiceError::InvalidInput(
@@ -354,7 +369,7 @@ pub async fn ego(
             &filter,
             page.to_pagination(),
         )
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        .map_err(map_graph_query_error)?;
     Ok(GraphView {
         total_nodes: paged.total_nodes,
         total_edges: paged.total_edges,
@@ -386,7 +401,7 @@ pub async fn path(
     let stamp = access.stamp().await;
     let path = GraphService::new(access.searcher)
         .shortest_path_with_options(start, end, max_depth.min(limit), &filter)
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        .map_err(map_graph_query_error)?;
     let (found, nodes, edges) = match path {
         Some(graph) => (true, graph.nodes, graph.edges),
         None => (false, Vec::new(), Vec::new()),
@@ -422,7 +437,7 @@ pub async fn subgraph(
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
         .subgraph_with_options(&entity_ids, &filter, page.to_pagination())
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        .map_err(map_graph_query_error)?;
     Ok(GraphView {
         total_nodes: paged.total_nodes,
         total_edges: paged.total_edges,
@@ -449,7 +464,7 @@ pub async fn components(
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
         .connected_components_with_options(&filter, page.to_pagination())
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        .map_err(map_graph_query_error)?;
     let components = paged
         .components
         .into_iter()
@@ -504,7 +519,7 @@ pub async fn communities(
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
         .communities_detailed_with_options(&filter, page.to_pagination(), options.to_options())
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        .map_err(map_graph_query_error)?;
     let communities = paged
         .communities
         .into_iter()
@@ -552,7 +567,7 @@ pub async fn export(
     let stamp = access.stamp().await;
     let paged = GraphService::new(access.searcher)
         .export_full_with_options(limit, &filter, page.to_pagination())
-        .map_err(|error| RelationServiceError::Execution(error.to_string()))?;
+        .map_err(map_graph_query_error)?;
     Ok(GraphView {
         total_nodes: paged.total_nodes,
         total_edges: paged.total_edges,
@@ -626,6 +641,45 @@ pub async fn cycles(
         )));
     }
     let access = relation_access(state, project_id).await?;
+    if let Some(analysis) = access.snapshot.analysis.as_ref() {
+        if file_level {
+            let total = analysis.file_cycles.len();
+            let truncated = total > limit || analysis.file_cycles_truncated;
+            let cycles: Vec<Vec<String>> =
+                analysis.file_cycles.iter().take(limit).cloned().collect();
+            let returned_cycles = cycles.len();
+            return Ok(CycleReport {
+                cycles,
+                returned_cycles,
+                truncated,
+                stamp: access.stamp().await,
+            });
+        }
+        let total = analysis.entity_cycles.len();
+        let truncated = total > limit || analysis.entity_cycles_truncated;
+        let cycles: Vec<Vec<String>> = analysis
+            .entity_cycles
+            .iter()
+            .take(limit)
+            .map(|cycle| {
+                cycle
+                    .iter()
+                    .map(|id| {
+                        let entity_id = cce_types::EntityId(*id);
+                        stable_id(access.snapshot.index.as_ref(), entity_id)
+                            .unwrap_or_else(|| format!("entity:{}", id))
+                    })
+                    .collect()
+            })
+            .collect();
+        let returned_cycles = cycles.len();
+        return Ok(CycleReport {
+            cycles,
+            returned_cycles,
+            truncated,
+            stamp: access.stamp().await,
+        });
+    }
     // Ask for one more than requested so `truncated` reflects reality instead
     // of assuming the page happened to be the last one.
     let probe = limit + 1;

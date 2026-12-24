@@ -213,12 +213,14 @@ fn main() {
     let layered = LayeredSnapshotIndex::with_deltas(
         Arc::new(RelationSnapshotIndex::from_index_shared(&base)),
         vec![Arc::new(scoped.clone())],
-    );
+    )
+    .expect("delta chain within the compaction threshold");
     let view_ms = bench_ms(5, || {
         let _ = LayeredSnapshotIndex::with_deltas(
             Arc::new(RelationSnapshotIndex::from_index_shared(&base)),
             vec![Arc::new(scoped.clone())],
-        );
+        )
+        .expect("delta chain within the compaction threshold");
     });
     row("layered view wrap 500", view_ms);
     let clone_ms = bench_ms(2, || {
@@ -237,7 +239,8 @@ fn main() {
         let view = LayeredSnapshotIndex::with_deltas(
             Arc::new(RelationSnapshotIndex::from_index_shared(&base)),
             deltas,
-        );
+        )
+        .expect("delta chain within the compaction threshold");
         let ms = bench_ms(3, || {
             let _ = view.to_canonical_snapshot("bench-fp".to_string());
         });

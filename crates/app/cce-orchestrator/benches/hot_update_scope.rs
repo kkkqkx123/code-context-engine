@@ -160,7 +160,8 @@ fn main() {
 
     let view_ms = bench_ms(5, || {
         let _ =
-            LayeredSnapshotIndex::with_deltas(Arc::clone(&base_snapshot), vec![Arc::clone(&delta)]);
+            LayeredSnapshotIndex::with_deltas(Arc::clone(&base_snapshot), vec![Arc::clone(&delta)])
+                .expect("delta chain within the compaction threshold");
     });
     row("view_layered", view_ms, "1-delta");
 

@@ -185,7 +185,7 @@ impl super::CodeContextEngine {
             .unwrap_or_default();
         runtime.set_updating().await;
         match cce_codegraph::index::RelationSnapshotIndex::from_store(
-            Arc::new(store),
+            Arc::new(store.clone()),
             project_id,
             active_epoch,
             shard_config,
@@ -212,6 +212,23 @@ impl super::CodeContextEngine {
                     cce_codegraph::index::LayeredSnapshotIndex::new(Arc::new(snapshot_index))
                         .with_contract_opt(contract_graph),
                 );
+                let analysis = crate::runtime::relation_analysis::load_or_build_analysis(
+                    &store,
+                    project_id,
+                    active_epoch,
+                    &layered,
+                )
+                .await;
+                if let Some(analysis) = analysis.as_ref() {
+                    crate::runtime::relation_analysis::persist_analysis(
+                        &store,
+                        project_id,
+                        active_epoch,
+                        analysis,
+                    )
+                    .await;
+                }
+                let layered = Arc::new((*layered).clone().with_analysis(analysis));
                 runtime
                     .publish_layered_snapshot(
                         layered,
@@ -297,6 +314,37 @@ impl super::CodeContextEngine {
             cce_codegraph::index::LayeredSnapshotIndex::new(snapshot_index)
                 .with_contract_opt(contract_graph),
         );
+        let analysis = match self.metadata_store.for_project(project_id) {
+            Ok(store) => {
+                let analysis = crate::runtime::relation_analysis::load_or_build_analysis(
+                    &store,
+                    project_id,
+                    relation_epoch,
+                    &layered,
+                )
+                .await;
+                if let Some(analysis) = analysis.as_ref() {
+                    crate::runtime::relation_analysis::persist_analysis(
+                        &store,
+                        project_id,
+                        relation_epoch,
+                        analysis,
+                    )
+                    .await;
+                }
+                analysis
+            }
+            Err(error) => {
+                tracing::warn!(
+                    project_id,
+                    relation_epoch,
+                    error = %error,
+                    "Failed to open project database for the relation analysis snapshot"
+                );
+                None
+            }
+        };
+        let layered = Arc::new((*layered).clone().with_analysis(analysis));
         let runtime = self.get_relation_runtime(project_id).await?;
         runtime
             .publish_layered_snapshot(layered, relation_epoch, integrity, manifest_id)
@@ -364,7 +412,8 @@ impl super::CodeContextEngine {
         let layered = cce_codegraph::index::LayeredSnapshotIndex::with_deltas(
             Arc::new(base),
             deltas.into_iter().map(Arc::new).collect(),
-        );
+        )
+        .map_err(|error| EngineError::Config(error.to_string()))?;
         let config_fingerprint = store
             .snapshot_manifest(project_id, active_epoch)
             .await

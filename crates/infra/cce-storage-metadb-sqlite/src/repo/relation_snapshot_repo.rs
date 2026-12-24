@@ -254,6 +254,45 @@ impl RelationSnapshotRepository {
         Ok(deleted)
     }
 
+    /// Persist the precomputed analysis snapshot of one relation epoch.
+    pub fn write_analysis_snapshot(
+        conn: &Connection,
+        project_id: i64,
+        epoch: i64,
+        payload_json: &str,
+    ) -> Result<(), StorageError> {
+        conn.execute(
+            "INSERT INTO relation_analysis (project_id, relation_epoch, payload_json, created_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(project_id, relation_epoch)
+             DO UPDATE SET payload_json = excluded.payload_json",
+            params![
+                project_id,
+                epoch,
+                payload_json,
+                chrono::Utc::now().timestamp()
+            ],
+        )
+        .map_err(query_error)?;
+        Ok(())
+    }
+
+    /// Read the persisted analysis snapshot of one relation epoch.
+    pub fn read_analysis_snapshot(
+        conn: &Connection,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<String>, StorageError> {
+        conn.query_row(
+            "SELECT payload_json FROM relation_analysis
+             WHERE project_id = ?1 AND relation_epoch = ?2",
+            params![project_id, epoch],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(query_error)
+    }
+
     pub fn get_manifest(
         conn: &Connection,
         project_id: i64,
@@ -437,6 +476,61 @@ mod tests {
             )
             .expect("schema query should succeed");
         assert_eq!(payload_table, 0);
+    }
+
+    #[test]
+    fn analysis_snapshot_round_trips_and_follows_manifest_deletion() {
+        use cce_types::{AnalysisEntityMetrics, RelationAnalysisSnapshot};
+
+        let client = SqliteClient::in_memory().expect("in-memory database should open");
+        insert_project(&client);
+        let epoch = client
+            .with_transaction(|tx| {
+                RelationSnapshotRepository::allocate_building(tx, 1, "analysis", "config")
+            })
+            .expect("epoch should allocate");
+        let analysis = RelationAnalysisSnapshot {
+            components: vec![vec![1, 2]],
+            metrics: vec![AnalysisEntityMetrics {
+                entity_id: 1,
+                weighted_degree: 1.0,
+                degree_centrality: 0.5,
+                pagerank: 0.5,
+                degree_internal: 1,
+                degree_total: 1,
+            }],
+            communities: Vec::new(),
+            entity_cycles: vec![vec![1, 2]],
+            file_cycles: Vec::new(),
+            entity_cycles_truncated: false,
+            file_cycles_truncated: false,
+        };
+        let payload = serde_json::to_string(&analysis).expect("analysis serializes");
+        {
+            let conn = client.write_connection().expect("connection opens");
+            RelationSnapshotRepository::write_analysis_snapshot(&conn, 1, epoch, &payload)
+                .expect("analysis should write");
+            // Overwriting the same epoch replaces the payload.
+            RelationSnapshotRepository::write_analysis_snapshot(&conn, 1, epoch, &payload)
+                .expect("analysis should overwrite");
+            let loaded = RelationSnapshotRepository::read_analysis_snapshot(&conn, 1, epoch)
+                .expect("analysis should read")
+                .expect("analysis should exist");
+            let decoded: RelationAnalysisSnapshot =
+                serde_json::from_str(&loaded).expect("analysis decodes");
+            assert_eq!(decoded, analysis);
+            conn.execute(
+                "DELETE FROM relation_snapshot_manifest WHERE project_id = 1 AND relation_epoch = ?1",
+                params![epoch],
+            )
+            .expect("manifest deletes");
+            assert!(
+                RelationSnapshotRepository::read_analysis_snapshot(&conn, 1, epoch)
+                    .expect("analysis read succeeds")
+                    .is_none(),
+                "deleting the manifest must cascade to its analysis snapshot"
+            );
+        }
     }
 
     /// Conflict diagnostics must survive the full persistence round trip

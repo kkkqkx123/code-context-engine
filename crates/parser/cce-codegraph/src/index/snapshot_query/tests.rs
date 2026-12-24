@@ -249,7 +249,8 @@ fn layered_snapshot_query_multi_delta_final_state() {
     let layered = LayeredSnapshotIndex::with_deltas(
         Arc::new(RelationSnapshotIndex::from_index(&base)),
         vec![Arc::new(delta1.clone()), Arc::new(delta2.clone())],
-    );
+    )
+    .expect("delta chain within the compaction threshold");
 
     // 1. The canonical snapshot must not contain the removed records.
     let canonical = layered
@@ -431,7 +432,8 @@ fn layered_snapshot_query_remove_then_readd_restores_latest_version() {
             Arc::new(delta2.clone()),
             Arc::new(delta3.clone()),
         ],
-    );
+    )
+    .expect("delta chain within the compaction threshold");
 
     // The re-added file/entity must be visible with the delta3 version.
     let canonical = layered
@@ -578,7 +580,8 @@ fn layered_snapshot_query_file_query_methods_use_final_state() {
     let layered = LayeredSnapshotIndex::with_deltas(
         Arc::new(RelationSnapshotIndex::from_index(&base)),
         vec![Arc::new(delta1), Arc::new(delta2)],
-    );
+    )
+    .expect("delta chain within the compaction threshold");
 
     assert!(
         layered.is_file_active("src/file.rs"),

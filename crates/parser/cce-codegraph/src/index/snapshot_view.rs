@@ -247,6 +247,7 @@ mod tests {
             Arc::new(RelationSnapshotIndex::from_index_shared(base)),
             deltas,
         )
+        .expect("delta chain within the compaction threshold")
     }
 
     fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {

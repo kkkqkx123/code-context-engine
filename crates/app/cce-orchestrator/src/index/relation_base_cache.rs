@@ -95,10 +95,12 @@ impl RelationBaseCache {
         if let Some(cached) = self.projects.get(&project_id)
             && cached.epoch == epoch
         {
-            return Ok(Arc::new(LayeredSnapshotIndex::with_deltas(
+            let layered = LayeredSnapshotIndex::with_deltas(
                 Arc::clone(&cached.base_snapshot),
                 cached.deltas.clone(),
-            )));
+            )
+            .map_err(|error| StorageError::Validation(error.to_string()))?;
+            return Ok(Arc::new(layered));
         }
         let base_snapshot = Arc::new(RelationSnapshotIndex::from_store(
             Arc::new(store.clone()),

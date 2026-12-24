@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use cce_codegraph::index::snapshot_index::{LayeredSnapshotIndex, RelationSnapshotIndex};
+use cce_types::RelationAnalysisSnapshot;
 use tokio::sync::{Mutex, RwLock};
 
 /// Relation runtime state
@@ -77,6 +78,8 @@ pub struct PublishedSnapshot {
     pub published_at: SystemTime,
     /// Optional manifest identifier for tracking
     pub manifest_id: Option<String>,
+    /// Precomputed whole-graph analysis of the same epoch, when available.
+    pub analysis: Option<Arc<RelationAnalysisSnapshot>>,
 }
 
 impl PublishedSnapshot {
@@ -95,6 +98,7 @@ impl PublishedSnapshot {
             integrity,
             published_at: SystemTime::now(),
             manifest_id,
+            analysis: None,
         }
     }
 
@@ -106,6 +110,7 @@ impl PublishedSnapshot {
         integrity: SnapshotIntegrity,
         manifest_id: Option<String>,
     ) -> Self {
+        let analysis = layered.analysis_snapshot();
         Self {
             project_id,
             relation_epoch,
@@ -113,6 +118,7 @@ impl PublishedSnapshot {
             integrity,
             published_at: SystemTime::now(),
             manifest_id,
+            analysis,
         }
     }
 

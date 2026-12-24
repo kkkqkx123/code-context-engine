@@ -35,6 +35,13 @@ pub enum RelationServiceError {
     /// The underlying relation query failed.
     #[error("{0}")]
     Execution(String),
+    /// A graph-wide analysis exceeded its scan budget and was refused.
+    #[error("graph analysis budget exhausted: {resource} needs {required}, limit is {limit}")]
+    BudgetExhausted {
+        resource: String,
+        limit: usize,
+        required: usize,
+    },
 }
 
 impl From<EngineError> for RelationServiceError {
@@ -82,6 +89,23 @@ pub fn relation_error_parts(error: &RelationServiceError) -> RelationErrorParts 
         RelationServiceError::Execution(message) => {
             plain(error_codes::QUERY_ERROR, message.clone())
         }
+        RelationServiceError::BudgetExhausted {
+            resource,
+            limit,
+            required,
+        } => RelationErrorParts {
+            details: Some(serde_json::json!({
+                "resource": resource,
+                "limit": limit,
+                "required": required,
+            })),
+            hint: Some(
+                "Raise the relation scan budget or query the unfiltered projection backed by the \
+                 published analysis snapshot; partial results are never returned."
+                    .to_string(),
+            ),
+            ..plain(error_codes::BUDGET_EXHAUSTED, error.to_string())
+        },
         RelationServiceError::UnknownSeed(seed) => RelationErrorParts {
             hint: Some(
                 "Seed must be a stable symbol ID (sym_…), 'path/to/file#name', '#name', or a bare symbol name."
@@ -124,5 +148,25 @@ pub fn relation_error_parts(error: &RelationServiceError) -> RelationErrorParts 
                 format!("Unknown contract node: {id}"),
             )
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_exhausted_maps_to_explicit_error_code() {
+        let parts = relation_error_parts(&RelationServiceError::BudgetExhausted {
+            resource: "shards".to_string(),
+            limit: 64,
+            required: 178,
+        });
+        assert_eq!(parts.code, cce_types::error_codes::BUDGET_EXHAUSTED);
+        let details = parts.details.expect("budget error carries details");
+        assert_eq!(details["resource"], "shards");
+        assert_eq!(details["limit"], 64);
+        assert_eq!(details["required"], 178);
+        assert!(parts.hint.is_some());
     }
 }

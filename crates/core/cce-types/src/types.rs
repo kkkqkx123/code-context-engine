@@ -18,6 +18,7 @@ pub mod plugin;
 pub mod point_kind;
 pub mod position;
 pub mod relation;
+pub mod relation_analysis;
 pub mod stdlib_category;
 pub mod test_info;
 
@@ -90,6 +91,10 @@ pub use relation::{
     StableSymbolId, StableSymbolKey, SymbolKeyConflictRecord, UnresolvedReason, VirtualRelation,
     VirtualSymbolId, canonical_call_context, canonical_owner_type, external_call_type_json,
     fingerprint_from_components, normalize_project_path, plan_snapshot_shards,
+};
+
+pub use relation_analysis::{
+    AnalysisCommunity, AnalysisEntityMetrics, DEFAULT_ANALYSIS_MAX_CYCLES, RelationAnalysisSnapshot,
 };
 
 pub use error::{ParseError, StorageError};

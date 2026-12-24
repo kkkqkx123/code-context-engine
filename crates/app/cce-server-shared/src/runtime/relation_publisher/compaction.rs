@@ -115,7 +115,8 @@ impl ServerRelationSnapshotPublisher {
         let layered = LayeredSnapshotIndex::with_deltas(
             Arc::new(base),
             deltas.into_iter().map(Arc::new).collect(),
-        );
+        )
+        .map_err(|error| StorageError::Validation(error.to_string()))?;
         let artifact = match layered.build_artifact(config_fingerprint, Default::default()) {
             Ok(artifact) => artifact,
             Err(error) => {
@@ -215,6 +216,23 @@ impl ServerRelationSnapshotPublisher {
         )?);
         let layered =
             Arc::new(LayeredSnapshotIndex::new(snapshot_index).with_contract_opt(carried_graph));
+        let analysis = super::super::relation_analysis::load_or_build_analysis(
+            &self.store,
+            project_id,
+            epoch,
+            &layered,
+        )
+        .await;
+        if let Some(analysis) = analysis.as_ref() {
+            super::super::relation_analysis::persist_analysis(
+                &self.store,
+                project_id,
+                epoch,
+                analysis,
+            )
+            .await;
+        }
+        let layered = Arc::new((*layered).clone().with_analysis(analysis));
         self.runtime
             .publish_layered_snapshot(
                 Arc::clone(&layered),

@@ -6,7 +6,7 @@
 use cce_types::StorageError;
 use cce_types::{
     CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
-    RelationSnapshotManifest, SnapshotDelta,
+    RelationAnalysisSnapshot, RelationSnapshotManifest, SnapshotDelta,
 };
 use rusqlite::params;
 
@@ -889,6 +889,34 @@ impl MetadataStorage for SqliteClient {
         self.with_transaction(|tx| {
             RelationSnapshotRepository::write_delta(tx, project_id, epoch, delta)
         })
+    }
+
+    async fn snapshot_write_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        analysis: &RelationAnalysisSnapshot,
+    ) -> Result<(), StorageError> {
+        let payload = serde_json::to_string(analysis)
+            .map_err(|error| StorageError::Validation(format!("serialize analysis: {error}")))?;
+        let conn = self.write_connection()?;
+        RelationSnapshotRepository::write_analysis_snapshot(&conn, project_id, epoch, &payload)
+    }
+
+    async fn snapshot_read_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<RelationAnalysisSnapshot>, StorageError> {
+        let conn = self.read_connection()?;
+        let payload = RelationSnapshotRepository::read_analysis_snapshot(&conn, project_id, epoch)?;
+        payload
+            .map(|payload| {
+                serde_json::from_str::<RelationAnalysisSnapshot>(&payload).map_err(|error| {
+                    StorageError::Query(format!("decode analysis snapshot: {error}"))
+                })
+            })
+            .transpose()
     }
 
     async fn snapshot_delta_chain(

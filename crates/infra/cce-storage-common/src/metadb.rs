@@ -24,7 +24,7 @@ use std::future::Future;
 use cce_types::StorageError;
 use cce_types::{
     CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
-    RelationSnapshotManifest, SnapshotDelta,
+    RelationAnalysisSnapshot, RelationSnapshotManifest, SnapshotDelta,
 };
 
 mod checkpoint;
@@ -960,11 +960,24 @@ metadata_storage_contract! {
         /// Persist one delta onto a building epoch allocated by
         /// [`MetadataStorage::snapshot_allocate`].
     fn snapshot_write_delta(
-    &self,
-    project_id: i64,
-    epoch: i64,
-    delta: &SnapshotDelta,
+        &self,
+        project_id: i64,
+        epoch: i64,
+        delta: &SnapshotDelta,
     ) -> Result<(), StorageError>;
+        /// Persist the precomputed whole-graph analysis of one epoch.
+    fn snapshot_write_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        analysis: &RelationAnalysisSnapshot,
+    ) -> Result<(), StorageError>;
+        /// Read the precomputed whole-graph analysis of one epoch, if present.
+    fn snapshot_read_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<RelationAnalysisSnapshot>, StorageError>;
         /// Read the incremental delta chain of an epoch range.
     fn snapshot_delta_chain(
     &self,

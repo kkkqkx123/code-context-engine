@@ -183,6 +183,11 @@ impl PostgresClient {
                     .await
                     .map_err(error::classify_pg)?;
             }
+            if applied < 7 {
+                tx.batch_execute(schema::V7_DDL)
+                    .await
+                    .map_err(error::classify_pg)?;
+            }
             tx.execute(
                 "INSERT INTO schema_migrations (version) VALUES ($1)",
                 &[&schema::POSTGRES_SCHEMA_VERSION],
@@ -651,6 +656,24 @@ impl MetadataStorage for PostgresClient {
     ) -> Result<Vec<SnapshotDelta>, StorageError> {
         self.snapshot_delta_chain(project_id, after_epoch, up_to_epoch)
             .await
+    }
+
+    async fn snapshot_write_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        analysis: &cce_types::RelationAnalysisSnapshot,
+    ) -> Result<(), StorageError> {
+        self.snapshot_write_analysis(project_id, epoch, analysis)
+            .await
+    }
+
+    async fn snapshot_read_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<cce_types::RelationAnalysisSnapshot>, StorageError> {
+        self.snapshot_read_analysis(project_id, epoch).await
     }
 
     async fn snapshot_find_base(

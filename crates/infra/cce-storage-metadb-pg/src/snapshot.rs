@@ -77,6 +77,63 @@ impl PostgresClient {
         .await
     }
 
+    pub(crate) async fn snapshot_write_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        analysis: &cce_types::RelationAnalysisSnapshot,
+    ) -> Result<(), StorageError> {
+        let payload = serde_json::to_string(analysis)
+            .map_err(|error| StorageError::validation(format!("serialize analysis: {error}")))?;
+        self.run(async move {
+            let client = self.pooled().await?;
+            client
+                .execute(
+                    "INSERT INTO relation_analysis \
+                     (project_id, relation_epoch, payload_json, created_at) \
+                     VALUES ($1, $2, $3, $4) \
+                     ON CONFLICT (project_id, relation_epoch) \
+                     DO UPDATE SET payload_json = EXCLUDED.payload_json",
+                    &[
+                        &project_id,
+                        &epoch,
+                        &payload,
+                        &chrono::Utc::now().timestamp(),
+                    ],
+                )
+                .await
+                .map_err(classify_pg)?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn snapshot_read_analysis(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<Option<cce_types::RelationAnalysisSnapshot>, StorageError> {
+        self.run(async move {
+            let client = self.pooled().await?;
+            let row = client
+                .query_opt(
+                    "SELECT payload_json FROM relation_analysis \
+                     WHERE project_id = $1 AND relation_epoch = $2",
+                    &[&project_id, &epoch],
+                )
+                .await
+                .map_err(classify_pg)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let payload: String = row.try_get(0).map_err(classify_pg)?;
+            let analysis = serde_json::from_str(&payload)
+                .map_err(|error| StorageError::validation(format!("decode analysis: {error}")))?;
+            Ok(Some(analysis))
+        })
+        .await
+    }
+
     pub(crate) async fn snapshot_delta_chain(
         &self,
         project_id: i64,
