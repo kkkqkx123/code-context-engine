@@ -445,13 +445,14 @@ export function relationLineStyle(
 /**
  * Confidence values mirror the extraction pipeline's `Confidence` enum:
  * relationships stated in the source, relationships deduced during
- * resolution, and relationships pointing outside the indexed project.
+ * resolution, and relationships guessed from naming or path conventions.
+ * Externality is a separate edge flag, never a confidence level.
  */
-export type EdgeConfidence = 'extracted' | 'inferred' | 'external' | 'unknown';
+export type EdgeConfidence = 'extracted' | 'inferred' | 'heuristic' | 'unknown';
 
 export function edgeConfidence(confidence: string): EdgeConfidence {
 	const value = (confidence ?? '').trim().toLowerCase();
-	if (value === 'extracted' || value === 'inferred' || value === 'external') {
+	if (value === 'extracted' || value === 'inferred' || value === 'heuristic') {
 		return value;
 	}
 	return 'unknown';
@@ -486,12 +487,12 @@ export const CONFIDENCE_META: Record<EdgeConfidence, ConfidenceMeta> = {
 		opacity: 0.55,
 		color: null,
 	},
-	external: {
-		confidence: 'external',
-		label: 'External',
-		labelKey: 'graph.confExternal',
-		description: 'Relationship points outside the project into a dependency',
-		descriptionKey: 'graph.confExternalDesc',
+	heuristic: {
+		confidence: 'heuristic',
+		label: 'Heuristic',
+		labelKey: 'graph.confHeuristic',
+		description: 'Relationship is guessed from naming or path conventions',
+		descriptionKey: 'graph.confHeuristicDesc',
 		opacity: 0.6,
 		color: '#6b7280',
 	},

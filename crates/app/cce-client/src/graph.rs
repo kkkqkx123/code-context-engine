@@ -6,8 +6,8 @@ use cce_api::models::{
     ExportQuery, GraphCommunitiesResponse, GraphComponentsResponse, GraphContractImpactResponse,
     GraphContractNeighborhoodResponse, GraphContractNodesResponse, GraphContractUnresolvedResponse,
     GraphCyclesResponse, GraphEntityImpactResponse, GraphImpactResponse, GraphModuleResponse,
-    GraphPathQuery, GraphPathResponse, GraphStructuralResponse, GraphSubgraphResponse, ImpactQuery,
-    ModuleQuery, StructuralQuery, SubgraphQuery,
+    GraphPathQuery, GraphPathResponse, GraphStructuralResponse, GraphSubgraphResponse,
+    GraphTraceQuery, GraphTraceResponse, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
 };
 use cce_api::paths;
 
@@ -163,6 +163,20 @@ impl Client {
     ) -> Result<GraphModuleResponse, ClientError> {
         self.get_json_query(
             paths::project_scoped(paths::GRAPH_MODULE_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Cross-graph trace from a contract node or symbol seed.
+    pub async fn graph_trace(
+        &self,
+        project_id: i64,
+        query: &GraphTraceQuery,
+    ) -> Result<GraphTraceResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::GRAPH_TRACE_TEMPLATE, project_id),
             query,
             INTERACTIVE_BUDGET,
         )

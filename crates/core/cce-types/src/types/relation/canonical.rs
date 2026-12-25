@@ -274,6 +274,22 @@ impl StableSymbolKey {
         }
     }
 
+    /// Build the key for a symbol known only from extracted facts, without a
+    /// live entity (contract routes, channels and similar declarations).
+    ///
+    /// The discriminator folds the kind alone, exactly as
+    /// [`Self::for_entity`] does for a plain symbol with no `cfg` predicate,
+    /// no duplicate-sibling ordinal and a non-position-scoped kind, so both
+    /// constructors produce the same stable id for the same source symbol.
+    pub fn synthetic(file_path: &str, scoped_name: &str, kind: EntityKind) -> Self {
+        Self {
+            file_path: normalize_project_path(file_path),
+            scoped_name: scoped_name.to_string(),
+            kind,
+            overload_discriminator: Self::discriminator(kind, "", "", 0, 0, false),
+        }
+    }
+
     /// Build the key from a live entity, folding the inputs that define a
     /// stable symbol identity into the discriminator.
     ///
@@ -799,6 +815,26 @@ mod tests {
             StableSymbolKey::for_entity("src/lib.rs", "run", &entity),
             StableSymbolKey::new("src/lib.rs", "run", EntityKind::Function, "run()"),
         );
+    }
+
+    /// The fact-only constructor must land on the same identity as the
+    /// entity-backed key for a plain symbol, so contract facts join the
+    /// symbol graph on the stable id.
+    #[test]
+    fn synthetic_matches_for_entity_for_plain_symbol() {
+        let entity = entity_with(EntityKind::Method, "create()", Span::default(), None);
+        let from_entity = StableSymbolKey::for_entity(
+            "src/OrderController.java",
+            "OrderController::create",
+            &entity,
+        );
+        let synthetic = StableSymbolKey::synthetic(
+            "src/OrderController.java",
+            "OrderController::create",
+            EntityKind::Method,
+        );
+        assert_eq!(synthetic, from_entity);
+        assert_eq!(synthetic.stable_id(), from_entity.stable_id());
     }
 
     /// Variable-like kinds are position-scoped and never overloaded, so their

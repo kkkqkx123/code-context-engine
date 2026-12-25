@@ -44,9 +44,11 @@ pub use position::{Position, Span};
 pub use file_meta::{FileInfo, ImportTable};
 
 pub use graph::{
-    CONTRACT_GRAPH_SCHEMA_VERSION, Confidence, ContractGraphSnapshot, EdgeKind, Evidence,
-    GRAPH_SCHEMA_VERSION, GraphEdge, GraphModelError, GraphNode, NodeId, NodeKind,
-    UnresolvedReference,
+    CONTRACT_GRAPH_SCHEMA_VERSION, Confidence, ContractGraphSnapshot, DetailedCommunity, EdgeKind,
+    Evidence, GRAPH_SCHEMA_VERSION, GraphCommunityOptions, GraphEdge, GraphFilter, GraphModelError,
+    GraphNode, GraphPagination, NodeId, NodeKind, PagedComponents, PagedDetailedCommunities,
+    PagedSubGraph, SubGraph, UnresolvedReference, callsite_of, edge_id, edge_id_with_callsite,
+    evidence_confidence, kind_label,
 };
 
 pub use ast_to_nl::{

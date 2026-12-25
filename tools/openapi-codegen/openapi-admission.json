@@ -4677,6 +4677,114 @@
         }
       }
     },
+    "/api/project/{project_id}/graph/trace": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Handle cross-graph trace request.",
+        "description": "Bridges one contract node (or symbol seed) into the symbol graph and\nreturns the merged node-link neighborhood; failed bridges are reported\nin `unresolved`.",
+        "operationId": "handle_graph_trace",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "description": "Traversal depth applied to both graphs (default 3, minimum 1).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "domains",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_external",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphTraceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Index unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/project/{project_id}/index": {
       "post": {
         "tags": [
@@ -10569,7 +10677,7 @@
       },
       "GraphEdge": {
         "type": "object",
-        "description": "An edge in a returned subgraph.\n\n`confidence` mirrors `cce_orchestrator::query::Confidence` serialized as\nlowercase snake_case (`\"extracted\"`, `\"inferred\"`, `\"external\"`).",
+        "description": "An edge in a returned subgraph.\n\n`confidence` is the evidence strength serialized as lowercase snake_case\n(`\"extracted\"`, `\"inferred\"`, `\"heuristic\"`). Whether the target lies\noutside the project is carried separately by `is_external`.",
         "required": [
           "source",
           "target",
@@ -10978,6 +11086,53 @@
           "truncated": {
             "type": "boolean",
             "description": "Whether the result was truncated due to safety limits."
+          }
+        }
+      },
+      "GraphTraceResponse": {
+        "type": "object",
+        "description": "Cross-graph trace response.\n\nNodes and edges merge the contract neighborhood with the bridged symbol\nneighborhoods in one node-link shape; bridges that found no symbol\ncounterpart are listed in `unresolved`.",
+        "required": [
+          "success",
+          "relation_epoch",
+          "nodes",
+          "edges"
+        ],
+        "properties": {
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "relation_epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relation_info": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RelationCapabilityInfo"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "unresolved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractUnresolved"
+            }
           }
         }
       },

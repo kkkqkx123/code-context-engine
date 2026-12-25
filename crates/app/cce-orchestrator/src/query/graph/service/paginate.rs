@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::super::model::{GraphNode, GraphPagination, PagedSubGraph, SubGraph};
+use cce_types::{GraphNode, GraphPagination, PagedSubGraph, SubGraph};
 
 /// Slice nodes and return the edges induced on that page.
 ///
@@ -22,7 +22,7 @@ pub(crate) fn paginate_graph(graph: SubGraph, pagination: GraphPagination) -> Pa
         .edges
         .into_iter()
         .filter(|edge| {
-            surviving.contains(edge.source.as_str()) && surviving.contains(edge.target.as_str())
+            surviving.contains(edge.from.as_str()) && surviving.contains(edge.to.as_str())
         })
         .collect();
     PagedSubGraph {

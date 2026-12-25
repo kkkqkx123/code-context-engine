@@ -1008,6 +1008,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/{project_id}/graph/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Handle cross-graph trace request.
+         * @description Bridges one contract node (or symbol seed) into the symbol graph and
+         *     returns the merged node-link neighborhood; failed bridges are reported
+         *     in `unresolved`.
+         */
+        get: operations["handle_graph_trace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/{project_id}/index": {
         parameters: {
             query?: never;
@@ -2720,8 +2742,9 @@ export interface components {
         /**
          * @description An edge in a returned subgraph.
          *
-         *     `confidence` mirrors `cce_orchestrator::query::Confidence` serialized as
-         *     lowercase snake_case (`"extracted"`, `"inferred"`, `"external"`).
+         *     `confidence` is the evidence strength serialized as lowercase snake_case
+         *     (`"extracted"`, `"inferred"`, `"heuristic"`). Whether the target lies
+         *     outside the project is carried separately by `is_external`.
          */
         GraphEdge: {
             /**
@@ -2860,6 +2883,22 @@ export interface components {
             total_nodes?: number;
             /** @description Whether the result was truncated due to safety limits. */
             truncated?: boolean;
+        };
+        /**
+         * @description Cross-graph trace response.
+         *
+         *     Nodes and edges merge the contract neighborhood with the bridged symbol
+         *     neighborhoods in one node-link shape; bridges that found no symbol
+         *     counterpart are listed in `unresolved`.
+         */
+        GraphTraceResponse: {
+            edges: components["schemas"]["GraphEdge"][];
+            nodes: components["schemas"]["GraphNode"][];
+            /** Format: int64 */
+            relation_epoch: number;
+            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
+            success: boolean;
+            unresolved?: components["schemas"]["ContractUnresolved"][];
         };
         /** @description References grouped by file */
         GroupedReferences: {
@@ -7691,6 +7730,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphSubgraphResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Index unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_graph_trace: {
+        parameters: {
+            query: {
+                node: string;
+                /** @description Traversal depth applied to both graphs (default 3, minimum 1). */
+                depth?: number;
+                domains?: string;
+                include_external?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphTraceResponse"];
                 };
             };
             /** @description Invalid request */

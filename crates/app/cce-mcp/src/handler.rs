@@ -56,7 +56,7 @@ use rmcp::{
 
 pub use files::{EntityDetailArgs, FileOutlineArgs, ReadFileArgs};
 pub use fold::{FoldArgs, FoldBatchArgs, FoldBatchItemArgs};
-pub use graph_tools::{GraphEgoArgs, GraphModuleArgs};
+pub use graph_tools::{GraphEgoArgs, GraphModuleArgs, GraphTraceArgs};
 pub use project::{IncrementalIndexArgs, IndexProjectArgs, ProjectArgs};
 pub use relations::{CallChainArgs, EntityArgs};
 pub use search::{AggregatedSearchArgs, FileSearchArgs, KeywordSearchArgs, SearchArgs};
@@ -368,6 +368,19 @@ impl McpServerHandler {
         }
         graph_tools::graph_ego(&self.state, args).await
     }
+
+    #[tool(
+        description = "Cross-graph trace from a contract node or symbol seed: contract neighborhood bridged into symbol neighborhoods, with failed bridges as unresolved. Read-only."
+    )]
+    async fn graph_trace(
+        &self,
+        Parameters(args): Parameters<GraphTraceArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if let Some(err) = self.ensure_allowed("graph_trace") {
+            return Ok(err);
+        }
+        graph_tools::graph_trace(&self.state, args).await
+    }
 }
 
 #[tool_handler]
@@ -551,14 +564,14 @@ mod tests {
         let stdio_names = names_of(McpServerHandler::tool_router().list_all());
         let http_names = names_of(McpServerHandler::tool_router().list_all());
         assert_eq!(stdio_names, http_names);
-        assert_eq!(stdio_names.len(), 19);
+        assert_eq!(stdio_names.len(), 20);
     }
 
     #[test]
-    fn tool_router_exposes_nineteen_tools_without_http_only_entries() {
+    fn tool_router_exposes_twenty_tools_without_http_only_entries() {
         let router = McpServerHandler::tool_router();
         let tools = router.list_all();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
         for name in [
             "search",
             "aggregated_search",
@@ -579,6 +592,7 @@ mod tests {
             "entity_detail",
             "graph_module",
             "graph_ego",
+            "graph_trace",
         ] {
             assert!(router.has_route(name), "tool {name} must be exposed");
         }
@@ -618,7 +632,7 @@ mod tests {
     #[test]
     fn read_only_profile_resolves_to_read_only_tools() {
         let full = profile::resolve_allowed_tools(McpProfile::Full, None);
-        assert_eq!(full.len(), 19);
+        assert_eq!(full.len(), 20);
         let wiki = profile::resolve_allowed_tools(McpProfile::ReadOnly, None);
         assert!(!wiki.contains("index_project"));
         assert!(!wiki.contains("incremental_index"));

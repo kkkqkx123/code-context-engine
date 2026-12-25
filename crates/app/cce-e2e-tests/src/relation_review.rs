@@ -620,9 +620,9 @@ fn fold_ego_edges(edges: &[GraphEdge]) -> Vec<FoldedEdge> {
     let mut index: HashMap<(String, String, String), usize> = HashMap::new();
     for edge in edges {
         let key = (
-            edge.source.clone(),
-            edge.target.clone(),
-            edge.relation.clone(),
+            edge.from.0.clone(),
+            edge.to.0.clone(),
+            edge.query_relation(),
         );
         if let Some(&pos) = index.get(&key) {
             if let Some(site) = edge.callsite.as_deref() {
@@ -833,8 +833,8 @@ fn render_seed_page(
         for node in &ego.nodes {
             page.push_str(&format!(
                 "| {} | {} | `{}` |\n",
-                cell(&node.label),
-                cell(&node.kind),
+                cell(&node.name),
+                cell(node.kind.as_str()),
                 cell(&node_source(node)),
             ));
         }
@@ -906,10 +906,10 @@ fn exclude_test_nodes(ego: SubGraph) -> SubGraph {
         .nodes
         .iter()
         .filter(|node| {
-            node.source_file.is_empty()
-                || !path_excluded_by_types(&node.source_file, &excluded_types)
+            let source_file = node.file.as_deref().unwrap_or("");
+            source_file.is_empty() || !path_excluded_by_types(source_file, &excluded_types)
         })
-        .map(|node| node.id.clone())
+        .map(|node| node.id.0.clone())
         .collect();
     let nodes: Vec<_> = ego
         .nodes
@@ -919,7 +919,7 @@ fn exclude_test_nodes(ego: SubGraph) -> SubGraph {
     let edges: Vec<_> = ego
         .edges
         .into_iter()
-        .filter(|edge| kept.contains(edge.source.as_str()) && kept.contains(edge.target.as_str()))
+        .filter(|edge| kept.contains(edge.from.as_str()) && kept.contains(edge.to.as_str()))
         .collect();
     SubGraph { nodes, edges }
 }
@@ -933,8 +933,8 @@ fn render_mermaid(
     for node in nodes {
         out.push_str(&format!(
             "    {}[\"{}\"]\n",
-            mermaid_id(&node.id),
-            mermaid_label(&node.label),
+            mermaid_id(node.id.as_str()),
+            mermaid_label(&node.name),
         ));
     }
     for edge in edges {
@@ -1082,12 +1082,19 @@ fn cell(text: &str) -> String {
 
 /// Node source rendering for the ego node table.
 fn node_source(node: &cce_orchestrator::query::graph::GraphNode) -> String {
-    if node.source_file.is_empty() {
-        node.source_location.clone()
-    } else if node.source_location.is_empty() {
-        node.source_file.clone()
+    let source_file = node.file.clone().unwrap_or_default();
+    let source_location = match node.span {
+        Some(span) if span.start_position.row != usize::MAX => {
+            format!("L{}", span.start_position.row + 1)
+        }
+        _ => String::new(),
+    };
+    if source_file.is_empty() {
+        source_location
+    } else if source_location.is_empty() {
+        source_file
     } else {
-        format!("{} {}", node.source_file, node.source_location)
+        format!("{source_file} {source_location}")
     }
 }
 

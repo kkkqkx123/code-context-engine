@@ -16,7 +16,8 @@ pub async fn execute_with_client(
     use cce_api::models::{
         CommunitiesQuery, ComponentsQuery, ContractImpactQuery, ContractNeighborhoodQuery,
         ContractNodesQuery, ContractUnresolvedQuery, CyclesQuery, EgoQuery, EntityImpactQuery,
-        ExportQuery, GraphPathQuery, ImpactQuery, ModuleQuery, StructuralQuery, SubgraphQuery,
+        ExportQuery, GraphPathQuery, GraphTraceQuery, ImpactQuery, ModuleQuery, StructuralQuery,
+        SubgraphQuery,
     };
     match cmd {
         GraphCommands::Ego {
@@ -482,6 +483,58 @@ pub async fn execute_with_client(
                     }
                 }
                 Err(e) => return Err(fail_client("Graph module query failed", &e)),
+            }
+        }
+        GraphCommands::Trace {
+            node,
+            depth,
+            domains,
+            include_external,
+            project_id,
+        } => {
+            if verbose {
+                println!("Tracing {node} across contract and symbol graphs");
+            }
+            match client
+                .graph_trace(
+                    *project_id,
+                    &GraphTraceQuery {
+                        node: node.clone(),
+                        depth: *depth,
+                        domains: domains.clone(),
+                        include_external: *include_external,
+                    },
+                )
+                .await
+            {
+                Ok(response) => {
+                    if matches!(format, crate::cli::OutputFormat::Json) {
+                        print_output(format, &response);
+                    } else if response.success {
+                        print_success(&format!(
+                            "{} nodes, {} edges, {} unresolved (epoch {})",
+                            response.nodes.len(),
+                            response.edges.len(),
+                            response.unresolved.len(),
+                            response.relation_epoch
+                        ));
+                        for graph_node in &response.nodes {
+                            println!(
+                                "  {} [{}] {}",
+                                graph_node.id, graph_node.kind, graph_node.label
+                            );
+                        }
+                        for entry in &response.unresolved {
+                            println!(
+                                "  unresolved [{}] {} ({}): {}",
+                                entry.kind, entry.subject, entry.file, entry.reason
+                            );
+                        }
+                    } else {
+                        return Err(fail("Graph trace failed"));
+                    }
+                }
+                Err(e) => return Err(fail_client("Graph trace failed", &e)),
             }
         }
         GraphCommands::ContractNodes {

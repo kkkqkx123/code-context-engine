@@ -268,6 +268,30 @@ pub enum GraphCommands {
         project_id: i64,
     },
 
+    /// Trace one contract node or symbol seed across the contract and
+    /// symbol graphs
+    Trace {
+        /// Contract node ID or symbol seed (stable symbol id, scoped name,
+        /// optionally file-qualified)
+        node: String,
+
+        /// Traversal depth applied to both graphs
+        #[arg(long, default_value = "3")]
+        depth: usize,
+
+        /// Comma-separated relation domains for the symbol expansion
+        #[arg(long, default_value = "")]
+        domains: String,
+
+        /// Include edges pointing outside the project
+        #[arg(long, default_value = "true")]
+        include_external: bool,
+
+        /// Project ID
+        #[arg(long)]
+        project_id: i64,
+    },
+
     /// List contract nodes (routes, DTOs, tables, statements, ...)
     ContractNodes {
         /// Restrict to one node kind; empty lists every kind

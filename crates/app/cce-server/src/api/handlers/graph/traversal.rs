@@ -1,9 +1,9 @@
 //! Graph traversal handlers over the relation snapshot.
 
 use cce_api::models::{
-    CommunitiesQuery, ComponentsQuery, EgoQuery, ErrorResponse, ExportQuery,
+    CommunitiesQuery, ComponentsQuery, ContractUnresolved, EgoQuery, ErrorResponse, ExportQuery,
     GraphCommunitiesResponse, GraphComponentsResponse, GraphPathQuery, GraphPathResponse,
-    GraphSubgraphResponse, SubgraphQuery,
+    GraphSubgraphResponse, GraphTraceQuery, GraphTraceResponse, SubgraphQuery,
 };
 use cce_server_shared::services::graph::{self, GraphDirectionSpec, GraphView};
 use cce_types::error_codes;
@@ -328,6 +328,56 @@ pub async fn handle_graph_export(
         total_nodes,
         total_edges,
         truncated,
+        relation_info: stamp.stale,
+    })
+}
+
+/// Handle cross-graph trace request.
+///
+/// Bridges one contract node (or symbol seed) into the symbol graph and
+/// returns the merged node-link neighborhood; failed bridges are reported
+/// in `unresolved`.
+#[utoipa::path(
+    get, path = "/api/project/{project_id}/graph/trace", tag = "Graph",
+    params(GraphTraceQuery, ("project_id" = i64, Path, description = "Project id")),
+    responses(
+        (status = 200, body = GraphTraceResponse, description = "Success"),
+        (status = 400, body = ErrorResponse, description = "Invalid request"),
+        (status = 404, body = ErrorResponse, description = "Resource not found"),
+        (status = 503, body = ErrorResponse, description = "Index unavailable"),
+        (status = 500, body = ErrorResponse, description = "Internal error")
+    )
+)]
+pub async fn handle_graph_trace(
+    State(state): State<cce_server_shared::context::SharedContext>,
+    Path(project_id): Path<i64>,
+    QueryParams(params): QueryParams<GraphTraceQuery>,
+) -> ApiResult<GraphTraceResponse> {
+    let filter = parse_graph_filter(&params.domains, "", params.include_external);
+    let traced = match graph::trace(&state, project_id, &params.node, params.depth, &filter).await {
+        Ok(traced) => traced,
+        Err(error) => return ApiResult::Error(relation_error(error)),
+    };
+    let stamp = traced.stamp;
+    let (nodes, edges) = match convert_graph(traced.nodes, traced.edges) {
+        Ok(pair) => pair,
+        Err(error) => return ApiResult::Error(error),
+    };
+    ApiResult::Success(GraphTraceResponse {
+        success: true,
+        relation_epoch: stamp.relation_epoch,
+        nodes,
+        edges,
+        unresolved: traced
+            .unresolved
+            .into_iter()
+            .map(|entry| ContractUnresolved {
+                subject: entry.subject,
+                kind: entry.kind,
+                reason: entry.reason,
+                file: entry.file,
+            })
+            .collect(),
         relation_info: stamp.stale,
     })
 }

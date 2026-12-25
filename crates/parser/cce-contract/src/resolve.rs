@@ -7,9 +7,20 @@
 use std::collections::BTreeMap;
 
 use cce_types::{
-    CONTRACT_GRAPH_SCHEMA_VERSION, Confidence, ContractGraphSnapshot, EdgeKind, Evidence,
-    GraphEdge, GraphNode, NodeId, NodeKind,
+    CONTRACT_GRAPH_SCHEMA_VERSION, Confidence, ContractGraphSnapshot, EdgeKind, EntityKind,
+    Evidence, GraphEdge, GraphNode, NodeId, NodeKind, StableSymbolKey,
 };
+
+/// Symbol node identity for one owner-method pair.
+///
+/// The quadruple (file, scoped name, method kind, empty discriminator
+/// inputs) is hashed with the same rule the symbol graph applies to live
+/// entities, so the contract graph and the symbol graph name the same
+/// source method with the same stable id.
+fn handler_symbol_id(file: &str, owner: &str, method: &str) -> NodeId {
+    let key = StableSymbolKey::synthetic(file, &format!("{owner}::{method}"), EntityKind::Method);
+    NodeId::stable_symbol(&key)
+}
 
 use crate::facts::{
     FactPayload, MapperFact, RouteFact, SemanticConfig, SemanticFact, SqlStatementFact,
@@ -705,14 +716,14 @@ impl<'a> Builder<'a> {
             };
             let handler = self.lookup_type(&route.owner);
             // The endpoint is handled by a method, not only by the controller
-            // type. The symbol node uses the same `::` scoped name as the symbol
-            // resolver, so impact analysis can leave the contract projection and
-            // rejoin the symbol graph on the same key.
+            // type. The symbol node id is the stable digest of the same
+            // file/scoped-name/kind quadruple the symbol resolver registers,
+            // so impact analysis can leave the contract projection and rejoin
+            // the symbol graph on the same identity.
             let handler_symbol = if route.method.is_empty() {
                 None
             } else {
-                let symbol =
-                    NodeId::symbol(&fact.file, &format!("{}::{}", route.owner, route.method));
+                let symbol = handler_symbol_id(&fact.file, &route.owner, &route.method);
                 self.nodes.entry(symbol.clone()).or_insert_with(|| {
                     GraphNode::new(
                         symbol.clone(),
@@ -721,6 +732,7 @@ impl<'a> Builder<'a> {
                     )
                     .with_file(fact.file.clone())
                     .with_attr("owner", route.owner.clone())
+                    .with_scoped_name(format!("{}::{}", route.owner, route.method))
                 });
                 Some(symbol)
             };
@@ -951,7 +963,7 @@ impl<'a> Builder<'a> {
     /// known, otherwise the file.
     fn code_node(&mut self, fact: &SemanticFact, owner: &str, method: &str) -> NodeId {
         if !owner.trim().is_empty() && !method.trim().is_empty() {
-            let symbol = NodeId::symbol(&fact.file, &format!("{owner}::{method}"));
+            let symbol = handler_symbol_id(&fact.file, owner, method);
             self.nodes.entry(symbol.clone()).or_insert_with(|| {
                 GraphNode::new(
                     symbol.clone(),
@@ -960,6 +972,7 @@ impl<'a> Builder<'a> {
                 )
                 .with_file(fact.file.clone())
                 .with_attr("owner", owner.to_string())
+                .with_scoped_name(format!("{owner}::{method}"))
             });
             return symbol;
         }
@@ -1523,8 +1536,14 @@ class OrderCreateReq {
         let graph = resolve(&facts, &SemanticConfig::default());
         let endpoint = NodeId::http("post", "/order/create");
         assert!(graph.node(&endpoint).is_some(), "endpoint exists");
-        let symbol = NodeId::symbol("OrderController.java", "OrderController::create");
-        assert!(graph.node(&symbol).is_some(), "handler symbol node exists");
+        let symbol = handler_symbol_id("OrderController.java", "OrderController", "create");
+        assert!(symbol.as_str().starts_with("sym_"), "stable symbol id form");
+        let symbol_node = graph.node(&symbol).expect("handler symbol node exists");
+        assert_eq!(symbol_node.stable_id, symbol.as_str());
+        assert_eq!(
+            symbol_node.scoped_name.as_deref(),
+            Some("OrderController::create")
+        );
         assert!(
             graph.edges.iter().any(|edge| edge.from == endpoint
                 && edge.to == symbol

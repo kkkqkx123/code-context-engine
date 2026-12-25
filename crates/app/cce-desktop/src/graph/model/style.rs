@@ -1,6 +1,5 @@
 //! Node and edge styling.
 
-
 use compograph_render::{ArrowKind, NodeShape};
 
 pub fn kind_short_name(kind: &str) -> &'static str {
@@ -36,8 +35,8 @@ pub fn kind_short_name(kind: &str) -> &'static str {
 
 /// Weight multiplier of an edge confidence, discounting weak evidence.
 ///
-/// Explicitly extracted relations count fully; inferred and external links
-/// contribute half so they cannot glue unrelated clusters together.
+/// Explicitly extracted relations count fully; inferred and heuristic
+/// links contribute half so they cannot glue unrelated clusters together.
 pub fn confidence_discount(confidence: &str) -> f32 {
     if confidence.eq_ignore_ascii_case("extracted") {
         1.0
@@ -176,13 +175,13 @@ pub fn weight_width(weight: f32) -> f32 {
 /// Extra opacity factor for conditional and external edges.
 ///
 /// A guarded edge only exists under its predicate, so it fades; an edge
-/// leaving the project fades unless its confidence already says so.
-pub fn edge_attenuation(confidence: &str, is_external: bool, has_cfg: bool) -> f32 {
+/// leaving the project fades on its own axis, independent of confidence.
+pub fn edge_attenuation(_confidence: &str, is_external: bool, has_cfg: bool) -> f32 {
     let mut factor = 1.0;
     if has_cfg {
         factor *= 0.45;
     }
-    if is_external && !confidence.eq_ignore_ascii_case("external") {
+    if is_external {
         factor *= 0.6;
     }
     factor

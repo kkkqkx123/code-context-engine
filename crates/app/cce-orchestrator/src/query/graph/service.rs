@@ -18,4 +18,4 @@ mod tests;
 
 pub use service::GraphService;
 pub use types::GraphDirection;
-pub use weights::{call_frequency_weight, edge_load, edge_weight};
+pub use weights::{call_frequency_weight, edge_load, edge_weight, location_of};

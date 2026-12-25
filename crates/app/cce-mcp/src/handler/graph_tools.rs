@@ -1,8 +1,9 @@
 //! Read-only graph tools for the MCP surface.
 //!
 //! `graph_module` exposes one file's module relations (imports, exports,
-//! caller files) and `graph_ego` the bounded neighborhood of one entity.
-//! Both delegate to the shared graph service the HTTP surface uses; tool
+//! caller files), `graph_ego` the bounded neighborhood of one entity, and
+//! `graph_trace` one cross-graph trace from a contract node or symbol seed.
+//! All delegate to the shared graph service the HTTP surface uses; tool
 //! exposure stays governed by the configured allow-list.
 
 use std::sync::Arc;
@@ -152,6 +153,75 @@ pub async fn graph_ego(
             }
         }
         Err(error) => relation_tool_error("graph_ego", &error),
+    }
+}
+
+/// Arguments for the cross-graph trace tool.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GraphTraceArgs {
+    /// Project ID the node belongs to (required).
+    #[schemars(range(min = 1))]
+    pub project_id: i64,
+    /// Contract node ID or symbol seed (stable symbol id, scoped name,
+    /// optionally file-qualified).
+    #[schemars(length(min = 1))]
+    pub node: String,
+    /// Traversal depth applied to both graphs (default 3, minimum 1).
+    #[serde(default)]
+    #[schemars(range(min = 1))]
+    pub depth: Option<usize>,
+    /// Comma-separated relation domains for the symbol expansion.
+    #[serde(default)]
+    pub domains: Option<String>,
+    /// Whether to include edges pointing outside the project (default true).
+    #[serde(default)]
+    pub include_external: Option<bool>,
+}
+
+/// Run the cross-graph trace tool call.
+pub async fn graph_trace(
+    state: &Arc<SharedContext>,
+    args: GraphTraceArgs,
+) -> Result<CallToolResult, rmcp::ErrorData> {
+    if args.depth == Some(0) {
+        return Ok(tool_failure(
+            error_codes::INVALID_INPUT,
+            "depth must be at least 1".to_string(),
+        ));
+    }
+    let filter = GraphFilterSpec {
+        domains: split_list(args.domains.as_deref()),
+        relation_types: Vec::new(),
+        include_external: args.include_external.unwrap_or(true),
+    };
+    match graph::trace(
+        state,
+        args.project_id,
+        &args.node,
+        args.depth.unwrap_or(3),
+        &filter,
+    )
+    .await
+    {
+        Ok(view) => {
+            let stamp = view.stamp;
+            match graph::to_wire_graph(view.nodes, view.edges) {
+                Ok((nodes, edges)) => Ok(tool_success(json!({
+                    "nodes": nodes,
+                    "edges": edges,
+                    "unresolved": view.unresolved.iter().map(|entry| json!({
+                        "subject": entry.subject,
+                        "kind": entry.kind,
+                        "reason": entry.reason,
+                        "file": entry.file,
+                    })).collect::<Vec<_>>(),
+                    "relation_epoch": stamp.relation_epoch,
+                    "relation_info": stamp.stale,
+                }))),
+                Err(message) => Ok(tool_failure(error_codes::INTERNAL_ERROR, message)),
+            }
+        }
+        Err(error) => relation_tool_error("graph_trace", &error),
     }
 }
 

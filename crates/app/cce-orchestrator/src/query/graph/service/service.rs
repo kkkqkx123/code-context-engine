@@ -6,6 +6,8 @@ use super::types::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::query::error::{QueryError, Result};
+use crate::query::relation_searcher::{PathQueryOptions, RelationSearcher};
 use cce_codegraph::RelationQueryError;
 use cce_codegraph::graph_analysis::{
     GraphScan, GraphScanError, GraphScanLimits, ScannedEdge, compute_metrics_from_scan,
@@ -13,14 +15,10 @@ use cce_codegraph::graph_analysis::{
 use cce_codegraph::graph_metrics::EntityMetrics;
 use cce_codegraph::index::snapshot_index::LayeredSnapshotIndex;
 use cce_types::relation::edge_load;
-use cce_types::{EntityId, RelationAnalysisSnapshot};
-
-use super::super::model::{
-    DetailedCommunity, GraphCommunityOptions, GraphFilter, GraphPagination, PagedComponents,
-    PagedDetailedCommunities, PagedSubGraph, SubGraph,
+use cce_types::{
+    DetailedCommunity, EntityId, GraphCommunityOptions, GraphFilter, GraphPagination,
+    PagedComponents, PagedDetailedCommunities, PagedSubGraph, RelationAnalysisSnapshot, SubGraph,
 };
-use crate::query::error::{QueryError, Result};
-use crate::query::relation_searcher::{PathQueryOptions, RelationSearcher};
 
 /// Whether a filter leaves the relation domain unrestricted.
 fn has_domain_or_type_filter(filter: &GraphFilter) -> bool {
@@ -207,7 +205,8 @@ impl GraphService {
     ///
     /// Unfiltered and uncapped; prefer [`Self::connected_components_with_options`]
     /// on projects large enough for the whole component list to matter.
-    pub fn connected_components(&self) -> Result<Vec<Vec<EntityId>>> {
+    /// Members are stable symbol ids.
+    pub fn connected_components(&self) -> Result<Vec<Vec<String>>> {
         Ok(self
             .connected_components_with_options(
                 &GraphFilter::allow_all(),
@@ -232,10 +231,10 @@ impl GraphService {
         if !has_domain_or_type_filter(filter)
             && let Some(analysis) = index.analysis_snapshot()
         {
-            return Ok(project_components(&analysis, pagination));
+            return Ok(project_components(&analysis, pagination, index));
         }
         let scan = scan_graph(index)?;
-        components_from_scan(&scan, filter, pagination)
+        components_from_scan(&scan, filter, pagination, index)
     }
 
     /// Community partition with relation filtering and pagination.
@@ -285,15 +284,23 @@ impl GraphService {
             && let Some(analysis) = index.analysis_snapshot()
         {
             let total = analysis.communities.len();
-            let communities = analysis
+            let communities: Vec<DetailedCommunity> = analysis
                 .communities
                 .iter()
                 .skip(pagination.offset)
                 .take(pagination.limit)
-                .map(|community| DetailedCommunity {
-                    members: community.members.iter().map(|id| EntityId(*id)).collect(),
-                    cohesion: community.cohesion,
-                    hub: community.hub.map(EntityId),
+                .map(|community| {
+                    let mut members: Vec<String> = community
+                        .members
+                        .iter()
+                        .map(|id| node_id_of(index, EntityId(*id)))
+                        .collect();
+                    members.sort();
+                    DetailedCommunity {
+                        members,
+                        cohesion: community.cohesion,
+                        hub: community.hub.map(|id| node_id_of(index, EntityId(id))),
+                    }
                 })
                 .collect();
             return Ok(PagedDetailedCommunities {
@@ -319,10 +326,18 @@ impl GraphService {
             .into_iter()
             .skip(pagination.offset)
             .take(pagination.limit)
-            .map(|community| DetailedCommunity {
-                members: community.members,
-                cohesion: community.cohesion,
-                hub: community.hub,
+            .map(|community| {
+                let mut members: Vec<String> = community
+                    .members
+                    .into_iter()
+                    .map(|id| node_id_of(index, id))
+                    .collect();
+                members.sort();
+                DetailedCommunity {
+                    members,
+                    cohesion: community.cohesion,
+                    hub: community.hub.map(|id| node_id_of(index, id)),
+                }
             })
             .collect();
         Ok(PagedDetailedCommunities {
@@ -402,7 +417,8 @@ impl GraphService {
     }
 
     /// Community partition over internal edges, uncapped.
-    pub fn communities(&self) -> Result<Vec<Vec<EntityId>>> {
+    /// Members are stable symbol ids.
+    pub fn communities(&self) -> Result<Vec<Vec<String>>> {
         Ok(self
             .communities_with_options(&GraphFilter::allow_all(), GraphPagination::default())?
             .components)
@@ -498,15 +514,19 @@ impl GraphService {
             }
             degrees
         };
-        let mut ids: Vec<EntityId> = degrees.keys().copied().collect();
-        ids.sort_by(|left, right| {
+        let mut ranked: Vec<(String, EntityId)> = degrees
+            .keys()
+            .map(|id| (node_id_of(index, *id), *id))
+            .collect();
+        ranked.sort_by(|left, right| {
             degrees
-                .get(right)
+                .get(&right.1)
                 .copied()
                 .unwrap_or_default()
-                .cmp(&degrees.get(left).copied().unwrap_or_default())
-                .then_with(|| left.cmp(right))
+                .cmp(&degrees.get(&left.1).copied().unwrap_or_default())
+                .then_with(|| left.0.cmp(&right.0))
         });
+        let mut ids: Vec<EntityId> = ranked.into_iter().map(|(_, id)| id).collect();
         ids.truncate(limit);
         self.subgraph_with_options(&ids, filter, pagination)
     }
@@ -554,6 +574,7 @@ impl GraphService {
 fn project_components(
     analysis: &RelationAnalysisSnapshot,
     pagination: GraphPagination,
+    index: &LayeredSnapshotIndex,
 ) -> PagedComponents {
     let total = analysis.components.len();
     let components = analysis
@@ -561,7 +582,14 @@ fn project_components(
         .iter()
         .skip(pagination.offset)
         .take(pagination.limit)
-        .map(|component| component.iter().map(|id| EntityId(*id)).collect())
+        .map(|component| {
+            let mut ids: Vec<String> = component
+                .iter()
+                .map(|id| node_id_of(index, EntityId(*id)))
+                .collect();
+            ids.sort();
+            ids
+        })
         .collect();
     PagedComponents {
         components,
@@ -573,6 +601,7 @@ fn components_from_scan(
     scan: &GraphScan,
     filter: &GraphFilter,
     pagination: GraphPagination,
+    index: &LayeredSnapshotIndex,
 ) -> Result<PagedComponents> {
     let node_set: HashSet<EntityId> = scan.nodes.iter().copied().collect();
     let mut parent: HashMap<EntityId, EntityId> = scan.nodes.iter().map(|id| (*id, *id)).collect();
@@ -606,10 +635,14 @@ fn components_from_scan(
         let root = find(&mut parent, member);
         groups.entry(root).or_default().push(member);
     }
-    let mut components: Vec<Vec<EntityId>> = groups.into_values().collect();
-    for component in &mut components {
-        component.sort();
-    }
+    let mut components: Vec<Vec<String>> = groups
+        .into_values()
+        .map(|group| {
+            let mut ids: Vec<String> = group.into_iter().map(|id| node_id_of(index, id)).collect();
+            ids.sort();
+            ids
+        })
+        .collect();
     // Largest first so a truncated page keeps the structurally significant
     // components; ties break on the smallest member for determinism.
     components.sort_by(|left, right| {

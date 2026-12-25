@@ -25,8 +25,8 @@ pub use contract::{
 pub use traversal::{
     __path_handle_graph_communities, __path_handle_graph_components, __path_handle_graph_ego,
     __path_handle_graph_export, __path_handle_graph_path, __path_handle_graph_subgraph,
-    handle_graph_communities, handle_graph_components, handle_graph_ego, handle_graph_export,
-    handle_graph_path, handle_graph_subgraph,
+    __path_handle_graph_trace, handle_graph_communities, handle_graph_components, handle_graph_ego,
+    handle_graph_export, handle_graph_path, handle_graph_subgraph, handle_graph_trace,
 };
 
 use cce_api::models::{ErrorResponse, GraphEdge, GraphNode};
@@ -60,8 +60,8 @@ fn parse_graph_pagination(offset: usize, limit: usize) -> GraphPageSpec {
 
 /// Map the service graph onto wire nodes and edges.
 fn convert_graph(
-    nodes: Vec<cce_orchestrator::query::GraphNode>,
-    edges: Vec<cce_orchestrator::query::GraphEdge>,
+    nodes: Vec<cce_types::GraphNode>,
+    edges: Vec<cce_types::GraphEdge>,
 ) -> Result<(Vec<GraphNode>, Vec<GraphEdge>), ErrorResponse> {
     cce_server_shared::services::graph::to_wire_graph(nodes, edges)
         .map_err(|msg| ErrorResponse::new(error_codes::INTERNAL_ERROR, msg))

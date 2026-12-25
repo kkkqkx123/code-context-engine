@@ -204,6 +204,10 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             get(handlers::graph::handle_graph_module),
         )
         .route(
+            api_paths::GRAPH_TRACE_TEMPLATE,
+            get(handlers::graph::handle_graph_trace),
+        )
+        .route(
             api_paths::GRAPH_CONTRACT_NODES_TEMPLATE,
             get(handlers::graph::handle_graph_contract_nodes),
         )

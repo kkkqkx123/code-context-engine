@@ -15,10 +15,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::Span;
 use super::entity::{Entity, EntityKind};
-use super::relation::{RelationType, ResolvedRelation};
+use super::relation::RelationGraphFilter;
+use super::relation::{CallContext, RelationType, ResolvedRelation, StableSymbolKey, edge_load};
 
 /// Schema version for serialized graph payloads.
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
@@ -70,9 +72,21 @@ impl NodeId {
     }
 
     /// Symbol node keyed by project-relative file and scoped name.
+    ///
+    /// Internal construction key only: this variable-length form must not
+    /// appear as a published node id. Published symbol identity is the
+    /// content digest produced by [`Self::stable_symbol`].
     pub fn symbol(file_path: &str, scoped_name: &str) -> Self {
         let path = crate::path::normalize_project_path(file_path);
         Self(format!("sym:{path}::{scoped_name}"))
+    }
+
+    /// Symbol node identified by the stable symbol digest (`sym_<sha256>`).
+    ///
+    /// The same source symbol produces this id in the symbol graph and in
+    /// the contract graph, so both graphs join on one external identity.
+    pub fn stable_symbol(key: &StableSymbolKey) -> Self {
+        Self(key.stable_id().0)
     }
 
     /// File node keyed by the normalized project-relative path.
@@ -179,6 +193,8 @@ impl NodeKind {
     pub const LOCK_KEY: &'static str = "lock_key";
     pub const PERMISSION: &'static str = "permission";
     pub const CONFIG_KEY: &'static str = "config_key";
+    /// Node outside the indexed project (external callee or type).
+    pub const EXTERNAL: &'static str = "external";
 
     pub fn new(kind: &str) -> Result<Self, GraphModelError> {
         let kind = kind.trim();
@@ -303,6 +319,16 @@ pub enum Confidence {
     Extracted,
 }
 
+impl fmt::Display for Confidence {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Heuristic => "heuristic",
+            Self::Inferred => "inferred",
+            Self::Extracted => "extracted",
+        })
+    }
+}
+
 impl Confidence {
     pub fn rank(self) -> u8 {
         match self {
@@ -370,6 +396,12 @@ pub struct GraphNode {
     pub span: Option<Span>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<NodeId>,
+    /// Scoped symbol name from the symbol table, when the node is a symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_name: Option<String>,
+    /// Formatted signature of the defining entity, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub attrs: BTreeMap<String, String>,
 }
@@ -386,6 +418,8 @@ impl GraphNode {
             file: None,
             span: None,
             parent: None,
+            scoped_name: None,
+            signature: None,
             attrs: BTreeMap::new(),
         }
     }
@@ -420,17 +454,29 @@ impl GraphNode {
         self
     }
 
+    pub fn with_scoped_name(mut self, scoped_name: impl Into<String>) -> Self {
+        self.scoped_name = Some(scoped_name.into());
+        self
+    }
+
+    pub fn with_signature(mut self, signature: impl Into<String>) -> Self {
+        self.signature = Some(signature.into());
+        self
+    }
+
     /// Project a parser entity into a symbol node.
     ///
     /// `scoped_name` is supplied by the caller because file-local `EntityId`
-    /// values cannot be turned into a cross-run identity on their own.
+    /// values cannot be turned into a cross-run identity on their own. The
+    /// node id and stable id are the digest of `key`, so the projection
+    /// joins the symbol graph and the contract graph on one identity.
     pub fn from_entity(
         file_path: &str,
         scoped_name: &str,
         entity: &Entity,
-        stable_id: impl Into<String>,
+        key: &StableSymbolKey,
     ) -> Self {
-        let id = NodeId::symbol(file_path, scoped_name);
+        let id = NodeId::stable_symbol(key);
         let mut attrs: BTreeMap<String, String> = entity
             .metadata
             .iter()
@@ -449,14 +495,16 @@ impl GraphNode {
             attrs.insert("stdlib".to_string(), "true".to_string());
         }
         Self {
-            id,
-            stable_id: stable_id.into(),
+            id: id.clone(),
+            stable_id: id.0,
             kind: NodeKind(NodeKind::SYMBOL.to_string()),
             subtype: Some(entity_kind_label(entity.kind, entity.subtype.as_deref())),
             name: entity.name.clone(),
-            file: Some(file_path.to_string()),
+            file: Some(crate::path::normalize_project_path(file_path)),
             span: Some(entity.span),
             parent: None,
+            scoped_name: Some(scoped_name.to_string()),
+            signature: (!entity.signature.is_empty()).then(|| entity.signature.clone()),
             attrs,
         }
     }
@@ -470,7 +518,13 @@ fn entity_kind_label(kind: EntityKind, subtype: Option<&str>) -> String {
 }
 
 /// Graph edge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// One edge shape serves contract edges and symbol relations alike:
+/// `kind` carries the edge family, `relation_type` the exact symbol
+/// relation when the edge came from resolution, and `confidence` only the
+/// strength of the evidence. Whether the target lies outside the project
+/// is carried separately by `is_external`, never by the confidence.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphEdge {
     pub from: NodeId,
     pub to: NodeId,
@@ -480,8 +534,40 @@ pub struct GraphEdge {
     pub evidence: Vec<Evidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<Span>,
+    /// Exact symbol relation type, when projected from a resolved relation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_type: Option<RelationType>,
+    /// How the call site invokes the target (`direct`, `instance_method`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_context: Option<String>,
+    /// True when the edge points outside the indexed project.
+    #[serde(default)]
+    pub is_external: bool,
+    /// Structural bearing: relation strength scaled by call heat.
+    #[serde(
+        default = "default_edge_weight",
+        skip_serializing_if = "is_default_edge_weight"
+    )]
+    pub weight: f32,
+    /// Conditional-compilation guard the caller entity carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cfg_condition: Option<String>,
+    /// Call-site byte span (`start-end`) for call-class edges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsite: Option<String>,
+    /// Stable edge identity over `(source, target, relation[, callsite])`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_id: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub attrs: BTreeMap<String, String>,
+}
+
+fn default_edge_weight() -> f32 {
+    1.0
+}
+
+fn is_default_edge_weight(weight: &f32) -> bool {
+    *weight == 1.0
 }
 
 impl GraphEdge {
@@ -493,6 +579,13 @@ impl GraphEdge {
             confidence,
             evidence: Vec::new(),
             span: None,
+            relation_type: None,
+            call_context: None,
+            is_external: false,
+            weight: 1.0,
+            cfg_condition: None,
+            callsite: None,
+            edge_id: String::new(),
             attrs: BTreeMap::new(),
         }
     }
@@ -512,7 +605,64 @@ impl GraphEdge {
         self
     }
 
+    pub fn with_relation_type(mut self, relation_type: RelationType) -> Self {
+        self.relation_type = Some(relation_type);
+        self
+    }
+
+    pub fn with_call_context(mut self, call_context: impl Into<String>) -> Self {
+        self.call_context = Some(call_context.into());
+        self
+    }
+
+    pub fn with_external(mut self, is_external: bool) -> Self {
+        self.is_external = is_external;
+        self
+    }
+
+    pub fn with_weight(mut self, weight: f32) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    pub fn with_cfg_condition(mut self, cfg_condition: impl Into<String>) -> Self {
+        self.cfg_condition = Some(cfg_condition.into());
+        self
+    }
+
+    pub fn with_callsite(mut self, callsite: impl Into<String>) -> Self {
+        self.callsite = Some(callsite.into());
+        self
+    }
+
+    pub fn with_edge_id(mut self, edge_id: impl Into<String>) -> Self {
+        self.edge_id = edge_id.into();
+        self
+    }
+
+    /// Wire relation label: the exact relation type when projected from a
+    /// resolved relation, otherwise the edge kind.
+    pub fn query_relation(&self) -> String {
+        match self.relation_type {
+            Some(relation_type) => relation_type.to_string(),
+            None => self.kind.as_str().to_string(),
+        }
+    }
+
+    /// Coarse domain label for filter and display vocabularies.
+    pub fn query_domain(&self) -> String {
+        match self.relation_type {
+            Some(relation_type) => relation_type.domain().to_string(),
+            None => self.kind.domain().to_string(),
+        }
+    }
+
     /// Project a resolved symbol relation into a graph edge.
+    ///
+    /// Confidence reflects only the resolution evidence: a direct call is
+    /// extracted, every other relation is inferred. Externality is carried
+    /// by `is_external`, so an external direct call keeps extracted
+    /// confidence and is marked external instead.
     pub fn from_relation(
         from: NodeId,
         to: NodeId,
@@ -524,9 +674,35 @@ impl GraphEdge {
         if !relation.callee_name.is_empty() {
             evidence = evidence.with_symbol(relation.callee_name.clone());
         }
-        let mut edge = Self::new(from, to, kind, Confidence::Extracted)
-            .with_evidence(evidence)
-            .with_span(relation.span);
+        let callsite = relation
+            .relation_type
+            .is_call()
+            .then(|| callsite_of(&relation.span));
+        let identity = edge_id_with_callsite(
+            from.as_str(),
+            to.as_str(),
+            &relation.relation_type.to_string(),
+            callsite.as_deref(),
+        );
+        let mut edge = Self::new(
+            from,
+            to,
+            kind,
+            evidence_confidence(&relation.relation_type, &relation.call_context),
+        )
+        .with_evidence(evidence)
+        .with_span(relation.span)
+        .with_relation_type(relation.relation_type)
+        .with_call_context(relation.call_context.tag().to_string())
+        .with_external(relation.is_external)
+        .with_weight(edge_load(&relation.relation_type, relation.call_frequency))
+        .with_edge_id(identity);
+        if let Some(cfg_condition) = &relation.cfg_condition {
+            edge = edge.with_cfg_condition(cfg_condition.clone());
+        }
+        if let Some(callsite) = callsite {
+            edge = edge.with_callsite(callsite);
+        }
         if let Some(owner_type) = &relation.owner_type {
             edge = edge.with_attr("owner_type", owner_type.clone());
         }
@@ -535,6 +711,82 @@ impl GraphEdge {
         }
         Ok(edge)
     }
+
+    /// Project one traversal step into a graph edge.
+    ///
+    /// A path node records the traversal step, not a per-site tally, so the
+    /// heat factor stays neutral; the bearing is the relation type's own.
+    pub fn from_step(
+        from: NodeId,
+        to: NodeId,
+        relation_type: RelationType,
+        call_context: &CallContext,
+    ) -> Result<Self, GraphModelError> {
+        let kind = EdgeKind::new(&relation_kind(&relation_type))?;
+        let identity = edge_id(from.as_str(), to.as_str(), &relation_type.to_string());
+        Ok(Self::new(
+            from,
+            to,
+            kind,
+            evidence_confidence(&relation_type, call_context),
+        )
+        .with_relation_type(relation_type)
+        .with_call_context(call_context.tag().to_string())
+        .with_weight(edge_load(&relation_type, 0))
+        .with_edge_id(identity))
+    }
+}
+
+/// Evidence strength of one resolved relation, ignoring project externality.
+pub fn evidence_confidence(relation_type: &RelationType, call_context: &CallContext) -> Confidence {
+    if relation_type.is_call() && matches!(call_context, CallContext::Direct) {
+        Confidence::Extracted
+    } else {
+        Confidence::Inferred
+    }
+}
+
+/// Content-addressed identity of a graph edge.
+///
+/// Hashes the `(source, target, relation)` triple with the same digest shape
+/// as node ids, so edge and node ids share one encoding convention.
+pub fn edge_id(source: &str, target: &str, relation: &str) -> String {
+    edge_id_with_callsite(source, target, relation, None)
+}
+
+/// Content-addressed identity with an optional call-site discriminator.
+///
+/// Call-class edges pass their `start-end` span so each call site is a
+/// distinct edge; non-call edges pass `None` and collapse to the triple.
+pub fn edge_id_with_callsite(
+    source: &str,
+    target: &str,
+    relation: &str,
+    callsite: Option<&str>,
+) -> String {
+    let mut hasher = Sha256::new();
+    for component in [source, target, relation] {
+        hasher.update((component.len() as u64).to_le_bytes());
+        hasher.update(component.as_bytes());
+    }
+    if let Some(site) = callsite {
+        hasher.update((site.len() as u64).to_le_bytes());
+        hasher.update(site.as_bytes());
+    }
+    format!("edge_{:x}", hasher.finalize())
+}
+
+/// Render a call-site span for edge identity and display.
+pub fn callsite_of(span: &Span) -> String {
+    format!("{}-{}", span.start_byte, span.end_byte)
+}
+
+/// Render an entity kind with its serialized name.
+pub fn kind_label(kind: &EntityKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 fn relation_kind(relation_type: &RelationType) -> String {
@@ -556,6 +808,169 @@ fn sanitize_kind_segment(raw: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Relation filter for graph queries: the single decision shared by
+/// traversal and materialization. See [`RelationGraphFilter`].
+pub type GraphFilter = RelationGraphFilter;
+
+/// A materialized subgraph: nodes plus induced edges.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubGraph {
+    /// Nodes in encounter order, deduplicated by id.
+    pub nodes: Vec<GraphNode>,
+    /// Edges whose endpoints are both present.
+    pub edges: Vec<GraphEdge>,
+}
+
+impl SubGraph {
+    /// Serialize the subgraph to node-link JSON bytes.
+    pub fn to_node_link_json(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(&serde_json::json!({
+            "nodes": self.nodes,
+            "links": self.edges,
+        }))
+    }
+}
+
+/// Pagination over a materialized subgraph.
+///
+/// Addresses nodes only: the resulting edges are every edge induced on the
+/// selected node page.
+#[derive(Debug, Clone, Copy)]
+pub struct GraphPagination {
+    /// Number of leading nodes to skip.
+    pub offset: usize,
+    /// Maximum number of nodes to keep.
+    pub limit: usize,
+}
+
+impl Default for GraphPagination {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            limit: usize::MAX,
+        }
+    }
+}
+
+/// A subgraph slice with totals before pagination.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PagedSubGraph {
+    /// Nodes after pagination.
+    pub nodes: Vec<GraphNode>,
+    /// Every filtered edge whose endpoints are both present in `nodes`.
+    pub edges: Vec<GraphEdge>,
+    /// Node count before pagination.
+    pub total_nodes: usize,
+    /// Filtered edge count before pagination, over the whole node set.
+    pub total_edges: usize,
+}
+
+impl PagedSubGraph {
+    /// Drop pagination metadata, keeping only the materialized slice.
+    pub fn into_subgraph(self) -> SubGraph {
+        SubGraph {
+            nodes: self.nodes,
+            edges: self.edges,
+        }
+    }
+}
+
+/// A page of connected components with the total before pagination.
+///
+/// Components are ordered largest first so a truncated page keeps the
+/// structurally significant ones; members are stable symbol ids sorted
+/// within each component.
+#[derive(Debug, Clone, Default)]
+pub struct PagedComponents {
+    /// Components after pagination, members as stable symbol ids.
+    pub components: Vec<Vec<String>>,
+    /// Component count before pagination.
+    pub total_components: usize,
+}
+
+/// Tuning knobs for community detection.
+///
+/// Resolution controls granularity: larger values yield more and smaller
+/// communities. Hub percentile enables hub governance: nodes above that
+/// degree percentile are held out and reattached by majority vote.
+/// Inferred scale down-weights deduced links so they cannot glue unrelated
+/// clusters; the split knobs keep huge or incoherent groups readable.
+#[derive(Debug, Clone, Copy)]
+pub struct GraphCommunityOptions {
+    /// Modularity resolution, finite and positive.
+    pub resolution: f64,
+    /// Optional hub-exclusion percentile in `0.0..100.0`.
+    pub hub_percentile: Option<f64>,
+    /// Weight multiplier for inferred links in `0.0..=1.0`.
+    pub inferred_scale: f32,
+    /// Communities larger than this fraction of the graph are split.
+    pub max_community_fraction: f64,
+    /// Cohesion below this threshold triggers the second split pass.
+    pub cohesion_threshold: f64,
+}
+
+impl Default for GraphCommunityOptions {
+    fn default() -> Self {
+        Self {
+            resolution: 1.0,
+            hub_percentile: None,
+            inferred_scale: 0.5,
+            max_community_fraction: 0.25,
+            cohesion_threshold: 0.05,
+        }
+    }
+}
+
+impl GraphCommunityOptions {
+    /// Sanitized inferred-link multiplier in `0.0..=1.0`.
+    pub fn sanitized_inferred_scale(&self) -> f32 {
+        if self.inferred_scale.is_finite() && self.inferred_scale >= 0.0 {
+            self.inferred_scale.min(1.0)
+        } else {
+            0.5
+        }
+    }
+
+    /// Weight multiplier for one edge.
+    ///
+    /// Weak evidence (inferred or heuristic) counts at the inferred scale;
+    /// extracted evidence counts fully. Externality is a separate axis:
+    /// an external edge is attenuated to at most the inferred scale even
+    /// when its evidence is extracted.
+    pub fn confidence_scale(&self, confidence: Confidence, is_external: bool) -> f32 {
+        let scale = self.sanitized_inferred_scale();
+        let by_evidence = match confidence {
+            Confidence::Extracted => 1.0,
+            Confidence::Inferred | Confidence::Heuristic => scale,
+        };
+        if is_external {
+            by_evidence.min(scale)
+        } else {
+            by_evidence
+        }
+    }
+}
+
+/// One community with explanatory metadata.
+#[derive(Debug, Clone, Default)]
+pub struct DetailedCommunity {
+    /// Members as stable symbol ids in ascending order.
+    pub members: Vec<String>,
+    /// Intra-community edge density in `0.0..=1.0`.
+    pub cohesion: f64,
+    /// Highest weighted-degree member stable id, when the group is non-empty.
+    pub hub: Option<String>,
+}
+
+/// A page of detailed communities with the total before pagination.
+#[derive(Debug, Clone, Default)]
+pub struct PagedDetailedCommunities {
+    /// Communities after pagination.
+    pub communities: Vec<DetailedCommunity>,
+    /// Community count before pagination.
+    pub total_communities: usize,
 }
 
 /// A reference the contract resolver could not bind.
@@ -580,7 +995,7 @@ pub struct UnresolvedReference {
 /// This is the only contract payload storage handles: it carries graph-domain
 /// types and never the extractor's fact model, so no backend has to interpret
 /// framework semantics.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ContractGraphSnapshot {
     /// Payload schema version, checked by readers before projection.
     #[serde(default)]
@@ -640,6 +1055,16 @@ mod tests {
         let symbol = NodeId::symbol("./backend/../backend/src/A.java", "A::run");
         assert_eq!(symbol.namespace(), "sym");
         assert!(symbol.as_str().contains("A::run"));
+
+        let key = crate::types::relation::StableSymbolKey::synthetic(
+            "./backend/src/A.java",
+            "A::run",
+            EntityKind::Method,
+        );
+        let stable = NodeId::stable_symbol(&key);
+        assert_eq!(stable.as_str(), key.stable_id().to_string());
+        assert!(stable.as_str().starts_with("sym_"));
+        assert_eq!(stable.as_str().len(), 68);
     }
 
     #[test]
@@ -681,10 +1106,15 @@ mod tests {
         entity
             .metadata
             .insert("annotation".to_string(), "@Transactional".to_string());
-        let node = GraphNode::from_entity("src/A.java", "A::save", &entity, "sym_abc");
+        let key =
+            crate::types::relation::StableSymbolKey::for_entity("src/A.java", "A::save", &entity);
+        let node = GraphNode::from_entity("src/A.java", "A::save", &entity, &key);
         assert_eq!(node.kind.as_str(), NodeKind::SYMBOL);
         assert_eq!(node.subtype.as_deref(), Some("method"));
-        assert_eq!(node.stable_id, "sym_abc");
+        assert_eq!(node.id.as_str(), key.stable_id().to_string());
+        assert_eq!(node.stable_id, key.stable_id().0);
+        assert_eq!(node.scoped_name.as_deref(), Some("A::save"));
+        assert_eq!(node.signature.as_deref(), Some("save(Order)"));
         assert_eq!(
             node.attrs.get("signature").map(String::as_str),
             Some("save(Order)")
@@ -728,5 +1158,98 @@ mod tests {
             edge.attrs.get("owner_type").map(String::as_str),
             Some("OrderService")
         );
+        assert_eq!(edge.relation_type, Some(RelationType::DirectCall));
+        assert_eq!(edge.call_context.as_deref(), Some("direct"));
+        assert!(!edge.is_external);
+        assert!(!edge.edge_id.is_empty());
+    }
+
+    #[test]
+    fn external_direct_call_keeps_extracted_confidence() {
+        let relation = ResolvedRelation {
+            caller: EntityId(1),
+            callee_id: None,
+            callee_name: "printf".to_string(),
+            relation_type: RelationType::DirectCall,
+            span: Span::default(),
+            is_external: true,
+            external_type: None,
+            callee_symbol: None,
+            stdlib_category: None,
+            owner_type: None,
+            call_context: crate::types::relation::CallContext::Direct,
+            overload_signature: None,
+            call_frequency: 1,
+            cfg_condition: None,
+        };
+        let edge = GraphEdge::from_relation(
+            NodeId::symbol("src/A.java", "A::run"),
+            NodeId("xsym_abc".to_string()),
+            &relation,
+            "src/A.java",
+        )
+        .expect("edge");
+        assert_eq!(edge.confidence, Confidence::Extracted);
+        assert!(edge.is_external);
+        assert_eq!(edge.query_relation(), "call.direct");
+        assert_eq!(edge.query_domain(), "call");
+    }
+
+    #[test]
+    fn non_direct_relation_is_inferred() {
+        let relation = ResolvedRelation {
+            caller: EntityId(1),
+            callee_id: Some(EntityId(2)),
+            callee_name: "save".to_string(),
+            relation_type: RelationType::InstanceMethodCall,
+            span: Span::default(),
+            is_external: false,
+            external_type: None,
+            callee_symbol: None,
+            stdlib_category: None,
+            owner_type: None,
+            call_context: crate::types::relation::CallContext::InstanceMethod {
+                receiver_type: "OrderService".to_string(),
+            },
+            overload_signature: None,
+            call_frequency: 1,
+            cfg_condition: None,
+        };
+        let edge = GraphEdge::from_relation(
+            NodeId::symbol("src/A.java", "A::run"),
+            NodeId::symbol("src/B.java", "B::save"),
+            &relation,
+            "src/A.java",
+        )
+        .expect("edge");
+        assert_eq!(edge.confidence, Confidence::Inferred);
+        assert_eq!(edge.query_relation(), "call.method");
+    }
+
+    #[test]
+    fn confidence_scales_by_evidence_then_externality() {
+        let options = GraphCommunityOptions::default();
+        assert_eq!(options.confidence_scale(Confidence::Extracted, false), 1.0);
+        assert_eq!(options.confidence_scale(Confidence::Inferred, false), 0.5);
+        assert_eq!(options.confidence_scale(Confidence::Heuristic, false), 0.5);
+        assert_eq!(options.confidence_scale(Confidence::Extracted, true), 0.5);
+        assert_eq!(Confidence::Extracted.to_string(), "extracted");
+        assert_eq!(Confidence::Heuristic.to_string(), "heuristic");
+    }
+
+    #[test]
+    fn subgraph_serializes_to_node_link_shape() {
+        let graph = SubGraph {
+            nodes: vec![GraphNode::new(
+                NodeId::file("src/a.rs"),
+                NodeKind(NodeKind::FILE.to_string()),
+                "a",
+            )],
+            edges: Vec::new(),
+        };
+        let bytes = graph.to_node_link_json().expect("serialize");
+        let value: serde_json::Value = serde_json::from_slice(&bytes).expect("parse");
+        assert!(value.get("nodes").is_some());
+        assert!(value.get("links").is_some());
     }
 }

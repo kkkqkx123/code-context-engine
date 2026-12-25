@@ -360,6 +360,19 @@
 | `evidence` | ContractEvidence[] | 来源文件、符号与说明 |
 | `attrs` | object | 关系附加属性 |
 
+### GET /api/project/{project_id}/graph/trace
+
+跨图联查：从一个节点出发，先取契约图邻域，再把其中可桥接的符号展开为符号图邻域，合并为统一的节点-边序列。服务层在同一关系代内完成桥接，客户端无需拼接两个不同代的图。
+
+| 字段 | 类型 | 必填 | 默认值 | 描述 |
+|------|------|------|--------|------|
+| `node` | string | 是 | — | 契约节点 ID 或符号种子（稳定符号 ID、`Owner::method`、`file#name`） |
+| `depth` | number | 否 | `3` | 两图共用的遍历深度（1–10） |
+| `domains` | string | 否 | 空 | 符号展开的粗粒度关系域（逗号分隔），契约邻域不受此过滤 |
+| `include_external` | bool | 否 | `true` | 符号展开是否包含指向项目外的边 |
+
+响应 `GraphTraceResponse`：`nodes`、`edges`（合并后的节点-边序列，字段与通用结构一致）、`unresolved`。桥接规则：契约符号节点先按其稳定 ID 查找符号图实体，失败再以节点的文件与符号名构造稳定键查找；契约边 `evidence.symbol` 按 `Owner#method` 形态构造稳定键查找。任一桥接找不到对应符号时写入 `unresolved`（`subject`、`kind`、`reason`、`file`），不静默断链。契约图符号节点与符号图同源符号共用 `sym_<sha256>` 身份。
+
 ---
 
 ## 通用数据结构
@@ -368,7 +381,7 @@
 
 | 字段 | 类型 | 描述 |
 |------|------|------|
-| `id` | string | 节点 ID（稳定符号 ID；无符号键时为 `entity:<id>`；外部节点为 `external::<name>`） |
+| `id` | string | 节点 ID（稳定符号 ID `sym_<sha256>`；无符号键时为 `local:…`/`entity:<id>`；外部节点为 `xsym_<sha256>`） |
 | `label` | string | 显示名称 |
 | `kind` | string | 实体类型（`function`、`class`、`interface`、`external`…） |
 | `source_file` | string | 源文件路径 |
@@ -386,11 +399,11 @@
 | `target` | string | 目标节点 ID |
 | `relation` | string | 关系类型字符串（如 `call.direct`、`inheritance`、`contains.element`） |
 | `domain` | string | 粗粒度关系域，**由后端判定**，前端不应从 `relation` 重新推导 |
-| `confidence` | string | `EXTRACTED`（源码中显式写明）/ `INFERRED`（解析期推导）/ `EXTERNAL`（指向项目外） |
+| `confidence` | string | `extracted`（源码中显式写明）/ `inferred`（解析期推导）/ `heuristic`（命名或路径约定猜测）；是否指向项目外由 `is_external` 单独表达 |
 | `call_context` | string? | 调用方式（`direct`、`instance_method`…） |
 | `is_external` | bool | 边是否指向索引范围之外 |
 
-`confidence` 为大写蛇形；`call_context` 与 `is_external` 只在边携带调用上下文时出现。
+`confidence` 为小写蛇形，只表达证据强度；外部性只由 `is_external` 表达。
 
 ---
 
@@ -433,6 +446,7 @@ cce graph contract-nodes --project-id <id> [--kind dto] [--offset N] [--limit N]
 cce graph contract-node <node> --project-id <id> [--limit N]
 cce graph contract-impact <node> --project-id <id> [--depth N]
 cce graph contract-unresolved --project-id <id> [--offset N] [--limit N]
+cce graph trace <node> --project-id <id> [--depth N] [--domains call]
 ```
 
 所有子命令支持 `--format json` 获取原始响应。

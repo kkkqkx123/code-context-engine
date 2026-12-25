@@ -44,8 +44,9 @@ pub struct GraphNode {
 
 /// An edge in a returned subgraph.
 ///
-/// `confidence` mirrors `cce_orchestrator::query::Confidence` serialized as
-/// lowercase snake_case (`"extracted"`, `"inferred"`, `"external"`).
+/// `confidence` is the evidence strength serialized as lowercase snake_case
+/// (`"extracted"`, `"inferred"`, `"heuristic"`). Whether the target lies
+/// outside the project is carried separately by `is_external`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GraphEdge {
     pub source: String,
@@ -497,6 +498,44 @@ pub struct GraphStructuralResponse {
     /// Whether more relations exist than were returned.
     #[serde(default)]
     pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation_info: Option<RelationCapabilityInfo>,
+}
+
+/// Cross-graph trace query parameters.
+///
+/// `node` accepts a contract node id or a symbol seed (stable symbol id,
+/// scoped name, optionally file-qualified).
+#[derive(Debug, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GraphTraceQuery {
+    pub node: String,
+    /// Traversal depth applied to both graphs (default 3, minimum 1).
+    #[serde(default = "default_trace_depth")]
+    pub depth: usize,
+    #[serde(default)]
+    pub domains: String,
+    #[serde(default = "default_true")]
+    pub include_external: bool,
+}
+
+fn default_trace_depth() -> usize {
+    3
+}
+
+/// Cross-graph trace response.
+///
+/// Nodes and edges merge the contract neighborhood with the bridged symbol
+/// neighborhoods in one node-link shape; bridges that found no symbol
+/// counterpart are listed in `unresolved`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct GraphTraceResponse {
+    pub success: bool,
+    pub relation_epoch: i64,
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    #[serde(default)]
+    pub unresolved: Vec<super::contract::ContractUnresolved>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_info: Option<RelationCapabilityInfo>,
 }

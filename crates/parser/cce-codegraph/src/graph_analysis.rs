@@ -161,7 +161,7 @@ impl ScannedEdge {
             relation_type: relation.relation_type,
             call_frequency: relation.call_frequency,
             is_external: relation.is_external,
-            extracted: !relation.is_external && inferred_direct,
+            extracted: inferred_direct,
             callsite: relation
                 .relation_type
                 .is_call()
@@ -191,13 +191,20 @@ impl ScannedEdge {
     }
 
     /// Confidence multiplier applied to this edge in community weighting.
+    ///
+    /// Extracted evidence counts fully; weaker evidence counts at the
+    /// inferred scale. Externality attenuates separately: an external edge
+    /// never counts above the inferred scale, even when extracted.
     pub fn confidence_scale(&self, inferred_scale: f32) -> f32 {
-        if self.extracted {
-            1.0
-        } else if inferred_scale.is_finite() && inferred_scale >= 0.0 {
+        let scale = if inferred_scale.is_finite() && inferred_scale >= 0.0 {
             inferred_scale.min(1.0)
         } else {
             0.5
+        };
+        if self.extracted && !self.is_external {
+            1.0
+        } else {
+            scale
         }
     }
 }

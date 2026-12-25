@@ -6,12 +6,20 @@ use cce_types::EntityId;
 
 use super::paginate::paginate_graph;
 use super::weights::location_of;
-use crate::query::graph::model::{
-    Confidence, GraphEdge, GraphFilter, GraphNode, GraphPagination, SubGraph,
-};
 use crate::query::relation_searcher::RelationSearcher;
 use cce_codegraph::CallChainQuery;
-use cce_types::{Entity, EntityKind, RelationType, Span};
+use cce_types::{
+    Confidence, EdgeKind, Entity, EntityKind, GraphCommunityOptions, GraphEdge, GraphFilter,
+    GraphNode, GraphPagination, NodeId, NodeKind, RelationType, Span, SubGraph,
+};
+
+fn graph_node(id: &str) -> GraphNode {
+    GraphNode::new(
+        NodeId(id.to_string()),
+        NodeKind("function".to_string()),
+        id.to_string(),
+    )
+}
 use std::collections::HashMap;
 
 fn empty_service() -> GraphService {
@@ -79,15 +87,7 @@ fn pagination_addresses_nodes_only() {
     // Two independent edges over four nodes.
     let graph = SubGraph {
         nodes: (0..4)
-            .map(|index| GraphNode {
-                id: format!("n{index}"),
-                label: format!("n{index}"),
-                kind: "function".to_string(),
-                source_file: String::new(),
-                source_location: String::new(),
-                scoped_name: None,
-                signature: None,
-            })
+            .map(|index| graph_node(&format!("n{index}")))
             .collect(),
         edges: vec![
             edge("n0", "n1", "call.direct"),
@@ -108,20 +108,12 @@ fn pagination_addresses_nodes_only() {
     // Every edge on the page is retained: the edge list follows the node
     // page instead of being offset independently.
     assert_eq!(page.edges.len(), 1);
-    assert_eq!(page.edges[0].source, "n0");
+    assert_eq!(page.edges[0].from.as_str(), "n0");
 
     let page = paginate_graph(
         SubGraph {
             nodes: (0..4)
-                .map(|index| GraphNode {
-                    id: format!("n{index}"),
-                    label: format!("n{index}"),
-                    kind: "function".to_string(),
-                    source_file: String::new(),
-                    source_location: String::new(),
-                    scoped_name: None,
-                    signature: None,
-                })
+                .map(|index| graph_node(&format!("n{index}")))
                 .collect(),
             edges: vec![
                 edge("n0", "n1", "call.direct"),
@@ -135,22 +127,14 @@ fn pagination_addresses_nodes_only() {
     );
     assert_eq!(page.nodes.len(), 2);
     assert_eq!(page.edges.len(), 1);
-    assert_eq!(page.edges[0].source, "n2");
+    assert_eq!(page.edges[0].from.as_str(), "n2");
 }
 
 #[test]
 fn pagination_never_yields_dangling_edges() {
     let graph = SubGraph {
         nodes: (0..3)
-            .map(|index| GraphNode {
-                id: format!("n{index}"),
-                label: format!("n{index}"),
-                kind: "function".to_string(),
-                source_file: String::new(),
-                source_location: String::new(),
-                scoped_name: None,
-                signature: None,
-            })
+            .map(|index| graph_node(&format!("n{index}")))
             .collect(),
         edges: vec![
             edge("n0", "n1", "call.direct"),
@@ -166,8 +150,8 @@ fn pagination_never_yields_dangling_edges() {
     );
     let present: HashSet<&str> = page.nodes.iter().map(|node| node.id.as_str()).collect();
     for edge in &page.edges {
-        assert!(present.contains(edge.source.as_str()));
-        assert!(present.contains(edge.target.as_str()));
+        assert!(present.contains(edge.from.as_str()));
+        assert!(present.contains(edge.to.as_str()));
     }
 }
 
@@ -349,10 +333,12 @@ fn external_edge_carries_true_domain_and_load() {
         .iter()
         .find(|e| e.is_external)
         .expect("external edge");
-    // No longer hardcoded: an external direct call is a `call` with
-    // `EXTERNAL` confidence and the same heat-scaled bearing as internal.
-    assert_eq!(edge.domain, "call");
-    assert_eq!(edge.confidence, Confidence::External);
+    // An external direct call keeps extracted confidence (evidence is
+    // direct) and marks externality on its own field; domain and bearing
+    // match the internal direct call.
+    assert_eq!(edge.query_domain(), "call");
+    assert_eq!(edge.confidence, Confidence::Extracted);
+    assert!(edge.is_external);
     assert_eq!(edge.weight, edge_load(&RelationType::DirectCall, 4));
 }
 
@@ -576,37 +562,29 @@ fn export_filters_before_ranking_by_total_degree() {
     assert_eq!(paged.total_nodes, 3);
     assert_eq!(paged.total_edges, 2);
     assert_eq!(paged.edges.len(), 2);
-    assert!(paged.edges.iter().all(|edge| edge.domain == "call"));
-    let targets: HashSet<&str> = paged
-        .edges
-        .iter()
-        .map(|edge| edge.target.as_str())
-        .collect();
+    assert!(paged.edges.iter().all(|edge| edge.query_domain() == "call"));
+    let targets: HashSet<&str> = paged.edges.iter().map(|edge| edge.to.as_str()).collect();
     assert_eq!(targets.len(), 1);
     assert_eq!(
         paged
             .edges
             .iter()
-            .filter(|edge| edge.target == *targets.iter().next().expect("hub"))
+            .filter(|edge| edge.to.as_str() == *targets.iter().next().expect("hub"))
             .count(),
         2
     );
 }
 
 fn edge(source: &str, target: &str, relation: &str) -> GraphEdge {
-    GraphEdge {
-        source: source.to_string(),
-        target: target.to_string(),
-        relation: relation.to_string(),
-        domain: "call".to_string(),
-        confidence: Confidence::Extracted,
-        call_context: Some("direct".to_string()),
-        is_external: false,
-        weight: 1.0,
-        cfg_condition: None,
-        callsite: None,
-        edge_id: crate::query::graph::model::edge_id(source, target, relation),
-    }
+    GraphEdge::new(
+        NodeId(source.to_string()),
+        NodeId(target.to_string()),
+        EdgeKind::new(relation).expect("valid edge kind"),
+        Confidence::Extracted,
+    )
+    .with_relation_type(RelationType::DirectCall)
+    .with_call_context("direct")
+    .with_edge_id(cce_types::edge_id(source, target, relation))
 }
 
 #[test]
@@ -669,19 +647,19 @@ fn analysis_projection_matches_streaming_results() {
         streaming_components.total_components
     );
 
-    let options = crate::query::graph::model::GraphCommunityOptions::default();
+    let options = GraphCommunityOptions::default();
     let projected_communities = projected
         .communities_detailed_with_options(&filter, pagination, options)
         .expect("projected communities");
     let streaming_communities = streaming
         .communities_detailed_with_options(&filter, pagination, options)
         .expect("streaming communities");
-    let projected_groups: Vec<Vec<EntityId>> = projected_communities
+    let projected_groups: Vec<Vec<String>> = projected_communities
         .communities
         .iter()
         .map(|community| community.members.clone())
         .collect();
-    let streaming_groups: Vec<Vec<EntityId>> = streaming_communities
+    let streaming_groups: Vec<Vec<String>> = streaming_communities
         .communities
         .iter()
         .map(|community| community.members.clone())

@@ -2,7 +2,7 @@
 
 
 > 范围：`crates/app/cce-server` HTTP 传输层暴露的全部端点。
-> 来源：`tools/openapi-codegen/openapi.json`（OpenAPI 3.0 快照，93 个操作 / 85 个路径）。
+> 来源：`tools/openapi-codegen/openapi.json`（OpenAPI 3.0 快照，94 个操作 / 86 个路径）。
 > admission 构建（`--features admission`）额外 5 个操作 / 5 个路径。
 > 基础前缀：`/api`（控制台日志与 WebSocket 单独列出）。
 
@@ -23,7 +23,7 @@
 | [04-storage.md](04-storage.md) | Storage | 6 |
 | [05-project.md](05-project.md) | Project | 15 |
 | [06-entity.md](06-entity.md) | Entity | 9 |
-| [07-graph.md](07-graph.md) | Graph | 15 |
+| [07-graph.md](07-graph.md) | Graph | 16 |
 | [08-metrics.md](08-metrics.md) | Metrics | 4 |
 | [09-watch.md](09-watch.md) | Watch | 3 |
 | [10-config.md](10-config.md) | Config | 3 |

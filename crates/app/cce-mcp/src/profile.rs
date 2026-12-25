@@ -43,6 +43,7 @@ pub const TOOL_CAPABILITIES: &[(&str, ToolCapability)] = &[
     ("entity_detail", ToolCapability::Read),
     ("graph_module", ToolCapability::Read),
     ("graph_ego", ToolCapability::Read),
+    ("graph_trace", ToolCapability::Read),
 ];
 
 /// Deterministic read tools whose repeated calls within one run and snapshot

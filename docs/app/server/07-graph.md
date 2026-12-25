@@ -1,5 +1,5 @@
 # Graph 域 HTTP 端点
-> 操作数：15
+> 操作数：16
 | Method | Path | Handler (operationId) | Parameters / Body |
 |--------|------|------------------------|-------------------|
 | GET | `/api/project/{project_id}/graph/communities` | `handle_graph_communities` | offset (q), limit (q), domains (q), relation_types (q), include_external (q), resolution (q), hub_percentile (q), project_id (p) |
@@ -17,3 +17,4 @@
 | GET | `/api/project/{project_id}/graph/path` | `handle_graph_path` | start (q), end (q), max_depth (q), domains (q), relation_types (q), include_external (q), project_id (p) |
 | GET | `/api/project/{project_id}/graph/structural` | `handle_graph_structural` | entity_id (q), kind (q), direction (q), limit (q), project_id (p) |
 | GET | `/api/project/{project_id}/graph/subgraph` | `handle_graph_subgraph` | ids (q), offset (q), limit (q), domains (q), relation_types (q), include_external (q), project_id (p) |
+| GET | `/api/project/{project_id}/graph/trace` | `handle_graph_trace` | node (q), depth (q), domains (q), include_external (q), project_id (p) |

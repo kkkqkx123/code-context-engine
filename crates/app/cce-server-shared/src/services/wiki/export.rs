@@ -863,10 +863,21 @@ async fn compute_graph_metrics(
                     community_options,
                 )
                 .map_err(|error| error.to_string())?;
+            // The graph service reports members as stable symbol ids; the
+            // remap and fingerprint helpers key on snapshot entity ids, so
+            // resolve each stable id back through the same snapshot.
             let mut groups: Vec<Vec<cce_types::EntityId>> = detailed
                 .communities
                 .iter()
-                .map(|community| community.members.clone())
+                .map(|community| {
+                    community
+                        .members
+                        .iter()
+                        .filter_map(|member| {
+                            snapshot_index.get_entity_id_by_stable_symbol_id(member)
+                        })
+                        .collect()
+                })
                 .collect();
             if let Some(previous_groups) = previous_groups.as_ref() {
                 let mut previous_map: HashMap<cce_types::EntityId, usize> = HashMap::new();
@@ -883,9 +894,17 @@ async fn compute_graph_metrics(
                 (f64, Option<cce_types::EntityId>),
             > = HashMap::new();
             for community in &detailed.communities {
-                let mut members = community.members.clone();
+                let mut members: Vec<cce_types::EntityId> = community
+                    .members
+                    .iter()
+                    .filter_map(|member| snapshot_index.get_entity_id_by_stable_symbol_id(member))
+                    .collect();
                 members.sort();
-                by_members.insert(members, (community.cohesion, community.hub));
+                let hub = community
+                    .hub
+                    .as_deref()
+                    .and_then(|member| snapshot_index.get_entity_id_by_stable_symbol_id(member));
+                by_members.insert(members, (community.cohesion, hub));
             }
             let communities = groups
                 .into_iter()

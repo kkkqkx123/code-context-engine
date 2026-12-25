@@ -75,6 +75,7 @@ pub const GRAPH_ENTITY_IMPACT_TEMPLATE: &str = "/api/project/{project_id}/graph/
 pub const GRAPH_CYCLES_TEMPLATE: &str = "/api/project/{project_id}/graph/cycles";
 pub const GRAPH_STRUCTURAL_TEMPLATE: &str = "/api/project/{project_id}/graph/structural";
 pub const GRAPH_MODULE_TEMPLATE: &str = "/api/project/{project_id}/graph/module";
+pub const GRAPH_TRACE_TEMPLATE: &str = "/api/project/{project_id}/graph/trace";
 pub const GRAPH_CONTRACT_NODES_TEMPLATE: &str = "/api/project/{project_id}/graph/contract/nodes";
 pub const GRAPH_CONTRACT_NODE_TEMPLATE: &str = "/api/project/{project_id}/graph/contract/node";
 pub const GRAPH_CONTRACT_IMPACT_TEMPLATE: &str = "/api/project/{project_id}/graph/contract/impact";

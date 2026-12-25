@@ -683,7 +683,7 @@ const rawGraphEdges: Omit<GraphEdge, 'edge_id'>[] = [
 		target: '201',
 		relation: 'call.direct',
 		domain: 'call',
-		confidence: 'external',
+		confidence: 'extracted',
 		weight: 1,
 		is_external: true,
 	},

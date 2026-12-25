@@ -227,8 +227,8 @@ export const graphStylesheet: StylesheetStyle[] = [
 	{
 		// Deductions link entities the source never names directly, so they are
 		// drawn faintly rather than at full strength.
-		selector: 'edge[confidence = "external"]',
-		style: { opacity: CONFIDENCE_META.external.opacity },
+		selector: 'edge[confidence = "heuristic"]',
+		style: { opacity: CONFIDENCE_META.heuristic.opacity },
 	},
 	{
 		// A guarded deduction carries both attenuations, so the combined
@@ -237,7 +237,7 @@ export const graphStylesheet: StylesheetStyle[] = [
 		style: { opacity: 0.25 },
 	},
 	{
-		selector: 'edge[conditional = 1][confidence = "external"]',
+		selector: 'edge[conditional = 1][confidence = "heuristic"]',
 		style: { opacity: 0.27 },
 	},
 	{
