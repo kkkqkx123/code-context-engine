@@ -302,7 +302,7 @@
 
 ## 契约图查询
 
-契约图由语义抽取阶段产生（HTTP 路由、DTO、数据库表、SQL 语句、Mapper 等），与符号图在同一代快照中发布，并按关系 epoch 持久化：进程重启后由冷启动加载同一代的契约图，热更新与压缩沿用或重建对应代的契约图。以下端点只投影已发布结果，不做抽取、解析或重建。
+契约图由语义抽取阶段产生（HTTP 路由、DTO、数据库表、SQL 语句、Mapper 等），与符号图在同一代快照、同一发布步骤内按关系 epoch 落盘。持久化形态是归一化的关系表（见下文「契约图表结构」），查询端点直接走索引读取——节点按类型计数与分页、邻接按源/目标节点双向索引、盲区按偏移分页——重复读取由按 epoch 与节点键控的有界缓存服务；运行时快照不常驻整张契约图。以下端点只投影已发布结果，不做抽取、解析或重建。
 
 契约图不可用的两种情况：
 
@@ -312,6 +312,17 @@
 该判断是显式的：不会用空列表伪装成不可用，也不会用不可用掩盖空结果。
 
 节点 ID 与列表端点返回的 `id` 一致；`stable_id` 跨代稳定。`kind` 取值示例：`http_endpoint`、`dto`、`field`、`symbol`、`table`、`sql_statement`、`mapper`、`event`、`cache_key`、`file`。
+
+### 契约图表结构
+
+契约图按代（`relation_epoch`）归一化存储，SQLite 与 PostgreSQL 结构一致。每行保存单个实体的序列化负载，另设过滤与排序列；全部表随关系快照清单级联删除。
+
+| 表 | 主键 | 辅助索引 | 用途 |
+|------|------|----------|------|
+| `contract_graph_meta` | `(project_id, relation_epoch)` | — | 发布标记与 `schema_version`；「未发布（503）」与「已发布但为空（空页）」据此区分 |
+| `contract_graph_nodes` | `(project_id, relation_epoch, node_id)` | `(project_id, relation_epoch, kind, node_id)` | 节点按类型计数与分页 |
+| `contract_graph_edges` | `(project_id, relation_epoch, edge_seq)` | `(… , from_node, edge_seq)`、`(… , to_node, edge_seq)` | 双向邻接按索引读取；`edge_seq` 保持发布期排序 |
+| `contract_graph_unresolved` | `(project_id, relation_epoch, seq)` | — | 盲区分页；`seq` 保持发布期排序 |
 
 ### GET /api/project/{project_id}/graph/contract/nodes
 
