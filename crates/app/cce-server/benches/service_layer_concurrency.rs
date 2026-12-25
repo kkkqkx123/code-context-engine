@@ -35,9 +35,9 @@ async fn run_concurrent(state: SharedContext, project_id: i64, k: usize) -> usiz
         let state = state.clone();
         set.spawn(async move {
             let request = SearchRequest {
-                project_id: Some(project_id),
+                project_id,
                 query: "fixture_caller".to_string(),
-                query_type: "hybrid".to_string(),
+                query_type: cce_api::models::SearchChannel::Hybrid,
                 limit: 10,
                 ..Default::default()
             };

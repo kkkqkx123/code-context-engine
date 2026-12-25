@@ -4,7 +4,6 @@ use clap::Subcommand;
 
 use anyhow::Result;
 
-use crate::error::fail;
 use crate::output::print_success;
 use cce_api::models::QdrantProcessStatus;
 use cce_client::Client;
@@ -39,11 +38,7 @@ pub async fn execute_with_client(
                 QdrantProcessAction::Stop => client.qdrant_process_stop().await?,
                 QdrantProcessAction::Restart => client.qdrant_process_restart().await?,
             };
-            if response.success {
-                print_success(&response.message);
-            } else {
-                return Err(fail(response.message.clone()));
-            }
+            print_success(&response.message);
             println!("  Status:  {}", format_status(&response.status));
 
             Ok(())

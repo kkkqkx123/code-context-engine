@@ -739,7 +739,6 @@ pub async fn export_context(
         (Vec::new(), Vec::new(), false, Vec::new(), false)
     };
     Ok(WikiContextResponse {
-        success: true,
         manifest: WikiManifest {
             project_id,
             root_path,
@@ -752,7 +751,7 @@ pub async fn export_context(
             entity_count: entity_total,
             file_total,
             entity_total,
-            external_deps_mode: options.external_deps_mode.as_str().to_string(),
+            external_deps_mode: wiki_mode(options.external_deps_mode),
             include_snippets: options.include_snippets,
         },
         files,
@@ -765,7 +764,7 @@ pub async fn export_context(
             truncated: dep_truncated_out,
         },
         external_deps: WikiExternalDeps {
-            mode: options.external_deps_mode.as_str().to_string(),
+            mode: wiki_mode(options.external_deps_mode),
             entries: external_entries,
             truncated: external_truncated,
         },
@@ -789,8 +788,7 @@ pub async fn export_context(
         },
         reading_path,
         mermaid,
-        relation_epoch: stamp.relation_epoch,
-        relation_info: stamp.stale,
+        relation: stamp.meta(),
     })
 }
 
@@ -1024,5 +1022,13 @@ pub(crate) fn push_import_edge(
             domain,
             is_external: relation.is_external,
         });
+    }
+}
+
+/// Map the configuration-side external dependency mode onto its wire type.
+fn wiki_mode(mode: ExternalDepsMode) -> cce_api::models::WikiExternalDepsMode {
+    match mode {
+        ExternalDepsMode::Symbol => cce_api::models::WikiExternalDepsMode::Symbol,
+        ExternalDepsMode::Package => cce_api::models::WikiExternalDepsMode::Package,
     }
 }

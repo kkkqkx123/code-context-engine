@@ -47,10 +47,9 @@ pub struct SearchInput {
 impl SearchInput {
     fn request(&self) -> SearchRequest {
         SearchRequest {
-            project_id: Some(self.project_id),
-            project_path: None,
+            project_id: self.project_id,
             query: self.query.trim().to_string(),
-            query_type: self.query_type.clone(),
+            query_type: cce_api::models::SearchChannel::parse(&self.query_type).unwrap_or_default(),
             limit: self.limit,
             min_score: self.min_score,
             directory_prefix: self.directory_prefix.clone(),
@@ -166,10 +165,9 @@ pub fn run_entity(
     runtime::spawn(cx, async move {
         let request = EntitySearchRequest {
             query: query.trim().to_string(),
-            project_id: Some(project_id),
-            project_path: None,
+            project_id,
             limit,
-            kind_filter: None,
+            kinds: Vec::new(),
         };
         client.entity_search(&request).await
     })
@@ -186,7 +184,7 @@ pub fn sub_queries(text: &str, query_type: &str) -> Vec<SubQueryRequest> {
         .filter(|line| !line.is_empty())
         .map(|line| SubQueryRequest {
             text: line.to_string(),
-            query_type: query_type.to_string(),
+            query_type: cce_api::models::SearchChannel::parse(query_type).unwrap_or_default(),
             weight: 1.0,
         })
         .collect()
@@ -215,8 +213,7 @@ pub fn run_aggregated(
 ) -> Task<Result<SearchResponse, ClientError>> {
     runtime::spawn(cx, async move {
         let request = AggregatedSearchRequest {
-            project_id: Some(input.project_id),
-            project_path: None,
+            project_id: input.project_id,
             query: None,
             sub_queries: input.queries,
             limit: input.limit,
@@ -233,7 +230,6 @@ pub fn run_aggregated(
             exclude_categories: Vec::new(),
             enable_rerank: Some(input.rerank),
             rerank_max_candidates: None,
-            query_intent: None,
             expand: None,
         };
         client.search_aggregated(&request).await
@@ -245,11 +241,11 @@ pub fn run_aggregated(
 /// File-level hits carry no symbol id, so they stay in the search panel: a
 /// graph query without a stable id has nothing to resolve.
 pub fn graph_seed(item: &SearchResultItem) -> Option<(String, String)> {
-    let entity_id = item.stable_symbol_ids.first()?.clone();
-    let label = item
-        .entity_names
-        .first()
-        .cloned()
+    let first = item.entities.first()?;
+    let entity_id = first.stable_id.clone()?;
+    let label = first
+        .name
+        .clone()
         .unwrap_or_else(|| format!("{}:{}", item.file_path, item.start_line));
     Some((entity_id, label))
 }
@@ -260,15 +256,22 @@ mod tests {
     use cce_api::models::ContentStateDto;
 
     fn item(stable_symbol_ids: Vec<String>, entity_names: Vec<String>) -> SearchResultItem {
+        let entities = stable_symbol_ids
+            .iter()
+            .enumerate()
+            .map(|(index, stable_id)| cce_api::models::SearchEntityRef {
+                stable_id: Some(stable_id.clone()),
+                name: entity_names.get(index).cloned(),
+                score: None,
+            })
+            .collect();
         SearchResultItem {
             file_path: "src/lib.rs".to_string(),
             code_chunk: String::new(),
             start_line: 10,
             end_line: 20,
             entity_type: None,
-            entity_names,
-            entity_ids: Vec::new(),
-            stable_symbol_ids,
+            entities,
             score: 0.5,
             sources: Vec::new(),
             contributing_sub_queries: 0,
@@ -279,7 +282,6 @@ mod tests {
             backward_nodes: 0,
             omitted_self_evident: 0,
             secondary_evidence: None,
-            entity_scores: Vec::new(),
         }
     }
 
@@ -298,7 +300,7 @@ mod tests {
             rerank: true,
         };
         let request = input.request();
-        assert_eq!(request.project_id, Some(3));
+        assert_eq!(request.project_id, 3);
         assert_eq!(request.query, "retry budget");
         assert_eq!(request.exclude_content_types, vec!["test".to_string()]);
         assert_eq!(request.min_score, Some(0.2));
@@ -311,7 +313,7 @@ mod tests {
         let queries = sub_queries("alpha\n\n  beta  \n", "bm25");
         assert_eq!(queries.len(), 2);
         assert_eq!(queries[1].text, "beta");
-        assert_eq!(queries[0].query_type, "bm25");
+        assert_eq!(queries[0].query_type.as_str(), "bm25");
         assert!((queries[0].weight - 1.0).abs() < f32::EPSILON);
     }
 

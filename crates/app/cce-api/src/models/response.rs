@@ -123,6 +123,106 @@ pub struct RelationCapabilityInfo {
     pub rebuild_required: bool,
 }
 
+/// Default result limit of hybrid, keyword and file search.
+pub const DEFAULT_SEARCH_LIMIT: usize = 10;
+/// Maximum result limit of hybrid, keyword and file search.
+pub const MAX_SEARCH_LIMIT: usize = 100;
+/// Default result limit of metadata entity search.
+pub const DEFAULT_ENTITY_SEARCH_LIMIT: usize = 20;
+/// Default page size of direct relation listings and call chains.
+pub const DEFAULT_RELATION_LIMIT: usize = 20;
+/// Maximum page size of direct relation listings and call chains.
+pub const MAX_RELATION_LIMIT: usize = 200;
+/// Default page size of graph browsing endpoints.
+pub const DEFAULT_GRAPH_PAGE_LIMIT: usize = 2000;
+/// Maximum page size of graph browsing endpoints.
+pub const MAX_GRAPH_PAGE_LIMIT: usize = 2000;
+/// Default probe limit of dependency cycle detection.
+pub const DEFAULT_CYCLE_LIMIT: usize = 100;
+/// Default page size of structural relation listings.
+pub const DEFAULT_STRUCTURAL_LIMIT: usize = 200;
+
+/// Pagination input shared by list-shaped query transports.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, ToSchema)]
+pub struct PageQuery {
+    /// Items to skip after filtering.
+    #[serde(default)]
+    pub offset: usize,
+    /// Maximum items to return.
+    #[serde(default = "default_page_limit")]
+    pub limit: usize,
+}
+
+fn default_page_limit() -> usize {
+    DEFAULT_RELATION_LIMIT
+}
+
+/// Pagination accounting carried by list-shaped responses.
+///
+/// `total` is the count after filtering and before paging when the backend
+/// can report it; `None` (serialized as null) means the backend pages
+/// without a pre-pagination count, so no total exists to report.
+/// `truncated` signals that the returned page may not be the whole filtered
+/// set: either the page is smaller than `total`, or a bounded probe reached
+/// its limit.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, ToSchema)]
+pub struct PageMeta {
+    #[serde(default)]
+    pub total: Option<usize>,
+    #[serde(default)]
+    pub returned: usize,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+impl PageMeta {
+    /// Meta for a backend that knows the pre-pagination total.
+    pub fn from_total(total: usize, returned: usize) -> Self {
+        Self {
+            total: Some(total),
+            returned,
+            truncated: returned < total,
+        }
+    }
+
+    /// Meta for a backend that pages without a total. A page that fills the
+    /// requested limit may have more items behind it.
+    pub fn unknown(returned: usize, limit: usize) -> Self {
+        Self {
+            total: None,
+            returned,
+            truncated: limit > 0 && returned >= limit,
+        }
+    }
+}
+
+/// Relation snapshot stamp carried by relation-dependent responses.
+///
+/// Flattened into the response so the epoch sits beside the payload.
+/// `relation_info` is present only while the served snapshot is stale.
+/// A zero epoch means the transport could not supply one and is omitted.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct RelationMeta {
+    #[serde(default, skip_serializing_if = "is_zero_epoch")]
+    pub relation_epoch: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_info: Option<RelationCapabilityInfo>,
+}
+
+fn is_zero_epoch(epoch: &i64) -> bool {
+    *epoch == 0
+}
+
+impl RelationMeta {
+    /// Stamp a response with its snapshot epoch and staleness payload.
+    pub fn new(relation_epoch: i64, relation_info: Option<RelationCapabilityInfo>) -> Self {
+        Self {
+            relation_epoch,
+            relation_info,
+        }
+    }
+}
+
 /// Error detail structure
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ErrorDetail {

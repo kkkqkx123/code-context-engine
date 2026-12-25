@@ -7,12 +7,10 @@
 use axum::extract::State;
 
 use cce_api::models::{
-    CallChainNode, DirectCallsQueryParams, ErrorResponse, FunctionCallersResponse,
-    FunctionCallsResponse, RelationFilterParams,
+    CallChainNode, EntityRelationQuery, ErrorResponse, FunctionCallersResponse,
+    FunctionCallsResponse, PageMeta,
 };
-use cce_server_shared::services::relation::{
-    self, CallEdge, CallEdges, RelationFilterSpec, RelationStamp,
-};
+use cce_server_shared::services::relation::{self, CallEdges, RelationFilterSpec, edge_node};
 use cce_types::error_codes;
 
 use crate::api::extract::{Path, Query as QueryParams};
@@ -22,67 +20,20 @@ use crate::api::response::{ApiResult, relation_error};
 ///
 /// Pagination stays with the caller: the spec only carries filter values
 /// and the service builds the final query options in one step.
-pub(super) fn params_to_spec(filter: RelationFilterParams) -> RelationFilterSpec {
+pub(super) fn params_to_spec(filter: &EntityRelationQuery) -> RelationFilterSpec {
     RelationFilterSpec {
-        exclude_tests: filter.exclude_tests.unwrap_or(false),
-        directory_prefix: filter.directory_prefix,
-        excluded_files: filter.excluded_files,
-        domains: filter.domains,
+        exclude_tests: filter.exclude_tests,
+        directory_prefix: filter.directory_prefix.clone(),
+        excluded_files: filter.excluded_files.clone(),
+        domains: filter.domains.clone(),
         include_external: filter.include_external,
     }
 }
 
-fn direct_options(
-    params: &DirectCallsQueryParams,
-) -> cce_orchestrator::query::RelationQueryOptions {
-    params_to_spec(RelationFilterParams {
-        exclude_tests: params.exclude_tests,
-        directory_prefix: params.directory_prefix.clone(),
-        excluded_files: params.excluded_files.clone(),
-        domains: params.domains.clone(),
-        include_external: params.include_external,
-    })
-    .with_default_call_domain()
-    .into_options(1, params.offset.unwrap_or(0), params.limit)
-}
-
-/// Describe the edge endpoint a listing is about: the callee for callees, the
-/// caller for callers. Unresolved external targets carry no fake project file
-/// path or synthetic function id.
-fn edge_node(edge: &CallEdge, callers: bool) -> CallChainNode {
-    let primary = if callers {
-        Some(&edge.caller)
-    } else {
-        edge.callee.as_ref()
-    };
-    match primary {
-        Some(entity) => CallChainNode {
-            function_id: Some(entity.stable_id.clone()),
-            function_name: entity.name.clone(),
-            file_path: if entity.file_path.is_empty() || entity.file_path == "Unknown" {
-                None
-            } else {
-                Some(entity.file_path.clone())
-            },
-            is_external: edge.is_external,
-            depth: 1,
-            relation_type: edge.relation_type.clone(),
-            call_line: Some(edge.start_line as usize + 1),
-        },
-        None => CallChainNode {
-            function_id: None,
-            function_name: edge.target_name.clone(),
-            file_path: None,
-            is_external: true,
-            depth: 1,
-            relation_type: edge.relation_type.clone(),
-            call_line: Some(edge.start_line as usize + 1),
-        },
-    }
-}
-
-fn stamp_fields(stamp: RelationStamp) -> (i64, Option<cce_api::models::RelationCapabilityInfo>) {
-    (stamp.relation_epoch, stamp.stale)
+fn direct_options(params: &EntityRelationQuery) -> cce_orchestrator::query::RelationQueryOptions {
+    params_to_spec(params)
+        .with_default_call_domain()
+        .into_options(1, params.offset, params.limit)
 }
 
 /// Invalid project id shared by the entity handlers.
@@ -93,7 +44,7 @@ fn invalid_project() -> ErrorResponse {
 /// Handle function calls request (get callees)
 #[utoipa::path(
     get, path = "/api/project/{project_id}/function/{id}/calls", tag = "Entity",
-    params(DirectCallsQueryParams, ("project_id" = i64, Path, description = "Project id"), ("id" = String, Path, description = "Function id or symbol seed")),
+    params(EntityRelationQuery, ("project_id" = i64, Path, description = "Project id"), ("id" = String, Path, description = "Function id or symbol seed")),
     responses(
         (status = 200, body = FunctionCallsResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
@@ -106,7 +57,7 @@ fn invalid_project() -> ErrorResponse {
 pub async fn handle_function_calls(
     State(state): State<cce_server_shared::context::SharedContext>,
     Path((project_id, id)): Path<(i64, String)>,
-    QueryParams(params): QueryParams<DirectCallsQueryParams>,
+    QueryParams(params): QueryParams<EntityRelationQuery>,
 ) -> ApiResult<FunctionCallsResponse> {
     if project_id <= 0 {
         return ApiResult::Error(invalid_project());
@@ -121,22 +72,21 @@ pub async fn handle_function_calls(
         Ok(edges) => edges,
         Err(error) => return ApiResult::Error(relation_error(error)),
     };
-    let (relation_epoch, relation_info) = stamp_fields(stamp);
+    let callees: Vec<CallChainNode> = items.iter().map(|edge| edge_node(edge, false)).collect();
+    let returned = callees.len();
     ApiResult::Success(FunctionCallsResponse {
-        success: true,
-        relation_epoch,
+        relation: stamp.meta(),
         function_id: subject.stable_id,
         function_name: subject.name,
-        callees: items.iter().map(|edge| edge_node(edge, false)).collect(),
-        total_callees: total,
-        relation_info,
+        callees,
+        page: PageMeta::from_total(total, returned),
     })
 }
 
 /// Handle function callers request
 #[utoipa::path(
     get, path = "/api/project/{project_id}/function/{id}/callers", tag = "Entity",
-    params(DirectCallsQueryParams, ("project_id" = i64, Path, description = "Project id"), ("id" = String, Path, description = "Function id or symbol seed")),
+    params(EntityRelationQuery, ("project_id" = i64, Path, description = "Project id"), ("id" = String, Path, description = "Function id or symbol seed")),
     responses(
         (status = 200, body = FunctionCallersResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
@@ -149,7 +99,7 @@ pub async fn handle_function_calls(
 pub async fn handle_function_callers(
     State(state): State<cce_server_shared::context::SharedContext>,
     Path((project_id, id)): Path<(i64, String)>,
-    QueryParams(params): QueryParams<DirectCallsQueryParams>,
+    QueryParams(params): QueryParams<EntityRelationQuery>,
 ) -> ApiResult<FunctionCallersResponse> {
     if project_id <= 0 {
         return ApiResult::Error(invalid_project());
@@ -164,15 +114,14 @@ pub async fn handle_function_callers(
         Ok(edges) => edges,
         Err(error) => return ApiResult::Error(relation_error(error)),
     };
-    let (relation_epoch, relation_info) = stamp_fields(stamp);
+    let callers: Vec<CallChainNode> = items.iter().map(|edge| edge_node(edge, true)).collect();
+    let returned = callers.len();
     ApiResult::Success(FunctionCallersResponse {
-        success: true,
-        relation_epoch,
+        relation: stamp.meta(),
         function_id: subject.stable_id,
         function_name: subject.name,
-        callers: items.iter().map(|edge| edge_node(edge, true)).collect(),
-        total_callers: total,
-        relation_info,
+        callers,
+        page: PageMeta::from_total(total, returned),
     })
 }
 
@@ -180,14 +129,16 @@ pub async fn handle_function_callers(
 mod tests {
     use super::*;
 
-    fn params() -> DirectCallsQueryParams {
-        DirectCallsQueryParams {
-            offset: Some(10),
+    fn params() -> EntityRelationQuery {
+        EntityRelationQuery {
+            direction: cce_api::models::CallChainDirection::Out,
+            max_depth: 3,
+            offset: 10,
             limit: 50,
-            exclude_tests: Some(true),
+            exclude_tests: true,
             directory_prefix: Some("src/flask".to_string()),
-            excluded_files: Some("src/flask/app.py".to_string()),
-            domains: Some("call".to_string()),
+            excluded_files: vec!["src/flask/app.py".to_string()],
+            domains: vec!["call".to_string()],
             include_external: false,
         }
     }

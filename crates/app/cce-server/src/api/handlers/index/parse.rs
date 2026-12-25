@@ -14,7 +14,7 @@ pub type ParseApiResponse = ApiResult<ParseResponse>;
 
 /// Handle parse request
 #[utoipa::path(
-    post, path = "/api/parse", tag = "Index",
+    post, path = "/api/tools/parse", tag = "Tools",
     request_body = ParseRequest,
     responses(
         (status = 200, body = ParseResponse, description = "Success"),
@@ -34,7 +34,6 @@ pub async fn handle_parse(Json(request): Json<ParseRequest>) -> ParseApiResponse
         }
     };
     ParseApiResponse::Success(ParseResponse {
-        success: true,
         file_path: parsed.file_path,
         language: parsed.language,
         encoding: parsed.encoding,
@@ -42,7 +41,7 @@ pub async fn handle_parse(Json(request): Json<ParseRequest>) -> ParseApiResponse
             .entities
             .into_iter()
             .map(|entity| EntityInfo {
-                id: entity.id,
+                ordinal: entity.id,
                 kind: entity.kind,
                 name: entity.name,
                 signature: Some(entity.signature),
@@ -55,8 +54,8 @@ pub async fn handle_parse(Json(request): Json<ParseRequest>) -> ParseApiResponse
             .relations
             .into_iter()
             .map(|relation| RelationInfo {
-                caller_id: relation.caller_id,
-                callee_id: relation.callee_id,
+                caller_ordinal: relation.caller_id,
+                callee_ordinal: relation.callee_id,
                 relation_type: relation.relation_type,
                 line: relation.line,
             })

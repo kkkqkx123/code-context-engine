@@ -31,18 +31,14 @@ fn query<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Query<T> {
 
 async fn search_project(state: &SharedContext, project_id: i64) -> usize {
     let request = SearchRequest {
-        project_id: Some(project_id),
-        project_path: None,
+        project_id,
         query: "fixture_caller".to_string(),
-        query_type: "bm25".to_string(),
+        query_type: cce_api::models::SearchChannel::Bm25,
         limit: 10,
         ..SearchRequest::default()
     };
     match search::handle_search(State(state.clone()), Json(request)).await {
-        ApiResult::Success(response) => {
-            assert!(response.success, "search must report success");
-            response.total
-        }
+        ApiResult::Success(response) => response.page.returned,
         ApiResult::Error(error) => panic!("search must succeed: {}", error.error.message),
     }
 }
@@ -134,7 +130,7 @@ async fn remote_metadata_service_smoke() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(error) => panic!("export must succeed: {}", error.error.message),
     }
 

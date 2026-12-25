@@ -4,7 +4,6 @@
 //! (neighbourhood, path, explicit subgraph). Everything here is pure data so
 //! it can be unit tested without a window: the paint layer only reads it.
 
-
 /// Default node ceiling for one canvas.
 ///
 /// The graph panel's `limit` input usually stays at 200; the ceiling keeps a
@@ -68,18 +67,16 @@ mod viewport;
 #[cfg(test)]
 mod tests;
 
-pub use layout::{
-    LayoutKind, NODE_HALF_EXTENT, pins_survive_layout,
-};
-pub use style::{
-    confidence_style, domain_arrow, domain_dash, domain_tint, domain_visible,
-    edge_attenuation, in_highlight_set, kind_short_name, matches_search, node_shape, weight_width,
-};
-pub use topology::{CanvasNode, Topology};
 pub use camera::{fit_camera, hit_test};
 pub use community::minimap_visible;
-pub use viewport::{
-    LEGEND_MAX_COMMUNITIES, MIN_COMMUNITY_SIZE, clamp_limit, minimap_panel_rect,
-    minimap_world_at, should_refine_background,
-};
+pub use layout::{LayoutKind, NODE_HALF_EXTENT, pins_survive_layout};
 pub use style::DOMAIN_ORDER;
+pub use style::{
+    confidence_style, domain_arrow, domain_dash, domain_tint, domain_visible, edge_attenuation,
+    in_highlight_set, kind_short_name, matches_search, node_shape, weight_width,
+};
+pub use topology::{CanvasNode, Topology};
+pub use viewport::{
+    LEGEND_MAX_COMMUNITIES, MIN_COMMUNITY_SIZE, clamp_limit, minimap_panel_rect, minimap_world_at,
+    should_refine_background,
+};

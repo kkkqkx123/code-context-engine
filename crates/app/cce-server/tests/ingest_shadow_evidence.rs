@@ -33,17 +33,14 @@ async fn create_rust_project(state: &cce_server_shared::context::SharedContext, 
     )
     .await
     {
-        ApiResult::Success(detail) => detail.project.id.parse().expect("numeric project id"),
+        ApiResult::Success(detail) => detail.project.project_id,
         ApiResult::Error(err) => panic!("project create must succeed: {}", err.error.message),
     }
 }
 
 async fn commit(state: &cce_server_shared::context::SharedContext, id: i64) -> usize {
     match ingest::commit::handle_ingest_commit(State(state.clone()), Path(id)).await {
-        ApiResult::Success(response) => {
-            assert!(response.success, "commit must succeed");
-            response.indexed_files
-        }
+        ApiResult::Success(response) => response.indexed_files,
         ApiResult::Error(err) => panic!("commit must succeed: {}", err.error.message),
     }
 }

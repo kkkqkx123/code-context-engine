@@ -254,7 +254,6 @@ async fn entity_detail_and_neighbours_succeed_on_fixture_symbol() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert_eq!(response.function.name, "fixture_caller");
         }
         ApiResult::Error(err) => panic!("detail must succeed: {}", err.error.message),
@@ -266,7 +265,7 @@ async fn entity_detail_and_neighbours_succeed_on_fixture_symbol() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("calls must succeed: {}", err.error.message),
     }
     match entity::calls::handle_function_callers(
@@ -276,7 +275,7 @@ async fn entity_detail_and_neighbours_succeed_on_fixture_symbol() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("callers must succeed: {}", err.error.message),
     }
 }
@@ -291,7 +290,7 @@ async fn call_chain_and_path_succeed_between_fixture_symbols() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("call chain must succeed: {}", err.error.message),
     }
     match entity::relation::handle_call_path(
@@ -301,7 +300,7 @@ async fn call_chain_and_path_succeed_between_fixture_symbols() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("call path must succeed: {}", err.error.message),
     }
 }
@@ -372,7 +371,6 @@ async fn graph_traversal_succeeds_on_fixture_symbols() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert!(!response.nodes.is_empty(), "ego must contain the seed");
         }
         ApiResult::Error(err) => panic!("ego must succeed: {}", err.error.message),
@@ -384,7 +382,7 @@ async fn graph_traversal_succeeds_on_fixture_symbols() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("graph path must succeed: {}", err.error.message),
     }
     match graph::handle_graph_subgraph(
@@ -394,17 +392,17 @@ async fn graph_traversal_succeeds_on_fixture_symbols() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("subgraph must succeed: {}", err.error.message),
     }
     match graph::handle_graph_components(State(env.state.clone()), Path(id), query(json!({}))).await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("components must succeed: {}", err.error.message),
     }
     match graph::handle_graph_export(State(env.state), Path(id), query(json!({"limit": 100}))).await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("export must succeed: {}", err.error.message),
     }
 }
@@ -425,7 +423,7 @@ async fn graph_analysis_succeeds_on_fixture_data() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("impact must succeed: {}", err.error.message),
     }
     match graph::handle_graph_entity_impact(
@@ -435,7 +433,7 @@ async fn graph_analysis_succeeds_on_fixture_data() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("entity impact must succeed: {}", err.error.message),
     }
     match graph::handle_graph_cycles(
@@ -445,7 +443,7 @@ async fn graph_analysis_succeeds_on_fixture_data() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("cycles must succeed: {}", err.error.message),
     }
     match graph::handle_graph_structural(
@@ -455,12 +453,12 @@ async fn graph_analysis_succeeds_on_fixture_data() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("structural must succeed: {}", err.error.message),
     }
     match graph::handle_graph_module(State(env.state), Path(id), query(json!({"file": file}))).await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("module must succeed: {}", err.error.message),
     }
 }
@@ -479,18 +477,17 @@ async fn watch_start_status_stop_state_machine() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("start watch must succeed: {}", err.error.message),
     }
     match watch::handle_watch_status(State(env.state.clone()), Path(id)).await {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert!(response.status.active, "watch must be active after start");
         }
         ApiResult::Error(err) => panic!("watch status must succeed: {}", err.error.message),
     }
     match watch::handle_stop_watch(State(env.state.clone()), Path(id)).await {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("stop watch must succeed: {}", err.error.message),
     }
     match watch::handle_watch_status(State(env.state), Path(id)).await {

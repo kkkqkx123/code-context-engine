@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 use anyhow::Result;
 
-use crate::error::{fail, fail_client};
+use crate::error::fail_client;
 use crate::output::print_success;
 use cce_api::models::StartWatchRequest;
 
@@ -35,11 +35,7 @@ pub async fn execute_with_client(
             }
             match client.watch_start(*project_id, &request).await {
                 Ok(response) => {
-                    if response.success {
-                        print_success(&format!("Watch started on: {}", response.path));
-                    } else {
-                        return Err(fail("Failed to start watch"));
-                    }
+                    print_success(&format!("Watch started on: {}", response.path));
                 }
                 Err(e) => return Err(fail_client("Failed to start watch", &e)),
             }
@@ -47,18 +43,15 @@ pub async fn execute_with_client(
         }
         WatchCommands::Stop { project_id } => match client.watch_stop(*project_id).await {
             Ok(response) => {
-                if response.success {
-                    print_success("Watch stopped");
-                } else {
-                    return Err(fail("Failed to stop watch"));
-                }
+                let _ = response;
+                print_success("Watch stopped");
                 Ok(())
             }
             Err(e) => Err(fail_client("Failed to stop watch", &e)),
         },
         WatchCommands::Status { project_id } => match client.watch_status(*project_id).await {
             Ok(response) => {
-                if response.success {
+                {
                     let status = &response.status;
                     println!("Watch status:");
                     println!("  Active:            {}", status.active);
@@ -79,8 +72,6 @@ pub async fn execute_with_client(
                             println!("    - {}", dir);
                         }
                     }
-                } else {
-                    return Err(fail("Failed to get watch status"));
                 }
                 Ok(())
             }

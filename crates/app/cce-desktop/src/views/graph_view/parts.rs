@@ -9,7 +9,11 @@ impl GraphView {
     /// panel always carried. Once the server's relation epoch moved past the
     /// one this answer was served from, it becomes a warning plus an explicit
     /// replay button instead of an automatic reload.
-    pub(crate) fn render_epoch_row(&self, locale: crate::settings::Locale, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_epoch_row(
+        &self,
+        locale: crate::settings::Locale,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let current = AppState::global(cx).read(cx).epoch();
         match stale_epoch(self.served_epoch, current, locale, cx) {
             Some(banner) => h_flex()
@@ -41,7 +45,7 @@ impl GraphView {
                         t("graph.noPath", locale),
                         Some(SharedString::from(format!(
                             "epoch {}",
-                            response.relation_epoch
+                            response.relation.relation_epoch
                         ))),
                         None,
                         cx,
@@ -94,7 +98,7 @@ impl GraphView {
                     &rows,
                     Some(format!(
                         "{} · {} · truncated={}",
-                        response.returned_cycles, response.level, response.truncated
+                        response.page.returned, response.level, response.page.truncated
                     )),
                     cx,
                 )
@@ -421,9 +425,8 @@ impl GraphView {
                         .selected(enabled)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let enabled = !this.canvas.read(cx).show_edge_labels();
-                            this.canvas.update(cx, |canvas, cx| {
-                                canvas.set_show_edge_labels(enabled, cx)
-                            });
+                            this.canvas
+                                .update(cx, |canvas, cx| canvas.set_show_edge_labels(enabled, cx));
                         }));
                     toggle = if enabled {
                         toggle.primary()
@@ -463,7 +466,11 @@ impl GraphView {
                     this.canvas
                         .update(cx, |canvas, cx| canvas.set_visible_domains(next, cx));
                 }));
-            button = if active { button.primary() } else { button.ghost() };
+            button = if active {
+                button.primary()
+            } else {
+                button.ghost()
+            };
             row = row.child(button);
         }
         row.child(field(
@@ -530,7 +537,11 @@ impl GraphView {
     }
 
     /// Canvas block: the picture, the gesture hint and the node inspector.
-    pub(crate) fn render_canvas_panel(&self, answer: &GraphAnswer, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_canvas_panel(
+        &self,
+        answer: &GraphAnswer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let locale = locale(cx);
         if !Self::has_topology(answer) {
             return empty_state(
@@ -718,7 +729,11 @@ impl GraphView {
         neighbours: &[(String, String)],
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut row = h_flex().gap_1().items_center().flex_wrap().child(hint(caption, cx));
+        let mut row = h_flex()
+            .gap_1()
+            .items_center()
+            .flex_wrap()
+            .child(hint(caption, cx));
         if neighbours.is_empty() {
             return row.child(hint(SharedString::from("—"), cx));
         }

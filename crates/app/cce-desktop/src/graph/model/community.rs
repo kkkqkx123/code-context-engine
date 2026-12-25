@@ -1,8 +1,8 @@
 //! Community detection.
 
-use super::*;
 use super::style::*;
 use super::topology::*;
+use super::*;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -149,7 +149,10 @@ impl Topology {
         labels
     }
 
-    pub(crate) fn split_members(members: &[usize], adjacency: &[Vec<(usize, f32)>]) -> Vec<Vec<usize>> {
+    pub(crate) fn split_members(
+        members: &[usize],
+        adjacency: &[Vec<(usize, f32)>],
+    ) -> Vec<Vec<usize>> {
         if members.len() < 2 {
             return vec![members.to_vec()];
         }
@@ -239,4 +242,3 @@ pub fn minimap_visible(positions: &Positions, camera: &Camera, viewport: Vec2) -
         || far.x > view_far.x
         || far.y > view_far.y
 }
-

@@ -6,7 +6,6 @@
 
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use super::support::{tool_service_failure, tool_success};
 
@@ -71,89 +70,102 @@ pub struct FoldBatchArgs {
     pub mode: Option<String>,
 }
 
-/// Serialize a fold outcome with the shared payload field names.
-fn fold_payload(id: Option<&str>, folded: &cce_orchestrator::FileFoldResponse) -> Value {
-    let mut payload = json!({
-        "folded_text": folded.folded_text,
-        "language": folded.language,
-        "structure_known": folded.structure_known,
-        "original_tokens": folded.original_tokens,
-        "folded_tokens": folded.folded_tokens,
-        "kept_sections": folded.kept_sections,
-        "dropped_sections": folded.dropped_sections,
-    });
-    if let Some(id) = id {
-        payload["id"] = json!(id);
+/// Parse an optional wire fold mode; invalid labels are tool failures.
+fn mode_of(raw: Option<String>) -> Result<Option<cce_api::models::FoldMode>, CallToolResult> {
+    match raw {
+        None => Ok(None),
+        Some(label) => cce_api::models::FoldMode::parse(&label)
+            .map(Some)
+            .ok_or_else(|| {
+                super::support::tool_failure(
+                    cce_types::error_codes::INVALID_INPUT,
+                    format!("mode must be 'detailed' or 'minimal', got '{label}'"),
+                )
+            }),
     }
-    payload
-}
-
-/// Serialize one batch fold outcome with the shared payload field names.
-fn batch_payload(id: &str, folded: &cce_orchestrator::FileFoldBatchItemResponse) -> Value {
-    json!({
-        "id": id,
-        "folded_text": folded.folded_text,
-        "language": folded.language,
-        "structure_known": folded.structure_known,
-        "original_tokens": folded.original_tokens,
-        "folded_tokens": folded.folded_tokens,
-        "kept_sections": folded.kept_sections,
-        "dropped_sections": folded.dropped_sections,
-    })
 }
 
 /// Run the single fold tool call.
 pub async fn fold(args: FoldArgs) -> Result<CallToolResult, rmcp::ErrorData> {
     use cce_server_shared::services::tools::{self, FoldSpec};
 
+    let mode = match mode_of(args.mode) {
+        Ok(mode) => mode,
+        Err(failure) => return Ok(failure),
+    };
     let folded = match tools::fold(FoldSpec {
         text: args.text,
         language: args.language,
         file_name: args.file_name,
         max_tokens: args.max_tokens,
-        mode: args.mode,
+        mode,
     }) {
         Ok(folded) => folded,
         Err(error) => return Ok(tool_service_failure(&error)),
     };
-    Ok(tool_success(fold_payload(None, &folded)))
+    Ok(tool_success(cce_api::models::FoldResponse {
+        folded_text: folded.folded_text,
+        language: folded.language,
+        structure_known: folded.structure_known,
+        original_tokens: folded.original_tokens,
+        folded_tokens: folded.folded_tokens,
+        kept_sections: folded.kept_sections,
+        dropped_sections: folded.dropped_sections,
+    }))
 }
 
 /// Run the batch fold tool call.
 pub async fn fold_batch(args: FoldBatchArgs) -> Result<CallToolResult, rmcp::ErrorData> {
     use cce_server_shared::services::tools::{self, FoldBatchItemSpec, FoldBatchSpec};
 
+    let mode = match mode_of(args.mode.clone()) {
+        Ok(mode) => mode,
+        Err(failure) => return Ok(failure),
+    };
+    let mut items = Vec::with_capacity(args.items.len());
+    for item in &args.items {
+        let item_mode = match mode_of(item.mode.clone()) {
+            Ok(mode) => mode,
+            Err(failure) => return Ok(failure),
+        };
+        items.push(FoldBatchItemSpec {
+            id: item.id.clone(),
+            text: item.text.clone(),
+            language: item.language.clone(),
+            file_name: item.file_name.clone(),
+            max_tokens: item.max_tokens,
+            mode: item_mode,
+        });
+    }
     let spec = FoldBatchSpec {
-        items: args
-            .items
-            .iter()
-            .map(|item| FoldBatchItemSpec {
-                id: item.id.clone(),
-                text: item.text.clone(),
-                language: item.language.clone(),
-                file_name: item.file_name.clone(),
-                max_tokens: item.max_tokens,
-                mode: item.mode.clone(),
-            })
-            .collect(),
+        items,
         language: args.language.clone(),
         max_tokens: args.max_tokens,
-        mode: args.mode.clone(),
+        mode,
         max_concurrency: None,
     };
     match tools::fold_batch(spec) {
-        Ok(folded) => Ok(tool_success(json!({
-            "results": folded
+        Ok(folded) => Ok(tool_success(cce_api::models::BatchFoldResponse {
+            results: folded
                 .results
-                .iter()
-                .map(|entry| batch_payload(&entry.id, entry))
-                .collect::<Vec<_>>(),
-            "stats": {
-                "total_original_tokens": folded.stats.total_original_tokens,
-                "total_folded_tokens": folded.stats.total_folded_tokens,
-                "structure_known_count": folded.stats.structure_known_count,
+                .into_iter()
+                .map(|entry| cce_api::models::BatchFoldResultItem {
+                    id: entry.id,
+                    folded_text: entry.folded_text,
+                    language: entry.language,
+                    structure_known: entry.structure_known,
+                    original_tokens: entry.original_tokens,
+                    folded_tokens: entry.folded_tokens,
+                    kept_sections: entry.kept_sections,
+                    dropped_sections: entry.dropped_sections,
+                })
+                .collect(),
+            stats: cce_api::models::BatchFoldStats {
+                total_original_tokens: folded.stats.total_original_tokens,
+                total_folded_tokens: folded.stats.total_folded_tokens,
+                structure_known_count: folded.stats.structure_known_count,
             },
-        }))),
+        })),
         Err(error) => Ok(tool_service_failure(&error)),
     }
 }

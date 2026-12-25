@@ -15,7 +15,6 @@ use cce_server_shared::services::graph::{
 use cce_types::error_codes;
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
-use serde_json::json;
 
 use super::support::{relation_tool_error, tool_failure, tool_success};
 
@@ -54,13 +53,13 @@ pub struct GraphEgoArgs {
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub limit: Option<usize>,
-    /// Comma-separated relation domains (call, dependency, structural, ...).
+    /// Relation domains to keep (call, dependency, structural, ...).
     #[serde(default)]
-    pub domains: Option<String>,
-    /// Comma-separated exact relation types.
+    pub domains: Option<Vec<String>>,
+    /// Exact relation types to keep.
     #[serde(default)]
-    pub relation_types: Option<String>,
-    /// Whether to include edges pointing outside the project (default true).
+    pub relation_types: Option<Vec<String>>,
+    /// Whether to include edges pointing outside the project (default false).
     #[serde(default)]
     pub include_external: Option<bool>,
 }
@@ -71,19 +70,22 @@ pub async fn graph_module(
     args: GraphModuleArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
     match graph::module(state, args.project_id, &args.file).await {
-        Ok(view) => Ok(tool_success(json!({
-            "file": view.file,
-            "exports": view.exports,
-            "caller_files": view.caller_files,
-            "imports": view.imports.iter().map(|edge| json!({
-                "entity_id": edge.entity_id,
-                "target": edge.target,
-                "relation": edge.relation,
-                "domain": edge.domain,
-            })).collect::<Vec<_>>(),
-            "relation_epoch": view.stamp.relation_epoch,
-            "relation_info": view.stamp.stale,
-        }))),
+        Ok(view) => Ok(tool_success(cce_api::models::GraphModuleResponse {
+            relation: view.stamp.meta(),
+            file: view.file,
+            exports: view.exports,
+            caller_files: view.caller_files,
+            imports: view
+                .imports
+                .into_iter()
+                .map(|edge| cce_api::models::ModuleRelation {
+                    entity_id: edge.entity_id,
+                    target: edge.target,
+                    relation: edge.relation,
+                    domain: edge.domain,
+                })
+                .collect(),
+        })),
         Err(error) => relation_tool_error("graph_module", &error),
     }
 }
@@ -118,9 +120,9 @@ pub async fn graph_ego(
         ));
     }
     let filter = GraphFilterSpec {
-        domains: split_list(args.domains.as_deref()),
-        relation_types: split_list(args.relation_types.as_deref()),
-        include_external: args.include_external.unwrap_or(true),
+        domains: normalize_list(args.domains),
+        relation_types: normalize_list(args.relation_types),
+        include_external: args.include_external.unwrap_or(false),
     };
     let page = GraphPageSpec {
         offset: args.offset.unwrap_or(0),
@@ -140,15 +142,14 @@ pub async fn graph_ego(
         Ok(view) => {
             let truncated = view.truncated();
             match graph::to_wire_graph(view.nodes, view.edges) {
-                Ok((nodes, edges)) => Ok(tool_success(json!({
-                    "nodes": nodes,
-                    "edges": edges,
-                    "total_nodes": view.total_nodes,
-                    "total_edges": view.total_edges,
-                    "truncated": truncated,
-                    "relation_epoch": view.stamp.relation_epoch,
-                    "relation_info": view.stamp.stale,
-                }))),
+                Ok((nodes, edges)) => Ok(tool_success(cce_api::models::GraphSubgraphResponse {
+                    relation: view.stamp.meta(),
+                    nodes,
+                    edges,
+                    total_nodes: view.total_nodes,
+                    total_edges: view.total_edges,
+                    truncated,
+                })),
                 Err(message) => Ok(tool_failure(error_codes::INTERNAL_ERROR, message)),
             }
         }
@@ -170,10 +171,10 @@ pub struct GraphTraceArgs {
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub depth: Option<usize>,
-    /// Comma-separated relation domains for the symbol expansion.
+    /// Relation domains for the symbol expansion.
     #[serde(default)]
-    pub domains: Option<String>,
-    /// Whether to include edges pointing outside the project (default true).
+    pub domains: Option<Vec<String>>,
+    /// Whether to include edges pointing outside the project (default false).
     #[serde(default)]
     pub include_external: Option<bool>,
 }
@@ -190,9 +191,9 @@ pub async fn graph_trace(
         ));
     }
     let filter = GraphFilterSpec {
-        domains: split_list(args.domains.as_deref()),
+        domains: normalize_list(args.domains),
         relation_types: Vec::new(),
-        include_external: args.include_external.unwrap_or(true),
+        include_external: args.include_external.unwrap_or(false),
     };
     match graph::trace(
         state,
@@ -206,18 +207,21 @@ pub async fn graph_trace(
         Ok(view) => {
             let stamp = view.stamp;
             match graph::to_wire_graph(view.nodes, view.edges) {
-                Ok((nodes, edges)) => Ok(tool_success(json!({
-                    "nodes": nodes,
-                    "edges": edges,
-                    "unresolved": view.unresolved.iter().map(|entry| json!({
-                        "subject": entry.subject,
-                        "kind": entry.kind,
-                        "reason": entry.reason,
-                        "file": entry.file,
-                    })).collect::<Vec<_>>(),
-                    "relation_epoch": stamp.relation_epoch,
-                    "relation_info": stamp.stale,
-                }))),
+                Ok((nodes, edges)) => Ok(tool_success(cce_api::models::GraphTraceResponse {
+                    relation: stamp.meta(),
+                    nodes,
+                    edges,
+                    unresolved: view
+                        .unresolved
+                        .into_iter()
+                        .map(|entry| cce_api::models::ContractUnresolved {
+                            subject: entry.subject,
+                            kind: entry.kind,
+                            reason: entry.reason,
+                            file: entry.file,
+                        })
+                        .collect(),
+                })),
                 Err(message) => Ok(tool_failure(error_codes::INTERNAL_ERROR, message)),
             }
         }
@@ -225,12 +229,12 @@ pub async fn graph_trace(
     }
 }
 
-/// Split a comma-separated wire list into trimmed non-empty items.
-fn split_list(raw: Option<&str>) -> Vec<String> {
-    raw.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
+/// Normalize a repeated wire list: trim, lowercase, drop blanks.
+fn normalize_list(values: Option<Vec<String>>) -> Vec<String> {
+    values
+        .unwrap_or_default()
+        .into_iter()
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty())
         .collect()
 }

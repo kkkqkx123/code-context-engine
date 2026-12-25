@@ -25,18 +25,9 @@ pub async fn execute_reload_with_client(
     }
     match client.reload_project(project_id).await {
         Ok(response) => {
-            if response.success {
-                print_success("Configuration reloaded successfully");
-                if !response.message.is_empty() {
-                    println!("  {}", response.message);
-                }
-            } else if !response.message.is_empty() {
-                return Err(fail(format!(
-                    "Configuration reload failed: {}",
-                    response.message
-                )));
-            } else {
-                return Err(fail("Configuration reload failed"));
+            print_success("Configuration reloaded successfully");
+            if !response.message.is_empty() {
+                println!("  {}", response.message);
             }
         }
         Err(e) => return Err(fail_client("Failed to reload configuration", &e)),

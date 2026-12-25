@@ -5,14 +5,14 @@
 
 use cce_api::models::{
     AggregatedMetric as ApiAggregatedMetric, ErrorResponse, MetricsCleanupQuery,
-    MetricsCleanupResponse, MetricsHistoryQuery,
+    MetricsCleanupResponse, MetricsHistoryQuery, MetricsHistoryResponse,
 };
 use cce_types::error_codes;
 use chrono::DateTime;
 
 use crate::api::response::ApiResult;
 use axum::extract::State;
-use axum::{Json, http::StatusCode, response::IntoResponse};
+use axum::{http::StatusCode, response::IntoResponse};
 
 /// Handle get metrics request
 ///
@@ -77,7 +77,7 @@ pub async fn handle_get_metrics(
 )]
 pub async fn handle_get_metrics_json(
     State(state): State<cce_server_shared::context::SharedContext>,
-) -> impl IntoResponse {
+) -> ApiResult<serde_json::Value> {
     // Serve from the single-core render cache when available
     if let Some(cache) = state.engine.render_cache().await {
         let json_text = cache.json().await;
@@ -85,15 +85,13 @@ pub async fn handle_get_metrics_json(
             Ok(value) => value,
             Err(e) => {
                 tracing::error!(error = %e, "Failed to parse cached metrics snapshot");
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({
-                        "error": format!("Failed to parse cached metrics snapshot: {}", e)
-                    })),
-                );
+                return ApiResult::Error(ErrorResponse::new(
+                    error_codes::INTERNAL_ERROR,
+                    format!("Failed to parse cached metrics snapshot: {e}"),
+                ));
             }
         };
-        return (StatusCode::OK, Json(snapshot_value));
+        return ApiResult::Success(snapshot_value);
     }
 
     // Fallback: export on demand (cache not started)
@@ -106,16 +104,14 @@ pub async fn handle_get_metrics_json(
         Ok(value) => value,
         Err(e) => {
             tracing::error!(error = %e, "Failed to serialize metrics snapshot");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "error": format!("Failed to serialize metrics snapshot: {}", e)
-                })),
-            );
+            return ApiResult::Error(ErrorResponse::new(
+                error_codes::INTERNAL_ERROR,
+                format!("Failed to serialize metrics snapshot: {e}"),
+            ));
         }
     };
 
-    (StatusCode::OK, Json(snapshot_value))
+    ApiResult::Success(snapshot_value)
 }
 
 /// Handle get metrics history request
@@ -126,7 +122,7 @@ pub async fn handle_get_metrics_json(
     get, path = "/api/metrics/history", tag = "Metrics",
     params(MetricsHistoryQuery),
     responses(
-        (status = 200, body = Vec<ApiAggregatedMetric>, description = "Success"),
+        (status = 200, body = MetricsHistoryResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
         (status = 404, body = ErrorResponse, description = "Resource not found"),
         (status = 500, body = ErrorResponse, description = "Internal error")
@@ -135,7 +131,7 @@ pub async fn handle_get_metrics_json(
 pub async fn handle_get_metrics_history(
     State(state): State<cce_server_shared::context::SharedContext>,
     crate::api::extract::Query(params): crate::api::extract::Query<MetricsHistoryQuery>,
-) -> ApiResult<Vec<ApiAggregatedMetric>> {
+) -> ApiResult<MetricsHistoryResponse> {
     // Parse timestamps
     let from = match DateTime::parse_from_rfc3339(&params.from) {
         Ok(dt) => dt.with_timezone(&chrono::Utc),
@@ -188,7 +184,7 @@ pub async fn handle_get_metrics_history(
         }
     };
 
-    let metrics = records
+    let metrics: Vec<ApiAggregatedMetric> = records
         .into_iter()
         .map(|record| ApiAggregatedMetric {
             timestamp: record.timestamp.to_rfc3339(),
@@ -206,7 +202,11 @@ pub async fn handle_get_metrics_history(
         })
         .collect();
 
-    ApiResult::Success(metrics)
+    let returned = metrics.len();
+    ApiResult::Success(MetricsHistoryResponse {
+        page: cce_api::models::PageMeta::from_total(returned, returned),
+        items: metrics,
+    })
 }
 
 /// Handle metrics cleanup request
@@ -274,8 +274,5 @@ pub async fn handle_cleanup_metrics(
         }
     };
 
-    ApiResult::Success(MetricsCleanupResponse {
-        success: true,
-        deleted_count,
-    })
+    ApiResult::Success(MetricsCleanupResponse { deleted_count })
 }

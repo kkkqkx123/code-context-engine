@@ -10,7 +10,82 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::response::RelationCapabilityInfo;
+use super::response::RelationMeta;
+
+/// Presentation mode for external dependencies in the export.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WikiExternalDepsMode {
+    /// One entry per referenced symbol.
+    #[default]
+    Symbol,
+    /// One entry per package.
+    Package,
+}
+
+impl WikiExternalDepsMode {
+    /// Parse a wire label.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "symbol" => Some(Self::Symbol),
+            "package" => Some(Self::Package),
+            _ => None,
+        }
+    }
+
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Symbol => "symbol",
+            Self::Package => "package",
+        }
+    }
+}
+
+/// One selectable section of the wiki context package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WikiSection {
+    Files,
+    Entities,
+    DepGraph,
+    ExternalDeps,
+    Metrics,
+    Clusters,
+    ReadingPath,
+    Mermaid,
+}
+
+impl WikiSection {
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Files => "files",
+            Self::Entities => "entities",
+            Self::DepGraph => "dep_graph",
+            Self::ExternalDeps => "external_deps",
+            Self::Metrics => "metrics",
+            Self::Clusters => "clusters",
+            Self::ReadingPath => "reading_path",
+            Self::Mermaid => "mermaid",
+        }
+    }
+
+    /// Parse a wire label.
+    pub fn parse(raw: &str) -> Option<Self> {
+        Some(match raw.trim() {
+            "files" => Self::Files,
+            "entities" => Self::Entities,
+            "dep_graph" => Self::DepGraph,
+            "external_deps" => Self::ExternalDeps,
+            "metrics" => Self::Metrics,
+            "clusters" => Self::Clusters,
+            "reading_path" => Self::ReadingPath,
+            "mermaid" => Self::Mermaid,
+            _ => return None,
+        })
+    }
+}
 use utoipa::{IntoParams, ToSchema};
 
 /// Query parameters of the wiki context export.
@@ -23,26 +98,25 @@ use utoipa::{IntoParams, ToSchema};
 /// export behavior.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 pub struct WikiContextQuery {
-    /// External dependency presentation mode: `symbol` (default) or `package`.
+    /// External dependency presentation mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub external_deps_mode: Option<String>,
+    pub external_deps_mode: Option<WikiExternalDepsMode>,
     /// Whether entity entries carry short source snippets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_snippets: Option<bool>,
     /// Whether the package carries deterministic Mermaid graph skeletons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_mermaid: Option<bool>,
-    /// Comma-separated section subset: files, entities, dep_graph,
-    /// external_deps, metrics, clusters, reading_path, mermaid.
-    /// Absent means every section.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sections: Option<String>,
+    /// Section subset to include; repeat per section. Empty means every
+    /// section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<WikiSection>,
     /// Module label filter: only files in this module are exported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
-    /// Comma-separated exact file paths limiting the export scope.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<String>,
+    /// Exact file paths limiting the export scope; repeat per path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     /// Maximum file entries returned after filtering.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_limit: Option<usize>,
@@ -104,8 +178,8 @@ pub struct WikiManifest {
     /// Selected entities before entity paging and the package cap.
     #[serde(default)]
     pub entity_total: usize,
-    /// External dependency presentation mode in effect (`symbol`/`package`).
-    pub external_deps_mode: String,
+    /// External dependency presentation mode in effect.
+    pub external_deps_mode: WikiExternalDepsMode,
     pub include_snippets: bool,
 }
 
@@ -185,8 +259,9 @@ pub struct WikiExternalDep {
 /// External dependency listing in the configured presentation mode.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct WikiExternalDeps {
-    /// Mode in effect: `symbol` or `package`.
-    pub mode: String,
+    /// Mode in effect.
+    #[serde(default)]
+    pub mode: WikiExternalDepsMode,
     pub entries: Vec<WikiExternalDep>,
     pub truncated: bool,
 }
@@ -281,7 +356,6 @@ pub struct WikiMermaid {
 /// The full Wiki Context Package export response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WikiContextResponse {
-    pub success: bool,
     pub manifest: WikiManifest,
     pub files: Vec<WikiFileEntry>,
     pub entities: Vec<WikiEntityEntry>,
@@ -294,10 +368,8 @@ pub struct WikiContextResponse {
     pub reading_path: WikiReadingPath,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mermaid: Option<WikiMermaid>,
-    pub relation_epoch: i64,
-    /// Staleness payload when the relation index is degraded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
 }
 
 /// Baseline hashes for an incremental invalidation diff.
@@ -306,6 +378,7 @@ pub struct WikiContextResponse {
 /// diff; callers pass an explicit list only for one-off compares. An
 /// explicit empty list compares against an empty project.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WikiDiffRequest {
     /// File hashes as recorded by a previous export or diff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -323,8 +396,8 @@ pub struct WikiFileChange {
 /// Incremental invalidation result for wiki page regeneration.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WikiDiffResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub changes: Vec<WikiFileChange>,
     /// Changed files plus their one-hop dependency neighbours.
     pub affected_files: Vec<String>,
@@ -337,6 +410,4 @@ pub struct WikiDiffResponse {
     /// Relation epoch recorded with a server-side baseline, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_relation_epoch: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }

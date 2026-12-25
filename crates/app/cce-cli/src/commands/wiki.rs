@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 use anyhow::Result;
 
-use crate::error::{fail, fail_client};
+use crate::error::{fail, fail_client, fail_input};
 use crate::output::{print_output, print_success};
 use cce_api::models::{WikiContextQuery, WikiContextResponse, WikiDiffRequest, WikiFileHash};
 
@@ -37,6 +37,25 @@ fn parse_baseline_file(raw: &str) -> Result<Vec<WikiFileHash>> {
     }
 }
 
+/// Parse the comma-separated CLI section list into wire sections.
+fn parse_sections(raw: &Option<String>) -> Result<Vec<cce_api::models::WikiSection>> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut sections = Vec::new();
+    for part in raw.split(',') {
+        let label = part.trim();
+        if label.is_empty() {
+            continue;
+        }
+        sections.push(
+            cce_api::models::WikiSection::parse(label)
+                .ok_or_else(|| fail_input(format!("unknown wiki section '{label}'")))?,
+        );
+    }
+    Ok(sections)
+}
+
 /// Execute wiki commands through the client abstraction.
 pub async fn execute_with_client(
     cmd: &WikiCommands,
@@ -65,13 +84,32 @@ pub async fn execute_with_client(
             if verbose {
                 println!("Exporting wiki context package: project {project_id}");
             }
+            let external_deps_mode = external_deps_mode
+                .as_ref()
+                .map(|raw| {
+                    cce_api::models::WikiExternalDepsMode::parse(raw).ok_or_else(|| {
+                        fail_input(format!(
+                            "external_deps_mode must be 'symbol' or 'package', got '{raw}'"
+                        ))
+                    })
+                })
+                .transpose()?;
+            let sections = parse_sections(sections)?;
             let query = WikiContextQuery {
-                external_deps_mode: external_deps_mode.clone(),
+                external_deps_mode,
                 include_snippets: if *include_snippets { Some(true) } else { None },
                 include_mermaid: if *no_mermaid { Some(false) } else { None },
-                sections: sections.clone(),
+                sections,
                 module: module.clone(),
-                files: files.clone(),
+                files: files
+                    .as_ref()
+                    .map(|raw| {
+                        raw.split(',')
+                            .map(|part| part.trim().to_string())
+                            .filter(|part| !part.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 file_limit: *file_limit,
                 file_offset: *file_offset,
                 entity_limit: *entity_limit,
@@ -82,9 +120,6 @@ pub async fn execute_with_client(
             };
             match client.wiki_context(*project_id, &query).await {
                 Ok(response) => {
-                    if !response.success {
-                        return Err(fail("Wiki context export failed"));
-                    }
                     if let Some(path) = output {
                         let json = serde_json::to_string_pretty(&response)
                             .map_err(|e| fail(format!("Wiki context serialization failed: {e}")))?;
@@ -120,9 +155,6 @@ pub async fn execute_with_client(
             };
             match client.wiki_diff(*project_id, &request).await {
                 Ok(response) => {
-                    if !response.success {
-                        return Err(fail("Wiki diff failed"));
-                    }
                     if matches!(format, crate::cli::OutputFormat::Json) {
                         print_output(format, &response);
                     } else {

@@ -1,11 +1,10 @@
 //! Project lifecycle, configuration and LLM settings.
 
 use cce_api::models::{
-    CreateProjectRequest, LlmTestRequest, LlmTestResponse, ProjectConfigGetResponse,
+    CreateProjectRequest, IndexResponse, LlmTestRequest, LlmTestResponse, ProjectConfigGetResponse,
     ProjectConfigReloadResponse, ProjectConfigUpdateRequest, ProjectConfigUpdateResponse,
-    ProjectDeleteResponse, ProjectDetailResponse, ProjectIndexResponse, ProjectListResponse,
-    ProjectLlmOverviewResponse, ProjectLlmUpdateRequest, ProjectLlmUpdateResponse,
-    UpdateProjectRequest,
+    ProjectDeleteResponse, ProjectDetailResponse, ProjectListResponse, ProjectLlmOverviewResponse,
+    ProjectLlmUpdateRequest, ProjectLlmUpdateResponse, UpdateProjectRequest,
 };
 use cce_api::paths;
 
@@ -64,10 +63,7 @@ impl Client {
     }
 
     /// Run a full index pass over the project's configured root path.
-    pub async fn index_project(
-        &self,
-        project_id: i64,
-    ) -> Result<ProjectIndexResponse, ClientError> {
+    pub async fn index_project(&self, project_id: i64) -> Result<IndexResponse, ClientError> {
         self.post_json_empty(
             paths::project_scoped(paths::PROJECT_INDEX_TEMPLATE, project_id),
             self.long_task_budget(),

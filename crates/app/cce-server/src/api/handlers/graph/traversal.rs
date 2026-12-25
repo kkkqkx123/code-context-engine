@@ -2,11 +2,10 @@
 
 use cce_api::models::{
     CommunitiesQuery, ComponentsQuery, ContractUnresolved, EgoQuery, ErrorResponse, ExportQuery,
-    GraphCommunitiesResponse, GraphComponentsResponse, GraphPathQuery, GraphPathResponse,
-    GraphSubgraphResponse, GraphTraceQuery, GraphTraceResponse, SubgraphQuery,
+    GraphCommunitiesResponse, GraphComponentsResponse, GraphDirection, GraphPathQuery,
+    GraphPathResponse, GraphSubgraphResponse, GraphTraceQuery, GraphTraceResponse, SubgraphQuery,
 };
 use cce_server_shared::services::graph::{self, GraphDirectionSpec, GraphView};
-use cce_types::error_codes;
 
 use crate::api::response::{ApiResult, relation_error};
 
@@ -14,13 +13,12 @@ use super::{convert_graph, parse_graph_filter, parse_graph_pagination};
 use crate::api::extract::{Path, Query as QueryParams};
 use axum::extract::State;
 
-fn parse_direction(raw: &str) -> Result<GraphDirectionSpec, ErrorResponse> {
-    GraphDirectionSpec::parse(raw).ok_or_else(|| {
-        ErrorResponse::new(
-            error_codes::INVALID_REQUEST,
-            "direction must be one of in, out, or both".to_string(),
-        )
-    })
+fn parse_direction(direction: GraphDirection) -> GraphDirectionSpec {
+    match direction {
+        GraphDirection::In => GraphDirectionSpec::Backward,
+        GraphDirection::Out => GraphDirectionSpec::Forward,
+        GraphDirection::Both => GraphDirectionSpec::Both,
+    }
 }
 
 /// Handle ego neighborhood request.
@@ -40,10 +38,7 @@ pub async fn handle_graph_ego(
     Path(project_id): Path<i64>,
     QueryParams(params): QueryParams<EgoQuery>,
 ) -> ApiResult<GraphSubgraphResponse> {
-    let direction = match parse_direction(&params.direction) {
-        Ok(direction) => direction,
-        Err(error) => return ApiResult::Error(error),
-    };
+    let direction = parse_direction(params.direction);
     let filter = parse_graph_filter(
         &params.domains,
         &params.relation_types,
@@ -77,14 +72,12 @@ pub async fn handle_graph_ego(
         Err(error) => return ApiResult::Error(error),
     };
     ApiResult::Success(GraphSubgraphResponse {
-        success: true,
-        relation_epoch: stamp.relation_epoch,
+        relation: stamp.meta(),
         nodes,
         edges,
         total_nodes,
         total_edges,
         truncated,
-        relation_info: stamp.stale,
     })
 }
 
@@ -130,12 +123,10 @@ pub async fn handle_graph_path(
         Err(error) => return ApiResult::Error(error),
     };
     ApiResult::Success(GraphPathResponse {
-        success: true,
-        relation_epoch: found_stamp.relation_epoch,
+        relation: found_stamp.meta(),
         path_found: found,
         nodes,
         edges,
-        relation_info: found_stamp.stale,
     })
 }
 
@@ -158,10 +149,9 @@ pub async fn handle_graph_subgraph(
 ) -> ApiResult<GraphSubgraphResponse> {
     let seeds: Vec<String> = params
         .ids
-        .split(',')
-        .map(str::trim)
+        .iter()
+        .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
-        .map(str::to_string)
         .collect();
     let filter = parse_graph_filter(
         &params.domains,
@@ -186,14 +176,12 @@ pub async fn handle_graph_subgraph(
         Err(error) => return ApiResult::Error(error),
     };
     ApiResult::Success(GraphSubgraphResponse {
-        success: true,
-        relation_epoch: stamp.relation_epoch,
+        relation: stamp.meta(),
         nodes,
         edges,
         total_nodes,
         total_edges,
         truncated,
-        relation_info: stamp.stale,
     })
 }
 
@@ -224,12 +212,12 @@ pub async fn handle_graph_components(
         Ok(paged) => paged,
         Err(error) => return ApiResult::Error(relation_error(error)),
     };
+    let truncated = paged.components.len() < paged.total_components;
     ApiResult::Success(GraphComponentsResponse {
-        success: true,
-        relation_epoch: paged.stamp.relation_epoch,
+        relation: paged.stamp.meta(),
         components: paged.components,
         total_components: paged.total_components,
-        relation_info: paged.stamp.stale,
+        truncated,
     })
 }
 
@@ -264,20 +252,21 @@ pub async fn handle_graph_communities(
         Ok(paged) => paged,
         Err(error) => return ApiResult::Error(relation_error(error)),
     };
+    let communities: Vec<cce_api::models::GraphCommunityView> = paged
+        .communities
+        .into_iter()
+        .map(|community| cce_api::models::GraphCommunityView {
+            members: community.members,
+            cohesion: community.cohesion,
+            hub: community.hub,
+        })
+        .collect();
+    let truncated = communities.len() < paged.total_communities;
     ApiResult::Success(GraphCommunitiesResponse {
-        success: true,
-        relation_epoch: paged.stamp.relation_epoch,
-        communities: paged
-            .communities
-            .into_iter()
-            .map(|community| cce_api::models::GraphCommunityView {
-                members: community.members,
-                cohesion: community.cohesion,
-                hub: community.hub,
-            })
-            .collect(),
+        relation: paged.stamp.meta(),
+        communities,
         total_communities: paged.total_communities,
-        relation_info: paged.stamp.stale,
+        truncated,
     })
 }
 
@@ -321,14 +310,12 @@ pub async fn handle_graph_export(
         Err(error) => return ApiResult::Error(error),
     };
     ApiResult::Success(GraphSubgraphResponse {
-        success: true,
-        relation_epoch: stamp.relation_epoch,
+        relation: stamp.meta(),
         nodes,
         edges,
         total_nodes,
         total_edges,
         truncated,
-        relation_info: stamp.stale,
     })
 }
 
@@ -353,7 +340,7 @@ pub async fn handle_graph_trace(
     Path(project_id): Path<i64>,
     QueryParams(params): QueryParams<GraphTraceQuery>,
 ) -> ApiResult<GraphTraceResponse> {
-    let filter = parse_graph_filter(&params.domains, "", params.include_external);
+    let filter = parse_graph_filter(&params.domains, &[], params.include_external);
     let traced = match graph::trace(&state, project_id, &params.node, params.depth, &filter).await {
         Ok(traced) => traced,
         Err(error) => return ApiResult::Error(relation_error(error)),
@@ -364,8 +351,7 @@ pub async fn handle_graph_trace(
         Err(error) => return ApiResult::Error(error),
     };
     ApiResult::Success(GraphTraceResponse {
-        success: true,
-        relation_epoch: stamp.relation_epoch,
+        relation: stamp.meta(),
         nodes,
         edges,
         unresolved: traced
@@ -378,6 +364,5 @@ pub async fn handle_graph_trace(
                 file: entry.file,
             })
             .collect(),
-        relation_info: stamp.stale,
     })
 }

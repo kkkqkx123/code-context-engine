@@ -49,6 +49,7 @@ pub struct IngestFileMeta {
 
 /// Manifest push request for initial sync comparison.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IngestManifestRequest {
     /// Files currently visible to the gateway.
     pub files: Vec<IngestFileMeta>,
@@ -73,7 +74,6 @@ pub struct MissingChunk {
 /// Manifest push response listing the paths the gateway must upload.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IngestManifestResponse {
-    pub success: bool,
     pub project_id: i64,
     /// Echo of the request manifest version.
     #[serde(default)]
@@ -120,6 +120,7 @@ fn default_total_chunks() -> u32 {
 
 /// Batch upload request carrying file contents.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IngestBatchRequest {
     /// File chunks to stage on the server.
     pub files: Vec<IngestedFile>,
@@ -134,7 +135,6 @@ pub struct IngestBatchRequest {
 /// Batch upload response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IngestBatchResponse {
-    pub success: bool,
     pub project_id: i64,
     /// Echo of the request manifest version.
     #[serde(default)]
@@ -157,7 +157,6 @@ pub struct IngestBatchResponse {
 /// Commit response after running the full index over staged files.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IngestCommitResponse {
-    pub success: bool,
     pub project_id: i64,
     pub project_name: String,
     pub indexed_files: usize,
@@ -200,6 +199,7 @@ pub struct IngestEvent {
 
 /// Incremental push request driven by gateway change observation.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IngestEventRequest {
     /// Changes since the last push.
     pub events: Vec<IngestEvent>,
@@ -208,7 +208,6 @@ pub struct IngestEventRequest {
 /// Incremental push response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IngestEventResponse {
-    pub success: bool,
     pub project_id: i64,
     /// Files applied through the hot-update path.
     pub applied: usize,

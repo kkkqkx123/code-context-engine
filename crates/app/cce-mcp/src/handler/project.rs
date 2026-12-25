@@ -57,7 +57,13 @@ pub struct ProjectArgs {
 /// Run the list projects tool call.
 pub async fn list_projects(state: &Arc<SharedContext>) -> Result<CallToolResult, rmcp::ErrorData> {
     match cce_server_shared::services::project::list_projects(state).await {
-        Ok(projects) => Ok(tool_success(json!({ "projects": projects }))),
+        Ok(projects) => {
+            let total = projects.len();
+            Ok(tool_success(cce_api::models::ProjectListResponse {
+                projects,
+                total,
+            }))
+        }
         Err(error) => Ok(tool_failure(error.error_code(), error.to_string())),
     }
 }
@@ -73,12 +79,19 @@ pub async fn get_project(
         .get_or_load(args.project_id)
         .await
     {
-        Ok(entry) => Ok(tool_success(json!({
-            "id": entry.metadata.id,
-            "name": entry.metadata.name,
-            "root_path": entry.metadata.root_path,
-            "version": entry.version,
-        }))),
+        Ok(entry) => Ok(tool_success(cce_api::models::ProjectDetailResponse {
+            project: cce_api::models::ProjectConfig {
+                project_id: entry.metadata.id,
+                name: entry.metadata.name,
+                root_path: entry.metadata.root_path,
+                extensions: entry.metadata.extensions,
+                exclude_dirs: entry.metadata.exclude_dirs,
+                respect_gitignore: entry.metadata.respect_gitignore,
+                ignore_patterns: entry.metadata.ignore_patterns,
+                created_at: entry.metadata.created_at,
+                last_indexed: entry.metadata.last_indexed,
+            },
+        })),
         Err(error) => Ok(tool_failure(
             error_codes::ENTITY_NOT_FOUND,
             format!("get_project failed: {error}"),
@@ -112,26 +125,16 @@ pub async fn index_project(
     }
     match state.engine.index(args.project_id, options).await {
         Ok(result) => {
-            let status = if result.is_success() {
-                "success"
-            } else {
-                "partial"
-            };
-            let payload = json!({
-                "project_id": args.project_id,
-                "status": status,
-                "total_files": result.total_files,
-                "indexed_files": result.indexed_files,
-                "failed_files": result.failed_files,
-                "total_entities": result.total_entities,
-                "total_relations": result.total_relations,
-                "errors": result.errors(),
-            });
-            // A partial index still produces a usable result. Keep it on the
-            // success channel with `status: "partial"` and the `errors` detail,
-            // mirroring the HTTP handler's success + success:false response.
-            // Only a real execution failure goes through the error envelope.
-            Ok(tool_success(payload))
+            // A partial index still produces a usable result: it stays on
+            // the success channel with per-file errors in-band, mirroring
+            // the HTTP project-index response. Only a real execution
+            // failure goes through the error envelope.
+            Ok(tool_success(
+                cce_server_shared::services::index::index_response_from_result(
+                    result,
+                    args.project_id,
+                ),
+            ))
         }
         Err(error) => Ok(tool_failure(
             error_codes::INTERNAL_ERROR,

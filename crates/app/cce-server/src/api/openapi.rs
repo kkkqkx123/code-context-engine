@@ -21,7 +21,6 @@ use super::handlers;
         version = "1.0.0"
     ),
     paths(
-        handlers::index::execute::handle_index,
         handlers::index::incremental::handle_incremental,
         handlers::index::parse::handle_parse,
         handlers::summary::handle_summary,
@@ -96,6 +95,9 @@ use super::handlers;
         handlers::qdrant_admin::handle_qdrant_process_restart,
         handlers::search::handle_search,
         handlers::search::handle_aggregated_search,
+        handlers::search::handle_file_search,
+        handlers::tools::files::handle_read_file,
+        handlers::tools::files::handle_file_outline,
         handlers::entity_search::handle_entity_search,
         handlers::tools::compression::handle_compress,
         handlers::tools::compression::handle_compress_batch,
@@ -110,11 +112,11 @@ use super::handlers;
         handlers::health::handle_qdrant_health,
         handlers::health::handle_embedding_health,
         handlers::health::handle_bm25_health,
-        handlers::health::handle_retry_queue_status,
-        handlers::health::handle_retry_queue_process,
-        handlers::health::handle_retry_queue_clear,
-        handlers::health::handle_retry_queue_dead_list,
-        handlers::health::handle_retry_queue_dead_clear,
+        handlers::retry_queue::handle_retry_queue_status,
+        handlers::retry_queue::handle_retry_queue_process,
+        handlers::retry_queue::handle_retry_queue_clear,
+        handlers::retry_queue::handle_retry_queue_dead_list,
+        handlers::retry_queue::handle_retry_queue_dead_clear,
     ),
     tags(
         (name = "Index", description = "Indexing and parsing operations"),
@@ -131,7 +133,8 @@ use super::handlers;
         (name = "Qdrant", description = "Embedded Qdrant process lifecycle"),
         (name = "Search", description = "Vector, BM25 and aggregated search"),
         (name = "Tools", description = "Programming-task tools with in-band errors"),
-        (name = "Health", description = "Health checks and retry-queue management"),
+        (name = "Health", description = "Health checks"),
+        (name = "Retry Queue", description = "Query retry queue inspection and processing"),
     )
 )]
 struct BaseApiDoc;
@@ -147,7 +150,7 @@ struct BaseApiDoc;
         handlers::ingest::batch::handle_ingest_batch,
         handlers::ingest::commit::handle_ingest_commit,
         handlers::ingest::event::handle_ingest_event,
-        handlers::ingest::admission::handle_admission_stats,
+        handlers::admission::handle_admission_stats,
     ),
     tags(
         (name = "Ingest", description = "Gateway file supply and remote indexing"),
@@ -535,14 +538,17 @@ mod tests {
 
     fn api_paths_value(ident: &str) -> Option<&'static str> {
         Some(match ident {
-            "INDEX" => cce_api::paths::INDEX,
-            "INDEX_INCREMENTAL" => cce_api::paths::INDEX_INCREMENTAL,
             "PARSE" => cce_api::paths::PARSE,
             "SUMMARY" => cce_api::paths::SUMMARY,
-            "INDEX_FILE_TEMPLATE" => cce_api::paths::INDEX_FILE_TEMPLATE,
-            "INDEX_ENTITY_TEMPLATE" => cce_api::paths::INDEX_ENTITY_TEMPLATE,
-            "INDEX_BATCH" => cce_api::paths::INDEX_BATCH,
-            "INDEX_STATS" => cce_api::paths::INDEX_STATS,
+            "PROJECT_INDEX_INCREMENTAL_TEMPLATE" => {
+                cce_api::paths::PROJECT_INDEX_INCREMENTAL_TEMPLATE
+            }
+            "PROJECT_INDEX_FILE_TEMPLATE" => cce_api::paths::PROJECT_INDEX_FILE_TEMPLATE,
+            "PROJECT_INDEX_ENTITY_TEMPLATE" => cce_api::paths::PROJECT_INDEX_ENTITY_TEMPLATE,
+            "PROJECT_INDEX_BATCH_TEMPLATE" => cce_api::paths::PROJECT_INDEX_BATCH_TEMPLATE,
+            "PROJECT_INDEX_STATS_TEMPLATE" => cce_api::paths::PROJECT_INDEX_STATS_TEMPLATE,
+            "PROJECT_FILE_CONTENT_TEMPLATE" => cce_api::paths::PROJECT_FILE_CONTENT_TEMPLATE,
+            "PROJECT_FILE_OUTLINE_TEMPLATE" => cce_api::paths::PROJECT_FILE_OUTLINE_TEMPLATE,
             "STORAGE_STATUS" => cce_api::paths::STORAGE_STATUS,
             "PROJECT" => cce_api::paths::PROJECT,
             "PROJECT_DETAIL_TEMPLATE" => cce_api::paths::PROJECT_DETAIL_TEMPLATE,
@@ -610,7 +616,8 @@ mod tests {
             "TOOLS_DIAGNOSE" => cce_api::paths::TOOLS_DIAGNOSE,
             "TOOLS_FOLD" => cce_api::paths::TOOLS_FOLD,
             "TOOLS_FOLD_BATCH" => cce_api::paths::TOOLS_FOLD_BATCH,
-            "TOOLS_KEYWORD_SEARCH" => cce_api::paths::TOOLS_KEYWORD_SEARCH,
+            "SEARCH_KEYWORD" => cce_api::paths::SEARCH_KEYWORD,
+            "SEARCH_FILES" => cce_api::paths::SEARCH_FILES,
             "TOOLS_SYMBOLS" => cce_api::paths::TOOLS_SYMBOLS,
             "TOOLS_REFERENCES" => cce_api::paths::TOOLS_REFERENCES,
             "TOOLS_DEFINITION" => cce_api::paths::TOOLS_DEFINITION,

@@ -1,7 +1,7 @@
 //! Camera helpers.
 
-use super::topology::*;
 use super::layout::*;
+use super::topology::*;
 
 use compograph_graph::{NodeIndex, Positions};
 use compograph_types::Point2;

@@ -8,7 +8,7 @@ use axum::extract::State;
 use cce_api::models::{
     DeadLetterAcknowledgeRequest, DeadLetterActionResponse, DeadLetterFileEntry,
     DeadLetterListResponse, DeadLetterModuleEntry, DeadLetterRetryRequest, ErrorResponse,
-    ProjectIndexResponse,
+    IndexResponse,
 };
 use cce_storage_common::MetadataStorage;
 use cce_storage_common::metadb::ProjectUpdateRecord;
@@ -19,7 +19,7 @@ use cce_types::error_codes;
     post, path = "/api/project/{project_id}/index", tag = "Project",
     params(("project_id" = i64, Path, description = "Project id")),
     responses(
-        (status = 200, body = ProjectIndexResponse, description = "Success"),
+        (status = 200, body = IndexResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
         (status = 404, body = ErrorResponse, description = "Resource not found"),
         (status = 500, body = ErrorResponse, description = "Internal error")
@@ -28,7 +28,7 @@ use cce_types::error_codes;
 pub async fn handle_project_index(
     State(state): State<cce_server_shared::context::SharedContext>,
     Path(id): Path<i64>,
-) -> ApiResult<ProjectIndexResponse> {
+) -> ApiResult<IndexResponse> {
     // Check if metadata store is available
     let metadata_store = match state.engine.metadata_store() {
         Some(s) => s,
@@ -86,15 +86,8 @@ pub async fn handle_project_index(
         tracing::warn!("Failed to update last_indexed: {}", e);
     }
 
-    ApiResult::Success(ProjectIndexResponse {
-        success: result.is_success(),
-        project_id: id,
-        project_name: record.name,
-        indexed_files: result.indexed_files,
-        total_entities: result.total_entities,
-        total_vectors: result.total_vectors,
-        elapsed_ms: result.elapsed_ms,
-    })
+    let _ = &record.name;
+    ApiResult::Success(crate::api::handlers::index::execute::index_response_from_result(result, id))
 }
 
 /// Run a dead-letter truncate-retry pass restricted to the requested files
@@ -119,7 +112,6 @@ pub async fn handle_dead_letter_files_retry(
         .await
     {
         Ok(report) => ApiResult::Success(DeadLetterActionResponse {
-            success: true,
             affected: report.retried,
             message: format!(
                 "dead-letter retry: {} retried, {} succeeded, {} still failed, {} chunks truncated",
@@ -171,7 +163,6 @@ pub async fn handle_dead_letter_acknowledge(
         .await
     {
         Ok(updated) => ApiResult::Success(DeadLetterActionResponse {
-            success: true,
             affected: updated,
             message: format!("acknowledged {} dead-letter module(s)", updated),
         }),

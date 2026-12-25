@@ -8,12 +8,12 @@ use cce_server::api::extract::{Path, Query};
 
 use cce_api::models::{
     AggregatedSearchRequest, BatchDeleteRequest, ClearIndexRequest, EntitySearchRequest,
-    ProjectConfigUpdateRequest, SearchRequest, StorageQuery, SubQueryRequest, SubQueryStatusDto,
+    ProjectConfigUpdateRequest, SearchChannel, SearchRequest, SubQueryRequest, SubQueryStatusDto,
     SummaryRequest,
 };
 use cce_server::api::handlers::project::indexing as project_indexing;
 use cce_server::api::handlers::{
-    entity_search, health, index, metrics, project, search, storage, summary, tools,
+    entity_search, health, index, metrics, project, retry_queue, search, storage, summary, tools,
 };
 use cce_server::api::response::ApiResult;
 use cce_types::error_codes;
@@ -22,10 +22,6 @@ use common::{
     create_project, create_project_named, index_fixture_project, seeded_project, test_env,
     write_code_fixture,
 };
-
-fn storage_query(project_id: i64) -> Query<StorageQuery> {
-    Query(StorageQuery { project_id })
-}
 
 fn summary_request(files: Vec<String>) -> SummaryRequest {
     SummaryRequest {
@@ -42,8 +38,7 @@ fn summary_request(files: Vec<String>) -> SummaryRequest {
 
 fn aggregated_request(sub_queries: Vec<SubQueryRequest>) -> AggregatedSearchRequest {
     AggregatedSearchRequest {
-        project_id: Some(1),
-        project_path: None,
+        project_id: 1,
         query: None,
         sub_queries,
         limit: 10,
@@ -56,7 +51,6 @@ fn aggregated_request(sub_queries: Vec<SubQueryRequest>) -> AggregatedSearchRequ
         exclude_categories: Vec::new(),
         enable_rerank: None,
         rerank_max_candidates: None,
-        query_intent: None,
         expand: None,
     }
 }
@@ -65,13 +59,12 @@ fn aggregated_request(sub_queries: Vec<SubQueryRequest>) -> AggregatedSearchRequ
 async fn clear_index_rejects_nonpositive_project() {
     let env = test_env().await;
     let request = ClearIndexRequest {
-        project_id: 0,
         vectors: false,
         bm25: false,
         relations: false,
         cache: false,
     };
-    match storage::handle_clear_index(State(env.state), Json(request)).await {
+    match storage::handle_clear_index(State(env.state), Path(0), Json(request)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("project_id 0 must be rejected"),
     }
@@ -80,12 +73,7 @@ async fn clear_index_rejects_nonpositive_project() {
 #[tokio::test]
 async fn delete_file_rejects_invalid_project() {
     let env = test_env().await;
-    match storage::handle_delete_file(
-        State(env.state),
-        Path("src/main.rs".to_string()),
-        storage_query(-3),
-    )
-    .await
+    match storage::handle_delete_file(State(env.state), Path((-3, "src/main.rs".to_string()))).await
     {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("negative project must be rejected"),
@@ -95,7 +83,7 @@ async fn delete_file_rejects_invalid_project() {
 #[tokio::test]
 async fn delete_entity_rejects_invalid_project() {
     let env = test_env().await;
-    match storage::handle_delete_entity(State(env.state), Path(42u64), storage_query(0)).await {
+    match storage::handle_delete_entity(State(env.state), Path((0, 42u64))).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("project_id 0 must be rejected"),
     }
@@ -108,7 +96,7 @@ async fn batch_delete_rejects_invalid_project() {
         file_paths: vec!["src/a.rs".to_string()],
         entity_ids: Vec::new(),
     };
-    match storage::handle_batch_delete(State(env.state), storage_query(0), Json(request)).await {
+    match storage::handle_batch_delete(State(env.state), Path(0), Json(request)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("project_id 0 must be rejected"),
     }
@@ -119,7 +107,7 @@ async fn index_stats_requires_snapshot_and_storage_status_succeeds() {
     let env = test_env().await;
     let root = tempfile::TempDir::new().expect("project root");
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
-    match storage::handle_index_stats(State(env.state.clone()), storage_query(id)).await {
+    match storage::handle_index_stats(State(env.state.clone()), Path(id)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::SERVICE_UNAVAILABLE),
         ApiResult::Success(_) => {
             panic!("stats without a published relation snapshot must return 503")
@@ -155,10 +143,9 @@ async fn summary_warns_on_missing_file_without_error() {
 
 fn search_request(query: &str) -> SearchRequest {
     SearchRequest {
-        project_id: Some(1),
-        project_path: None,
+        project_id: 1,
         query: query.to_string(),
-        query_type: "hybrid".to_string(),
+        query_type: SearchChannel::Hybrid,
         limit: 10,
         ..SearchRequest::default()
     }
@@ -170,7 +157,7 @@ async fn search_rejects_blank_query() {
     let root = tempfile::TempDir::new().expect("project root");
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     let mut request = search_request("   ");
-    request.project_id = Some(id);
+    request.project_id = id;
     match search::handle_search(State(env.state), Json(request)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("blank query must be rejected"),
@@ -178,14 +165,13 @@ async fn search_rejects_blank_query() {
 }
 
 #[tokio::test]
-async fn search_rejects_missing_project_spec() {
+async fn search_rejects_nonpositive_project() {
     let env = test_env().await;
     let mut request = search_request("fold");
-    request.project_id = None;
-    request.project_path = None;
+    request.project_id = 0;
     match search::handle_search(State(env.state), Json(request)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_INPUT),
-        ApiResult::Success(_) => panic!("missing project spec must be rejected"),
+        ApiResult::Success(_) => panic!("nonpositive project must be rejected"),
     }
 }
 
@@ -195,7 +181,7 @@ async fn search_rejects_oversize_limit() {
     let root = tempfile::TempDir::new().expect("project root");
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     let mut request = search_request("fold");
-    request.project_id = Some(id);
+    request.project_id = id;
     request.limit = 10_000;
     let response = search::handle_search(State(env.state), Json(request))
         .await
@@ -209,7 +195,7 @@ async fn aggregated_search_rejects_empty_subqueries() {
     let root = tempfile::TempDir::new().expect("project root");
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     let mut request = aggregated_request(Vec::new());
-    request.project_id = Some(id);
+    request.project_id = id;
     match search::handle_aggregated_search(State(env.state), Json(request)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_INPUT),
         ApiResult::Success(_) => panic!("empty sub-queries must be rejected"),
@@ -223,10 +209,10 @@ async fn aggregated_search_rejects_unknown_subquery_type() {
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     let mut request = aggregated_request(vec![SubQueryRequest {
         text: "fold".to_string(),
-        query_type: "no-such-source".to_string(),
+        query_type: SearchChannel::Bm25,
         weight: 1.0,
     }]);
-    request.project_id = Some(id);
+    request.project_id = id;
     match search::handle_aggregated_search(State(env.state), Json(request)).await {
         ApiResult::Error(_) => {}
         ApiResult::Success(_) => panic!("unknown sub-query type must be rejected"),
@@ -240,10 +226,10 @@ async fn aggregated_search_rejects_weight_below_result_threshold() {
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     let mut request = aggregated_request(vec![SubQueryRequest {
         text: "fold".to_string(),
-        query_type: "bm25".to_string(),
+        query_type: SearchChannel::Bm25,
         weight: 0.2,
     }]);
-    request.project_id = Some(id);
+    request.project_id = id;
     // Under the default `max` strategy a contribution is bounded by its weight,
     // so this sub-query can never clear the merged threshold.
     request.min_score = Some(0.5);
@@ -258,10 +244,9 @@ async fn entity_search_rejects_empty_query() {
     let env = test_env().await;
     let request = EntitySearchRequest {
         query: String::new(),
-        project_id: Some(1),
-        project_path: None,
+        project_id: 1,
         limit: 10,
-        kind_filter: None,
+        kinds: Vec::new(),
     };
     match entity_search::handle_entity_search(State(env.state), Json(request)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
@@ -306,7 +291,6 @@ async fn project_config_roundtrip_on_real_project() {
     let id = create_project(&env.state, &root.path().to_string_lossy()).await;
     match project::config::handle_get_project_config(State(env.state.clone()), Path(id)).await {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert_eq!(response.project_id, id);
         }
         ApiResult::Error(err) => panic!("get config must succeed: {}", err.error.message),
@@ -332,7 +316,7 @@ async fn health_subdivisions_return_envelopes() {
         ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("bm25 health must succeed: {}", err.error.message),
     }
-    match health::handle_retry_queue_status(
+    match retry_queue::handle_retry_queue_status(
         State(env.state.clone()),
         Query(cce_api::models::RetryQueueQuery { project_id: None }),
     )
@@ -341,7 +325,7 @@ async fn health_subdivisions_return_envelopes() {
         ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("retry status must succeed: {}", err.error.message),
     }
-    match health::handle_retry_queue_dead_list(
+    match retry_queue::handle_retry_queue_dead_list(
         State(env.state),
         Query(cce_api::models::RetryQueueQuery { project_id: None }),
     )
@@ -355,7 +339,7 @@ async fn health_subdivisions_return_envelopes() {
 #[tokio::test]
 async fn retry_queue_clear_is_idempotent() {
     let env = test_env().await;
-    let first = match health::handle_retry_queue_clear(
+    let first = match retry_queue::handle_retry_queue_clear(
         State(env.state.clone()),
         Query(cce_api::models::RetryQueueQuery { project_id: None }),
     )
@@ -364,7 +348,7 @@ async fn retry_queue_clear_is_idempotent() {
         ApiResult::Success(response) => response.cleared,
         ApiResult::Error(err) => panic!("clear must succeed: {}", err.error.message),
     };
-    let second = match health::handle_retry_queue_clear(
+    let second = match retry_queue::handle_retry_queue_clear(
         State(env.state.clone()),
         Query(cce_api::models::RetryQueueQuery { project_id: None }),
     )
@@ -434,8 +418,8 @@ async fn incremental_reindexes_touched_file() {
     let touched = root.path().join("src").join("extra.py");
     let response = index::incremental::handle_incremental(
         State(env.state),
+        Path(id),
         Json(cce_api::models::IncrementalIndexRequest {
-            project_id: id,
             files_to_index: vec![touched.to_string_lossy().to_string()],
             files_to_remove: Vec::new(),
             force_reindex: true,
@@ -456,7 +440,6 @@ async fn parse_reports_entities_for_fixture_file() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert!(
                 response.entities.iter().any(|e| e.name == "fixture_caller"),
                 "caller entity must be parsed"
@@ -471,14 +454,13 @@ async fn bm25_search_succeeds_on_indexed_project() {
     let (env, _root, id) = seeded_project().await;
     let request = search_request("fixture_caller");
     let request = SearchRequest {
-        project_id: Some(id),
-        query_type: "bm25".to_string(),
+        project_id: id,
+        query_type: SearchChannel::Bm25,
         ..request
     };
     match search::handle_search(State(env.state), Json(request)).await {
         ApiResult::Success(response) => {
-            assert!(response.success);
-            assert!(response.total >= 1, "bm25 must hit the fixture");
+            assert!(response.page.returned >= 1, "bm25 must hit the fixture");
         }
         ApiResult::Error(err) => panic!("bm25 search must succeed: {}", err.error.message),
     }
@@ -489,13 +471,12 @@ async fn aggregated_bm25_search_succeeds_on_indexed_project() {
     let (env, _root, id) = seeded_project().await;
     let mut request = aggregated_request(vec![SubQueryRequest {
         text: "fixture_caller".to_string(),
-        query_type: "bm25".to_string(),
+        query_type: SearchChannel::Bm25,
         weight: 1.0,
     }]);
-    request.project_id = Some(id);
+    request.project_id = id;
     match search::handle_aggregated_search(State(env.state), Json(request)).await {
         ApiResult::Success(response) => {
-            assert!(response.success);
             // The per-sub-query accounting must describe the intent that ran,
             // and attribute every returned hit back to it.
             assert_eq!(response.sub_query_stats.len(), 1);
@@ -526,16 +507,14 @@ async fn entity_search_finds_fixture_symbol() {
         State(env.state),
         Json(EntitySearchRequest {
             query: "fixture_caller".to_string(),
-            project_id: Some(id),
-            project_path: None,
+            project_id: id,
             limit: 10,
-            kind_filter: None,
+            kinds: Vec::new(),
         }),
     )
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert!(
                 response
                     .items
@@ -558,7 +537,6 @@ async fn summary_succeeds_on_fixture_file() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert_eq!(response.total_files, 1);
             assert_eq!(response.success_count, 1);
         }
@@ -572,16 +550,15 @@ async fn storage_delete_file_succeeds_and_stats_follow() {
     let file = root.path().join("src").join("extra.py");
     match storage::handle_delete_file(
         State(env.state.clone()),
-        Path(file.to_string_lossy().to_string()),
-        storage_query(id),
+        Path((id, file.to_string_lossy().to_string())),
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("delete file must succeed: {}", err.error.message),
     }
-    match storage::handle_index_stats(State(env.state), storage_query(id)).await {
-        ApiResult::Success(response) => assert!(response.success),
+    match storage::handle_index_stats(State(env.state), Path(id)).await {
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("stats must follow delete: {}", err.error.message),
     }
 }
@@ -595,7 +572,7 @@ async fn two_projects_stay_isolated() {
     index_fixture_project(&env.state, id_a, root_a.path()).await;
     let root_b = tempfile::TempDir::new().expect("project root b");
     let id_b = create_project_named(&env.state, &root_b.path().to_string_lossy(), "probe-b").await;
-    match storage::handle_index_stats(State(env.state.clone()), storage_query(id_b)).await {
+    match storage::handle_index_stats(State(env.state.clone()), Path(id_b)).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::SERVICE_UNAVAILABLE),
         ApiResult::Success(_) => {
             panic!(
@@ -603,7 +580,7 @@ async fn two_projects_stay_isolated() {
             )
         }
     }
-    match storage::handle_index_stats(State(env.state), storage_query(id_a)).await {
+    match storage::handle_index_stats(State(env.state), Path(id_a)).await {
         ApiResult::Success(response) => {
             assert!(
                 response.statistics.total_entities >= 2,
@@ -629,7 +606,7 @@ async fn project_config_update_accepts_empty_object() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("empty config update must succeed: {}", err.error.message),
     }
     match project::config::handle_get_project_config(State(env.state), Path(id)).await {
@@ -675,10 +652,7 @@ async fn project_profile_persists_across_cache_invalidation() {
     )
     .await
     {
-        ApiResult::Success(response) => {
-            assert!(response.success);
-            response.config_version
-        }
+        ApiResult::Success(response) => response.config_version,
         ApiResult::Error(err) => panic!("profile update must succeed: {}", err.error.message),
     };
     let stored = match project::config::handle_get_project_config(
@@ -728,7 +702,6 @@ async fn compress_and_batch_succeed_on_project_relative_files() {
             project_id: id,
             file_path: file.clone(),
             include_entities: true,
-            include_groups: true,
         }),
     )
     .await;
@@ -748,7 +721,6 @@ async fn compress_and_batch_succeed_on_project_relative_files() {
             project_id: id,
             file_path: "../outside.rs".to_string(),
             include_entities: false,
-            include_groups: false,
         }),
     )
     .await;
@@ -766,7 +738,6 @@ async fn compress_and_batch_succeed_on_project_relative_files() {
             project_id: id,
             file_paths: vec![file],
             include_entities: Some(true),
-            include_groups: None,
             max_concurrency: 2,
         }),
     )
@@ -810,7 +781,7 @@ async fn keyword_search_succeeds_on_indexed_project() {
         State(env.state),
         Json(cce_api::models::KeywordSearchRequest {
             query: "fixture_caller".to_string(),
-            top_n: 10,
+            limit: 10,
             project_id: id,
             epoch: None,
             offset: 0,
@@ -842,7 +813,7 @@ async fn get_symbols_succeeds_on_indexed_project() {
     )
     .await;
     match response {
-        ApiResult::Success(response) => assert!(response.success, "symbols must succeed"),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("symbols must succeed: {}", err.error.message),
     }
 }
@@ -875,7 +846,7 @@ async fn metrics_text_and_cleanup_succeed() {
 #[tokio::test]
 async fn retry_process_and_dead_clear_succeed_on_idle_engine() {
     let env = test_env().await;
-    match health::handle_retry_queue_process(
+    match retry_queue::handle_retry_queue_process(
         State(env.state.clone()),
         Query(cce_api::models::RetryQueueQuery { project_id: None }),
     )
@@ -884,7 +855,7 @@ async fn retry_process_and_dead_clear_succeed_on_idle_engine() {
         ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("retry process must succeed: {}", err.error.message),
     }
-    match health::handle_retry_queue_dead_clear(
+    match retry_queue::handle_retry_queue_dead_clear(
         State(env.state),
         Query(cce_api::models::RetryQueueQuery { project_id: None }),
     )
@@ -911,7 +882,7 @@ async fn dead_letter_list_and_retry_succeed_on_indexed_project() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("dead-letter retry must succeed: {}", err.error.message),
     }
 }

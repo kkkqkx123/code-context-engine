@@ -63,11 +63,11 @@ async fn ego_query(
     let request = EgoQuery {
         entity_id: seed.to_string(),
         depth,
-        direction: direction.to_string(),
+        direction: cce_api::models::GraphDirection::parse(direction).expect("bench direction"),
         offset: 0,
         limit: 64,
-        domains: String::new(),
-        relation_types: String::new(),
+        domains: Vec::new(),
+        relation_types: Vec::new(),
         include_external: true,
     };
     let started = Instant::now();
@@ -79,7 +79,7 @@ async fn ego_query(
             latency_ms,
             ok: true,
             error: None,
-            relation_epoch: Some(success.relation_epoch),
+            relation_epoch: Some(success.relation.relation_epoch),
             nodes: success.nodes.len(),
             edges: success.edges.len(),
         },
@@ -131,14 +131,7 @@ fn main() {
             "relation query fixture must index cleanly: {:?}",
             indexed.errors
         );
-        let stages = &indexed.stages;
-        println!(
-            "seeded {} files; shards={} directory_entries={} directory_bytes={}",
-            indexed.files_indexed,
-            stages.relation_shard_count,
-            stages.relation_shard_directory_entries,
-            stages.relation_shard_directory_estimated_bytes,
-        );
+        println!("seeded {} files", indexed.files_indexed);
 
         for (mode, depth, direction) in [("caller_out", 1usize, "out"), ("both_2", 2, "both")] {
             for phase in ["cold", "warm"] {
@@ -200,11 +193,11 @@ fn main() {
                     cpu_ms(&resources).unwrap_or(0),
                     after.peak_rss_kb.unwrap_or(0),
                     resources.rss_kb.unwrap_or(0),
-                    stages.relation_nodes,
-                    stages.relation_edges,
-                    stages.relation_shard_count,
-                    stages.relation_shard_directory_entries,
-                    stages.relation_shard_directory_estimated_bytes,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
                 );
             }
         }

@@ -101,7 +101,6 @@ pub async fn watch_status(
     };
 
     Ok(WatchStatusResponse {
-        success: true,
         status: WatchStatus {
             active: tracker.active,
             mode,
@@ -183,7 +182,6 @@ pub async fn watch_start(
     drop(status_map);
 
     Ok(StartWatchResponse {
-        success: true,
         message: "File watching started".to_string(),
         project_id,
         path: canonical_watch.to_string_lossy().into_owned(),
@@ -218,7 +216,6 @@ pub async fn watch_stop(
     drop(status_map);
 
     Ok(StopWatchResponse {
-        success: true,
         message: "File watching stopped".to_string(),
         project_id,
     })

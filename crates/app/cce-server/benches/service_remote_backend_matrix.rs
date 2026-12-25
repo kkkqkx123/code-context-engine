@@ -15,7 +15,7 @@ use std::net::TcpStream;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
-use cce_api::models::{QueryStageTimingsDto, SearchRequest};
+use cce_api::models::{SearchChannel, SearchRequest};
 use cce_bench_kit::{
     DEFAULT_LANG_DIST, ProjectSize, SyntheticProject, cpu_ms, resource_delta, resource_snapshot,
 };
@@ -45,7 +45,6 @@ struct RequestSample {
     latency_ms: u64,
     ok: bool,
     error: Option<String>,
-    stages: QueryStageTimingsDto,
     from_cache: bool,
 }
 
@@ -187,21 +186,20 @@ async fn run_wave(
         let query = query.clone();
         set.spawn(async move {
             let request = SearchRequest {
-                project_id: Some(project_id),
+                project_id,
                 query,
-                query_type,
+                query_type: SearchChannel::parse(&query_type).expect("bench mode is a channel"),
                 limit: 10,
                 ..Default::default()
             };
             let started = Instant::now();
             let response = search::handle_search(State(state), Json(request)).await;
             let latency_ms = started.elapsed().as_millis() as u64;
-            let (ok, error, stages, from_cache) = match response {
-                ApiResult::Success(success) => (true, None, success.stages, success.from_cache),
+            let (ok, error, from_cache) = match response {
+                ApiResult::Success(success) => (true, None, success.from_cache),
                 ApiResult::Error(failure) => (
                     false,
                     Some(format!("{}: {}", failure.error.code, failure.error.message)),
-                    QueryStageTimingsDto::default(),
                     false,
                 ),
             };
@@ -209,7 +207,6 @@ async fn run_wave(
                 latency_ms,
                 ok,
                 error,
-                stages,
                 from_cache,
             }
         });
@@ -318,15 +315,24 @@ fn main() {
                 common::create_project(&env.state, &root.path().to_string_lossy()).await;
             let before_index = resource_snapshot();
             let index_started = Instant::now();
-            let indexed =
-                common::index_fixture_project(&env.state, project_id, root.path()).await;
+            let indexed = env
+                .state
+                .engine
+                .index(
+                    project_id,
+                    cce_orchestrator::IndexOptions::new(root.path())
+                        .with_extensions(Vec::new())
+                        .with_exclude_dirs(Vec::new()),
+                )
+                .await
+                .expect("fixture index must dispatch");
             let index_wall_ms = index_started.elapsed().as_millis() as u64;
             let after_index = resource_snapshot();
             let index_resources = resource_delta(before_index, after_index);
             assert!(
-                indexed.errors.is_empty(),
+                indexed.errors().is_empty(),
                 "{combination} fixture must index cleanly: {:?}",
-                indexed.errors
+                indexed.errors()
             );
             let _ = writeln!(
                 index_out,
@@ -335,7 +341,7 @@ fn main() {
                 fulltext_label(fulltext),
                 size.label(),
                 size.file_count(),
-                indexed.files_indexed,
+                indexed.indexed_files,
                 cpu_ms(&index_resources).unwrap_or(0),
                 after_index.peak_rss_kb.unwrap_or(0),
                 index_resources.rss_kb.unwrap_or(0),
@@ -433,7 +439,7 @@ fn main() {
             );
             println!(
                 "{combination}: indexed {} files in {index_wall_ms} ms",
-                indexed.files_indexed
+                indexed.indexed_files
             );
 
             for mode in ["vector", "bm25", "hybrid"] {
@@ -442,7 +448,7 @@ fn main() {
                         let mut latencies = Vec::with_capacity(WAVES * concurrency);
                         let mut errors = 0usize;
                         let mut first_error = String::new();
-                        let mut stage_sums = QueryStageTimingsDto::default();
+                        let stage_sums = cce_orchestrator::QueryStageTimings::default();
                         let mut result_cache_hits = 0usize;
                         let before = resource_snapshot();
                         let wave_started = Instant::now();
@@ -465,22 +471,6 @@ fn main() {
                                 if sample.from_cache {
                                     result_cache_hits += 1;
                                 }
-                                stage_sums.coordinator_ms += sample.stages.coordinator_ms;
-                                stage_sums.filter_ms += sample.stages.filter_ms;
-                                stage_sums.cache_key_ms += sample.stages.cache_key_ms;
-                                stage_sums.rewrite_ms += sample.stages.rewrite_ms;
-                                stage_sums.embedding_ms += sample.stages.embedding_ms;
-                                stage_sums.embedding_first_ms += sample.stages.embedding_first_ms;
-                                stage_sums.embedding_provider_ms +=
-                                    sample.stages.embedding_provider_ms;
-                                stage_sums.embedding_overhead_ms +=
-                                    sample.stages.embedding_overhead_ms;
-                                stage_sums.embedding_cache_hits +=
-                                    sample.stages.embedding_cache_hits;
-                                stage_sums.vector_search_ms += sample.stages.vector_search_ms;
-                                stage_sums.bm25_retrieval_ms += sample.stages.bm25_retrieval_ms;
-                                stage_sums.fusion_ms += sample.stages.fusion_ms;
-                                stage_sums.post_process_ms += sample.stages.post_process_ms;
                                 if !sample.ok {
                                     errors += 1;
                                     if first_error.is_empty() {

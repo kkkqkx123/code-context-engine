@@ -115,7 +115,6 @@ pub async fn handle_ingest_manifest(
             .await;
     }
     ApiResult::Success(IngestManifestResponse {
-        success: true,
         project_id: id,
         manifest_version: request.manifest_version,
         upload,

@@ -47,7 +47,6 @@ pub fn compress(
             project_id,
             file_path,
             include_entities,
-            include_groups: false,
         };
         client.compress(&request).await
     })
@@ -117,7 +116,6 @@ pub fn compress_batch(
             project_id,
             file_paths: paths,
             include_entities: Some(true),
-            include_groups: None,
             max_concurrency: 4,
         };
         client.compress_batch(&request).await
@@ -154,7 +152,7 @@ pub fn keyword(
     runtime::spawn(cx, async move {
         let request = KeywordSearchRequest {
             query,
-            top_n,
+            limit: top_n,
             project_id,
             epoch: None,
             offset: 0,

@@ -102,6 +102,7 @@ pub struct LogConfig {
 /// File sinks and rotation limits are deliberately absent: changing them
 /// requires reopening the writer, which is a restart, not a live update.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateLogConfigRequest {
     /// New level name; unknown names are ignored by the server.
     pub level: Option<String>,

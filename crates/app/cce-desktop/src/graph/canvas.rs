@@ -32,8 +32,8 @@ use crate::graph::model::{self, CanvasNode, LayoutKind, NODE_HALF_EXTENT, Topolo
 
 /// Requests the canvas sends to its host panel.
 mod events;
-mod layout_consts;
 mod interaction;
+mod layout_consts;
 mod paint;
 mod palette;
 mod render;
@@ -43,6 +43,6 @@ mod state;
 mod tests;
 
 pub use events::CanvasEvent;
-pub use state::GraphCanvas;
 pub(crate) use layout_consts::{FIT_PADDING, SCROLL_PIXELS_PER_LINE};
 pub(crate) use palette::{DEFAULT_FILL, DEFAULT_STROKE, IMPACT_STROKE, palette};
+pub use state::GraphCanvas;

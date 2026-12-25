@@ -4,13 +4,15 @@
 //! orchestrator keyword tool, so MCP and the HTTP surface observe the same
 //! runtime parameters and item shapes.
 
-use cce_api::models::{AggregatedSearchRequest, SearchRequest, SubQueryRequest};
+use cce_api::models::{
+    AggregatedSearchRequest, FileSearchResponse, KeywordSearchItem, KeywordSearchResult, PageMeta,
+    SearchChannel, SearchRequest, SubQueryRequest,
+};
 use cce_server_shared::context::SharedContext;
 use cce_server_shared::services::search::{FileSearchSpec, SearchService};
 use cce_server_shared::services::tools::{self, KeywordOperator, KeywordSpec};
 use cce_types::error_codes;
 use rmcp::model::CallToolResult;
-use serde_json::{Value, json};
 
 use super::support::{tool_failure, tool_service_failure, tool_success};
 use std::sync::Arc;
@@ -61,10 +63,6 @@ pub struct SearchArgs {
     /// Rerank candidate budget override.
     #[serde(default)]
     pub rerank_max_candidates: Option<usize>,
-    /// Query intent override: semantic, keyword, hybrid, entity.
-    #[serde(default)]
-    #[schemars(extend("enum" = ["semantic", "keyword", "hybrid", "entity"]))]
-    pub query_intent: Option<String>,
     /// Opt-in relation expansion: resolve call-graph neighbours for top hits.
     #[serde(default)]
     pub expand: Option<bool>,
@@ -136,10 +134,6 @@ pub struct AggregatedSearchArgs {
     /// Rerank candidate budget override.
     #[serde(default)]
     pub rerank_max_candidates: Option<usize>,
-    /// Query intent override: semantic, keyword, hybrid, entity.
-    #[serde(default)]
-    #[schemars(extend("enum" = ["semantic", "keyword", "hybrid", "entity"]))]
-    pub query_intent: Option<String>,
     /// Opt-in relation expansion: resolve call-graph neighbours for top hits.
     #[serde(default)]
     pub expand: Option<bool>,
@@ -187,7 +181,7 @@ pub struct KeywordSearchArgs {
     /// Maximum number of results (default 10).
     #[serde(default)]
     #[schemars(range(min = 1, max = 100))]
-    pub top_n: Option<usize>,
+    pub limit: Option<usize>,
     /// Number of results to skip for pagination (default 0).
     #[serde(default)]
     pub offset: Option<usize>,
@@ -197,16 +191,32 @@ pub struct KeywordSearchArgs {
     pub term_operator: Option<String>,
 }
 
+/// Parse an optional wire channel label; absent means hybrid.
+fn channel_of(raw: Option<&str>) -> Result<SearchChannel, CallToolResult> {
+    match raw {
+        None => Ok(SearchChannel::Hybrid),
+        Some(label) => SearchChannel::parse(label).ok_or_else(|| {
+            tool_failure(
+                error_codes::INVALID_INPUT,
+                format!("unknown query_type '{label}': expected vector, bm25, or hybrid"),
+            )
+        }),
+    }
+}
+
 /// Run a hybrid search tool call through the shared HTTP search pipeline.
 pub async fn search(
     state: &Arc<SharedContext>,
     args: SearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
+    let query_type = match channel_of(args.query_type.as_deref()) {
+        Ok(channel) => channel,
+        Err(failure) => return Ok(failure),
+    };
     let request = SearchRequest {
-        project_id: Some(args.project_id),
-        project_path: None,
+        project_id: args.project_id,
         query: args.query,
-        query_type: args.query_type.unwrap_or_else(|| "hybrid".to_string()),
+        query_type,
         limit: args.limit.unwrap_or(10),
         min_score: args.min_score,
         directory_prefix: args.directory_prefix,
@@ -217,7 +227,6 @@ pub async fn search(
         exclude_categories: args.exclude_categories.unwrap_or_default(),
         enable_rerank: args.enable_rerank,
         rerank_max_candidates: args.rerank_max_candidates,
-        query_intent: args.query_intent,
         expand: args.expand,
     };
     match SearchService::new(state)
@@ -234,18 +243,20 @@ pub async fn aggregated_search(
     state: &Arc<SharedContext>,
     args: AggregatedSearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    let sub_queries = args
-        .sub_queries
-        .into_iter()
-        .map(|sub| SubQueryRequest {
+    let mut sub_queries = Vec::with_capacity(args.sub_queries.len());
+    for sub in args.sub_queries {
+        let query_type = match channel_of(sub.query_type.as_deref()) {
+            Ok(channel) => channel,
+            Err(failure) => return Ok(failure),
+        };
+        sub_queries.push(SubQueryRequest {
             text: sub.text,
-            query_type: sub.query_type.unwrap_or_else(|| "hybrid".to_string()),
+            query_type,
             weight: sub.weight.unwrap_or(1.0),
-        })
-        .collect();
+        });
+    }
     let request = AggregatedSearchRequest {
-        project_id: Some(args.project_id),
-        project_path: None,
+        project_id: args.project_id,
         query: args.query,
         sub_queries,
         limit: args.limit.unwrap_or(10),
@@ -258,7 +269,6 @@ pub async fn aggregated_search(
         exclude_categories: args.exclude_categories.unwrap_or_default(),
         enable_rerank: args.enable_rerank,
         rerank_max_candidates: args.rerank_max_candidates,
-        query_intent: args.query_intent,
         expand: args.expand,
     };
     match SearchService::new(state)
@@ -319,14 +329,21 @@ pub async fn file_search(
         exclude_patterns: args.exclude_patterns.clone().unwrap_or_default(),
     };
     match service.run_file_search(args.project_id, spec).await {
-        Ok(outcome) => Ok(tool_success(json!({
-            "returned": outcome.total,
-            "items": outcome.items.iter().map(|item| json!({
-                "path": item.path,
-                "size_bytes": item.size_bytes,
-                "line_count": item.line_count,
-            })).collect::<Vec<_>>(),
-        }))),
+        Ok(outcome) => {
+            let returned = outcome.items.len();
+            Ok(tool_success(FileSearchResponse {
+                page: PageMeta::unknown(returned, limit),
+                items: outcome
+                    .items
+                    .into_iter()
+                    .map(|item| cce_api::models::FileSearchItem {
+                        path: item.path,
+                        size_bytes: item.size_bytes,
+                        line_count: item.line_count,
+                    })
+                    .collect(),
+            }))
+        }
         Err(error) => Ok(tool_failure(error.error_code(), error.to_string())),
     }
 }
@@ -336,11 +353,11 @@ pub async fn keyword_search(
     state: &Arc<SharedContext>,
     args: KeywordSearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    let top_n = args.top_n.unwrap_or(10);
+    let top_n = args.limit.unwrap_or(10);
     if !(1..=100).contains(&top_n) {
         return Ok(tool_failure(
             error_codes::INVALID_INPUT,
-            format!("keyword_search failed: top_n must be in 1..=100, got {top_n}"),
+            format!("keyword_search failed: limit must be in 1..=100, got {top_n}"),
         ));
     }
     let operator = match KeywordOperator::parse(args.term_operator.as_deref()) {
@@ -357,26 +374,24 @@ pub async fn keyword_search(
     };
     match tools::keyword_search(state, spec).await {
         Ok(response) => {
-            let results: Vec<Value> = response
-                .results
-                .iter()
-                .map(|item| {
-                    json!({
-                        "chunk_id": item.chunk_id,
-                        "score": item.score,
-                        "file_path": item.file_path,
-                        "title": item.title,
-                        "snippet": item.snippet,
-                        "start_line": item.start_line,
-                        "end_line": item.end_line,
+            let returned = response.returned;
+            Ok(tool_success(KeywordSearchResult {
+                query: response.query,
+                page: PageMeta::unknown(returned, top_n),
+                results: response
+                    .results
+                    .into_iter()
+                    .map(|item| KeywordSearchItem {
+                        chunk_id: item.chunk_id,
+                        score: item.score,
+                        file_path: item.file_path,
+                        title: item.title,
+                        snippet: item.snippet,
+                        start_line: item.start_line,
+                        end_line: item.end_line,
                     })
-                })
-                .collect();
-            Ok(tool_success(json!({
-                "query": response.query,
-                "returned": response.returned,
-                "results": results,
-            })))
+                    .collect(),
+            }))
         }
         Err(error) => Ok(tool_service_failure(&error)),
     }
@@ -418,7 +433,7 @@ mod tests {
         let args: KeywordSearchArgs =
             serde_json::from_value(serde_json::json!({"project_id": 3, "query": "OnceCell"}))
                 .expect("minimal keyword args deserialize");
-        assert!(args.top_n.is_none());
+        assert!(args.limit.is_none());
         assert!(args.offset.is_none());
         assert!(args.term_operator.is_none());
     }

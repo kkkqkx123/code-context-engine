@@ -25,7 +25,9 @@ mod types;
 mod tests;
 
 pub(crate) use access::{entity_ref, relation_access, relation_config, resolve_seed_in, stable_id};
-pub use calls::{call_chain, call_path, callees, callers, resolve_entity};
+pub use calls::{
+    call_chain, call_path, callees, callers, chain_node_wire, edge_node, resolve_entity,
+};
 pub use classification::{
     CallDirection, ClassificationCategory, ClassificationStats, call_domain_options,
 };

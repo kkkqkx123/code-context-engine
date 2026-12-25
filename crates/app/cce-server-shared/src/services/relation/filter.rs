@@ -13,18 +13,19 @@ use crate::runtime::{PublishedSnapshot, RelationRuntime};
 pub struct RelationFilterSpec {
     pub exclude_tests: bool,
     pub directory_prefix: Option<String>,
-    /// Comma-separated exact file paths to exclude.
-    pub excluded_files: Option<String>,
-    /// Comma-separated coarse relation domains to keep.
-    pub domains: Option<String>,
+    /// Exact file paths to exclude.
+    pub excluded_files: Vec<String>,
+    /// Coarse relation domains to keep. Empty means no domain filter here;
+    /// callers that want the call default apply `with_default_call_domain`.
+    pub domains: Vec<String>,
     pub include_external: bool,
 }
 
 impl RelationFilterSpec {
     /// Use the call domain when the caller did not specify any domain filter.
     pub fn with_default_call_domain(mut self) -> Self {
-        if self.domains.as_deref().is_none_or(|d| d.trim().is_empty()) {
-            self.domains = Some("call".to_string());
+        if self.domains.iter().all(|d| d.trim().is_empty()) {
+            self.domains = vec!["call".to_string()];
         }
         self
     }
@@ -35,14 +36,15 @@ impl RelationFilterSpec {
         if let Some(prefix) = self.directory_prefix {
             options = options.with_directory_prefix(prefix);
         }
-        if let Some(files) = self.excluded_files {
-            options = options.with_excluded_files(parse_list(&files));
+        if !self.excluded_files.is_empty() {
+            options = options.with_excluded_files(self.excluded_files);
         }
-        if let Some(domains) = self.domains {
+        if !self.domains.is_empty() {
             options = options.with_relation_domains(
-                parse_list(&domains)
+                self.domains
                     .into_iter()
-                    .map(|domain| domain.to_lowercase())
+                    .map(|domain| domain.trim().to_lowercase())
+                    .filter(|domain| !domain.is_empty())
                     .collect(),
             );
         }
@@ -101,15 +103,6 @@ pub(crate) fn validate_relation_types(
                 ))
             })
         })
-        .collect()
-}
-
-/// Split a comma-separated parameter value into trimmed non-empty items.
-pub(crate) fn parse_list(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
         .collect()
 }
 

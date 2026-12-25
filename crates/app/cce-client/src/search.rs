@@ -1,8 +1,8 @@
 //! Semantic, keyword and aggregated retrieval.
 
 use cce_api::models::{
-    AggregatedSearchRequest, EntitySearchRequest, EntitySearchResponse, SearchRequest,
-    SearchResponse,
+    AggregatedSearchRequest, EntitySearchRequest, EntitySearchResponse, FileSearchRequest,
+    FileSearchResponse, SearchRequest, SearchResponse,
 };
 use cce_api::paths;
 
@@ -27,6 +27,15 @@ impl Client {
             INTERACTIVE_BUDGET,
         )
         .await
+    }
+
+    /// Fuzzy file-path search over one project's files.
+    pub async fn file_search(
+        &self,
+        request: &FileSearchRequest,
+    ) -> Result<FileSearchResponse, ClientError> {
+        self.post_json(paths::SEARCH_FILES.to_string(), request, INTERACTIVE_BUDGET)
+            .await
     }
 
     /// Search entities by name over the full-text symbol index.

@@ -31,9 +31,9 @@ pub fn split_selector_list(raw: &str, lowercase: bool) -> BTreeSet<String> {
 /// caps, so an oversized request degrades to a truncated flag.
 #[allow(clippy::too_many_arguments)]
 pub fn build_selection(
-    sections: Option<String>,
+    sections: Vec<cce_api::models::WikiSection>,
     module_prefix: Option<String>,
-    files: Option<String>,
+    files: Vec<String>,
     file_limit: Option<usize>,
     file_offset: Option<usize>,
     entity_limit: Option<usize>,
@@ -42,12 +42,28 @@ pub fn build_selection(
     expected_relation_epoch: Option<i64>,
     allow_cross_epoch: Option<bool>,
 ) -> WikiSelection {
-    let sections = sections
-        .map(|raw| split_selector_list(&raw, true))
-        .filter(|set| !set.is_empty());
-    let files = files
-        .map(|raw| split_selector_list(&raw, false))
-        .filter(|set| !set.is_empty());
+    let sections = if sections.is_empty() {
+        None
+    } else {
+        Some(
+            sections
+                .into_iter()
+                .map(|section| section.as_str().to_string())
+                .collect(),
+        )
+    };
+    let files = if files.is_empty() {
+        None
+    } else {
+        Some(
+            files
+                .into_iter()
+                .map(|file| file.trim().replace('\\', "/"))
+                .filter(|file| !file.is_empty())
+                .collect::<BTreeSet<String>>(),
+        )
+        .filter(|set| !set.is_empty())
+    };
     let module_prefix = module_prefix
         .map(|raw| raw.trim().replace('\\', "/").trim_matches('/').to_string())
         .filter(|value| !value.is_empty());

@@ -1,6 +1,8 @@
 //! Admission observability entry.
 
 use axum::extract::{Extension, State};
+
+use crate::api::response::ApiResult;
 use cce_api::models::{AdmissionGlobalStats, AdmissionStatsResponse, TokenAuditEntry};
 use cce_server_shared::context::SharedContext;
 use cce_storage_common::MetadataStorage;
@@ -17,7 +19,7 @@ use cce_storage_common::MetadataStorage;
 pub async fn handle_admission_stats(
     State(state): State<SharedContext>,
     Extension(metrics): Extension<std::sync::Arc<cce_admission::AdmissionMetrics>>,
-) -> axum::Json<AdmissionStatsResponse> {
+) -> ApiResult<AdmissionStatsResponse> {
     let snapshot = metrics.snapshot();
     let global = AdmissionGlobalStats {
         admitted: snapshot.admitted,
@@ -48,5 +50,5 @@ pub async fn handle_admission_stats(
             });
         }
     }
-    axum::Json(AdmissionStatsResponse { global, tokens })
+    ApiResult::Success(AdmissionStatsResponse { global, tokens })
 }

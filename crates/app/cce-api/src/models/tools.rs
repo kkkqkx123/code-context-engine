@@ -6,8 +6,30 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::response::{ErrorDetail, RelationCapabilityInfo};
-use utoipa::ToSchema;
+use super::response::{DEFAULT_SEARCH_LIMIT, ErrorDetail, PageMeta, RelationMeta};
+use utoipa::{IntoParams, ToSchema};
+
+/// Query parameters for the bounded project file read.
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReadFileQuery {
+    /// Project-relative file path.
+    pub path: String,
+    /// One-based first line to return (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<usize>,
+    /// Maximum lines to return (default 200, range 1..=2000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// Query parameters for the single-file symbol outline.
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FileOutlineQuery {
+    /// Project-relative file path.
+    pub path: String,
+}
 
 // ============================================================================
 // Compression
@@ -23,8 +45,6 @@ pub struct CompressRequest {
     pub file_path: String,
     #[serde(default)]
     pub include_entities: bool,
-    #[serde(default)]
-    pub include_groups: bool,
 }
 
 /// Semantic compression result
@@ -36,12 +56,9 @@ pub struct CompressResult {
     pub file_hash: String,
     /// Whether the result came from cache
     pub from_cache: bool,
-    /// Entity list (free-form parser entities, present when requested)
-    #[serde(default)]
-    pub entities: Option<serde_json::Value>,
-    /// Entity group list (free-form grouper groups, present when requested)
-    #[serde(default)]
-    pub groups: Option<serde_json::Value>,
+    /// Entity list (present when requested)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entities: Option<Vec<CompressEntityInfo>>,
     /// Semantic summary for human/LLM consumption
     pub semantic_text: String,
 }
@@ -56,10 +73,22 @@ pub struct BatchCompressRequest {
     pub file_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_entities: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_groups: Option<bool>,
     #[serde(default = "default_max_concurrency")]
     pub max_concurrency: usize,
+}
+
+/// One entity of a compressed file.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CompressEntityInfo {
+    pub name: String,
+    /// Entity kind (function, class, method, ...)
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    /// One-based start line.
+    pub start_line: u32,
+    /// One-based end line.
+    pub end_line: u32,
 }
 
 /// One successful entry of a batch compression
@@ -162,6 +191,35 @@ pub struct SpanInfo {
 // File fold (stateless skeleton extraction)
 // ============================================================================
 
+/// Folding detail level. `detailed` keeps signatures with bodies folded;
+/// `minimal` keeps declarations only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FoldMode {
+    #[default]
+    Detailed,
+    Minimal,
+}
+
+impl FoldMode {
+    /// Parse a wire label, case-insensitively.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "detailed" => Some(Self::Detailed),
+            "minimal" => Some(Self::Minimal),
+            _ => None,
+        }
+    }
+
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Detailed => "detailed",
+            Self::Minimal => "minimal",
+        }
+    }
+}
+
 /// File fold request
 ///
 /// Carries raw text plus language hints plus caller token budget.
@@ -178,7 +236,7 @@ pub struct FoldRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
+    pub mode: Option<FoldMode>,
 }
 
 /// File fold response
@@ -213,7 +271,7 @@ pub struct BatchFoldItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
+    pub mode: Option<FoldMode>,
 }
 
 /// Batch file fold request
@@ -229,7 +287,7 @@ pub struct BatchFoldRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
+    pub mode: Option<FoldMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_concurrency: Option<usize>,
 }
@@ -319,16 +377,14 @@ pub struct FileSymbolResult {
 /// Get symbols response: business fields live directly at the top level.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GetSymbolsResponse {
-    pub success: bool,
     /// Results for each file
     pub results: Vec<FileSymbolResult>,
     /// Number of successful operations
     pub success_count: usize,
     /// Number of failed operations
     pub fail_count: usize,
-    /// Relation capability state when the index is degraded
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
 }
 
 /// Find references request
@@ -378,6 +434,9 @@ pub struct ReferenceLocation {
     /// Callee definition end line (1-based, if available)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub callee_end_line: Option<usize>,
+    /// Stable symbol id of the callee definition, when resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callee_stable_id: Option<String>,
 }
 
 /// Information about the caller entity
@@ -387,8 +446,8 @@ pub struct CallerEntityInfo {
     pub name: String,
     /// Entity kind (LSP SymbolKind name)
     pub kind: String,
-    /// Entity ID
-    pub entity_id: u64,
+    /// Stable symbol id of the caller entity.
+    pub stable_id: String,
 }
 
 /// References grouped by file
@@ -405,7 +464,8 @@ pub struct GroupedReferences {
 /// Find references response: business fields live directly at the top level.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FindReferencesResponse {
-    pub success: bool,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     /// Symbol name (if provided)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
@@ -415,9 +475,6 @@ pub struct FindReferencesResponse {
     pub file_count: usize,
     /// References grouped by file
     pub references: Vec<GroupedReferences>,
-    /// Relation capability state when the index is degraded
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Goto definition request
@@ -440,8 +497,8 @@ pub struct GotoDefinitionRequest {
 pub struct DefinitionLocation {
     /// File path
     pub path: String,
-    /// Entity ID
-    pub entity_id: u64,
+    /// Stable symbol id of the definition.
+    pub stable_id: String,
     /// Start line number (1-based)
     pub line: usize,
     /// End line number (1-based)
@@ -466,15 +523,13 @@ pub struct DefinitionCode {
 /// Goto definition response: business fields live directly at the top level.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GotoDefinitionResponse {
-    pub success: bool,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     /// Symbol name (if provided)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// List of definitions (may be multiple for interface implementations)
     pub definitions: Vec<DefinitionCode>,
-    /// Relation capability state when the index is degraded
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 // ============================================================================
@@ -499,7 +554,8 @@ pub struct KeywordSearchRequest {
     /// Search query text (must be non-empty)
     pub query: String,
     /// Maximum number of results to return (must be > 0)
-    pub top_n: usize,
+    #[serde(default = "default_search_limit")]
+    pub limit: usize,
     /// Project ID for scoped search
     pub project_id: i64,
     /// Optional epoch for version-aware filtering
@@ -537,13 +593,45 @@ pub struct KeywordSearchItem {
 pub struct KeywordSearchResult {
     /// The original query
     pub query: String,
-    /// Number of results in this response. The BM25 backend pages by
-    /// offset/top_n without a total count, so no pre-pagination total exists.
-    pub returned: usize,
+    /// The BM25 backend pages by offset/limit without a total count, so
+    /// `total` is null.
+    #[serde(flatten)]
+    pub page: PageMeta,
     /// Search results with raw source snippets
     pub results: Vec<KeywordSearchItem>,
 }
 
+/// Bounded read of one project file: a line-numbered window.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ReadFileResponse {
+    /// Project-relative file path.
+    pub path: String,
+    /// One-based first returned line.
+    pub start_line: usize,
+    /// One-based last returned line.
+    pub end_line: usize,
+    /// Total lines in the file.
+    pub total_lines: usize,
+    /// Returned lines in file order; element `i` is line `start_line + i`.
+    pub lines: Vec<String>,
+    /// Whether the window hit the line cap before the file ended.
+    pub truncated: bool,
+}
+
+/// Symbol skeleton of one project file.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct FileOutlineResponse {
+    /// Project-relative file path.
+    pub path: String,
+    /// Total line count of the file.
+    pub total_lines: usize,
+    pub symbols: Vec<SymbolInfo>,
+}
+
 fn default_max_concurrency() -> usize {
     4
+}
+
+fn default_search_limit() -> usize {
+    DEFAULT_SEARCH_LIMIT
 }

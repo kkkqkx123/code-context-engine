@@ -9,7 +9,6 @@ use cce_api::models::{
 };
 use cce_config::ExternalDepsMode;
 use cce_server_shared::services::wiki;
-use cce_types::error_codes;
 
 use crate::api::extract::{Json, Path, Query as QueryParams};
 use crate::api::response::{ApiResult, relation_error};
@@ -32,18 +31,10 @@ pub async fn handle_wiki_context(
     Path(project_id): Path<i64>,
     QueryParams(params): QueryParams<WikiContextQuery>,
 ) -> ApiResult<WikiContextResponse> {
-    let external_deps_mode = match params.external_deps_mode.as_deref() {
-        None => None,
-        Some(raw) => match ExternalDepsMode::parse(raw) {
-            Some(mode) => Some(mode),
-            None => {
-                return ApiResult::Error(ErrorResponse::new(
-                    error_codes::INVALID_REQUEST,
-                    "external_deps_mode must be one of symbol, package".to_string(),
-                ));
-            }
-        },
-    };
+    let external_deps_mode = params.external_deps_mode.map(|mode| match mode {
+        cce_api::models::WikiExternalDepsMode::Symbol => ExternalDepsMode::Symbol,
+        cce_api::models::WikiExternalDepsMode::Package => ExternalDepsMode::Package,
+    });
     let selection = wiki::build_selection(
         params.sections.clone(),
         params.module.clone(),

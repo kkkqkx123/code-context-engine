@@ -64,7 +64,6 @@ pub async fn handle_qdrant_process_start(
     };
     if current == QdrantProcessStatus::Running {
         return ApiResult::Success(QdrantActionResponse {
-            success: true,
             message: "Qdrant is already running".into(),
             status: current,
         });
@@ -81,7 +80,6 @@ pub async fn handle_qdrant_process_start(
     };
 
     ApiResult::Success(QdrantActionResponse {
-        success: true,
         message: "Qdrant start command dispatched".into(),
         status,
     })
@@ -108,7 +106,6 @@ pub async fn handle_qdrant_process_stop(
     };
     if current != QdrantProcessStatus::Running && current != QdrantProcessStatus::Starting {
         return ApiResult::Success(QdrantActionResponse {
-            success: true,
             message: "Qdrant is not running".into(),
             status: current,
         });
@@ -125,7 +122,6 @@ pub async fn handle_qdrant_process_stop(
     };
 
     ApiResult::Success(QdrantActionResponse {
-        success: true,
         message: "Qdrant stop command dispatched".into(),
         status,
     })
@@ -158,7 +154,6 @@ pub async fn handle_qdrant_process_restart(
     };
 
     ApiResult::Success(QdrantActionResponse {
-        success: true,
         message: "Qdrant restart command dispatched".into(),
         status,
     })

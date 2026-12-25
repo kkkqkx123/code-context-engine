@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Parser;
 
 use crate::cli::OutputFormat;
-use crate::error::{fail, fail_client, CliError};
+use crate::error::{fail_client, CliError};
 use crate::output::{format_duration, print_output, print_success, truncate};
 use cce_api::models::{AggregatedSearchRequest, SearchResponse, SearchResultItem, SubQueryRequest};
 
@@ -61,10 +61,6 @@ pub struct AggSearchCommand {
     #[arg(long)]
     pub rerank_max_candidates: Option<usize>,
 
-    /// Query intent hint applied to fusion weights when intent weights are enabled (empty means auto-detect)
-    #[arg(long)]
-    pub query_intent: Option<String>,
-
     /// Resolve call-graph neighbours for the merged top hits
     #[arg(long)]
     pub expand: Option<bool>,
@@ -111,16 +107,15 @@ fn parse_sub_query_arg(raw: &str) -> Result<SubQueryRequest, CliError> {
             "sub-query '{raw}' must have the form '<type>:<text[@weight]>' with type bm25, vector, or hybrid"
         ))
     })?;
-    let query_type = query_type.trim();
-    if !matches!(query_type, "bm25" | "vector" | "hybrid") {
-        return Err(CliError::input(format!(
+    let query_type = cce_api::models::SearchChannel::parse(query_type.trim()).ok_or_else(|| {
+        CliError::input(format!(
             "unknown sub-query type '{query_type}': expected bm25, vector, or hybrid"
-        )));
-    }
+        ))
+    })?;
     let (text, weight) = split_weighted_query(rest)?;
     Ok(SubQueryRequest {
         text,
-        query_type: query_type.to_string(),
+        query_type,
         weight,
     })
 }
@@ -146,10 +141,9 @@ impl AggSearchCommand {
         verbose: bool,
         format: OutputFormat,
     ) -> Result<()> {
-        let request = self.build_request(global_project_id)?;
+        let request = self.build_request(global_project_id, client).await?;
         if verbose {
             eprintln!("Project ID: {:?}", request.project_id);
-            eprintln!("Project path: {:?}", request.project_path);
             eprintln!("Sub-queries: {}", request.sub_queries.len());
         }
         match client.search_aggregated(&request).await {
@@ -165,7 +159,11 @@ impl AggSearchCommand {
         }
     }
 
-    fn build_request(&self, global_project_id: Option<i64>) -> Result<AggregatedSearchRequest> {
+    async fn build_request(
+        &self,
+        global_project_id: Option<i64>,
+        client: &cce_client::Client,
+    ) -> Result<AggregatedSearchRequest> {
         let sub_queries = self
             .sub_queries
             .iter()
@@ -174,22 +172,34 @@ impl AggSearchCommand {
         if sub_queries.is_empty() || sub_queries.len() > 10 {
             return Err(CliError::input("--sub-query must be given between 1 and 10 times").into());
         }
-        let project_id = global_project_id;
-        if project_id.is_some() && self.project_path.is_some() {
+        if global_project_id.is_some() && self.project_path.is_some() {
             return Err(CliError::input(
                 "pass either project_id (-P/--project-id) or --project-path, not both",
             )
             .into());
         }
-        if project_id.is_none() && self.project_path.is_none() {
-            return Err(CliError::input(
-                "a project selector is required: pass -P/--project-id or --project-path",
-            )
-            .into());
-        }
+        let project_id = match (global_project_id, &self.project_path) {
+            (Some(id), _) => id,
+            (None, Some(path)) => {
+                let projects = client.list_projects().await?;
+                projects
+                    .projects
+                    .iter()
+                    .find(|p| &p.root_path == path)
+                    .map(|p| p.project_id)
+                    .ok_or_else(|| {
+                        CliError::input(format!("no registered project with root path '{path}'"))
+                    })?
+            }
+            (None, None) => {
+                return Err(CliError::input(
+                    "a project selector is required: pass -P/--project-id or --project-path",
+                )
+                .into());
+            }
+        };
         Ok(AggregatedSearchRequest {
             project_id,
-            project_path: self.project_path.clone(),
             query: None,
             sub_queries,
             limit: self.limit,
@@ -202,17 +212,15 @@ impl AggSearchCommand {
             exclude_categories: split_csv(&self.exclude_categories),
             enable_rerank: self.enable_rerank,
             rerank_max_candidates: self.rerank_max_candidates,
-            query_intent: self.query_intent.clone(),
             expand: self.expand,
         })
     }
 
     fn render_text(response: &SearchResponse) -> anyhow::Result<()> {
-        if response.success {
+        {
             print_success(&format!(
-                "Found {} results (returned {}) in {}",
-                response.total,
-                response.returned,
+                "Found {} results in {}",
+                response.page.returned,
                 format_duration(response.elapsed_ms)
             ));
             println!();
@@ -224,8 +232,6 @@ impl AggSearchCommand {
                 }
             }
             Ok(())
-        } else {
-            Err(fail("Aggregated search failed"))
         }
     }
 }
@@ -291,9 +297,9 @@ mod tests {
             .iter()
             .map(|s| parse_sub_query_arg(s).expect("valid sub-query"))
             .collect::<Vec<_>>();
-        assert_eq!(parsed[0].query_type, "hybrid");
+        assert_eq!(parsed[0].query_type.as_str(), "hybrid");
         assert_eq!(parsed[1].text, "second");
-        assert_eq!(parsed[2].query_type, "vector");
+        assert_eq!(parsed[2].query_type.as_str(), "vector");
         assert!(parse_sub_query_arg("keyword:bad").is_err());
         assert!(parse_sub_query_arg("missing-separator").is_err());
     }

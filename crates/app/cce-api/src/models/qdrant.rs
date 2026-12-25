@@ -48,7 +48,6 @@ pub struct QdrantProcessStatusResponse {
 /// Qdrant process action response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct QdrantActionResponse {
-    pub success: bool,
     pub message: String,
     pub status: QdrantProcessStatus,
 }

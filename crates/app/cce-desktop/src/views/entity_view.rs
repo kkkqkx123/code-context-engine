@@ -36,8 +36,6 @@ use crate::services::search_service;
 use crate::state::AppState;
 use crate::views::PanelKind;
 
-
-
 mod actions;
 mod answer;
 mod keys;
@@ -48,5 +46,5 @@ mod view;
 
 pub(crate) use answer::EntityAnswer;
 pub(crate) use keys::{DIRECTION_KEYS, ENTITY_TABS};
-pub(crate) use table::{call_columns, call_row};
 pub use state::EntityView;
+pub(crate) use table::{call_columns, call_row};

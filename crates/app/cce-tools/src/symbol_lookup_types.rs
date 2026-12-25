@@ -53,6 +53,8 @@ pub struct ReferenceLocation {
     pub callee_line: Option<usize>,
     /// Callee definition end line (1-based, if available from symbol snapshot)
     pub callee_end_line: Option<usize>,
+    /// Stable symbol id of the callee definition, when resolved.
+    pub callee_stable_id: Option<String>,
 }
 
 /// Information about the caller entity
@@ -62,8 +64,8 @@ pub struct CallerEntityInfo {
     pub name: String,
     /// Entity kind
     pub kind: SymbolKind,
-    /// Entity ID
-    pub entity_id: EntityId,
+    /// Stable symbol id of the caller entity.
+    pub stable_id: String,
 }
 
 /// References grouped by file
@@ -227,8 +229,8 @@ pub struct GotoDefinitionRequest {
 pub struct DefinitionLocation {
     /// File path
     pub path: String,
-    /// Entity ID
-    pub entity_id: EntityId,
+    /// Stable symbol id of the definition.
+    pub stable_id: String,
     /// Start line number (1-based)
     pub line: usize,
     /// End line number (1-based)

@@ -15,6 +15,13 @@ pub struct RelationStamp {
     pub stale: Option<cce_api::models::RelationCapabilityInfo>,
 }
 
+impl RelationStamp {
+    /// Wire meta stamp for relation-dependent responses.
+    pub fn meta(&self) -> cce_api::models::RelationMeta {
+        cce_api::models::RelationMeta::new(self.relation_epoch, self.stale.clone())
+    }
+}
+
 /// One call edge described by resolved endpoints.
 #[derive(Debug, Clone)]
 pub struct CallEdge {

@@ -2,14 +2,14 @@
 //!
 //! All three tools delegate to the shared relation service, so the call-domain
 //! filter, seed resolution and pagination are the same ones the HTTP surface
-//! uses.
+//! uses. Responses reuse the HTTP DTOs directly.
 
 use cce_server_shared::context::SharedContext;
-use cce_server_shared::services::relation::{self, CallDirection, RelationFilterSpec};
+use cce_server_shared::services::relation::{
+    self, CallDirection, RelationFilterSpec, chain_node_wire, edge_node,
+};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
-use serde_json::Value;
-use serde_json::json;
 use std::sync::Arc;
 
 use cce_types::error_codes;
@@ -33,6 +33,21 @@ pub struct EntityArgs {
     #[serde(default)]
     #[schemars(range(min = 1, max = 200))]
     pub limit: Option<usize>,
+    /// Exclude entities located in test files.
+    #[serde(default)]
+    pub exclude_tests: Option<bool>,
+    /// Keep only entities under this directory prefix.
+    #[serde(default)]
+    pub directory_prefix: Option<String>,
+    /// Exact file paths to exclude.
+    #[serde(default)]
+    pub excluded_files: Option<Vec<String>>,
+    /// Coarse relation domains to keep; empty defaults to the call domain.
+    #[serde(default)]
+    pub domains: Option<Vec<String>>,
+    /// Whether relations pointing outside the project are kept (default false).
+    #[serde(default)]
+    pub include_external: Option<bool>,
 }
 
 /// Arguments for call-chain traversal.
@@ -45,9 +60,9 @@ pub struct CallChainArgs {
     /// Stable symbol ID or symbol seed (for example `sym_…` or `path#name`).
     #[schemars(length(min = 1))]
     pub entity_id: String,
-    /// Traversal direction: `"forward"` (callees, default) or `"backward"` (callers).
+    /// Traversal direction: `"out"` (callees, default) or `"in"` (callers).
     #[serde(default)]
-    #[schemars(extend("enum" = ["forward", "backward"]))]
+    #[schemars(extend("enum" = ["out", "in"]))]
     pub direction: Option<String>,
     /// Maximum traversal depth (default 3, at least 1, capped by project config).
     #[serde(default)]
@@ -60,17 +75,50 @@ pub struct CallChainArgs {
     #[serde(default)]
     #[schemars(range(min = 1, max = 200))]
     pub limit: Option<usize>,
+    /// Exclude entities located in test files.
+    #[serde(default)]
+    pub exclude_tests: Option<bool>,
+    /// Keep only entities under this directory prefix.
+    #[serde(default)]
+    pub directory_prefix: Option<String>,
+    /// Exact file paths to exclude.
+    #[serde(default)]
+    pub excluded_files: Option<Vec<String>>,
+    /// Coarse relation domains to keep; empty defaults to the call domain.
+    #[serde(default)]
+    pub domains: Option<Vec<String>>,
+    /// Whether relations pointing outside the project are kept (default false).
+    #[serde(default)]
+    pub include_external: Option<bool>,
 }
 
-fn call_options(
-    limit: Option<usize>,
-    offset: Option<usize>,
-) -> cce_orchestrator::query::RelationQueryOptions {
+#[allow(clippy::too_many_arguments)]
+fn filter_spec(
+    exclude_tests: Option<bool>,
+    directory_prefix: Option<String>,
+    excluded_files: Option<Vec<String>>,
+    domains: Option<Vec<String>>,
+    include_external: Option<bool>,
+) -> RelationFilterSpec {
     RelationFilterSpec {
-        include_external: false,
-        ..RelationFilterSpec::default()
+        exclude_tests: exclude_tests.unwrap_or(false),
+        directory_prefix,
+        excluded_files: excluded_files.unwrap_or_default(),
+        domains: domains.unwrap_or_default(),
+        include_external: include_external.unwrap_or(false),
     }
-    .into_options(1, offset.unwrap_or(0), limit.unwrap_or(20))
+    .with_default_call_domain()
+}
+
+fn call_options(args: &EntityArgs) -> cce_orchestrator::query::RelationQueryOptions {
+    filter_spec(
+        args.exclude_tests,
+        args.directory_prefix.clone(),
+        args.excluded_files.clone(),
+        args.domains.clone(),
+        args.include_external,
+    )
+    .into_options(1, args.offset.unwrap_or(0), args.limit.unwrap_or(20))
 }
 
 /// Run the entity callees tool call.
@@ -78,37 +126,24 @@ pub async fn entity_callees(
     state: &Arc<SharedContext>,
     args: EntityArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    let options = call_options(args.limit, args.offset);
+    let options = call_options(&args);
     let edges = match relation::callees(state, args.project_id, &args.entity_id, &options).await {
         Ok(edges) => edges,
         Err(error) => return relation_tool_error("entity_callees", &error),
     };
-    let items: Vec<Value> = edges
+    let callees: Vec<_> = edges
         .items
         .iter()
-        .map(|edge| {
-            json!({
-                "caller": edge.caller.stable_id,
-                "caller_name": edge.caller.name,
-                "caller_file_path": edge.caller.file_path,
-                "callee_id": edge.callee.as_ref().map(|entity| entity.stable_id.clone()),
-                "callee_name": edge.target_name,
-                "callee_file_path": edge.callee.as_ref().map(|entity| entity.file_path.as_str()),
-                "relation_type": edge.relation_type,
-                "is_external": edge.is_external,
-                "call_line": edge.start_line as usize + 1,
-            })
-        })
+        .map(|edge| edge_node(edge, false))
         .collect();
-    let returned = items.len();
-    Ok(tool_success(json!({
-        "entity_id": edges.subject.stable_id,
-        "relation_epoch": edges.stamp.relation_epoch,
-        "relation_info": edges.stamp.stale,
-        "total": edges.total,
-        "returned": returned,
-        "callees": items,
-    })))
+    let returned = callees.len();
+    Ok(tool_success(cce_api::models::FunctionCallsResponse {
+        relation: edges.stamp.meta(),
+        function_id: edges.subject.stable_id,
+        function_name: edges.subject.name,
+        callees,
+        page: cce_api::models::PageMeta::from_total(edges.total, returned),
+    }))
 }
 
 /// Run the entity callers tool call.
@@ -116,34 +151,24 @@ pub async fn entity_callers(
     state: &Arc<SharedContext>,
     args: EntityArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    let options = call_options(args.limit, args.offset);
+    let options = call_options(&args);
     let edges = match relation::callers(state, args.project_id, &args.entity_id, &options).await {
         Ok(edges) => edges,
         Err(error) => return relation_tool_error("entity_callers", &error),
     };
-    let items: Vec<Value> = edges
+    let callers: Vec<_> = edges
         .items
         .iter()
-        .map(|edge| {
-            json!({
-                "caller": edge.caller.stable_id,
-                "caller_name": edge.caller.name,
-                "caller_file_path": edge.caller.file_path,
-                "relation_type": edge.relation_type,
-                "is_external": edge.is_external,
-                "call_line": edge.start_line as usize + 1,
-            })
-        })
+        .map(|edge| edge_node(edge, true))
         .collect();
-    let returned = items.len();
-    Ok(tool_success(json!({
-        "entity_id": edges.subject.stable_id,
-        "relation_epoch": edges.stamp.relation_epoch,
-        "relation_info": edges.stamp.stale,
-        "total": edges.total,
-        "returned": returned,
-        "callers": items,
-    })))
+    let returned = callers.len();
+    Ok(tool_success(cce_api::models::FunctionCallersResponse {
+        relation: edges.stamp.meta(),
+        function_id: edges.subject.stable_id,
+        function_name: edges.subject.name,
+        callers,
+        page: cce_api::models::PageMeta::from_total(edges.total, returned),
+    }))
 }
 
 /// Run the call chain traversal tool call.
@@ -158,7 +183,7 @@ pub async fn call_chain(
             None => {
                 return Ok(tool_failure_with_field(
                     error_codes::INVALID_REQUEST,
-                    "direction must be 'forward' or 'backward'".to_string(),
+                    "direction must be 'out' or 'in'".to_string(),
                     "direction",
                 ));
             }
@@ -172,16 +197,18 @@ pub async fn call_chain(
             "max_depth",
         ));
     }
-    let mut options = RelationFilterSpec {
-        include_external: false,
-        ..RelationFilterSpec::default()
-    }
+    let options = filter_spec(
+        args.exclude_tests,
+        args.directory_prefix.clone(),
+        args.excluded_files.clone(),
+        args.domains.clone(),
+        args.include_external,
+    )
     .into_options(
         max_depth,
         args.offset.unwrap_or(0),
         args.limit.unwrap_or(20),
     );
-    options.relation_domains = vec!["call".to_string()];
     let page =
         match relation::call_chain(state, args.project_id, &args.entity_id, direction, options)
             .await
@@ -189,33 +216,17 @@ pub async fn call_chain(
             Ok(page) => page,
             Err(error) => return relation_tool_error("call_chain", &error),
         };
-    let items: Vec<Value> = page
-        .items
-        .iter()
-        .map(|node| {
-            json!({
-                "function_id": node.entity.stable_id,
-                "function_name": node.entity.name,
-                "file_path": node.entity.file_path,
-                "is_external": false,
-                "depth": node.depth,
-                "relation_type": node.relation_type,
-                "call_line": node.call_line,
-            })
-        })
-        .collect();
-    let returned = items.len();
-    Ok(tool_success(json!({
-        "entity_id": page.function.stable_id,
-        "direction": direction.label(),
-        "max_depth": page.max_depth,
-        "offset": args.offset.unwrap_or(0),
-        "total": page.total,
-        "returned": returned,
-        "nodes": items,
-        "relation_epoch": page.stamp.relation_epoch,
-        "relation_info": page.stamp.stale,
-    })))
+    let call_chain: Vec<_> = page.items.into_iter().map(chain_node_wire).collect();
+    let returned = call_chain.len();
+    Ok(tool_success(cce_api::models::CallChainResponse {
+        relation: page.stamp.meta(),
+        function_id: page.function.stable_id,
+        function_name: page.function.name,
+        direction: direction.wire(),
+        max_depth: page.max_depth,
+        page: cce_api::models::PageMeta::from_total(page.total, returned),
+        call_chain,
+    }))
 }
 
 #[cfg(test)]
@@ -223,7 +234,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn call_chain_args_default_to_forward_depth_three() {
+    fn call_chain_args_default_to_out_depth_three() {
         let args: CallChainArgs =
             serde_json::from_value(serde_json::json!({"project_id": 1, "entity_id": "sym_a"}))
                 .expect("minimal args deserialize");

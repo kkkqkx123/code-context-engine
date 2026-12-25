@@ -5,7 +5,7 @@
 
 use cce_api::models::{
     ClassificationQueryParams, ClassificationRelationsResponse, ClassificationStatsResponse,
-    ErrorResponse,
+    ErrorResponse, PageMeta, RelationMeta,
 };
 use cce_types::error_codes;
 
@@ -53,10 +53,9 @@ pub async fn get_relations_by_classification(
         Ok((relations, relation_epoch)) => {
             let returned = relations.len();
             ApiResult::Success(ClassificationRelationsResponse {
-                success: true,
-                relation_epoch,
+                relation: RelationMeta::new(relation_epoch, None),
                 relations,
-                returned,
+                page: PageMeta::unknown(returned, limit),
             })
         }
         Err(error) => ApiResult::Error(relation_error(error)),
@@ -83,8 +82,7 @@ pub async fn get_classification_stats(
 ) -> ApiResult<ClassificationStatsResponse> {
     match relation::classification_stats(&state, project_id).await {
         Ok(stats) => ApiResult::Success(ClassificationStatsResponse {
-            success: true,
-            relation_epoch: stats.relation_epoch,
+            relation: RelationMeta::new(stats.relation_epoch, None),
             stats: stats.stats,
             total: stats.total,
         }),

@@ -7,7 +7,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct ProjectConfig {
     /// Project ID
-    pub id: String,
+    pub project_id: i64,
     /// Project name
     pub name: String,
     /// Root directory path
@@ -43,6 +43,7 @@ pub const SUPPLY_MODE_LOCAL: &str = "local";
 
 /// Create project request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateProjectRequest {
     /// Project name (optional, auto-generated if not provided)
     #[serde(default)]
@@ -69,6 +70,7 @@ pub struct CreateProjectRequest {
 
 /// Update project request
 #[derive(Debug, Serialize, Deserialize, Default, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateProjectRequest {
     /// Project name
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,7 +95,6 @@ pub struct UpdateProjectRequest {
 /// Project list response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectListResponse {
-    pub success: bool,
     pub projects: Vec<ProjectConfig>,
     pub total: usize,
 }
@@ -101,28 +102,14 @@ pub struct ProjectListResponse {
 /// Project detail response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectDetailResponse {
-    pub success: bool,
     pub project: ProjectConfig,
 }
 
 /// Delete project response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectDeleteResponse {
-    pub success: bool,
     pub message: String,
     pub project_id: i64,
-}
-
-/// Project index trigger response
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct ProjectIndexResponse {
-    pub success: bool,
-    pub project_id: i64,
-    pub project_name: String,
-    pub indexed_files: usize,
-    pub total_entities: usize,
-    pub total_vectors: usize,
-    pub elapsed_ms: u64,
 }
 
 fn default_true() -> bool {

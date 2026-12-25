@@ -172,11 +172,7 @@ impl StorageView {
                 Ok(response) => {
                     this.outcome = Some((true, action.key()));
                     log::info!("qdrant {}: {}", action.key(), response.message);
-                    toast::push(
-                        SharedString::from(response.message),
-                        response.success,
-                        &mut *cx,
-                    );
+                    toast::push(SharedString::from(response.message), true, &mut *cx);
                     this.load_qdrant(cx);
                 }
                 Err(err) => {

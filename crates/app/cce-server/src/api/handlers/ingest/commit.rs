@@ -173,7 +173,6 @@ pub async fn handle_ingest_commit(
         clear_project_staging(id);
     }
     ApiResult::Success(IngestCommitResponse {
-        success,
         project_id: id,
         project_name: record.name,
         indexed_files: changed,
@@ -232,7 +231,6 @@ async fn run_full_commit(
     }
     clear_project_staging(id);
     ApiResult::Success(IngestCommitResponse {
-        success: result.is_success(),
         project_id: id,
         project_name: record.name.clone(),
         indexed_files: result.indexed_files,

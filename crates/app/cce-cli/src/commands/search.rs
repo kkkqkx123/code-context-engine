@@ -2,15 +2,20 @@
 
 use clap::Subcommand;
 
-use crate::error::{fail, fail_client};
+use crate::error::fail_client;
 use crate::output::truncate;
 use cce_api::models::SearchResultItem;
 
 fn print_result_item(index: usize, item: &SearchResultItem) {
-    let entity_names = if item.entity_names.is_empty() {
+    let names: Vec<&str> = item
+        .entities
+        .iter()
+        .filter_map(|entity| entity.name.as_deref())
+        .collect();
+    let entity_names = if names.is_empty() {
         String::new()
     } else {
-        format!("[{}] ", item.entity_names.join(", "))
+        format!("[{}] ", names.join(", "))
     };
     println!(
         "{index}.{names} {path} {start}-{end}",
@@ -57,22 +62,44 @@ pub async fn execute_with_client(
             exclude_categories,
             enable_rerank,
             rerank_max_candidates,
-            query_intent,
             expand,
         } => {
-            let project_id = global_project_id;
-            if project_id.is_some() && project_path.is_some() {
+            if global_project_id.is_some() && project_path.is_some() {
                 return Err(crate::error::CliError::input(
                     "project_id and project_path are mutually exclusive; pass either -P/--project-id or --project-path, not both",
                 )
                 .into());
             }
-            if project_id.is_none() && project_path.is_none() {
-                return Err(crate::error::CliError::input(
+            let project_id = match (global_project_id, project_path) {
+                (Some(id), _) => Some(id),
+                (None, Some(path)) => {
+                    let projects = client.list_projects().await?;
+                    Some(
+                        projects
+                            .projects
+                            .iter()
+                            .find(|p| &p.root_path == path)
+                            .map(|p| p.project_id)
+                            .ok_or_else(|| {
+                                crate::error::CliError::input(format!(
+                                    "no registered project with root path '{path}'"
+                                ))
+                            })?,
+                    )
+                }
+                (None, None) => None,
+            };
+            let project_id = project_id.ok_or_else(|| {
+                crate::error::CliError::input(
                     "a project selector is required: pass -P/--project-id or --project-path",
                 )
-                .into());
-            }
+            })?;
+            let query_type =
+                cce_api::models::SearchChannel::parse(query_type).ok_or_else(|| {
+                    crate::error::CliError::input(format!(
+                        "unknown query type '{query_type}': expected vector, bm25, or hybrid"
+                    ))
+                })?;
             let exclude_patterns: Vec<String> = exclude
                 .as_ref()
                 .map(|s| s.split(',').map(|p| p.trim().to_string()).collect())
@@ -95,9 +122,8 @@ pub async fn execute_with_client(
                 .unwrap_or_default();
             let request = cce_api::models::SearchRequest {
                 project_id,
-                project_path: project_path.clone(),
                 query: query.to_string(),
-                query_type: query_type.to_string(),
+                query_type,
                 limit: *limit,
                 min_score: *min_score,
                 directory_prefix: directory.clone(),
@@ -108,21 +134,20 @@ pub async fn execute_with_client(
                 exclude_categories: exclude_cats,
                 enable_rerank: *enable_rerank,
                 rerank_max_candidates: *rerank_max_candidates,
-                query_intent: query_intent.clone(),
                 expand: *expand,
             };
             if verbose {
                 println!("Searching: {}", query);
-                println!("Type: {}", query_type);
+                println!("Type: {}", query_type.as_str());
             }
             match client.search(&request).await {
                 Ok(response) => {
                     if matches!(format, crate::cli::OutputFormat::Json) {
                         crate::output::print_output(format, &response);
-                    } else if response.success {
+                    } else {
                         crate::output::print_success(&format!(
                             "Found {} results in {}",
-                            response.total,
+                            response.page.returned,
                             crate::output::format_duration(response.elapsed_ms)
                         ));
                         if !response.sources_used.is_empty() {
@@ -136,8 +161,6 @@ pub async fn execute_with_client(
                                 print_result_item(i + 1, item);
                             }
                         }
-                    } else {
-                        return Err(fail("Search failed"));
                     }
                     Ok(())
                 }
@@ -152,7 +175,8 @@ pub async fn execute_with_client(
 pub enum SearchCommands {
     /// Search code
     Query {
-        /// Project root path (alternative to the global -P/--project-id option)
+        /// Project root path (alternative to the global -P/--project-id option);
+        /// resolved to a project id locally before searching.
         #[arg(long)]
         project_path: Option<String>,
 
@@ -203,10 +227,6 @@ pub enum SearchCommands {
         /// Override the maximum number of rerank candidates
         #[arg(long)]
         rerank_max_candidates: Option<usize>,
-
-        /// Query intent override: semantic, keyword, hybrid, entity (empty means auto-detect)
-        #[arg(long)]
-        query_intent: Option<String>,
 
         /// Resolve call-graph neighbours for the top hits
         #[arg(long)]

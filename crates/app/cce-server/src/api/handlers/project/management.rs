@@ -102,9 +102,8 @@ pub async fn handle_create_project(
 
     // Build response
     ApiResult::Success(ProjectDetailResponse {
-        success: true,
         project: ProjectConfig {
-            id: created.project_id.to_string(),
+            project_id: created.project_id,
             name: created.name,
             root_path: created.root_path,
             extensions: created.extensions,
@@ -289,10 +288,7 @@ pub async fn handle_update_project(
     // Convert to ProjectConfig
     let project = project_config_from_record(&record);
 
-    ApiResult::Success(ProjectDetailResponse {
-        success: true,
-        project,
-    })
+    ApiResult::Success(ProjectDetailResponse { project })
 }
 
 /// Handle delete project request
@@ -362,7 +358,6 @@ pub async fn handle_delete_project(
     state.engine.invalidate_query_cache(id).await;
 
     ApiResult::Success(ProjectDeleteResponse {
-        success: true,
         message: "Project deleted successfully".to_string(),
         project_id: id,
     })

@@ -123,7 +123,6 @@ pub async fn handle_ingest_event(
         Err(e) => errors.push(format!("failed to initialize hot update: {e}")),
     }
     ApiResult::Success(IngestEventResponse {
-        success: errors.is_empty(),
         project_id: id,
         applied,
         removed,

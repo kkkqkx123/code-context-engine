@@ -1,44 +1,34 @@
-//! Shared index-option construction for local and HTTP transports.
-//!
-//! Keeps the request-to-`IndexOptions` mapping in one place so the two
-//! transports cannot drift.
+//! Shared index-response mapping for the HTTP and MCP surfaces.
 
-use cce_api::models::IndexRequest;
-use cce_orchestrator::IndexOptions;
-use std::path::PathBuf;
+use cce_api::models::IndexResponse;
+use cce_orchestrator::IndexResult;
 
-/// Build `IndexOptions` from an index request, applying the same defaults
-/// used by both the local service and the HTTP handler.
-pub fn build_index_options(request: &IndexRequest) -> IndexOptions {
-    let root_dir = PathBuf::from(&request.path);
-    let mut options = IndexOptions::new(&root_dir)
-        .with_extensions(if request.extensions.is_empty() {
-            vec![
-                "rs".to_string(),
-                "py".to_string(),
-                "js".to_string(),
-                "ts".to_string(),
-                "c".to_string(),
-                "cpp".to_string(),
-                "java".to_string(),
-            ]
+/// Map one engine index result onto the wire response for its project.
+pub fn index_response_from_result(result: IndexResult, project_id: i64) -> IndexResponse {
+    let has_errors = !result.errors().is_empty();
+    IndexResponse {
+        project_id,
+        files_scanned: result.total_files,
+        files_indexed: result.indexed_files,
+        failed_files: result.failed_files,
+        degraded_files: result.degraded_files,
+        skipped_permanent: result.skipped_permanent,
+        circuit_open: result.circuit_open,
+        total_entities: result.total_entities,
+        total_relations: result.total_relations,
+        total_vectors: result.total_vectors,
+        elapsed_ms: result.elapsed_ms,
+        message: if !has_errors {
+            format!(
+                "Indexing completed, a total of {} files were processed, {} entities were extracted, and {} relationships were identified.",
+                result.indexed_files, result.total_entities, result.total_relations
+            )
         } else {
-            request.extensions.clone()
-        })
-        .with_exclude_dirs(if request.exclude_dirs.is_empty() {
-            vec![
-                "node_modules".to_string(),
-                "target".to_string(),
-                ".git".to_string(),
-                "vendor".to_string(),
-            ]
-        } else {
-            request.exclude_dirs.clone()
-        })
-        .with_gitignore(request.respect_gitignore)
-        .with_ignore_patterns(request.ignore_patterns.clone());
-    if let Some(custom) = request.custom_gitignore.clone() {
-        options = options.with_custom_gitignore(custom);
+            format!(
+                "The indexing process is complete. {} files were successful, and {} files failed.",
+                result.indexed_files, result.failed_files
+            )
+        },
+        errors: result.errors().to_vec(),
     }
-    options
 }

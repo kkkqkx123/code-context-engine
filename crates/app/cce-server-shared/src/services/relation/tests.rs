@@ -47,12 +47,15 @@ fn call_domain_options_are_call_only_and_internal() {
 }
 
 #[test]
-fn comma_separated_filters_reach_query_options() {
+fn list_filters_reach_query_options() {
     let options = RelationFilterSpec {
         exclude_tests: true,
         directory_prefix: Some("src/flask".to_string()),
-        excluded_files: Some("src/flask/app.py, src/flask/cli.py".to_string()),
-        domains: Some("Call, Dependency".to_string()),
+        excluded_files: vec![
+            "src/flask/app.py".to_string(),
+            "src/flask/cli.py".to_string(),
+        ],
+        domains: vec!["Call".to_string(), "Dependency".to_string()],
         include_external: false,
     }
     .apply(RelationQueryOptions::new());

@@ -8,7 +8,7 @@ use clap::Subcommand;
 use anyhow::Result;
 use cce_api::models::SummaryRequest;
 
-use crate::error::{fail, fail_client, fail_input};
+use crate::error::{fail_client, fail_input};
 use crate::output::{print_error, print_success, print_warning};
 use cce_client::Client;
 
@@ -83,7 +83,7 @@ pub async fn execute_with_client(options: SummaryOptions, client: &Client) -> Re
 
     match client.summary(&request).await {
         Ok(response) => {
-            if response.success {
+            {
                 print_success(&format!(
                     "Summary generation completed in {}ms",
                     response.elapsed_ms
@@ -149,8 +149,6 @@ pub async fn execute_with_client(options: SummaryOptions, client: &Client) -> Re
                         }
                     }
                 }
-            } else {
-                return Err(fail("Summary generation failed"));
             }
         }
         Err(e) => return Err(fail_client("Failed to generate summaries", &e)),

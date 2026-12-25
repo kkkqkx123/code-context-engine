@@ -12,4 +12,3 @@ pub(crate) const ENTITY_TABS: [&str; 8] = [
 ];
 
 pub(crate) const DIRECTION_KEYS: [&str; 2] = ["entity.dir.down", "entity.dir.up"];
-

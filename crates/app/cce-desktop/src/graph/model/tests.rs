@@ -1,4 +1,3 @@
-
 use compograph_graph::{FixedNodes, NodeIndex, Positions};
 use compograph_types::Point2;
 

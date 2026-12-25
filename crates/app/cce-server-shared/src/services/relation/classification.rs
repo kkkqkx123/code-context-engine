@@ -77,20 +77,29 @@ pub enum CallDirection {
 }
 
 impl CallDirection {
-    /// Parse the canonical wire labels `forward` and `backward`.
+    /// Parse the canonical wire labels `out` (callees) and `in` (callers),
+    /// matching the graph direction vocabulary.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "forward" => Some(Self::Forward),
-            "backward" => Some(Self::Backward),
+            "out" => Some(Self::Forward),
+            "in" => Some(Self::Backward),
             _ => None,
         }
     }
 
-    /// Canonical label of the direction.
+    /// Canonical wire label of the direction.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Forward => "forward",
-            Self::Backward => "backward",
+            Self::Forward => "out",
+            Self::Backward => "in",
+        }
+    }
+
+    /// Wire direction enum value corresponding to this direction.
+    pub fn wire(self) -> cce_api::models::CallChainDirection {
+        match self {
+            Self::Forward => cce_api::models::CallChainDirection::Out,
+            Self::Backward => cce_api::models::CallChainDirection::In,
         }
     }
 }

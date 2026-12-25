@@ -26,16 +26,17 @@ pub async fn handle_keyword_search(
         KeywordTermOperator::Or => KeywordOperator::Or,
         KeywordTermOperator::And => KeywordOperator::And,
     };
+    let limit = request.limit;
     let spec = KeywordSpec {
         query: request.query,
-        top_n: request.top_n,
+        top_n: request.limit,
         project_id: request.project_id,
         epoch: request.epoch,
         offset: request.offset,
         operator,
     };
     match tools::keyword_search(&state, spec).await {
-        Ok(response) => ApiResult::Success(keyword_result_from_orch(response)),
+        Ok(response) => ApiResult::Success(keyword_result_from_orch(response, limit)),
         Err(error) => ApiResult::Error(ErrorResponse::new(error.error_code(), error.to_string())),
     }
 }

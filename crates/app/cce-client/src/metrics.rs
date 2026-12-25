@@ -1,7 +1,7 @@
 //! Metrics export, history and retention cleanup.
 
 use cce_api::models::{
-    AggregatedMetric, MetricsCleanupQuery, MetricsCleanupResponse, MetricsHistoryQuery,
+    MetricsCleanupQuery, MetricsCleanupResponse, MetricsHistoryQuery, MetricsHistoryResponse,
 };
 use cce_api::paths;
 
@@ -29,7 +29,7 @@ impl Client {
     pub async fn metrics_history(
         &self,
         query: &MetricsHistoryQuery,
-    ) -> Result<Vec<AggregatedMetric>, ClientError> {
+    ) -> Result<MetricsHistoryResponse, ClientError> {
         self.get_json_query(
             paths::METRICS_HISTORY.to_string(),
             query,

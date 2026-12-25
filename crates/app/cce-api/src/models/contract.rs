@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::response::RelationCapabilityInfo;
+use super::response::{PageMeta, RelationMeta};
 use utoipa::{IntoParams, ToSchema};
 
 /// Default page size for contract listings.
@@ -136,50 +136,43 @@ pub struct ContractUnresolvedQuery {
 /// Contract node listing response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GraphContractNodesResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub nodes: Vec<ContractNode>,
-    /// Matching nodes before pagination.
-    pub total_nodes: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    #[serde(flatten)]
+    pub page: PageMeta,
 }
 
 /// Contract neighborhood response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GraphContractNeighborhoodResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub node: ContractNode,
     pub outgoing: Vec<ContractEdge>,
     pub incoming: Vec<ContractEdge>,
     /// Whether the per-direction edge limit dropped any edge.
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Contract impact response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GraphContractImpactResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub start: ContractNode,
     /// Reachable nodes including the start node.
     pub nodes: Vec<ContractNode>,
     /// Whether the node budget stopped the walk early.
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Unresolved reference listing response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GraphContractUnresolvedResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub unresolved: Vec<ContractUnresolved>,
-    pub total: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    #[serde(flatten)]
+    pub page: PageMeta,
 }

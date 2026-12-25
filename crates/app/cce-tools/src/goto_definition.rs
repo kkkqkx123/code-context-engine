@@ -57,7 +57,10 @@ impl GotoDefinitionTool {
 
         let mut definition_codes = Vec::with_capacity(definitions.len());
         for def in definitions {
-            definition_codes.push(self.get_definition_code(def, request.include_body).await?);
+            definition_codes.push(
+                self.get_definition_code(def, symbol_id, request.include_body)
+                    .await?,
+            );
         }
 
         Ok(GotoDefinitionResponse {
@@ -132,7 +135,7 @@ impl GotoDefinitionTool {
 
             definitions.push(DefinitionLocation {
                 path: file_path,
-                entity_id: symbol_id,
+                stable_id: crate::common::stable_id_of(&self.index, symbol_id),
                 line: entity.span.start_position.row + 1,
                 end_line: entity.span.end_position.row + 1,
             });
@@ -145,15 +148,16 @@ impl GotoDefinitionTool {
     async fn get_definition_code(
         &self,
         location: DefinitionLocation,
+        entity_id: EntityId,
         include_body: bool,
     ) -> Result<DefinitionCode, SymbolLookupError> {
         let entity = self
             .index
-            .get_function_by_entity_id(location.entity_id)
-            .ok_or(SymbolLookupError::EntityNotFound(location.entity_id))?;
+            .get_function_by_entity_id(entity_id)
+            .ok_or(SymbolLookupError::EntityNotFound(entity_id))?;
 
         let code = if include_body {
-            self.get_body_from_chunks(location.entity_id)
+            self.get_body_from_chunks(entity_id)
                 .await
                 .unwrap_or_else(|| entity.signature.clone())
         } else {

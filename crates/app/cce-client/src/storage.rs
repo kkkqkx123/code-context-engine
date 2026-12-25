@@ -2,8 +2,7 @@
 
 use cce_api::models::{
     BatchDeleteRequest, BatchDeleteResponse, ClearIndexRequest, ClearIndexResponse,
-    DeleteEntityResponse, DeleteFileResponse, IndexStatsResponse, StorageQuery,
-    StorageStatusResponse,
+    DeleteEntityResponse, DeleteFileResponse, IndexStatsResponse, StorageStatusResponse,
 };
 use cce_api::paths;
 
@@ -19,9 +18,8 @@ impl Client {
 
     /// Report the indexed statistics of one project.
     pub async fn index_stats(&self, project_id: i64) -> Result<IndexStatsResponse, ClientError> {
-        self.get_json_query(
-            paths::INDEX_STATS.to_string(),
-            &StorageQuery { project_id },
+        self.get_json(
+            paths::project_scoped(paths::PROJECT_INDEX_STATS_TEMPLATE, project_id),
             INTERACTIVE_BUDGET,
         )
         .await
@@ -30,10 +28,15 @@ impl Client {
     /// Drop selected storage components of a project.
     pub async fn clear_index(
         &self,
+        project_id: i64,
         request: &ClearIndexRequest,
     ) -> Result<ClearIndexResponse, ClientError> {
-        self.delete_json_body(paths::INDEX.to_string(), request, self.long_task_budget())
-            .await
+        self.delete_json_body(
+            paths::project_scoped(paths::PROJECT_INDEX_TEMPLATE, project_id),
+            request,
+            self.long_task_budget(),
+        )
+        .await
     }
 
     /// Remove one file from every index.
@@ -42,9 +45,11 @@ impl Client {
         project_id: i64,
         file_path: &str,
     ) -> Result<DeleteFileResponse, ClientError> {
-        self.delete_json_with_query(
-            file_scoped(paths::INDEX_FILE_TEMPLATE, file_path),
-            &StorageQuery { project_id },
+        self.delete_json(
+            file_scoped(
+                &paths::project_scoped(paths::PROJECT_INDEX_FILE_TEMPLATE, project_id),
+                file_path,
+            ),
             INTERACTIVE_BUDGET,
         )
         .await
@@ -56,13 +61,12 @@ impl Client {
         project_id: i64,
         entity_id: u64,
     ) -> Result<DeleteEntityResponse, ClientError> {
-        self.delete_json_with_query(
+        self.delete_json(
             id_scoped(
-                paths::INDEX_ENTITY_TEMPLATE,
+                paths::PROJECT_INDEX_ENTITY_TEMPLATE,
                 project_id,
                 &entity_id.to_string(),
             ),
-            &StorageQuery { project_id },
             INTERACTIVE_BUDGET,
         )
         .await
@@ -74,9 +78,8 @@ impl Client {
         project_id: i64,
         request: &BatchDeleteRequest,
     ) -> Result<BatchDeleteResponse, ClientError> {
-        self.delete_json_body_with_query(
-            paths::INDEX_BATCH.to_string(),
-            &StorageQuery { project_id },
+        self.delete_json_body(
+            paths::project_scoped(paths::PROJECT_INDEX_BATCH_TEMPLATE, project_id),
             request,
             self.long_task_budget(),
         )

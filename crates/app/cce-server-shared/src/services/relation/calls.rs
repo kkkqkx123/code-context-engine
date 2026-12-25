@@ -211,3 +211,57 @@ pub async fn call_path(
         stamp: access.stamp().await,
     })
 }
+
+/// Describe the edge endpoint a listing is about: the callee for callees,
+/// the caller for callers. Shared by the HTTP and MCP relation surfaces so
+/// both render identical call nodes. Unresolved external targets carry no
+/// fake project file path or synthetic function id.
+pub fn edge_node(edge: &CallEdge, callers: bool) -> cce_api::models::CallChainNode {
+    let primary = if callers {
+        Some(&edge.caller)
+    } else {
+        edge.callee.as_ref()
+    };
+    match primary {
+        Some(entity) => cce_api::models::CallChainNode {
+            function_id: Some(entity.stable_id.clone()),
+            function_name: entity.name.clone(),
+            file_path: if entity.file_path.is_empty() || entity.file_path == "Unknown" {
+                None
+            } else {
+                Some(entity.file_path.clone())
+            },
+            is_external: edge.is_external,
+            depth: 1,
+            relation_type: edge.relation_type.clone(),
+            call_line: Some(edge.start_line as usize + 1),
+        },
+        None => cce_api::models::CallChainNode {
+            function_id: None,
+            function_name: edge.target_name.clone(),
+            file_path: None,
+            is_external: true,
+            depth: 1,
+            relation_type: edge.relation_type.clone(),
+            call_line: Some(edge.start_line as usize + 1),
+        },
+    }
+}
+
+/// Convert a traversed chain node onto its wire shape.
+pub fn chain_node_wire(node: ChainNode) -> cce_api::models::CallChainNode {
+    let file_path = if node.entity.file_path.is_empty() || node.entity.file_path == "Unknown" {
+        None
+    } else {
+        Some(node.entity.file_path)
+    };
+    cce_api::models::CallChainNode {
+        function_id: Some(node.entity.stable_id),
+        function_name: node.entity.name,
+        file_path,
+        is_external: false,
+        depth: node.depth,
+        relation_type: node.relation_type,
+        call_line: node.call_line,
+    }
+}

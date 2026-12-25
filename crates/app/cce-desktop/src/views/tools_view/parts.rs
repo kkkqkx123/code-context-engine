@@ -171,7 +171,7 @@ impl ToolsView {
                     .child(hint(
                         SharedString::from(format!(
                             "{} {}",
-                            result.returned,
+                            result.page.returned,
                             t("tools.hits", locale)
                         )),
                         cx,

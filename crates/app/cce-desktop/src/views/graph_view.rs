@@ -38,7 +38,6 @@ use crate::services::time;
 use crate::state::AppState;
 use crate::views::PanelKind;
 
-
 mod actions;
 mod answer;
 mod keys;

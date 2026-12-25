@@ -76,7 +76,7 @@ pub async fn execute_with_client(
 
             // Also fetch storage status for detailed info
             if let Ok(response) = client.storage_status().await {
-                if response.success {
+                {
                     let status = response.status;
 
                     if !matches!(format, crate::cli::OutputFormat::Json) {

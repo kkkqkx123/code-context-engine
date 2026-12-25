@@ -6,9 +6,9 @@
 //! timeout of its own.
 
 use cce_api::models::{
-    IncrementalIndexRequest, IncrementalIndexResponse, IndexRequest, IndexResponse,
-    IndexStatsResponse, ParseRequest, ParseResponse, ProjectConfig, SummaryRequest,
-    SummaryResponse,
+    IncrementalIndexRequest, IncrementalIndexResponse, IndexResponse, IndexStatsResponse,
+    ParseRequest, ParseResponse, ProjectConfig, SummaryRequest, SummaryResponse,
+    UpdateProjectRequest,
 };
 use cce_client::{Client, ClientError};
 use gpui_kit::{App, Task};
@@ -47,29 +47,6 @@ impl IndexDefaults {
             ignore_patterns: project.ignore_patterns.clone(),
         })
     }
-
-    fn request(&self, project_id: i64, overrides: &IndexOverrides) -> IndexRequest {
-        IndexRequest {
-            project_id,
-            path: overrides.path.clone().unwrap_or_else(|| self.path.clone()),
-            extensions: overrides
-                .extensions
-                .clone()
-                .unwrap_or_else(|| self.extensions.clone()),
-            exclude_dirs: overrides
-                .exclude_dirs
-                .clone()
-                .unwrap_or_else(|| self.exclude_dirs.clone()),
-            respect_gitignore: overrides
-                .respect_gitignore
-                .unwrap_or(self.respect_gitignore),
-            ignore_patterns: overrides
-                .ignore_patterns
-                .clone()
-                .unwrap_or_else(|| self.ignore_patterns.clone()),
-            custom_gitignore: None,
-        }
-    }
 }
 
 /// Panel-supplied replacements for the record's defaults.
@@ -100,30 +77,63 @@ pub fn full(
             .find(|project| record_matches(project, project_id));
         let Some(record) = record else {
             return Err(refused(
+                project_id,
                 "PROJECT_NOT_FOUND",
                 format!("no project record for id {project_id}"),
             ));
         };
         let Some(defaults) = IndexDefaults::from_record(record) else {
             return Err(refused(
+                project_id,
                 "PROJECT_ROOT_MISSING",
                 format!("project {project_id} has no root path to index"),
             ));
         };
-        let request = defaults.request(project_id, &overrides);
-        client.index(&request).await
+        if let Some(path) = &overrides.path
+            && path.trim() != defaults.path
+        {
+            return Err(refused(
+                project_id,
+                "PROJECT_ROOT_MISMATCH",
+                format!(
+                    "project {project_id} is rooted at {}, not {path}; the project index always runs over the registered root",
+                    defaults.path
+                ),
+            ));
+        }
+        // Panel overrides beyond the root are project-record edits: apply
+        // them through the update call first so the index pass and the
+        // record stay in agreement.
+        if overrides.extensions.is_some()
+            || overrides.exclude_dirs.is_some()
+            || overrides.respect_gitignore.is_some()
+            || overrides.ignore_patterns.is_some()
+        {
+            client
+                .update_project(
+                    project_id,
+                    &UpdateProjectRequest {
+                        extensions: overrides.extensions.clone(),
+                        exclude_dirs: overrides.exclude_dirs.clone(),
+                        respect_gitignore: overrides.respect_gitignore,
+                        ignore_patterns: overrides.ignore_patterns.clone(),
+                        ..UpdateProjectRequest::default()
+                    },
+                )
+                .await?;
+        }
+        client.index_project(project_id).await
     })
 }
 
-/// The record's id is a string on the wire while every call takes an integer.
 fn record_matches(project: &ProjectConfig, project_id: i64) -> bool {
-    project.id.trim().parse::<i64>().ok() == Some(project_id)
+    project.project_id == project_id
 }
 
-fn refused(code: &str, message: String) -> ClientError {
+fn refused(project_id: i64, code: &str, message: String) -> ClientError {
     ClientError::Rejected {
         method: cce_client::ApiMethod::Post,
-        path: "/api/index".to_string(),
+        path: format!("/api/project/{project_id}/index"),
         status: 400,
         code: Some(code.to_string()),
         message,
@@ -143,12 +153,11 @@ pub fn incremental(
 ) -> Task<Result<IncrementalIndexResponse, ClientError>> {
     runtime::spawn(cx, async move {
         let request = IncrementalIndexRequest {
-            project_id,
             files_to_index: add,
             files_to_remove: remove,
             force_reindex: force,
         };
-        client.incremental_index(&request).await
+        client.incremental_index(project_id, &request).await
     })
 }
 
@@ -208,7 +217,7 @@ mod tests {
 
     fn record() -> ProjectConfig {
         ProjectConfig {
-            id: "7".to_string(),
+            project_id: 7,
             name: "core".to_string(),
             root_path: " /src/core ".to_string(),
             extensions: vec!["rs".to_string()],
@@ -223,31 +232,11 @@ mod tests {
     #[test]
     fn defaults_come_from_the_record() {
         let defaults = IndexDefaults::from_record(&record()).expect("root present");
-        let request = defaults.request(7, &IndexOverrides::default());
-        assert_eq!(request.path, "/src/core");
-        assert_eq!(request.extensions, vec!["rs".to_string()]);
-        assert_eq!(request.exclude_dirs, vec!["target".to_string()]);
-        assert_eq!(request.ignore_patterns, vec!["*.snap".to_string()]);
-        assert!(request.respect_gitignore);
-    }
-
-    #[test]
-    fn overrides_replace_only_the_fields_they_carry() {
-        let defaults = IndexDefaults::from_record(&record()).expect("root present");
-        let request = defaults.request(
-            7,
-            &IndexOverrides {
-                extensions: Some(vec!["ts".to_string()]),
-                ..IndexOverrides::default()
-            },
-        );
-        assert_eq!(request.extensions, vec!["ts".to_string()]);
-        assert_eq!(
-            request.exclude_dirs,
-            vec!["target".to_string()],
-            "an untouched exclusion survives the override"
-        );
-        assert_eq!(request.path, "/src/core");
+        assert_eq!(defaults.path, "/src/core");
+        assert_eq!(defaults.extensions, vec!["rs".to_string()]);
+        assert_eq!(defaults.exclude_dirs, vec!["target".to_string()]);
+        assert_eq!(defaults.ignore_patterns, vec!["*.snap".to_string()]);
+        assert!(defaults.respect_gitignore);
     }
 
     #[test]

@@ -4,9 +4,10 @@
 //! service; only response mapping stays here.
 
 use cce_api::models::{
-    CyclesQuery, EntityImpactQuery, ErrorResponse, GraphCycle, GraphCyclesResponse,
-    GraphEntityImpactResponse, GraphImpactResponse, GraphModuleResponse, GraphStructuralResponse,
-    ImpactQuery, ModuleQuery, ModuleRelation, StructuralQuery, StructuralRelation,
+    CyclesQuery, EntityImpactQuery, ErrorResponse, GraphCycle, GraphCyclesResponse, GraphDirection,
+    GraphEntityImpactResponse, GraphImpactResponse, GraphLevel, GraphModuleResponse,
+    GraphStructuralResponse, ImpactQuery, ModuleQuery, ModuleRelation, PageMeta, StructuralQuery,
+    StructuralRelation,
 };
 use cce_server_shared::services::graph::{self, ImpactScope};
 use cce_types::error_codes;
@@ -34,13 +35,11 @@ pub async fn handle_graph_impact(
 ) -> ApiResult<GraphImpactResponse> {
     match graph::file_impact(&state, project_id, &params.file).await {
         Ok(impact) => ApiResult::Success(GraphImpactResponse {
-            success: true,
-            relation_epoch: impact.stamp.relation_epoch,
+            relation: impact.stamp.meta(),
             changed_file: impact.changed,
             direct_dependents: impact.direct_dependents,
             indirect_dependents: impact.indirect_dependents,
             impact_score: impact.impact_score,
-            relation_info: impact.stamp.stale,
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }
@@ -66,11 +65,9 @@ pub async fn handle_graph_entity_impact(
     Path(project_id): Path<i64>,
     QueryParams(params): QueryParams<EntityImpactQuery>,
 ) -> ApiResult<GraphEntityImpactResponse> {
-    let Some(scope) = ImpactScope::parse(&params.scope) else {
-        return ApiResult::Error(ErrorResponse::new(
-            error_codes::INVALID_REQUEST,
-            "scope must be one of entity, file".to_string(),
-        ));
+    let scope = match params.scope {
+        GraphLevel::Entity => ImpactScope::Entity,
+        GraphLevel::File => ImpactScope::File,
     };
     match graph::entity_impact(
         &state,
@@ -82,13 +79,11 @@ pub async fn handle_graph_entity_impact(
     .await
     {
         Ok(impact) => ApiResult::Success(GraphEntityImpactResponse {
-            success: true,
-            relation_epoch: impact.stamp.relation_epoch,
+            relation: impact.stamp.meta(),
             changed_entity: impact.changed,
             direct_dependents: impact.direct_dependents,
             indirect_dependents: impact.indirect_dependents,
             impact_score: impact.impact_score,
-            relation_info: impact.stamp.stale,
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }
@@ -114,30 +109,21 @@ pub async fn handle_graph_cycles(
     Path(project_id): Path<i64>,
     QueryParams(params): QueryParams<CyclesQuery>,
 ) -> ApiResult<GraphCyclesResponse> {
-    let level = params.level.to_lowercase();
-    let file_level = match level.as_str() {
-        "entity" => false,
-        "file" => true,
-        _ => {
-            return ApiResult::Error(ErrorResponse::new(
-                error_codes::INVALID_REQUEST,
-                "level must be one of entity, file".to_string(),
-            ));
-        }
-    };
+    let file_level = params.level == GraphLevel::File;
     match graph::cycles(&state, project_id, file_level, params.limit).await {
         Ok(report) => ApiResult::Success(GraphCyclesResponse {
-            success: true,
-            relation_epoch: report.stamp.relation_epoch,
-            level,
+            relation: report.stamp.meta(),
+            level: params.level,
             cycles: report
                 .cycles
                 .into_iter()
                 .map(|members| GraphCycle { members })
                 .collect(),
-            returned_cycles: report.returned_cycles,
-            truncated: report.truncated,
-            relation_info: report.stamp.stale,
+            page: PageMeta {
+                total: None,
+                returned: report.returned_cycles,
+                truncated: report.truncated,
+            },
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }
@@ -166,7 +152,7 @@ pub async fn handle_graph_structural(
 ) -> ApiResult<GraphStructuralResponse> {
     use cce_orchestrator::query::{StructuralDirection, StructuralKind};
 
-    let Some(kind) = StructuralKind::parse(&params.kind) else {
+    let Some(kind) = StructuralKind::parse(params.kind.as_str()) else {
         return ApiResult::Error(ErrorResponse::new(
             error_codes::INVALID_REQUEST,
             format!(
@@ -176,13 +162,13 @@ pub async fn handle_graph_structural(
             ),
         ));
     };
-    let (direction, direction_label) = match params.direction.trim().to_ascii_lowercase().as_str() {
-        "out" => (StructuralDirection::Outgoing, "out"),
-        "in" => (StructuralDirection::Incoming, "in"),
-        other => {
+    let direction = match params.direction {
+        GraphDirection::Out => StructuralDirection::Outgoing,
+        GraphDirection::In => StructuralDirection::Incoming,
+        GraphDirection::Both => {
             return ApiResult::Error(ErrorResponse::new(
                 error_codes::INVALID_REQUEST,
-                format!("direction must be out or in, got '{other}'"),
+                "direction must be out or in".to_string(),
             ));
         }
     };
@@ -197,10 +183,9 @@ pub async fn handle_graph_structural(
     .await
     {
         Ok(view) => ApiResult::Success(GraphStructuralResponse {
-            success: true,
-            relation_epoch: view.stamp.relation_epoch,
-            kind: kind.label().to_string(),
-            direction: direction_label.to_string(),
+            relation: view.stamp.meta(),
+            kind: params.kind,
+            direction: params.direction,
             relations: view
                 .relations
                 .into_iter()
@@ -214,7 +199,6 @@ pub async fn handle_graph_structural(
                 .collect(),
             total_relations: view.total_relations,
             truncated: view.truncated,
-            relation_info: view.stamp.stale,
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }
@@ -242,8 +226,7 @@ pub async fn handle_graph_module(
 ) -> ApiResult<GraphModuleResponse> {
     match graph::module(&state, project_id, &params.file).await {
         Ok(module) => ApiResult::Success(GraphModuleResponse {
-            success: true,
-            relation_epoch: module.stamp.relation_epoch,
+            relation: module.stamp.meta(),
             file: module.file,
             exports: module.exports,
             caller_files: module.caller_files,
@@ -257,7 +240,6 @@ pub async fn handle_graph_module(
                     domain: relation.domain,
                 })
                 .collect(),
-            relation_info: module.stamp.stale,
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }

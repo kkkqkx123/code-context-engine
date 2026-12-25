@@ -5,8 +5,8 @@
 //! server and performs the lifecycle calls the projects panel triggers.
 
 use cce_api::models::{
-    CreateProjectRequest, ProjectConfig, ProjectConfigGetResponse, ProjectConfigReloadResponse,
-    ProjectDeleteResponse, ProjectIndexResponse, ProjectListResponse, UpdateProjectRequest,
+    CreateProjectRequest, IndexResponse, ProjectConfig, ProjectConfigGetResponse,
+    ProjectConfigReloadResponse, ProjectDeleteResponse, ProjectListResponse, UpdateProjectRequest,
 };
 use cce_client::{Client, ClientError};
 use gpui_kit::{App, AsyncApp, Task};
@@ -15,21 +15,13 @@ use crate::connection::ClientStore;
 use crate::runtime;
 use crate::state::{AppState, ProjectEntry};
 
-/// Wire id of a project is a string, while every project-scoped call takes an
-/// integer. Entries that cannot be parsed are dropped instead of being passed
-/// on as a zero id.
+/// Scope entry of one registered project.
 pub fn entry(project: &ProjectConfig) -> Option<ProjectEntry> {
-    match project.id.parse::<i64>() {
-        Ok(id) => Some(ProjectEntry {
-            id,
-            name: project.name.clone().into(),
-            root_path: project.root_path.clone().into(),
-        }),
-        Err(err) => {
-            log::warn!("ignoring project {} with unusable id: {err}", project.name);
-            None
-        }
-    }
+    Some(ProjectEntry {
+        id: project.project_id,
+        name: project.name.clone().into(),
+        root_path: project.root_path.clone().into(),
+    })
 }
 
 pub fn list(cx: &App, client: Client) -> Task<Result<ProjectListResponse, ClientError>> {
@@ -72,7 +64,7 @@ pub fn index(
     cx: &App,
     client: Client,
     project_id: i64,
-) -> Task<Result<ProjectIndexResponse, ClientError>> {
+) -> Task<Result<IndexResponse, ClientError>> {
     runtime::spawn(cx, async move { client.index_project(project_id).await })
 }
 
@@ -120,9 +112,9 @@ pub fn refresh_scope(cx: &mut App) {
 mod tests {
     use super::*;
 
-    fn config(id: &str, name: &str) -> ProjectConfig {
+    fn config(id: i64, name: &str) -> ProjectConfig {
         ProjectConfig {
-            id: id.to_string(),
+            project_id: id,
             name: name.to_string(),
             root_path: format!("/src/{name}"),
             extensions: Vec::new(),
@@ -136,13 +128,8 @@ mod tests {
 
     #[test]
     fn numeric_ids_become_scope_entries() {
-        let entry = entry(&config("42", "kernel")).expect("entry");
+        let entry = entry(&config(42, "kernel")).expect("entry");
         assert_eq!(entry.id, 42);
         assert_eq!(entry.root_path, gpui_kit::SharedString::from("/src/kernel"));
-    }
-
-    #[test]
-    fn unusable_ids_are_dropped() {
-        assert!(entry(&config("not-a-number", "broken")).is_none());
     }
 }

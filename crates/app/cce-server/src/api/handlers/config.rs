@@ -47,7 +47,6 @@ pub async fn handle_config_reload(
     let Some(project_id) = query.project_id else {
         return match config::reload_global(&state).await {
             Ok(version) => ApiResult::Success(ConfigReloadResponse {
-                success: true,
                 message: format!(
                     "Global configuration reloaded (version {version}); project caches invalidated by global version"
                 ),
@@ -62,7 +61,6 @@ pub async fn handle_config_reload(
 
     match config::reload_project(&state, project_id).await {
         Ok(()) => ApiResult::Success(ConfigReloadResponse {
-            success: true,
             message: format!("Configuration reloaded for project {project_id}"),
         }),
         Err(error) => ApiResult::Error(ErrorResponse::with_details(

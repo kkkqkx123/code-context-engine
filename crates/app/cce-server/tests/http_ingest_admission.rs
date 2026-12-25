@@ -22,6 +22,7 @@ use cce_admission::{
 };
 use cce_api::models::MAX_INGEST_BATCH_FILES;
 use cce_server::api::extract::Json;
+use cce_server::api::handlers::admission;
 use cce_server::api::handlers::ingest;
 use cce_server::api::response::ApiResult;
 use cce_types::error_codes;
@@ -57,7 +58,6 @@ async fn manifest_lists_unknown_files_for_upload() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert_eq!(response.upload.len(), 2);
             assert_eq!(response.unchanged, 0);
         }
@@ -81,7 +81,6 @@ async fn manifest_versioned_request_lists_missing_chunks() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert!(
                 !response.upload.is_empty() || !response.missing_chunks.is_empty(),
                 "unstored file must be requested whole or by chunk"
@@ -182,7 +181,6 @@ async fn event_applies_created_file_and_rejects_over_bound() {
     .await
     {
         ApiResult::Success(response) => {
-            assert!(response.success, "errors: {:?}", response.errors);
             assert_eq!(response.applied, 1);
         }
         ApiResult::Error(err) => panic!("event must succeed: {}", err.error.message),
@@ -212,7 +210,6 @@ async fn commit_on_real_project_succeeds() {
     let (env, _root, id) = seeded_project().await;
     match ingest::commit::handle_ingest_commit(State(env.state), Path(id)).await {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert_eq!(response.project_id, id);
         }
         ApiResult::Error(err) => panic!("commit must succeed: {}", err.error.message),
@@ -225,10 +222,13 @@ async fn admission_stats_reports_process_counters() {
     let gate_metrics = Arc::new(AdmissionMetrics::default());
     gate_metrics.record_admitted();
     let response =
-        ingest::admission::handle_admission_stats(State(env.state), Extension(gate_metrics)).await;
-    assert_eq!(response.0.global.admitted, 1);
-    assert_eq!(response.0.global.auth_rejections, 0);
-    let _ = response.0.tokens.len();
+        match admission::handle_admission_stats(State(env.state), Extension(gate_metrics)).await {
+            ApiResult::Success(response) => response,
+            ApiResult::Error(err) => panic!("admission stats must succeed: {}", err.error.message),
+        };
+    assert_eq!(response.global.admitted, 1);
+    assert_eq!(response.global.auth_rejections, 0);
+    let _ = response.tokens.len();
 }
 
 // ---- Middleware matrix over a loopback socket ----

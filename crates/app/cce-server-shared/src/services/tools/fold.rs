@@ -14,7 +14,7 @@ pub struct FoldSpec {
     pub language: Option<String>,
     pub file_name: Option<String>,
     pub max_tokens: Option<usize>,
-    pub mode: Option<String>,
+    pub mode: Option<cce_api::models::FoldMode>,
 }
 
 /// One batch fold entry.
@@ -25,7 +25,7 @@ pub struct FoldBatchItemSpec {
     pub language: Option<String>,
     pub file_name: Option<String>,
     pub max_tokens: Option<usize>,
-    pub mode: Option<String>,
+    pub mode: Option<cce_api::models::FoldMode>,
 }
 
 /// Batch fold request with global defaults.
@@ -34,7 +34,7 @@ pub struct FoldBatchSpec {
     pub items: Vec<FoldBatchItemSpec>,
     pub language: Option<String>,
     pub max_tokens: Option<usize>,
-    pub mode: Option<String>,
+    pub mode: Option<cce_api::models::FoldMode>,
     pub max_concurrency: Option<usize>,
 }
 
@@ -42,25 +42,19 @@ pub(crate) fn resolve_language(name: Option<&str>) -> Option<Language> {
     name.and_then(Language::from_name)
 }
 
-/// Parse a caller-supplied fold mode strictly. Unknown values are errors
-/// rather than silently folding in detailed mode.
+/// Map the wire fold mode onto the engine mode. The wire type is an enum,
+/// so unknown labels are rejected during decoding, never here.
 pub(crate) fn parse_fold_mode(
-    mode: Option<&str>,
+    mode: Option<cce_api::models::FoldMode>,
 ) -> Result<Option<FileFoldMode>, ToolsServiceError> {
-    let Some(raw) = mode else {
-        return Ok(None);
-    };
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "detailed" => Ok(Some(FileFoldMode::Detailed)),
-        "minimal" => Ok(Some(FileFoldMode::Minimal)),
-        _ => Err(ToolsServiceError::InvalidInput(format!(
-            "unknown fold mode '{raw}'; valid modes: detailed, minimal"
-        ))),
-    }
+    Ok(mode.map(|mode| match mode {
+        cce_api::models::FoldMode::Detailed => FileFoldMode::Detailed,
+        cce_api::models::FoldMode::Minimal => FileFoldMode::Minimal,
+    }))
 }
 
 pub(crate) fn fold_request(spec: FoldSpec) -> Result<FileFoldRequest, ToolsServiceError> {
-    let mode = parse_fold_mode(spec.mode.as_deref())?;
+    let mode = parse_fold_mode(spec.mode)?;
     let mut request = FileFoldRequest::new(spec.text);
     if let Some(language) = resolve_language(spec.language.as_deref()) {
         request = request.with_language(language);
@@ -95,9 +89,9 @@ pub fn fold_batch(spec: FoldBatchSpec) -> Result<FileFoldBatchResponse, ToolsSer
     }
     // Validate top-level and per-item modes before building entries so invalid
     // modes fail the request instead of falling back to detailed folding.
-    parse_fold_mode(spec.mode.as_deref())?;
+    parse_fold_mode(spec.mode)?;
     for item in &spec.items {
-        parse_fold_mode(item.mode.as_deref())?;
+        parse_fold_mode(item.mode)?;
     }
     let mut entries = Vec::with_capacity(spec.items.len());
     for item in spec.items {
@@ -113,7 +107,7 @@ pub fn fold_batch(spec: FoldBatchSpec) -> Result<FileFoldBatchResponse, ToolsSer
         if let Some(max_tokens) = item.max_tokens.or(spec.max_tokens) {
             entry = entry.with_max_tokens(max_tokens);
         }
-        if let Some(mode) = parse_fold_mode(item.mode.as_deref().or(spec.mode.as_deref()))? {
+        if let Some(mode) = parse_fold_mode(item.mode.or(spec.mode))? {
             entry = entry.with_mode(mode);
         }
         entries.push(entry);

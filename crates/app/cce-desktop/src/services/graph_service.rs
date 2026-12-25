@@ -1,9 +1,9 @@
 //! Relation-graph commands for the graph panel.
 //!
 //! Each command binds one operation family: the panel only supplies the seed,
-//! the depth and the page size. External endpoints stay included, matching the
-//! contract default, so an exploration does not silently hide cross-project
-//! edges the server would have returned.
+//! the depth and the page size. External endpoints are included explicitly
+//! by the panel, so an exploration does not silently hide cross-project
+//! edges; every other caller gets the contract default (excluded).
 
 use cce_api::models::{
     ComponentsQuery, CyclesQuery, EgoQuery, EntityImpactQuery, ExportQuery,
@@ -47,11 +47,11 @@ pub fn ego(
         let query = EgoQuery {
             entity_id,
             depth,
-            direction,
+            direction: cce_api::models::GraphDirection::parse(&direction).unwrap_or_default(),
             offset: 0,
             limit,
-            domains: String::new(),
-            relation_types: String::new(),
+            domains: Vec::new(),
+            relation_types: Vec::new(),
             include_external: true,
         };
         client.graph_ego(project_id, &query).await
@@ -71,8 +71,8 @@ pub fn path(
             start,
             end,
             max_depth,
-            domains: String::new(),
-            relation_types: String::new(),
+            domains: Vec::new(),
+            relation_types: Vec::new(),
             include_external: true,
         };
         client.graph_path(project_id, &query).await
@@ -89,11 +89,11 @@ pub fn subgraph(
 ) -> Task<Result<GraphSubgraphResponse, ClientError>> {
     runtime::spawn(cx, async move {
         let query = SubgraphQuery {
-            ids: ids.join(","),
+            ids,
             offset: 0,
             limit,
-            domains: String::new(),
-            relation_types: String::new(),
+            domains: Vec::new(),
+            relation_types: Vec::new(),
             include_external: true,
         };
         client.graph_subgraph(project_id, &query).await
@@ -110,8 +110,8 @@ pub fn components(
         let query = ComponentsQuery {
             offset: 0,
             limit,
-            domains: String::new(),
-            relation_types: String::new(),
+            domains: Vec::new(),
+            relation_types: Vec::new(),
             include_external: true,
         };
         client.graph_components(project_id, &query).await
@@ -128,8 +128,8 @@ pub fn export(
         let query = ExportQuery {
             limit,
             offset: 0,
-            domains: String::new(),
-            relation_types: String::new(),
+            domains: Vec::new(),
+            relation_types: Vec::new(),
             include_external: true,
         };
         client.graph_export(project_id, &query).await
@@ -162,7 +162,7 @@ pub fn entity_impact(
                 &EntityImpactQuery {
                     entity_id,
                     max_depth,
-                    scope: "entity".to_string(),
+                    scope: cce_api::models::GraphLevel::Entity,
                 },
             )
             .await
@@ -177,7 +177,10 @@ pub fn cycles(
     limit: usize,
 ) -> Task<Result<GraphCyclesResponse, ClientError>> {
     runtime::spawn(cx, async move {
-        let query = CyclesQuery { level, limit };
+        let query = CyclesQuery {
+            level: cce_api::models::GraphLevel::parse(&level).unwrap_or_default(),
+            limit,
+        };
         client.graph_cycles(project_id, &query).await
     })
 }
@@ -192,8 +195,9 @@ pub fn structural(
     runtime::spawn(cx, async move {
         let query = StructuralQuery {
             entity_id,
-            kind,
-            direction: "out".to_string(),
+            kind: cce_api::models::StructuralKind::parse(&kind)
+                .unwrap_or(cce_api::models::StructuralKind::TraitBound),
+            direction: cce_api::models::GraphDirection::Out,
             limit: 200,
         };
         client.graph_structural(project_id, &query).await

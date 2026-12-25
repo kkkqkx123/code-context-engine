@@ -40,9 +40,8 @@ pub struct HomeView {
 impl HomeView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale = locale(cx);
-        let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("home.searchPlaceholder", locale))
-        });
+        let query = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t("home.searchPlaceholder", locale)));
         Self {
             query,
             history: history::entries(HistoryKind::Search, cx),
@@ -86,12 +85,8 @@ impl HomeView {
         let project_count = state.projects().len();
         let status = match state.status {
             crate::state::ConnectionStatus::Connected => t("home.ok", locale).to_string(),
-            crate::state::ConnectionStatus::Unhealthy => {
-                t("home.degraded", locale).to_string()
-            }
-            crate::state::ConnectionStatus::Connecting => {
-                t("home.connecting", locale).to_string()
-            }
+            crate::state::ConnectionStatus::Unhealthy => t("home.degraded", locale).to_string(),
+            crate::state::ConnectionStatus::Connecting => t("home.connecting", locale).to_string(),
             crate::state::ConnectionStatus::Disconnected => t("home.down", locale).to_string(),
         };
         surface(cx)

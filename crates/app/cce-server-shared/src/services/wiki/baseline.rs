@@ -118,14 +118,12 @@ pub async fn diff(
         .await;
     }
     Ok(WikiDiffResponse {
-        success: true,
-        relation_epoch: stamp.relation_epoch,
+        relation: stamp.meta(),
         changes,
         affected_files: affected.into_iter().collect(),
         affected_modules: affected_modules.into_iter().collect(),
         baseline_data_epoch: baseline_document.data_epoch,
         baseline_relation_epoch: baseline_document.relation_epoch,
-        relation_info: stamp.stale,
     })
 }
 

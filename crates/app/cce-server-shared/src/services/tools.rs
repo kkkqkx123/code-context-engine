@@ -23,6 +23,9 @@ pub use error::{ToolAnswer, ToolFailure, ToolsServiceError};
 pub use file_io::{ReadFileView, read_file};
 pub use fold::{FoldBatchItemSpec, FoldBatchSpec, FoldSpec, fold, fold_batch};
 pub use keyword::{KeywordOperator, KeywordSpec, keyword_search};
-pub use navigate::{find_references, get_symbols, goto_definition};
+pub use navigate::{
+    file_outline, find_references, get_symbols, goto_definition, symbol_info_to_wire,
+    symbol_kind_wire_name,
+};
 pub use parse::{ParsedEntityView, ParsedFileView, ParsedRelationView, parse_file};
 pub use summarize::{SummaryItem, SummaryOutcome, SummarySpec, summarize};

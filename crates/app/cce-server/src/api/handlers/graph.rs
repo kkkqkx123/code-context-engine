@@ -33,23 +33,23 @@ use cce_api::models::{ErrorResponse, GraphEdge, GraphNode};
 use cce_server_shared::services::graph::{GraphFilterSpec, GraphPageSpec};
 use cce_types::error_codes;
 
-/// Translate the comma-separated wire filters into a filter spec.
-fn parse_comma_list(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(|part| part.to_lowercase())
+/// Normalize a repeated wire list parameter into a filter spec list.
+fn normalize_list(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty())
         .collect()
 }
 
 fn parse_graph_filter(
-    domains: &str,
-    relation_types: &str,
+    domains: &[String],
+    relation_types: &[String],
     include_external: bool,
 ) -> GraphFilterSpec {
     GraphFilterSpec {
-        domains: parse_comma_list(domains),
-        relation_types: parse_comma_list(relation_types),
+        domains: normalize_list(domains),
+        relation_types: normalize_list(relation_types),
         include_external,
     }
 }

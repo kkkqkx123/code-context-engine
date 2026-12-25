@@ -18,14 +18,15 @@ pub const ID_PLACEHOLDER: &str = "{id}";
 /// File path placeholder used by storage templates.
 pub const FILE_PATH_PLACEHOLDER: &str = "{path}";
 
-pub const INDEX: &str = "/api/index";
-pub const INDEX_INCREMENTAL: &str = "/api/index/incremental";
-pub const PARSE: &str = "/api/parse";
-pub const SUMMARY: &str = "/api/summary";
-pub const INDEX_FILE_TEMPLATE: &str = "/api/index/file/{path}";
-pub const INDEX_ENTITY_TEMPLATE: &str = "/api/index/entity/{id}";
-pub const INDEX_BATCH: &str = "/api/index/batch";
-pub const INDEX_STATS: &str = "/api/index/stats";
+pub const PARSE: &str = "/api/tools/parse";
+pub const SUMMARY: &str = "/api/tools/summary";
+pub const PROJECT_INDEX_INCREMENTAL_TEMPLATE: &str = "/api/project/{project_id}/index/incremental";
+pub const PROJECT_INDEX_FILE_TEMPLATE: &str = "/api/project/{project_id}/index/file/{path}";
+pub const PROJECT_INDEX_ENTITY_TEMPLATE: &str = "/api/project/{project_id}/index/entity/{id}";
+pub const PROJECT_INDEX_BATCH_TEMPLATE: &str = "/api/project/{project_id}/index/batch";
+pub const PROJECT_INDEX_STATS_TEMPLATE: &str = "/api/project/{project_id}/index/stats";
+pub const PROJECT_FILE_CONTENT_TEMPLATE: &str = "/api/project/{project_id}/file/content";
+pub const PROJECT_FILE_OUTLINE_TEMPLATE: &str = "/api/project/{project_id}/file/outline";
 pub const STORAGE_STATUS: &str = "/api/storage/status";
 
 pub const LOGS: &str = "/api/logs";
@@ -102,7 +103,9 @@ pub const QDRANT_PROCESS_RESTART: &str = "/api/qdrant/process/restart";
 
 pub const SEARCH: &str = "/api/search";
 pub const SEARCH_AGGREGATED: &str = "/api/search/aggregated";
-pub const ENTITY_SEARCH: &str = "/api/entities/search";
+pub const SEARCH_KEYWORD: &str = "/api/search/keyword";
+pub const SEARCH_FILES: &str = "/api/search/files";
+pub const ENTITY_SEARCH: &str = "/api/search/entities";
 
 pub const WIKI_CONTEXT_TEMPLATE: &str = "/api/project/{project_id}/wiki/context";
 pub const WIKI_DIFF_TEMPLATE: &str = "/api/project/{project_id}/wiki/diff";
@@ -113,7 +116,6 @@ pub const TOOLS_DIAGNOSE: &str = "/api/tools/diagnose";
 pub const TOOLS_FOLD: &str = "/api/tools/fold";
 
 pub const TOOLS_FOLD_BATCH: &str = "/api/tools/fold/batch";
-pub const TOOLS_KEYWORD_SEARCH: &str = "/api/tools/keyword-search";
 pub const TOOLS_SYMBOLS: &str = "/api/tools/symbols";
 pub const TOOLS_REFERENCES: &str = "/api/tools/references";
 pub const TOOLS_DEFINITION: &str = "/api/tools/definition";
@@ -177,9 +179,10 @@ mod tests {
     #[test]
     fn static_paths_have_no_placeholders() {
         let statics = [
-            INDEX,
             SEARCH,
             SEARCH_AGGREGATED,
+            SEARCH_KEYWORD,
+            SEARCH_FILES,
             ENTITY_SEARCH,
             TOOLS_FOLD,
             TOOLS_FOLD_BATCH,
@@ -208,12 +211,8 @@ mod tests {
     #[test]
     fn all_static_paths_are_unique() {
         let all = [
-            INDEX,
-            INDEX_INCREMENTAL,
             PARSE,
             SUMMARY,
-            INDEX_BATCH,
-            INDEX_STATS,
             STORAGE_STATUS,
             LOGS,
             LOGS_FILES,
@@ -236,13 +235,14 @@ mod tests {
             QDRANT_PROCESS_RESTART,
             SEARCH,
             SEARCH_AGGREGATED,
+            SEARCH_KEYWORD,
+            SEARCH_FILES,
             ENTITY_SEARCH,
             TOOLS_COMPRESS,
             TOOLS_COMPRESS_BATCH,
             TOOLS_DIAGNOSE,
             TOOLS_FOLD,
             TOOLS_FOLD_BATCH,
-            TOOLS_KEYWORD_SEARCH,
             TOOLS_SYMBOLS,
             TOOLS_REFERENCES,
             TOOLS_DEFINITION,

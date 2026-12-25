@@ -80,16 +80,16 @@ async fn project_crud_roundtrip() {
         ApiResult::Success(detail) => detail,
         ApiResult::Error(err) => panic!("create must succeed: {}", err.error.message),
     };
-    let id: i64 = created.project.id.parse().expect("project id is numeric");
+    let id: i64 = created.project.project_id;
 
     match project::query::handle_get_project(State(env.state.clone()), Path(id)).await {
-        ApiResult::Success(detail) => assert_eq!(detail.project.id, id.to_string()),
+        ApiResult::Success(detail) => assert_eq!(detail.project.project_id, id),
         ApiResult::Error(err) => panic!("get must succeed: {}", err.error.message),
     }
 
     match project::query::handle_list_projects(State(env.state.clone())).await {
         ApiResult::Success(list) => {
-            assert!(list.projects.iter().any(|p| p.id == id.to_string()));
+            assert!(list.projects.iter().any(|p| p.project_id == id));
         }
         ApiResult::Error(err) => panic!("list must succeed: {}", err.error.message),
     }
@@ -149,7 +149,6 @@ async fn watch_status_unknown_project_returns_inactive_default() {
     let env = test_env().await;
     match watch::handle_watch_status(State(env.state), Path(999_199)).await {
         ApiResult::Success(response) => {
-            assert!(response.success);
             assert!(!response.status.active);
         }
         ApiResult::Error(err) => panic!("unknown watch status must default: {}", err.error.message),
@@ -189,7 +188,7 @@ async fn config_reload_requires_project_id_and_accepts_real_project() {
     )
     .await
     {
-        ApiResult::Success(response) => assert!(response.success),
+        ApiResult::Success(_) => {}
         ApiResult::Error(err) => panic!("reload must succeed: {}", err.error.message),
     }
 }

@@ -4,10 +4,10 @@ use clap::Subcommand;
 
 use anyhow::Result;
 
-use crate::error::fail;
+use crate::error::fail_input;
 use crate::output::{print_output, print_success, truncate};
 use cce_api::models::{
-    CallChainDirectionParams, CallPathQuery, DirectCallsQueryParams, EntitySearchRequest,
+    CallChainDirection, CallPathQuery, EntityRelationQuery, EntitySearchRequest,
 };
 use cce_client::Client;
 
@@ -90,6 +90,7 @@ pub async fn execute_with_client(
                 domains: domains.clone(),
                 include_external: *include_external,
             };
+            let direction = parse_direction(direction)?;
             get_call_chain(client, *project_id, id, direction, &filter, verbose).await
         }
         EntityCommands::CallPath {
@@ -142,30 +143,66 @@ struct EntitySearchParams<'a> {
     kind: &'a Option<String>,
 }
 
-/// Wire parameters of the callee/caller queries.
-fn direct_calls_params(filter: &RelationFilterArgs) -> DirectCallsQueryParams {
-    DirectCallsQueryParams {
-        offset: filter.offset,
-        limit: filter.limit,
-        exclude_tests: filter.exclude_tests,
-        directory_prefix: filter.directory_prefix.clone(),
-        excluded_files: filter.excluded_files.clone(),
-        domains: filter.domains.clone(),
-        include_external: filter.include_external.unwrap_or(false),
+fn parse_direction(raw: &str) -> Result<CallChainDirection> {
+    match raw {
+        "out" => Ok(CallChainDirection::Out),
+        "in" => Ok(CallChainDirection::In),
+        other => Err(fail_input(format!(
+            "direction must be 'out' (callees) or 'in' (callers), got '{other}'"
+        ))),
     }
 }
 
-/// Wire parameters of the directional call-chain query.
-fn direction_params(filter: &RelationFilterArgs, direction: &str) -> CallChainDirectionParams {
-    CallChainDirectionParams {
-        direction: direction.to_string(),
+/// Resolve the entity-search project locally: an explicit id wins,
+/// otherwise the root path is matched against the registered projects.
+async fn resolve_search_project(
+    client: &Client,
+    project_id: Option<i64>,
+    project_path: &Option<String>,
+) -> Result<i64> {
+    if let Some(id) = project_id.filter(|id| *id > 0) {
+        return Ok(id);
+    }
+    if let Some(path) = project_path {
+        let projects = client.list_projects().await?;
+        if let Some(found) = projects.projects.iter().find(|p| &p.root_path == path) {
+            return Ok(found.project_id);
+        }
+        return Err(fail_input(format!(
+            "no registered project with root path '{path}'"
+        )));
+    }
+    Err(fail_input(
+        "entity search requires --project-id or --project-path",
+    ))
+}
+
+fn split_cli_list(raw: &Option<String>) -> Vec<String> {
+    raw.as_ref()
+        .map(|value| {
+            value
+                .split(',')
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Wire parameters shared by the callee/caller listings and call chain.
+fn relation_params(
+    filter: &RelationFilterArgs,
+    direction: CallChainDirection,
+) -> EntityRelationQuery {
+    EntityRelationQuery {
+        direction,
         max_depth: filter.max_depth,
-        offset: filter.offset,
+        offset: filter.offset.unwrap_or(0),
         limit: filter.limit,
-        exclude_tests: filter.exclude_tests,
+        exclude_tests: filter.exclude_tests.unwrap_or(false),
         directory_prefix: filter.directory_prefix.clone(),
-        excluded_files: filter.excluded_files.clone(),
-        domains: filter.domains.clone(),
+        excluded_files: split_cli_list(&filter.excluded_files),
+        domains: split_cli_list(&filter.domains),
         include_external: filter.include_external.unwrap_or(false),
     }
 }
@@ -182,7 +219,7 @@ async fn get_function(
 
     let response = client.function_detail(project_id, function_id).await?;
 
-    if response.success {
+    {
         let func = &response.function;
         print_success(&format!("Function: {}", func.name));
         println!();
@@ -194,8 +231,6 @@ async fn get_function(
         if let Some(ref doc) = func.doc_comment {
             println!("  Doc comment:  {}", truncate(doc, 80));
         }
-    } else {
-        return Err(fail("Failed to get function"));
     }
 
     Ok(())
@@ -213,13 +248,18 @@ async fn get_function_calls(
     }
 
     let response = client
-        .function_calls(project_id, function_id, &direct_calls_params(filter))
+        .function_calls(
+            project_id,
+            function_id,
+            &relation_params(filter, CallChainDirection::Out),
+        )
         .await?;
 
-    if response.success {
+    {
         print_success(&format!(
             "Function {} calls {} functions",
-            response.function_name, response.total_callees
+            response.function_name,
+            response.page.total.unwrap_or(response.callees.len())
         ));
         println!();
 
@@ -235,8 +275,6 @@ async fn get_function_calls(
                 );
             }
         }
-    } else {
-        return Err(fail("Failed to get function calls"));
     }
 
     Ok(())
@@ -254,13 +292,18 @@ async fn get_function_callers(
     }
 
     let response = client
-        .function_callers(project_id, function_id, &direct_calls_params(filter))
+        .function_callers(
+            project_id,
+            function_id,
+            &relation_params(filter, CallChainDirection::In),
+        )
         .await?;
 
-    if response.success {
+    {
         print_success(&format!(
             "Function {} is called by {} functions",
-            response.function_name, response.total_callers
+            response.function_name,
+            response.page.total.unwrap_or(response.callers.len())
         ));
         println!();
 
@@ -276,8 +319,6 @@ async fn get_function_callers(
                 );
             }
         }
-    } else {
-        return Err(fail("Failed to get function callers"));
     }
 
     Ok(())
@@ -287,7 +328,7 @@ async fn get_call_chain(
     client: &Client,
     project_id: i64,
     function_id: &str,
-    direction: &str,
+    direction: CallChainDirection,
     filter: &RelationFilterArgs,
     verbose: bool,
 ) -> Result<()> {
@@ -299,14 +340,10 @@ async fn get_call_chain(
     }
 
     let response = client
-        .call_chain(
-            project_id,
-            function_id,
-            &direction_params(filter, direction),
-        )
+        .call_chain(project_id, function_id, &relation_params(filter, direction))
         .await?;
 
-    if response.success {
+    {
         print_success(&format!(
             "Call chain for {} ({}):",
             response.function_name, response.direction
@@ -331,8 +368,6 @@ async fn get_call_chain(
                 );
             }
         }
-    } else {
-        return Err(fail("Failed to get call chain"));
     }
 
     Ok(())
@@ -360,7 +395,7 @@ async fn get_call_path(
     };
     let response = client.call_path(project_id, &query).await?;
 
-    if response.success {
+    {
         if response.path_found {
             print_success(&format!(
                 "Path found from {} to {} (length: {})",
@@ -379,8 +414,6 @@ async fn get_call_path(
         } else {
             println!("No path found between {} and {}", from, to);
         }
-    } else {
-        return Err(fail("Failed to find call path"));
     }
 
     Ok(())
@@ -398,7 +431,7 @@ async fn get_class_inheritance(
 
     let response = client.class_inheritance(project_id, class_id).await?;
 
-    if response.success {
+    {
         print_success(&format!("Class: {}", response.class_name));
         println!();
 
@@ -429,8 +462,6 @@ async fn get_class_inheritance(
         if response.base_classes.is_empty() && response.derived_classes.is_empty() {
             println!("No inheritance relationships found");
         }
-    } else {
-        return Err(fail("Failed to get class inheritance"));
     }
 
     Ok(())
@@ -448,7 +479,7 @@ async fn get_class_implementations(
 
     let response = client.class_implementations(project_id, class_id).await?;
 
-    if response.success {
+    {
         print_success(&format!("Class: {}", response.class_name));
         println!();
 
@@ -477,8 +508,6 @@ async fn get_class_implementations(
         if response.implemented_interfaces.is_empty() && response.implementing_classes.is_empty() {
             println!("No implementation relationships found");
         }
-    } else {
-        return Err(fail("Failed to get class implementations"));
     }
 
     Ok(())
@@ -490,12 +519,17 @@ async fn search_entities(
     verbose: bool,
     format: crate::cli::OutputFormat,
 ) -> Result<()> {
+    let project_id =
+        resolve_search_project(client, search.project_id, &search.project_path).await?;
     let request = EntitySearchRequest {
         query: search.query.to_string(),
-        project_id: search.project_id,
-        project_path: search.project_path.clone(),
+        project_id,
         limit: search.limit,
-        kind_filter: search.kind.clone(),
+        kinds: search
+            .kind
+            .as_ref()
+            .map(|kind| vec![kind.clone()])
+            .unwrap_or_default(),
     };
 
     if verbose {
@@ -506,20 +540,19 @@ async fn search_entities(
 
     if matches!(format, crate::cli::OutputFormat::Json) {
         print_output(format, &response);
-    } else if response.success {
-        print_success(&format!("Found {} entities", response.returned));
+    } else {
+        print_success(&format!("Found {} entities", response.page.returned));
         println!();
 
         if response.items.is_empty() {
             println!("No results found");
         } else {
             for (i, item) in response.items.iter().enumerate() {
-                let file_info =
-                    if let (Some(start), Some(end)) = (item.span_start_row, item.span_end_row) {
-                        format!(" L{}-L{}", start, end)
-                    } else {
-                        String::new()
-                    };
+                let file_info = if let (Some(start), Some(end)) = (item.start_line, item.end_line) {
+                    format!(" L{}-L{}", start, end)
+                } else {
+                    String::new()
+                };
 
                 let sig = item
                     .signature
@@ -540,8 +573,6 @@ async fn search_entities(
 
         println!();
         println!("  Elapsed: {}ms", response.elapsed_ms);
-    } else {
-        return Err(fail("Failed to search entities"));
     }
 
     Ok(())
@@ -641,8 +672,8 @@ pub enum EntityCommands {
         /// Function ID
         id: String,
 
-        /// Direction: forward (callees) or backward (callers)
-        #[arg(short, long, default_value = "forward")]
+        /// Direction: out (callees) or in (callers)
+        #[arg(short, long, default_value = "out")]
         direction: String,
 
         /// Maximum traversal depth

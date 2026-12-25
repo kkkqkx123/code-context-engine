@@ -5,16 +5,18 @@
 
 use std::time::Instant;
 
-use cce_api::models::{AggregatedSearchRequest, SearchRequest, SearchResponse, SubQueryRequest};
+use cce_api::models::{
+    AggregatedSearchRequest, PageMeta, SearchRelationStamp, SearchRequest, SearchResponse,
+    SubQueryRequest,
+};
 
 use super::service::SearchService;
 use super::specs::{
     AggregatedQuerySpec, SearchOutcome, SearchServiceError, SharedQueryFields, SingleQuerySpec,
     SubQuerySpec,
 };
-use crate::services::project;
 
-pub(crate) const MAX_SEARCH_LIMIT: usize = 100;
+pub(crate) const MAX_SEARCH_LIMIT: usize = cce_api::models::MAX_SEARCH_LIMIT;
 pub(crate) const MAX_SUB_QUERIES: usize = 10;
 
 /// Validate glob patterns using one shared rule set for all transports.
@@ -79,7 +81,6 @@ fn build_shared_fields(
     exclude_categories: &[String],
     exclude_patterns: Vec<String>,
     include_patterns: Vec<String>,
-    query_intent: Option<&str>,
     expand: Option<bool>,
 ) -> Result<SharedQueryFields, SearchServiceError> {
     validate_limit(limit)?;
@@ -103,8 +104,6 @@ fn build_shared_fields(
     for raw in exclude_categories {
         parsed_exclude_categories.push(SearchService::parse_file_category(raw, "exclude")?);
     }
-    let intent = SearchService::parse_query_intent(query_intent)?;
-
     Ok(SharedQueryFields {
         limit: Some(limit),
         min_score,
@@ -116,16 +115,17 @@ fn build_shared_fields(
         exclude_categories: parsed_exclude_categories,
         exclude_patterns,
         include_patterns,
-        query_intent: intent,
+        // Intent-based fusion weighting is decided server-side from the
+        // query text; transports no longer carry an intent knob.
+        query_intent: None,
         expand: expand.unwrap_or(false),
     })
 }
 
-fn outcome_into_response(outcome: SearchOutcome, elapsed_ms: u64) -> SearchResponse {
+fn outcome_into_response(outcome: SearchOutcome, elapsed_ms: u64, limit: usize) -> SearchResponse {
+    let returned = outcome.items.len();
     SearchResponse {
-        success: true,
-        total: outcome.total,
-        returned: outcome.items.len(),
+        page: PageMeta::unknown(returned, limit),
         items: outcome.items,
         elapsed_ms,
         sources_used: outcome.sources,
@@ -135,25 +135,22 @@ fn outcome_into_response(outcome: SearchOutcome, elapsed_ms: u64) -> SearchRespo
         succeeded_sub_queries: outcome.succeeded_sub_queries,
         sub_query_cache_hits: outcome.sub_query_cache_hits,
         from_cache: outcome.from_cache,
-        relation_epoch: outcome.relation_epoch,
-        relation_stale: outcome.relation_stale,
+        relation: outcome.relation_epoch.map(|epoch| SearchRelationStamp {
+            relation_epoch: epoch,
+            relation_stale: outcome.relation_stale,
+        }),
         sub_query_stats: outcome.sub_query_stats,
-        stages: outcome.stages,
     }
 }
 
 impl<'a> SearchService<'a> {
-    async fn resolve_project(
-        &self,
-        project_id: Option<i64>,
-        project_path: Option<&str>,
-    ) -> Result<i64, SearchServiceError> {
-        project::resolve_project_id(project_id, project_path, self.state)
-            .await
-            .map_err(|error| SearchServiceError::ProjectRequest {
-                code: error.error_code(),
-                message: error.to_string(),
-            })
+    fn resolve_project(&self, project_id: i64) -> Result<i64, SearchServiceError> {
+        if project_id <= 0 {
+            return Err(SearchServiceError::InvalidInput(
+                "project_id must be positive".to_string(),
+            ));
+        }
+        Ok(project_id)
     }
 
     /// Execute one single-search wire request end to end.
@@ -178,18 +175,11 @@ impl<'a> SearchService<'a> {
             &request.exclude_categories,
             request.exclude_patterns,
             request.include_patterns,
-            request.query_intent.as_deref(),
             request.expand,
         )?;
-        let query_type = if request.query_type.trim().is_empty() {
-            "hybrid"
-        } else {
-            request.query_type.as_str()
-        };
-        let sources = SearchService::parse_search_sources(query_type, "query type")?;
-        let project_id = self
-            .resolve_project(request.project_id, request.project_path.as_deref())
-            .await?;
+        let sources = SearchService::search_sources(request.query_type);
+        let limit = request.limit;
+        let project_id = self.resolve_project(request.project_id)?;
         let spec = SingleQuerySpec {
             query: request.query,
             sources,
@@ -197,7 +187,7 @@ impl<'a> SearchService<'a> {
         };
         let outcome = self.run_single(project_id, spec).await?;
         let elapsed_ms = start.elapsed().as_millis() as u64;
-        Ok(outcome_into_response(outcome, elapsed_ms))
+        Ok(outcome_into_response(outcome, elapsed_ms, limit))
     }
 
     /// Execute one aggregated-search wire request end to end.
@@ -223,13 +213,11 @@ impl<'a> SearchService<'a> {
             &request.exclude_categories,
             request.exclude_patterns,
             request.include_patterns,
-            request.query_intent.as_deref(),
             request.expand,
         )?;
         let sub_queries = parse_sub_queries(&request.sub_queries)?;
-        let project_id = self
-            .resolve_project(request.project_id, request.project_path.as_deref())
-            .await?;
+        let limit = request.limit;
+        let project_id = self.resolve_project(request.project_id)?;
         let spec = AggregatedQuerySpec {
             query: request.query,
             sub_queries,
@@ -237,7 +225,7 @@ impl<'a> SearchService<'a> {
         };
         let outcome = self.run_aggregated(project_id, spec).await?;
         let elapsed_ms = start.elapsed().as_millis() as u64;
-        Ok(outcome_into_response(outcome, elapsed_ms))
+        Ok(outcome_into_response(outcome, elapsed_ms, limit))
     }
 }
 
@@ -249,12 +237,7 @@ fn parse_sub_queries(raw: &[SubQueryRequest]) -> Result<Vec<SubQuerySpec>, Searc
                 "Sub-query text cannot be empty".to_string(),
             ));
         }
-        let query_type = if sq.query_type.trim().is_empty() {
-            "hybrid"
-        } else {
-            sq.query_type.as_str()
-        };
-        let sources = SearchService::parse_search_sources(query_type, "query type in sub-query")?;
+        let sources = SearchService::search_sources(sq.query_type);
         if !sq.weight.is_finite() || sq.weight <= 0.0 || sq.weight > 1.0 {
             return Err(SearchServiceError::InvalidInput(format!(
                 "Invalid weight in sub-query '{}': must be finite and in (0, 1]",

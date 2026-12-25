@@ -14,7 +14,6 @@ pub struct ConfigReloadQuery {
 /// Config reload response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ConfigReloadResponse {
-    pub success: bool,
     pub message: String,
 }
 
@@ -57,6 +56,7 @@ pub struct ConfigWarningInfo {
 
 /// Request body for updating project config
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectConfigUpdateRequest {
     /// Project profile document (ProjectAppConfig as JSON). Only
     /// project-effective fields are accepted; global-only sections such as
@@ -68,7 +68,6 @@ pub struct ProjectConfigUpdateRequest {
 /// Response for updating project config
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectConfigUpdateResponse {
-    pub success: bool,
     pub hot_reload_applied: bool,
     pub message: String,
     /// Combined profile/global version after the write. Advances when either
@@ -81,7 +80,6 @@ pub struct ProjectConfigUpdateResponse {
 /// Response for reading the stored project profile
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectConfigGetResponse {
-    pub success: bool,
     pub project_id: i64,
     pub config_version: u64,
     /// Stored project profile (ProjectAppConfig as JSON), not the merged
@@ -93,7 +91,6 @@ pub struct ProjectConfigGetResponse {
 /// Response for reloading project config from file
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectConfigReloadResponse {
-    pub success: bool,
     pub message: String,
     pub project_id: i64,
     pub config_version: u64,
@@ -181,7 +178,6 @@ pub struct LlmDimensionStatus {
 /// update endpoint.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectLlmOverviewResponse {
-    pub success: bool,
     pub project_id: i64,
     pub config_version: u64,
     pub llm_enabled: bool,
@@ -214,6 +210,7 @@ pub struct ChatModelParamPatch {
 /// are accepted. Provider connection details and embedding model membership
 /// stay global and are changed through the server configuration file.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectLlmUpdateRequest {
     pub default_chat: Option<String>,
     pub default_rerank: Option<String>,
@@ -225,7 +222,6 @@ pub struct ProjectLlmUpdateRequest {
 /// Response for the typed project LLM update.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectLlmUpdateResponse {
-    pub success: bool,
     pub project_id: i64,
     pub config_version: u64,
     pub hot_reload_applied: bool,
@@ -235,6 +231,7 @@ pub struct ProjectLlmUpdateResponse {
 
 /// Connectivity probe request for a configured model.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LlmTestRequest {
     /// Service to probe: "embedding" or "chat"
     pub service: String,
@@ -246,7 +243,6 @@ pub struct LlmTestRequest {
 /// discards all transient state afterwards.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct LlmTestResponse {
-    pub success: bool,
     pub service: String,
     pub model_key: String,
     pub latency_ms: u64,

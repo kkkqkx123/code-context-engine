@@ -3,7 +3,8 @@
 use super::specs::*;
 
 use cce_api::models::{
-    ContentStateDto, EntityScoreDto, RecallPathDto, SearchResultItem, SecondaryEvidenceDto,
+    ContentStateDto, RecallPathDto, SearchChannel, SearchEntityRef, SearchResultItem,
+    SecondaryEvidenceDto,
 };
 use cce_config::modules::search::RelationAnnotationConfig;
 use cce_orchestrator::SearchResult as OrchestratorResultItem;
@@ -11,7 +12,7 @@ use cce_orchestrator::query::expansion::{ExpansionPathFilter, NeighbourResolver,
 use cce_orchestrator::query::types::{
     ContentState, DowngradeReason, ExcludableContentType, RecallPath, SearchConfig, SearchSources,
 };
-use cce_orchestrator::query::{QueryCoordinator, QueryIntent, QueryOptions, RelationSearcher};
+use cce_orchestrator::query::{QueryCoordinator, QueryOptions, RelationSearcher};
 use cce_types::FileCategory;
 
 use crate::context::SharedContext;
@@ -26,21 +27,12 @@ impl<'a> SearchService<'a> {
         Self { state }
     }
 
-    /// Parse a wire query-type label into retrieval sources.
-    ///
-    /// `scope` names the field for the error message (`query type` for
-    /// top-level queries, `query type in sub-query` for aggregated parts).
-    pub fn parse_search_sources(
-        label: &str,
-        scope: &str,
-    ) -> Result<SearchSources, SearchServiceError> {
-        match label.to_lowercase().as_str() {
-            "vector" => Ok(SearchSources::none().with_vector()),
-            "bm25" => Ok(SearchSources::none().with_bm25()),
-            "hybrid" => Ok(SearchSources::default()),
-            _ => Err(SearchServiceError::InvalidInput(format!(
-                "Invalid {scope}: {label}"
-            ))),
+    /// Map a wire search channel onto retrieval sources.
+    pub fn search_sources(channel: SearchChannel) -> SearchSources {
+        match channel {
+            SearchChannel::Vector => SearchSources::none().with_vector(),
+            SearchChannel::Bm25 => SearchSources::none().with_bm25(),
+            SearchChannel::Hybrid => SearchSources::default(),
         }
     }
 
@@ -63,24 +55,6 @@ impl<'a> SearchService<'a> {
         cce_types::FileCategory::from_name(&raw.to_lowercase()).ok_or_else(|| {
             SearchServiceError::InvalidInput(format!("Unknown {scope} category: {raw}"))
         })
-    }
-
-    /// Parse an optional query intent label. Empty means auto-detect.
-    pub fn parse_query_intent(
-        raw: Option<&str>,
-    ) -> Result<Option<QueryIntent>, SearchServiceError> {
-        match raw {
-            None | Some("") => Ok(None),
-            Some(label) => match label.to_lowercase().as_str() {
-                "semantic" => Ok(Some(QueryIntent::Semantic)),
-                "keyword" => Ok(Some(QueryIntent::Keyword)),
-                "hybrid" => Ok(Some(QueryIntent::Hybrid)),
-                "entity" => Ok(Some(QueryIntent::Entity)),
-                _ => Err(SearchServiceError::InvalidInput(format!(
-                    "Unknown query intent: {label}"
-                ))),
-            },
-        }
     }
 
     /// Run one single query end to end: options, execution, conversion.
@@ -246,20 +220,24 @@ impl<'a> SearchService<'a> {
             start_line: item.start_line,
             end_line: item.end_line,
             entity_type,
-            entity_names: if item.name.is_empty() {
-                Vec::new()
-            } else {
-                vec![item.name.clone()]
-            },
-            entity_ids: item.entity_ids.iter().map(|id| id.0 as i64).collect(),
-            stable_symbol_ids: relation_searcher
-                .map(|searcher| {
-                    item.entity_ids
+            entities: item
+                .entity_ids
+                .iter()
+                .enumerate()
+                .map(|(index, entity_id)| SearchEntityRef {
+                    stable_id: relation_searcher.map(|searcher| stable_id_of(searcher, *entity_id)),
+                    name: if index == 0 && !item.name.is_empty() {
+                        Some(item.name.clone())
+                    } else {
+                        None
+                    },
+                    score: item
+                        .entity_scores
                         .iter()
-                        .map(|id| stable_id_of(searcher, *id))
-                        .collect()
+                        .find(|entry| entry.entity_id == *entity_id)
+                        .map(|entry| entry.score),
                 })
-                .unwrap_or_default(),
+                .collect(),
             score: item.score,
             sources: item.sources,
             contributing_sub_queries: item.contributing_sub_queries,
@@ -282,14 +260,6 @@ impl<'a> SearchService<'a> {
                     start_line: evidence.start_line,
                     end_line: evidence.end_line,
                 }),
-            entity_scores: item
-                .entity_scores
-                .iter()
-                .map(|entry| EntityScoreDto {
-                    entity_id: entry.entity_id.0 as i64,
-                    score: entry.score,
-                })
-                .collect(),
         }
     }
 

@@ -340,7 +340,7 @@ pub fn project_config_from_record(record: &ProjectRecord) -> ProjectConfig {
     };
 
     ProjectConfig {
-        id: record.id.to_string(),
+        project_id: record.id,
         name: record.name.clone(),
         root_path: record.root_path.clone(),
         extensions,

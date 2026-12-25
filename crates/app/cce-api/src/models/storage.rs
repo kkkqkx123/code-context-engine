@@ -1,14 +1,13 @@
 //! Storage management models
 
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 
 use super::qdrant::QdrantProcessStatus;
 
 /// Storage status response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct StorageStatusResponse {
-    pub success: bool,
     pub status: StorageStatus,
 }
 
@@ -56,12 +55,4 @@ pub struct StorageComponentStatus {
     /// Last error message
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-}
-
-/// Storage query parameters
-#[derive(Debug, Serialize, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct StorageQuery {
-    /// Project ID for scoped storage operations
-    pub project_id: i64,
 }

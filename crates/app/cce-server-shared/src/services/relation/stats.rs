@@ -49,17 +49,18 @@ pub async fn classification_relation_details(
                 None => None,
             };
             cce_api::models::ClassificationRelation {
-                caller_id: relation.caller.0,
                 caller_stable_id: caller.stable_id,
                 caller_name: caller.name,
                 caller_file_path: caller.file_path,
-                callee_id: relation.callee_id.map(|id| id.0),
+                callee_stable_id: relation
+                    .callee_id
+                    .map(|id| entity_ref(&access.snapshot, id).stable_id),
                 callee_name: relation.callee_name,
                 relation_type,
                 classification: category.label().to_string(),
                 external_target,
                 is_external: relation.is_external,
-                call_row: relation.span.start_position.row,
+                call_line: relation.span.start_position.row + 1,
                 overload_signature: relation.overload_signature,
                 call_frequency: relation.call_frequency,
             }

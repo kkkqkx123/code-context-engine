@@ -131,7 +131,6 @@ impl<'a> SearchService<'a> {
             relation_epoch,
             relation_stale,
             sub_query_stats: convert_sub_query_stats(result.sub_query_stats),
-            stages: convert_query_stages(result.stages),
         })
     }
 }

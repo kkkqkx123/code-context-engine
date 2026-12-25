@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 use anyhow::Result;
 
-use crate::error::{fail, fail_client};
+use crate::error::fail_client;
 use crate::output::{print_success, print_table, truncate};
 use cce_api::models::{
     CreateProjectRequest, ProjectConfig, ProjectConfigUpdateRequest, UpdateProjectRequest,
@@ -50,13 +50,9 @@ pub async fn execute_with_client(
             }
             match client.create_project(&request).await {
                 Ok(response) => {
-                    if response.success {
-                        print_success(&format!("Project created: {}", response.project.name));
-                        println!();
-                        print_project_details(&response.project);
-                    } else {
-                        return Err(fail("Failed to create project"));
-                    }
+                    print_success(&format!("Project created: {}", response.project.name));
+                    println!();
+                    print_project_details(&response.project);
                 }
                 Err(e) => return Err(fail_client("Failed to create project", &e)),
             }
@@ -64,7 +60,7 @@ pub async fn execute_with_client(
         }
         ProjectCommands::List => match client.list_projects().await {
             Ok(response) => {
-                if response.success {
+                {
                     println!("Projects ({} total):", response.total);
                     println!();
                     if response.projects.is_empty() {
@@ -78,7 +74,7 @@ pub async fn execute_with_client(
                             .map(|(i, p)| {
                                 vec![
                                     (i + 1).to_string(),
-                                    p.id.clone(),
+                                    p.project_id.to_string(),
                                     p.name.clone(),
                                     truncate(&p.root_path, 40),
                                 ]
@@ -86,8 +82,6 @@ pub async fn execute_with_client(
                             .collect();
                         print_table(&headers, &rows);
                     }
-                } else {
-                    return Err(fail("Failed to list projects"));
                 }
                 Ok(())
             }
@@ -96,13 +90,9 @@ pub async fn execute_with_client(
         ProjectCommands::Get { id } => {
             match client.get_project(project_id(id)?).await {
                 Ok(response) => {
-                    if response.success {
-                        print_success(&format!("Project: {}", response.project.name));
-                        println!();
-                        print_project_details(&response.project);
-                    } else {
-                        return Err(fail("Failed to get project"));
-                    }
+                    print_success(&format!("Project: {}", response.project.name));
+                    println!();
+                    print_project_details(&response.project);
                 }
                 Err(e) => return Err(fail_client("Failed to get project", &e)),
             }
@@ -111,11 +101,7 @@ pub async fn execute_with_client(
         ProjectCommands::Delete { id } => {
             match client.delete_project(project_id(id)?).await {
                 Ok(response) => {
-                    if response.success {
-                        print_success(&format!("Project {} deleted", response.project_id));
-                    } else {
-                        return Err(fail("Failed to delete project"));
-                    }
+                    print_success(&format!("Project {} deleted", response.project_id));
                 }
                 Err(e) => return Err(fail_client("Failed to delete project", &e)),
             }
@@ -125,15 +111,11 @@ pub async fn execute_with_client(
         ProjectCommands::Reload { id } => {
             match client.reload_project(project_id(id)?).await {
                 Ok(response) => {
-                    if response.success {
-                        print_success(&format!(
-                            "Project {} configuration reloaded",
-                            response.project_id
-                        ));
-                        println!("  {}", response.message);
-                    } else {
-                        return Err(fail("Failed to reload project configuration"));
-                    }
+                    print_success(&format!(
+                        "Project {} configuration reloaded",
+                        response.project_id
+                    ));
+                    println!("  {}", response.message);
                 }
                 Err(e) => return Err(fail_client("Failed to reload project configuration", &e)),
             }
@@ -161,12 +143,10 @@ async fn update_project(
 
     let response = client.update_project(project_id(id)?, &request).await?;
 
-    if response.success {
+    {
         print_success(&format!("Project updated: {}", response.project.name));
         println!();
         print_project_details(&response.project);
-    } else {
-        return Err(fail("Failed to update project"));
     }
 
     Ok(())
@@ -179,20 +159,18 @@ async fn index_project(client: &Client, id: &str, verbose: bool) -> Result<()> {
 
     let response = client.index_project(project_id(id)?).await?;
 
-    if response.success {
+    {
         print_success(&format!(
             "Project indexed: {} files, {} entities",
-            response.indexed_files, response.total_entities
+            response.files_indexed, response.total_entities
         ));
-    } else {
-        return Err(fail("Failed to index project"));
     }
 
     Ok(())
 }
 
 fn print_project_details(project: &ProjectConfig) {
-    println!("  ID:            {}", project.id);
+    println!("  ID:            {}", project.project_id);
     println!("  Name:          {}", project.name);
     println!("  Root path:     {}", project.root_path);
     println!("  Extensions:    {}", project.extensions.join(", "));
@@ -217,11 +195,9 @@ async fn update_project_config(client: &Client, id: &str, verbose: bool) -> Resu
         .update_project_config(project_id(id)?, &request)
         .await?;
 
-    if response.success {
+    {
         print_success(&format!("Project {} configuration updated", id));
         println!("  {}", response.message);
-    } else {
-        return Err(fail("Failed to update project configuration"));
     }
 
     Ok(())

@@ -19,7 +19,7 @@ pub type SummaryApiResponse = ApiResult<SummaryResponse>;
 /// Generates temporary file summaries without storing them.
 /// Supports single files, multiple files, and directory scanning.
 #[utoipa::path(
-    post, path = "/api/summary", tag = "Summary",
+    post, path = "/api/tools/summary", tag = "Tools",
     request_body = SummaryRequest,
     responses(
         (status = 200, body = SummaryResponse, description = "Success"),
@@ -47,9 +47,8 @@ pub async fn handle_summary(Json(request): Json<SummaryRequest>) -> SummaryApiRe
             ));
         }
     };
-    let success = outcome.succeeded();
+    let _ = outcome.succeeded();
     SummaryApiResponse::Success(SummaryResponse {
-        success,
         total_files: outcome.items.len(),
         success_count: outcome.success_count,
         failed_count: outcome.failed_count,

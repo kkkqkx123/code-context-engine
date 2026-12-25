@@ -104,7 +104,12 @@ impl GraphView {
         self.run(cx);
     }
 
-    pub(crate) fn number(&self, input: &Entity<InputState>, fallback: usize, cx: &Context<Self>) -> usize {
+    pub(crate) fn number(
+        &self,
+        input: &Entity<InputState>,
+        fallback: usize,
+        cx: &Context<Self>,
+    ) -> usize {
         input
             .read(cx)
             .value()
@@ -272,17 +277,15 @@ impl GraphView {
             GraphAnswer::Impact(response) => {
                 let direct = response.direct_dependents.clone();
                 let indirect = response.indirect_dependents.clone();
-                self.canvas.update(cx, |canvas, cx| {
-                    canvas.set_impact(direct, indirect, cx)
-                });
+                self.canvas
+                    .update(cx, |canvas, cx| canvas.set_impact(direct, indirect, cx));
                 return;
             }
             GraphAnswer::EntityImpact(response) => {
                 let direct = response.direct_dependents.clone();
                 let indirect = response.indirect_dependents.clone();
-                self.canvas.update(cx, |canvas, cx| {
-                    canvas.set_impact(direct, indirect, cx)
-                });
+                self.canvas
+                    .update(cx, |canvas, cx| canvas.set_impact(direct, indirect, cx));
                 return;
             }
             _ => {}

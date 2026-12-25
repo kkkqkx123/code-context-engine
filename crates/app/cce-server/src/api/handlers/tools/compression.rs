@@ -15,34 +15,34 @@ use crate::api::response::ApiResult;
 use axum::extract::State;
 use cce_server_shared::context::SharedContext;
 
+fn kind_label(kind: cce_types::EntityKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{kind:?}").to_lowercase())
+}
+
 fn to_compress_result(
     response: cce_orchestrator::CompressionResponse,
 ) -> Result<CompressResult, ErrorResponse> {
-    let entities = match response.entities {
-        Some(value) => Some(serde_json::to_value(value).map_err(|error| {
-            ErrorResponse::new(
-                cce_types::error_codes::INTERNAL_ERROR,
-                format!("failed to serialize compressed entities: {error}"),
-            )
-        })?),
-        None => None,
-    };
-    let groups = match response.groups {
-        Some(value) => Some(serde_json::to_value(value).map_err(|error| {
-            ErrorResponse::new(
-                cce_types::error_codes::INTERNAL_ERROR,
-                format!("failed to serialize compressed groups: {error}"),
-            )
-        })?),
-        None => None,
-    };
+    let entities = response.entities.map(|entities| {
+        entities
+            .into_iter()
+            .map(|entity| cce_api::models::CompressEntityInfo {
+                name: entity.name,
+                kind: kind_label(entity.kind),
+                signature: (!entity.signature.is_empty()).then_some(entity.signature),
+                start_line: entity.span.start_position.row as u32 + 1,
+                end_line: entity.span.end_position.row as u32 + 1,
+            })
+            .collect()
+    });
     Ok(CompressResult {
         file_path: response.file_path,
         language: response.language,
         file_hash: response.file_hash,
         from_cache: response.from_cache,
         entities,
-        groups,
         semantic_text: response.semantic_text,
     })
 }
@@ -70,7 +70,6 @@ pub async fn handle_compress(
         project_id: request.project_id,
         file_path: request.file_path,
         include_entities: request.include_entities,
-        include_groups: request.include_groups,
     };
     match tools::compress(&state, spec).await {
         Ok(response) => match to_compress_result(response) {
@@ -108,7 +107,6 @@ pub async fn handle_compress_batch(
             project_id: request.project_id,
             file_paths: request.file_paths,
             include_entities: request.include_entities.unwrap_or(false),
-            include_groups: request.include_groups.unwrap_or(false),
             max_concurrency: request.max_concurrency,
         },
     )

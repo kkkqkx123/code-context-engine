@@ -7,44 +7,30 @@
 use axum::extract::State;
 
 use cce_api::models::{
-    EntitySearchRequest, EntitySearchResponse, EntitySearchResult, ErrorResponse,
+    EntitySearchRequest, EntitySearchResponse, EntitySearchResult, ErrorResponse, PageMeta,
 };
 use cce_types::error_codes;
 use cce_utils::text::is_blank;
 
 use crate::api::extract::Json;
 use crate::api::response::ApiResult;
-use cce_server_shared::services::project::{self, ProjectServiceError};
 use cce_storage_common::MetadataStorage;
 
 /// Unified response type for entity search handler
 pub type EntitySearchApiResponse = ApiResult<EntitySearchResponse>;
 
-fn project_resolve_error(error: &ProjectServiceError) -> ErrorResponse {
-    ErrorResponse::new(error.error_code(), error.to_string())
-}
-
-/// Parse the optional comma-separated kind filter. Blank entries or empty
-/// strings are rejected so a typo never silently widens or narrows the query.
-fn parse_kind_filter(raw: Option<&str>) -> Result<Vec<String>, ErrorResponse> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    if raw.trim().is_empty() {
-        return Err(
-            ErrorResponse::new(error_codes::INVALID_INPUT, "kind_filter cannot be blank")
-                .with_field("kind_filter"),
-        );
-    }
-    let mut kinds = Vec::new();
-    for part in raw.split(',') {
-        let trimmed = part.trim();
+/// Trim and validate the requested entity kinds. Blank entries are
+/// rejected so a typo never silently widens or narrows the query.
+fn validate_kinds(raw: &[String]) -> Result<Vec<String>, ErrorResponse> {
+    let mut kinds = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let trimmed = entry.trim();
         if trimmed.is_empty() {
             return Err(ErrorResponse::new(
                 error_codes::INVALID_INPUT,
-                "kind_filter contains an empty entry between commas",
+                "kinds contains a blank entry",
             )
-            .with_field("kind_filter"));
+            .with_field("kinds"));
         }
         kinds.push(trimmed.to_string());
     }
@@ -84,21 +70,17 @@ pub async fn handle_entity_search(
             .with_field("limit"),
         );
     }
-    let kinds = match parse_kind_filter(request.kind_filter.as_deref()) {
+    if request.project_id <= 0 {
+        return EntitySearchApiResponse::Error(
+            ErrorResponse::new(error_codes::INVALID_INPUT, "project_id must be positive")
+                .with_field("project_id"),
+        );
+    }
+    let kinds = match validate_kinds(&request.kinds) {
         Ok(kinds) => kinds,
         Err(error) => return EntitySearchApiResponse::Error(error),
     };
-
-    let project_id = match project::resolve_project_id(
-        request.project_id,
-        request.project_path.as_deref(),
-        &state,
-    )
-    .await
-    {
-        Ok(id) => id,
-        Err(error) => return EntitySearchApiResponse::Error(project_resolve_error(&error)),
-    };
+    let project_id = request.project_id;
 
     let service = cce_server_shared::services::search::SearchService::new(&state);
     let records = match service
@@ -143,15 +125,14 @@ pub async fn handle_entity_search(
             let file_path = file_paths.get(&record.file_id).cloned();
             let stable_symbol_id = stable_ids.get(&record.id).cloned();
             EntitySearchResult {
-                id: record.id,
-                stable_symbol_id,
+                stable_id: stable_symbol_id,
                 name: record.name,
                 kind: record.kind,
                 file_id: record.file_id,
                 file_path,
                 signature: record.signature,
-                span_start_row: record.span_start_row,
-                span_end_row: record.span_end_row,
+                start_line: record.span_start_row.map(|row| (row + 1) as u32),
+                end_line: record.span_end_row.map(|row| (row + 1) as u32),
                 depth: record.depth,
                 parent_id: record.parent_id,
                 project_id: record.project_id,
@@ -163,8 +144,7 @@ pub async fn handle_entity_search(
     let elapsed_ms = start.elapsed().as_millis() as u64;
     let returned = items.len();
     EntitySearchApiResponse::Success(EntitySearchResponse {
-        success: true,
-        returned,
+        page: PageMeta::unknown(returned, request.limit),
         items,
         elapsed_ms,
     })
@@ -177,24 +157,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kind_filter_rejects_blank_or_empty_entries() {
-        assert!(parse_kind_filter(Some(" ")).is_err());
-        assert!(parse_kind_filter(Some("function,,method")).is_err());
+    fn kinds_reject_blank_entries() {
+        assert!(validate_kinds(&[" ".to_string()]).is_err());
         assert_eq!(
-            parse_kind_filter(Some("function, method")).expect("valid kinds"),
+            validate_kinds(&["function".to_string(), " method ".to_string()]).expect("valid kinds"),
             vec!["function".to_string(), "method".to_string()]
         );
-        assert!(parse_kind_filter(None).expect("no filter").is_empty());
+        assert!(validate_kinds(&[]).expect("no filter").is_empty());
     }
 
     #[test]
     fn test_entity_search_request_defaults() {
         let request = EntitySearchRequest {
             query: "test".to_string(),
-            project_id: Some(1),
-            project_path: None,
+            project_id: 1,
             limit: 20,
-            kind_filter: None,
+            kinds: Vec::new(),
         };
         assert_eq!(request.limit, 20);
     }

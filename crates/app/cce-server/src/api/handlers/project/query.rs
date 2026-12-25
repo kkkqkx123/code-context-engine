@@ -41,11 +41,7 @@ pub async fn handle_list_projects(
 
     let total = projects.len();
 
-    ApiResult::Success(ProjectListResponse {
-        success: true,
-        projects,
-        total,
-    })
+    ApiResult::Success(ProjectListResponse { projects, total })
 }
 
 /// Handle get single project request
@@ -68,8 +64,5 @@ pub async fn handle_get_project(
         Err(error) => return ApiResult::Error(project_error(error)),
     };
 
-    ApiResult::Success(ProjectDetailResponse {
-        success: true,
-        project,
-    })
+    ApiResult::Success(ProjectDetailResponse { project })
 }

@@ -81,7 +81,7 @@ pub fn metrics_history(
     cx: &App,
     client: Client,
     input: HistoryInput,
-) -> Task<Result<Vec<cce_api::models::AggregatedMetric>, ClientError>> {
+) -> Task<Result<cce_api::models::MetricsHistoryResponse, ClientError>> {
     let (from, to) = input.window();
     runtime::spawn(cx, async move {
         let query = MetricsHistoryQuery {

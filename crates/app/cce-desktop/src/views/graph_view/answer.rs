@@ -2,7 +2,6 @@
 
 use super::*;
 
-
 /// Graph answer families, one per operation tab.
 #[derive(Debug)]
 pub(crate) enum GraphAnswer {
@@ -21,18 +20,17 @@ impl GraphAnswer {
     /// detected instead of silently presenting stale topology.
     pub(crate) fn relation_epoch(&self) -> Option<i64> {
         match self {
-            Self::Subgraph(response) => Some(response.relation_epoch),
-            Self::Path(response) => Some(response.relation_epoch),
-            Self::Components(response) => Some(response.relation_epoch),
-            Self::Cycles(response) => Some(response.relation_epoch),
-            Self::Impact(response) => Some(response.relation_epoch),
-            Self::EntityImpact(response) => Some(response.relation_epoch),
-            Self::Structural(response) => Some(response.relation_epoch),
-            Self::Module(response) => Some(response.relation_epoch),
+            Self::Subgraph(response) => Some(response.relation.relation_epoch),
+            Self::Path(response) => Some(response.relation.relation_epoch),
+            Self::Components(response) => Some(response.relation.relation_epoch),
+            Self::Cycles(response) => Some(response.relation.relation_epoch),
+            Self::Impact(response) => Some(response.relation.relation_epoch),
+            Self::EntityImpact(response) => Some(response.relation.relation_epoch),
+            Self::Structural(response) => Some(response.relation.relation_epoch),
+            Self::Module(response) => Some(response.relation.relation_epoch),
         }
     }
 }
-
 
 /// Height reserved for the canvas inside the panel scroll area.
 pub(crate) const CANVAS_HEIGHT: f32 = 520.0;

@@ -49,7 +49,6 @@ pub async fn handle_update_project_config(
 ) -> ApiResult<ProjectConfigUpdateResponse> {
     match update_project_profile(&state, project_id, payload.config).await {
         Ok(outcome) => ApiResult::Success(ProjectConfigUpdateResponse {
-            success: true,
             hot_reload_applied: outcome.hot_reload_applied,
             message: if outcome.hot_reload_applied {
                 "Configuration updated and hot reload triggered successfully".to_string()
@@ -84,7 +83,6 @@ pub async fn handle_get_project_config(
         Ok((mut config, version)) => {
             cce_server_shared::services::config::redact_config_secrets(&mut config);
             ApiResult::Success(ProjectConfigGetResponse {
-                success: true,
                 project_id,
                 config_version: version,
                 config,
@@ -122,7 +120,6 @@ pub async fn handle_reload_project_config(
 
     match project_registry.get_or_load(id).await {
         Ok(entry) => ApiResult::Success(ProjectConfigReloadResponse {
-            success: true,
             message: "Configuration cache invalidated. Effective configuration is rebuilt from the global configuration plus the project record on next access."
                 .to_string(),
             project_id: id,
@@ -333,7 +330,6 @@ pub async fn handle_get_project_llm_overview(
     unknown_provider_refs.sort();
 
     ApiResult::Success(ProjectLlmOverviewResponse {
-        success: true,
         project_id,
         config_version: entry.version,
         llm_enabled: config.llm.enabled,
@@ -387,7 +383,6 @@ pub async fn handle_update_project_llm_config(
     };
     match update_project_llm(&state, project_id, spec).await {
         Ok(outcome) => ApiResult::Success(ProjectLlmUpdateResponse {
-            success: true,
             project_id,
             config_version: outcome.config_version,
             hot_reload_applied: outcome.hot_reload_applied,
@@ -430,7 +425,6 @@ pub async fn handle_test_project_llm(
     };
     match probe_project_llm(&state, project_id, service, &payload.model_key).await {
         Ok(outcome) => ApiResult::Success(LlmTestResponse {
-            success: outcome.success,
             service: outcome.service.label().to_string(),
             model_key: outcome.model_key,
             latency_ms: outcome.latency_ms,

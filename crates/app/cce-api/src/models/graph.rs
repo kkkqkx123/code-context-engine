@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::response::RelationCapabilityInfo;
+use super::response::{
+    DEFAULT_CYCLE_LIMIT, DEFAULT_GRAPH_PAGE_LIMIT, DEFAULT_STRUCTURAL_LIMIT, PageMeta, RelationMeta,
+};
 use utoipa::{IntoParams, ToSchema};
 
 /// Maximum length of a stable entity id accepted by graph endpoints.
@@ -156,6 +158,133 @@ pub struct SubGraph {
     pub edges: Vec<GraphEdge>,
 }
 
+/// Traversal direction shared by the graph query endpoints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphDirection {
+    /// Follow edges into the seed (callers, dependents).
+    In,
+    /// Follow edges out of the seed (callees, dependencies).
+    Out,
+    /// Follow edges in both directions.
+    #[default]
+    Both,
+}
+
+impl GraphDirection {
+    /// Parse a wire label, case-insensitively.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "in" => Some(Self::In),
+            "out" => Some(Self::Out),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::In => "in",
+            Self::Out => "out",
+            Self::Both => "both",
+        }
+    }
+}
+
+impl std::fmt::Display for GraphDirection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Granularity of a graph analysis: entity-level or file-level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphLevel {
+    /// Entity-level graph (default).
+    #[default]
+    Entity,
+    /// File-level dependency graph.
+    File,
+}
+
+impl GraphLevel {
+    /// Parse a wire label, case-insensitively.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "entity" => Some(Self::Entity),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Entity => "entity",
+            Self::File => "file",
+        }
+    }
+}
+
+impl std::fmt::Display for GraphLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Typed structural/frontend relation family rooted at an entity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StructuralKind {
+    TraitBound,
+    ChildElements,
+    ParentElement,
+    EventHandlers,
+    HandlerElements,
+    ParameterBindings,
+    TemplateReferences,
+    TemplateRefOwners,
+}
+
+impl StructuralKind {
+    /// Parse a wire label.
+    pub fn parse(raw: &str) -> Option<Self> {
+        Some(match raw.trim() {
+            "trait_bound" => Self::TraitBound,
+            "child_elements" => Self::ChildElements,
+            "parent_element" => Self::ParentElement,
+            "event_handlers" => Self::EventHandlers,
+            "handler_elements" => Self::HandlerElements,
+            "parameter_bindings" => Self::ParameterBindings,
+            "template_references" => Self::TemplateReferences,
+            "template_ref_owners" => Self::TemplateRefOwners,
+            _ => return None,
+        })
+    }
+
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TraitBound => "trait_bound",
+            Self::ChildElements => "child_elements",
+            Self::ParentElement => "parent_element",
+            Self::EventHandlers => "event_handlers",
+            Self::HandlerElements => "handler_elements",
+            Self::ParameterBindings => "parameter_bindings",
+            Self::TemplateReferences => "template_references",
+            Self::TemplateRefOwners => "template_ref_owners",
+        }
+    }
+}
+
+impl std::fmt::Display for StructuralKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Ego neighborhood query parameters.
 #[derive(Debug, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -165,18 +294,18 @@ pub struct EgoQuery {
     #[serde(default = "default_ego_depth")]
     pub depth: usize,
     /// Direction: `out`, `in`, or `both` (default `both`).
-    #[serde(default = "default_ego_direction")]
-    pub direction: String,
+    #[serde(default)]
+    pub direction: GraphDirection,
     #[serde(default)]
     pub offset: usize,
     #[serde(default = "default_graph_page_limit")]
     pub limit: usize,
     #[serde(default)]
-    pub domains: String,
-    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    pub domains: Vec<String>,
+    /// Exact relation types to keep; repeat per type. Empty keeps all.
     #[serde(default)]
-    pub relation_types: String,
-    #[serde(default = "default_true")]
+    pub relation_types: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
 }
 
@@ -189,29 +318,29 @@ pub struct GraphPathQuery {
     #[serde(default = "default_path_depth")]
     pub max_depth: usize,
     #[serde(default)]
-    pub domains: String,
-    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    pub domains: Vec<String>,
+    /// Exact relation types to keep; repeat per type. Empty keeps all.
     #[serde(default)]
-    pub relation_types: String,
-    #[serde(default = "default_true")]
+    pub relation_types: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
 }
 
-/// Explicit entity set query parameters (comma-separated stable ids).
+/// Explicit entity set query parameters (stable ids, repeated).
 #[derive(Debug, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SubgraphQuery {
-    pub ids: String,
+    pub ids: Vec<String>,
     #[serde(default)]
     pub offset: usize,
     #[serde(default = "default_graph_page_limit")]
     pub limit: usize,
     #[serde(default)]
-    pub domains: String,
-    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    pub domains: Vec<String>,
+    /// Exact relation types to keep; repeat per type. Empty keeps all.
     #[serde(default)]
-    pub relation_types: String,
-    #[serde(default = "default_true")]
+    pub relation_types: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
 }
 
@@ -224,11 +353,11 @@ pub struct ExportQuery {
     #[serde(default)]
     pub offset: usize,
     #[serde(default)]
-    pub domains: String,
-    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    pub domains: Vec<String>,
+    /// Exact relation types to keep; repeat per type. Empty keeps all.
     #[serde(default)]
-    pub relation_types: String,
-    #[serde(default = "default_true")]
+    pub relation_types: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
 }
 
@@ -241,11 +370,11 @@ pub struct ComponentsQuery {
     #[serde(default = "default_graph_page_limit")]
     pub limit: usize,
     #[serde(default)]
-    pub domains: String,
-    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    pub domains: Vec<String>,
+    /// Exact relation types to keep; repeat per type. Empty keeps all.
     #[serde(default)]
-    pub relation_types: String,
-    #[serde(default = "default_true")]
+    pub relation_types: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
 }
 
@@ -265,21 +394,17 @@ pub struct EntityImpactQuery {
     pub max_depth: usize,
     /// `entity` (default) uses entity-level edges; `file` uses file-level
     /// dependency graph after locating the entity's file.
-    #[serde(default = "default_impact_scope")]
-    pub scope: String,
-}
-
-fn default_impact_scope() -> String {
-    "entity".to_string()
+    #[serde(default)]
+    pub scope: GraphLevel,
 }
 
 /// Dependency cycle query parameters.
 #[derive(Debug, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CyclesQuery {
-    /// `entity` or `file`.
-    #[serde(default = "default_cycle_level")]
-    pub level: String,
+    /// Granularity of the cycle probe.
+    #[serde(default)]
+    pub level: GraphLevel,
     #[serde(default = "default_cycle_limit")]
     pub limit: usize,
 }
@@ -292,13 +417,12 @@ pub struct CyclesQuery {
 #[into_params(parameter_in = Query)]
 pub struct StructuralQuery {
     pub entity_id: String,
-    /// Relation family: `trait_bound`, `child_elements`, `parent_element`,
-    /// `event_handlers`, `handler_elements`, `parameter_bindings`,
-    /// `template_references`, `template_ref_owners`.
-    pub kind: String,
+    /// Relation family to resolve.
+    pub kind: StructuralKind,
     /// `out` follows the family forward, `in` follows it in reverse.
+    /// `both` is rejected on this endpoint.
     #[serde(default = "default_structural_direction")]
-    pub direction: String,
+    pub direction: GraphDirection,
     #[serde(default = "default_structural_limit")]
     pub limit: usize,
 }
@@ -306,8 +430,8 @@ pub struct StructuralQuery {
 /// Subgraph response (ego, subgraph, export).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphSubgraphResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
     #[serde(default)]
@@ -317,35 +441,32 @@ pub struct GraphSubgraphResponse {
     /// Whether the result was truncated due to safety limits.
     #[serde(default)]
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Path response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphPathResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub path_found: bool,
     #[serde(default)]
     pub nodes: Vec<GraphNode>,
     #[serde(default)]
     pub edges: Vec<GraphEdge>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Connected components response (stable id groups).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphComponentsResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub components: Vec<Vec<String>>,
     /// Component count before pagination.
     #[serde(default)]
     pub total_components: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    /// Whether the component list was cut by the page limit.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Community query parameters.
@@ -357,11 +478,11 @@ pub struct CommunitiesQuery {
     #[serde(default = "default_graph_page_limit")]
     pub limit: usize,
     #[serde(default)]
-    pub domains: String,
-    /// Exact relation types to keep (comma-separated). Empty keeps all.
+    pub domains: Vec<String>,
+    /// Exact relation types to keep; repeat per type. Empty keeps all.
     #[serde(default)]
-    pub relation_types: String,
-    #[serde(default = "default_true")]
+    pub relation_types: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
     /// Modularity resolution; larger values yield more communities.
     #[serde(default = "default_community_resolution")]
@@ -401,44 +522,41 @@ pub struct GraphCommunityView {
 /// Community partition response (stable id groups with metadata).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphCommunitiesResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub communities: Vec<GraphCommunityView>,
     /// Community count before pagination.
     #[serde(default)]
     pub total_communities: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    /// Whether the community list was cut by the page limit.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// File impact response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphImpactResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub changed_file: String,
     /// Dependents exactly one hop away.
     pub direct_dependents: Vec<String>,
     /// Dependents two or more hops away; disjoint from `direct_dependents`.
     pub indirect_dependents: Vec<String>,
     pub impact_score: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Entity impact response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphEntityImpactResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub changed_entity: String,
     /// Callers exactly one hop away.
     pub direct_dependents: Vec<String>,
     /// Callers two or more hops away; disjoint from `direct_dependents`.
     pub indirect_dependents: Vec<String>,
     pub impact_score: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// One dependency cycle: the members in traversal order, last member calling
@@ -452,19 +570,15 @@ pub struct GraphCycle {
 /// Dependency cycles response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphCyclesResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
-    pub level: String,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
+    pub level: GraphLevel,
     pub cycles: Vec<GraphCycle>,
-    /// Number of cycles returned in this bounded probe; not the true project
-    /// total. `truncated` indicates the probe reached `limit`.
-    #[serde(default)]
-    pub returned_cycles: usize,
-    /// Whether more cycles exist than were reported.
-    #[serde(default)]
-    pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    /// Bounded probe accounting: `total` is null (the true project cycle
+    /// count is not computed), `returned` counts this probe's cycles, and
+    /// `truncated` indicates the probe reached `limit`.
+    #[serde(flatten)]
+    pub page: PageMeta,
 }
 
 /// One relation inside a structural answer.
@@ -485,12 +599,12 @@ pub struct StructuralRelation {
 /// One structural relation family resolved for an entity.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphStructuralResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     /// The requested relation family.
-    pub kind: String,
+    pub kind: StructuralKind,
     /// The requested direction (`out` or `in`).
-    pub direction: String,
+    pub direction: GraphDirection,
     pub relations: Vec<StructuralRelation>,
     /// Relation count before the `limit` cap.
     #[serde(default)]
@@ -498,8 +612,6 @@ pub struct GraphStructuralResponse {
     /// Whether more relations exist than were returned.
     #[serde(default)]
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Cross-graph trace query parameters.
@@ -514,8 +626,8 @@ pub struct GraphTraceQuery {
     #[serde(default = "default_trace_depth")]
     pub depth: usize,
     #[serde(default)]
-    pub domains: String,
-    #[serde(default = "default_true")]
+    pub domains: Vec<String>,
+    #[serde(default)]
     pub include_external: bool,
 }
 
@@ -530,14 +642,12 @@ fn default_trace_depth() -> usize {
 /// counterpart are listed in `unresolved`.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphTraceResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
     #[serde(default)]
     pub unresolved: Vec<super::contract::ContractUnresolved>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 fn default_edge_weight() -> f32 {
@@ -548,10 +658,6 @@ fn default_ego_depth() -> usize {
     2
 }
 
-fn default_ego_direction() -> String {
-    "both".to_string()
-}
-
 fn default_path_depth() -> usize {
     10
 }
@@ -560,32 +666,24 @@ fn default_impact_depth() -> usize {
     10
 }
 
-fn default_cycle_level() -> String {
-    "entity".to_string()
-}
-
 fn default_cycle_limit() -> usize {
-    100
+    DEFAULT_CYCLE_LIMIT
 }
 
-fn default_structural_direction() -> String {
-    "out".to_string()
+fn default_structural_direction() -> GraphDirection {
+    GraphDirection::Out
 }
 
 fn default_structural_limit() -> usize {
-    200
+    DEFAULT_STRUCTURAL_LIMIT
 }
 
 fn default_export_limit() -> usize {
-    2000
+    DEFAULT_GRAPH_PAGE_LIMIT
 }
 
 fn default_graph_page_limit() -> usize {
-    2000
-}
-
-fn default_true() -> bool {
-    true
+    DEFAULT_GRAPH_PAGE_LIMIT
 }
 
 fn default_community_resolution() -> f64 {
@@ -617,8 +715,8 @@ pub struct ModuleRelation {
 /// File module relations response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GraphModuleResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub file: String,
     /// Stable symbol ids exported by the file.
     pub exports: Vec<String>,
@@ -626,6 +724,4 @@ pub struct GraphModuleResponse {
     pub caller_files: Vec<String>,
     /// Module-level edges originating at the file.
     pub imports: Vec<ModuleRelation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }

@@ -18,28 +18,18 @@ pub async fn execute_with_client(
         ToolCommands::Compress {
             file_path,
             include_entities,
-            include_groups,
         } => {
-            execute_compress_with_client(
-                file_path,
-                *include_entities,
-                *include_groups,
-                project_id,
-                client,
-                verbose,
-            )
-            .await
+            execute_compress_with_client(file_path, *include_entities, project_id, client, verbose)
+                .await
         }
         ToolCommands::BatchCompress {
             file_paths,
             include_entities,
-            include_groups,
             max_concurrency,
         } => {
             crate::commands::batch_compress::execute_with_client(
                 file_paths,
                 *include_entities,
-                *include_groups,
                 max_concurrency.unwrap_or(4),
                 project_id,
                 client,

@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use cce_codegraph::index::snapshot_query::SnapshotSymbolQueryOps;
 use cce_codegraph::index::{LayeredSnapshotIndex, SnapshotFileQueryOps};
-use cce_types::Entity;
+use cce_types::{Entity, EntityId};
 
 pub use crate::store::{
     get_chunk_records, read_snippets_batch, resolve_project_root as resolve_store_root,
@@ -41,4 +42,13 @@ pub(crate) fn get_entities_by_file(
     } else {
         Ok(entities)
     }
+}
+
+/// Stable symbol id of an entity in the snapshot index, falling back to a
+/// deterministic `entity:<id>` label when no symbol key is registered.
+pub(crate) fn stable_id_of(index: &LayeredSnapshotIndex, entity_id: EntityId) -> String {
+    index
+        .get_symbol_key_by_entity_id(entity_id)
+        .map(|key| key.stable_id().0)
+        .unwrap_or_else(|| format!("entity:{}", entity_id.0))
 }

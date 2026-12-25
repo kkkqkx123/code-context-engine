@@ -16,6 +16,8 @@
 //! - `summary` - File summary generation
 //! - `watch` - Hot reload (background task management)
 
+#[cfg(feature = "admission")]
+pub mod admission;
 pub mod config;
 pub mod entity;
 pub mod entity_search;
@@ -28,6 +30,7 @@ pub mod logs;
 pub mod metrics;
 pub mod project;
 pub mod qdrant_admin;
+pub mod retry_queue;
 pub mod search;
 pub mod storage;
 pub mod summary;

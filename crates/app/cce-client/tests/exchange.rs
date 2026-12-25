@@ -3,7 +3,7 @@
 //! These cover what unit tests cannot reach: the verb and path actually sent,
 //! query encoding, credentials, decoding, and error classification.
 
-use cce_api::models::{EgoQuery, IndexRequest};
+use cce_api::models::{EgoQuery, GraphDirection};
 use cce_client::{Client, ClientError};
 
 #[path = "stub.rs"]
@@ -15,18 +15,17 @@ fn ego_query() -> EgoQuery {
     EgoQuery {
         entity_id: "sym::foo/bar".to_string(),
         depth: 2,
-        direction: "out".to_string(),
+        direction: GraphDirection::Out,
         offset: 0,
         limit: 10,
-        domains: String::new(),
-        relation_types: String::new(),
+        domains: Vec::new(),
+        relation_types: Vec::new(),
         include_external: true,
     }
 }
 
 fn subgraph_body() -> serde_json::Value {
     serde_json::json!({
-        "success": true,
         "relation_epoch": 7,
         "nodes": [],
         "edges": []
@@ -44,7 +43,7 @@ fn health_body() -> serde_json::Value {
 
 fn index_body() -> serde_json::Value {
     serde_json::json!({
-        "success": true,
+        "project_id": 9,
         "message": "indexed",
         "files_scanned": 1,
         "files_indexed": 1,
@@ -90,26 +89,14 @@ async fn post_sends_the_wire_body_to_the_contract_path() {
     let stub = Stub::spawn(vec![Reply::json(200, index_body())]);
     let client = Client::new(stub.url()).expect("client builds");
 
-    let request = IndexRequest {
-        project_id: 9,
-        path: "/tmp/repo".to_string(),
-        extensions: vec!["rs".to_string()],
-        exclude_dirs: Vec::new(),
-        respect_gitignore: true,
-        ignore_patterns: Vec::new(),
-        custom_gitignore: None,
-    };
-    let response = client.index(&request).await.expect("index decodes");
+    let response = client.index_project(9).await.expect("index decodes");
     assert_eq!(response.total_entities, 2);
+    assert_eq!(response.project_id, 9);
 
     let requests = stub.requests();
     assert_eq!(requests[0].method, "POST");
-    assert_eq!(requests[0].target, "/api/index");
+    assert_eq!(requests[0].target, "/api/project/9/index");
     assert_eq!(requests[0].user_agent.as_deref(), Some("cce-client"));
-    let body: serde_json::Value =
-        serde_json::from_str(&requests[0].body).expect("index body is JSON");
-    assert_eq!(body["project_id"], 9);
-    assert_eq!(body["path"], "/tmp/repo");
 }
 
 #[tokio::test]

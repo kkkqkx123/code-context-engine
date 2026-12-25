@@ -49,9 +49,12 @@ fn type_record(kind: &str, scoped: &str) -> EntityRecord {
 #[test]
 fn selection_parsing_and_matching_narrows_to_module_pages() {
     let selection = build_selection(
-        Some("files,entities".to_string()),
+        vec![
+            cce_api::models::WikiSection::Files,
+            cce_api::models::WikiSection::Entities,
+        ],
         Some("src".to_string()),
-        Some("src/a.rs, src/b.rs".to_string()),
+        vec!["src/a.rs".to_string(), "src/b.rs".to_string()],
         Some(10),
         None,
         None,
@@ -70,9 +73,9 @@ fn selection_parsing_and_matching_narrows_to_module_pages() {
 #[test]
 fn expected_epochs_pin_pages_and_fail_on_drift() {
     let pinned = build_selection(
+        Vec::new(),
         None,
-        None,
-        None,
+        Vec::new(),
         None,
         None,
         None,
@@ -83,9 +86,9 @@ fn expected_epochs_pin_pages_and_fail_on_drift() {
     );
     assert!(!pinned.allow_cross_epoch);
     let cross = build_selection(
+        Vec::new(),
         None,
-        None,
-        None,
+        Vec::new(),
         None,
         None,
         None,

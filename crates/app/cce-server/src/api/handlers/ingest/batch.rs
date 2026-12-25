@@ -221,7 +221,6 @@ pub async fn handle_ingest_batch(
             .await;
     }
     ApiResult::Success(IngestBatchResponse {
-        success: errors.is_empty(),
         project_id: id,
         manifest_version: request.manifest_version,
         staged,

@@ -90,13 +90,12 @@ pub fn clear(
 ) -> Task<Result<ClearIndexResponse, ClientError>> {
     runtime::spawn(cx, async move {
         let request = ClearIndexRequest {
-            project_id,
             vectors: scope.vectors,
             bm25: scope.bm25,
             relations: scope.relations,
             cache: scope.cache,
         };
-        client.clear_index(&request).await
+        client.clear_index(project_id, &request).await
     })
 }
 

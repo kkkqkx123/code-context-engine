@@ -1,14 +1,14 @@
 //! Log management handlers (viewing, searching, file management, config).
 
 use axum::{
-    Json,
     extract::WebSocketUpgrade,
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::header,
+    response::{IntoResponse, Response},
 };
 use std::path::Path as StdPath;
 
 use crate::api::extract::{Path, Query};
+use crate::api::response::ApiResult;
 use cce_api::models::{
     ErrorResponse, LogConfig, LogEntry, LogFileInfo, LogsQuery, LogsResponse,
     UpdateLogConfigRequest,
@@ -27,7 +27,7 @@ use cce_logging::{recent, subscribe};
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
-pub async fn handle_get_logs(Query(q): Query<LogsQuery>) -> Json<LogsResponse> {
+pub async fn handle_get_logs(Query(q): Query<LogsQuery>) -> ApiResult<LogsResponse> {
     let mut entries = recent(q.level.as_deref(), q.module.as_deref(), q.query.as_deref());
 
     // Time range filter
@@ -55,7 +55,7 @@ pub async fn handle_get_logs(Query(q): Query<LogsQuery>) -> Json<LogsResponse> {
         })
         .collect();
 
-    Json(LogsResponse {
+    ApiResult::Success(LogsResponse {
         entries: page_entries,
         total,
         page,
@@ -73,8 +73,16 @@ pub async fn handle_get_logs(Query(q): Query<LogsQuery>) -> Json<LogsResponse> {
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
-pub async fn handle_list_log_files() -> Result<Json<Vec<LogFileInfo>>, StatusCode> {
-    let cfg = Settings::logger().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+pub async fn handle_list_log_files() -> ApiResult<Vec<LogFileInfo>> {
+    let cfg = match Settings::logger() {
+        Ok(cfg) => cfg,
+        Err(_) => {
+            return ApiResult::Error(ErrorResponse::new(
+                cce_types::error_codes::INTERNAL_ERROR,
+                "logger settings unavailable",
+            ));
+        }
+    };
     let file_path = cfg.file.clone().unwrap_or_default();
     let dir = StdPath::new(&file_path)
         .parent()
@@ -99,7 +107,15 @@ pub async fn handle_list_log_files() -> Result<Json<Vec<LogFileInfo>>, StatusCod
             if !name.starts_with(&prefix) {
                 continue;
             }
-            let meta = std::fs::metadata(&path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let meta = match std::fs::metadata(&path) {
+                Ok(meta) => meta,
+                Err(_) => {
+                    return ApiResult::Error(ErrorResponse::new(
+                        cce_types::error_codes::INTERNAL_ERROR,
+                        "log file metadata unavailable",
+                    ));
+                }
+            };
             let modified = meta
                 .modified()
                 .ok()
@@ -113,7 +129,7 @@ pub async fn handle_list_log_files() -> Result<Json<Vec<LogFileInfo>>, StatusCod
         }
     }
     files.sort_by(|a, b| b.modified.cmp(&a.modified));
-    Ok(Json(files))
+    ApiResult::Success(files)
 }
 
 /// GET /api/logs/files/{name}/download
@@ -128,10 +144,17 @@ pub async fn handle_list_log_files() -> Result<Json<Vec<LogFileInfo>>, StatusCod
         (status = 404, body = ErrorResponse, description = "File not found")
     )
 )]
-pub async fn handle_download_log_file(
-    Path(name): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
-    let cfg = Settings::logger().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+pub async fn handle_download_log_file(Path(name): Path<String>) -> Response {
+    let cfg = match Settings::logger() {
+        Ok(cfg) => cfg,
+        Err(_) => {
+            return ApiResult::<()>::Error(ErrorResponse::new(
+                cce_types::error_codes::INTERNAL_ERROR,
+                "logger settings unavailable",
+            ))
+            .into_response();
+        }
+    };
     let file_path = cfg.file.clone().unwrap_or_default();
     let dir = StdPath::new(&file_path)
         .parent()
@@ -140,17 +163,34 @@ pub async fn handle_download_log_file(
     let target = dir.join(&name);
     // Prevent path traversal
     if name.contains("..") || name.contains('/') || name.contains('\\') {
-        return Err(StatusCode::BAD_REQUEST);
+        return ApiResult::<()>::Error(
+            ErrorResponse::new(
+                cce_types::error_codes::INVALID_REQUEST,
+                "invalid log file name",
+            )
+            .with_field("name"),
+        )
+        .into_response();
     }
-    let bytes = std::fs::read(&target).map_err(|_| StatusCode::NOT_FOUND)?;
+    let bytes = match std::fs::read(&target) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return ApiResult::<()>::Error(ErrorResponse::new(
+                cce_types::error_codes::ENTITY_NOT_FOUND,
+                "log file not found",
+            ))
+            .into_response();
+        }
+    };
     let disposition = format!("attachment; filename=\"{}\"", name);
-    Ok((
+    (
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
             (header::CONTENT_DISPOSITION, disposition),
         ],
         bytes,
-    ))
+    )
+        .into_response()
 }
 
 /// DELETE /api/logs/files/{name}
@@ -160,19 +200,30 @@ pub async fn handle_download_log_file(
     delete, path = "/api/logs/files/{name}", tag = "Logs",
     params(("name" = String, Path, description = "Log file name")),
     responses(
-        (status = 204, description = "Deleted"),
+        (status = 200, description = "Applied"),
         (status = 400, body = ErrorResponse, description = "Invalid file name"),
         (status = 403, body = ErrorResponse, description = "Refused for the active file"),
         (status = 404, body = ErrorResponse, description = "File not found")
     )
 )]
-pub async fn handle_delete_log_file(Path(name): Path<String>) -> StatusCode {
+pub async fn handle_delete_log_file(Path(name): Path<String>) -> ApiResult<()> {
     if name.contains("..") || name.contains('/') || name.contains('\\') {
-        return StatusCode::BAD_REQUEST;
+        return ApiResult::Error(
+            ErrorResponse::new(
+                cce_types::error_codes::INVALID_REQUEST,
+                "invalid log file name",
+            )
+            .with_field("name"),
+        );
     }
     let cfg = match Settings::logger() {
         Ok(c) => c,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR,
+        Err(_) => {
+            return ApiResult::Error(ErrorResponse::new(
+                cce_types::error_codes::INTERNAL_ERROR,
+                "logger settings unavailable",
+            ));
+        }
     };
     let file_path = cfg.file.clone().unwrap_or_default();
     let dir = StdPath::new(&file_path)
@@ -186,11 +237,17 @@ pub async fn handle_delete_log_file(Path(name): Path<String>) -> StatusCode {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     if name == active_name {
-        return StatusCode::FORBIDDEN;
+        return ApiResult::Error(ErrorResponse::new(
+            cce_types::error_codes::TOOL_DISABLED,
+            "refusing to delete the active log file",
+        ));
     }
     match std::fs::remove_file(&target) {
-        Ok(_) => StatusCode::NO_CONTENT,
-        Err(_) => StatusCode::NOT_FOUND,
+        Ok(_) => ApiResult::Success(()),
+        Err(_) => ApiResult::Error(ErrorResponse::new(
+            cce_types::error_codes::ENTITY_NOT_FOUND,
+            "log file not found",
+        )),
     }
 }
 
@@ -200,15 +257,15 @@ pub async fn handle_delete_log_file(Path(name): Path<String>) -> StatusCode {
 #[utoipa::path(
     post, path = "/api/logs/rotate", tag = "Logs",
     responses(
-        (status = 204, description = "Retention applied"),
+        (status = 200, description = "Retention applied"),
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
-pub async fn handle_rotate_logs() -> StatusCode {
+pub async fn handle_rotate_logs() -> ApiResult<()> {
     if let Ok(cfg) = Settings::logger() {
         cce_logging::cleanup_logs(&cfg);
     }
-    StatusCode::NO_CONTENT
+    ApiResult::Success(())
 }
 
 /// GET /api/logs/config
@@ -221,9 +278,9 @@ pub async fn handle_rotate_logs() -> StatusCode {
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
-pub async fn handle_get_log_config() -> Json<LogConfig> {
+pub async fn handle_get_log_config() -> ApiResult<LogConfig> {
     let cfg = Settings::logger().unwrap_or_default();
-    Json(LogConfig {
+    ApiResult::Success(LogConfig {
         level: cfg.level.to_string(),
         output: cfg.output.to_string(),
         format: cfg.format.to_string(),
@@ -245,16 +302,21 @@ pub async fn handle_get_log_config() -> Json<LogConfig> {
     put, path = "/api/logs/config", tag = "Logs",
     request_body = UpdateLogConfigRequest,
     responses(
-        (status = 204, description = "Applied"),
+        (status = 200, description = "Applied"),
         (status = 500, body = ErrorResponse, description = "Internal error")
     )
 )]
 pub async fn handle_update_log_config(
     crate::api::extract::Json(req): crate::api::extract::Json<UpdateLogConfigRequest>,
-) -> StatusCode {
+) -> ApiResult<()> {
     let mut cfg = match Settings::logger() {
         Ok(c) => c,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR,
+        Err(_) => {
+            return ApiResult::Error(ErrorResponse::new(
+                cce_types::error_codes::INTERNAL_ERROR,
+                "logger settings unavailable",
+            ));
+        }
     };
     if let Some(level) = &req.level {
         match level.to_lowercase().as_str() {
@@ -281,7 +343,7 @@ pub async fn handle_update_log_config(
         let _ = cce_logging::reload_level(&cfg.level.to_string());
     }
     let _ = Settings::set_logger(cfg);
-    StatusCode::NO_CONTENT
+    ApiResult::Success(())
 }
 
 // WebSocket handler

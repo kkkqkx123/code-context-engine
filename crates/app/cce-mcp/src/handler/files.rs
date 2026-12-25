@@ -13,9 +13,8 @@ use cce_server_shared::services::{relation, tools};
 use cce_types::error_codes;
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
-use serde_json::json;
 
-use super::support::{relation_tool_error, tool_failure, tool_service_failure, tool_success};
+use super::support::{relation_tool_error, tool_service_failure, tool_success};
 
 /// Arguments for a bounded project file read.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -80,14 +79,14 @@ pub async fn read_file(
     )
     .await
     {
-        Ok(view) => Ok(tool_success(json!({
-            "path": view.path,
-            "start_line": view.start_line,
-            "end_line": view.end_line,
-            "total_lines": view.total_lines,
-            "lines": view.lines,
-            "truncated": view.truncated,
-        }))),
+        Ok(view) => Ok(tool_success(cce_api::models::ReadFileResponse {
+            path: view.path,
+            start_line: view.start_line,
+            end_line: view.end_line,
+            total_lines: view.total_lines,
+            lines: view.lines,
+            truncated: view.truncated,
+        })),
         Err(error) => Ok(tool_service_failure(&error)),
     }
 }
@@ -100,28 +99,18 @@ fn tool_failure_with_field_msg(
     super::support::tool_failure_with_field(code, message.to_string(), field)
 }
 
-/// Run the single-file symbol outline via the shared symbol tool.
+/// Run the single-file symbol outline via the shared outline service.
 pub async fn file_outline(
     state: &Arc<SharedContext>,
     args: FileOutlineArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    use cce_orchestrator::GetSymbolsRequest;
-
-    let answer = tools::get_symbols(
-        state,
-        args.project_id,
-        GetSymbolsRequest {
-            paths: vec![args.path.clone()],
-        },
-    )
-    .await;
-    match answer.result {
-        Ok(result) => Ok(tool_success(json!({
-            "path": args.path,
-            "result": result,
-            "relation_info": answer.relation_info,
-        }))),
-        Err(failure) => Ok(tool_failure(failure.code, failure.message)),
+    match tools::file_outline(state, args.project_id, &args.path).await {
+        Ok((total_lines, symbols)) => Ok(tool_success(cce_api::models::FileOutlineResponse {
+            path: args.path,
+            total_lines,
+            symbols,
+        })),
+        Err(error) => Ok(tool_service_failure(&error)),
     }
 }
 
@@ -131,24 +120,18 @@ pub async fn entity_detail(
     args: EntityDetailArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
     match relation::function_detail(state, args.project_id, &args.entity_id).await {
-        Ok(detail) => {
-            let relation_epoch = detail.stamp.relation_epoch;
-            let relation_info = detail.stamp.stale;
-            Ok(tool_success(FunctionDetailResponse {
-                success: true,
-                relation_epoch,
-                function: FunctionInfo {
-                    id: detail.entity.stable_id,
-                    name: detail.entity.name,
-                    signature: detail.signature,
-                    file_path: detail.entity.file_path,
-                    start_line: detail.start_line,
-                    end_line: detail.end_line,
-                    doc_comment: detail.doc_comment,
-                },
-                relation_info,
-            }))
-        }
+        Ok(detail) => Ok(tool_success(FunctionDetailResponse {
+            relation: detail.stamp.meta(),
+            function: FunctionInfo {
+                id: detail.entity.stable_id,
+                name: detail.entity.name,
+                signature: detail.signature,
+                file_path: detail.entity.file_path,
+                start_line: detail.start_line,
+                end_line: detail.end_line,
+                doc_comment: detail.doc_comment,
+            },
+        })),
         Err(error) => relation_tool_error("entity_detail", &error),
     }
 }

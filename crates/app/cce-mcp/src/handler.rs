@@ -648,19 +648,15 @@ mod tests {
         assert!(!set.contains("index_project"));
     }
 
-    /// Call direction accepts only the canonical `forward`/`backward` wire
-    /// labels shared by HTTP and MCP.
+    /// Call direction accepts only the canonical `out`/`in` wire labels
+    /// shared by HTTP and MCP.
     #[test]
     fn call_direction_accepts_only_canonical_labels() {
         use cce_server_shared::services::relation::CallDirection;
-        assert_eq!(
-            CallDirection::parse("forward"),
-            Some(CallDirection::Forward)
-        );
-        assert_eq!(
-            CallDirection::parse("backward"),
-            Some(CallDirection::Backward)
-        );
+        assert_eq!(CallDirection::parse("out"), Some(CallDirection::Forward));
+        assert_eq!(CallDirection::parse("in"), Some(CallDirection::Backward));
+        assert_eq!(CallDirection::parse("forward"), None);
+        assert_eq!(CallDirection::parse("backward"), None);
         assert_eq!(CallDirection::parse("up"), None);
         assert_eq!(CallDirection::parse("down"), None);
     }

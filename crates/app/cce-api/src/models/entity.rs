@@ -2,17 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::response::RelationCapabilityInfo;
+use super::response::{
+    DEFAULT_ENTITY_SEARCH_LIMIT, DEFAULT_RELATION_LIMIT, PageMeta, RelationMeta,
+};
 use utoipa::{IntoParams, ToSchema};
 
 /// Function detail response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FunctionDetailResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub function: FunctionInfo,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Function information
@@ -32,27 +32,25 @@ pub struct FunctionInfo {
 /// Function calls response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FunctionCallsResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub function_id: String,
     pub function_name: String,
     pub callees: Vec<CallChainNode>,
-    pub total_callees: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    #[serde(flatten)]
+    pub page: PageMeta,
 }
 
 /// Function callers response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FunctionCallersResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub function_id: String,
     pub function_name: String,
     pub callers: Vec<CallChainNode>,
-    pub total_callers: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
+    #[serde(flatten)]
+    pub page: PageMeta,
 }
 
 /// Call chain node
@@ -69,6 +67,7 @@ pub struct CallChainNode {
     pub is_external: bool,
     pub depth: usize,
     pub relation_type: String,
+    /// One-based line of the call site, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_line: Option<usize>,
 }
@@ -76,42 +75,86 @@ pub struct CallChainNode {
 /// Call chain response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CallChainResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub function_id: String,
     pub function_name: String,
-    pub direction: String,
+    pub direction: CallChainDirection,
     /// Effective maximum depth after applying project configuration limits.
     pub max_depth: usize,
-    /// Nodes matching the query after filters, before pagination.
-    pub total: usize,
-    /// Number of nodes in this response page.
-    pub returned: usize,
+    #[serde(flatten)]
+    pub page: PageMeta,
     pub call_chain: Vec<CallChainNode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
-/// Query parameters for callees/callers listings (one-hop edge queries).
+/// Traversal direction of a call-chain query: `out` follows callees,
+/// `in` follows callers. Direct callees/callers listings ignore it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CallChainDirection {
+    /// Follow callees (forward in call-graph terms).
+    #[default]
+    Out,
+    /// Follow callers (backward in call-graph terms).
+    In,
+}
+
+impl CallChainDirection {
+    /// Parse a wire label, case-insensitively.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "out" => Some(Self::Out),
+            "in" => Some(Self::In),
+            _ => None,
+        }
+    }
+
+    /// Stable wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Out => "out",
+            Self::In => "in",
+        }
+    }
+}
+
+impl std::fmt::Display for CallChainDirection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Query parameters shared by the direct callees/callers listings and the
+/// call-chain traversal. The direct listings ignore `direction` and
+/// `max_depth`; the chain traversal uses both.
 #[derive(Debug, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-pub struct DirectCallsQueryParams {
+pub struct EntityRelationQuery {
+    /// Traversal direction for call-chain queries: `out` (callees) or `in` (callers).
     #[serde(default)]
-    pub offset: Option<usize>,
+    pub direction: CallChainDirection,
+    /// Maximum traversal depth (must be at least 1; clamped by project config
+    /// and echoed back as the effective depth).
+    #[serde(default = "default_query_max_depth")]
+    pub max_depth: usize,
+    #[serde(default)]
+    pub offset: usize,
     #[serde(default = "default_query_limit")]
     pub limit: usize,
     /// Exclude entities located in test files
     #[serde(default)]
-    pub exclude_tests: Option<bool>,
+    pub exclude_tests: bool,
     /// Keep only entities under this directory prefix
     #[serde(default)]
     pub directory_prefix: Option<String>,
-    /// Comma-separated exact file paths to exclude
+    /// Exact file paths to exclude; repeat the parameter per path.
     #[serde(default)]
-    pub excluded_files: Option<String>,
-    /// Comma-separated coarse domains; defaults to `call` when omitted.
+    pub excluded_files: Vec<String>,
+    /// Coarse relation domains to keep (`call`, `dependency`, `structural`,
+    /// `reference`, `template`, `other`); repeat per domain. Empty defaults
+    /// to the `call` domain on these endpoints.
     #[serde(default)]
-    pub domains: Option<String>,
+    pub domains: Vec<String>,
     /// Whether relations pointing outside the project are kept (default false).
     #[serde(default)]
     pub include_external: bool,
@@ -131,28 +174,24 @@ pub struct CallPathQuery {
 /// Call path response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CallPathResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub start_function_id: String,
     pub end_function_id: String,
     pub path_found: bool,
     pub path: Vec<CallChainNode>,
     pub path_length: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Class inheritance response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClassInheritanceResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub class_id: String,
     pub class_name: String,
     pub base_classes: Vec<ClassRelation>,
     pub derived_classes: Vec<ClassRelation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Class relation
@@ -167,14 +206,12 @@ pub struct ClassRelation {
 /// Class implementations response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClassImplementationsResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub class_id: String,
     pub class_name: String,
     pub implemented_interfaces: Vec<InterfaceRelation>,
     pub implementing_classes: Vec<ClassRelation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relation_info: Option<RelationCapabilityInfo>,
 }
 
 /// Interface relation
@@ -183,89 +220,6 @@ pub struct InterfaceRelation {
     pub interface_id: String,
     pub interface_name: String,
     pub file_path: String,
-}
-
-/// File-scope filter parameters shared by relation query endpoints.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams, ToSchema)]
-pub struct RelationFilterParams {
-    /// Exclude entities located in test files
-    #[serde(default)]
-    pub exclude_tests: Option<bool>,
-    /// Keep only entities under this directory prefix
-    #[serde(default)]
-    pub directory_prefix: Option<String>,
-    /// Comma-separated exact file paths to exclude
-    #[serde(default)]
-    pub excluded_files: Option<String>,
-    /// Keep only relations in these coarse domains (`call`, `dependency`,
-    /// `structural`, `reference`, `template`, `other`).
-    #[serde(default)]
-    pub domains: Option<String>,
-    /// Whether relations pointing outside the project are kept (default false).
-    #[serde(default)]
-    pub include_external: bool,
-}
-
-/// Query parameters for callees/callers queries
-#[derive(Debug, Serialize, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct CallChainQueryParams {
-    /// Maximum traversal depth (must be at least 1; clamped by project config).
-    /// Maximum traversal depth (must be at least 1; clamped by project config).
-    #[serde(default = "default_query_max_depth")]
-    pub max_depth: usize,
-    #[serde(default)]
-    pub offset: Option<usize>,
-    #[serde(default = "default_query_limit")]
-    pub limit: usize,
-    /// Exclude entities located in test files
-    #[serde(default)]
-    pub exclude_tests: Option<bool>,
-    /// Keep only entities under this directory prefix
-    #[serde(default)]
-    pub directory_prefix: Option<String>,
-    /// Comma-separated exact file paths to exclude
-    #[serde(default)]
-    pub excluded_files: Option<String>,
-    /// Keep only relations in these coarse domains (`call`, `dependency`,
-    /// `structural`, `reference`, `template`, `other`).
-    #[serde(default)]
-    pub domains: Option<String>,
-    /// Whether relations pointing outside the project are kept (default false).
-    #[serde(default)]
-    pub include_external: bool,
-}
-
-/// Query parameters for call chain direction queries
-#[derive(Debug, Serialize, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct CallChainDirectionParams {
-    /// Traversal direction: `forward` (callees) or `backward` (callers).
-    #[serde(default = "default_direction")]
-    pub direction: String,
-    /// Maximum traversal depth (must be at least 1; clamped by project config).
-    #[serde(default = "default_query_max_depth")]
-    pub max_depth: usize,
-    #[serde(default)]
-    pub offset: Option<usize>,
-    #[serde(default = "default_query_limit")]
-    pub limit: usize,
-    /// Exclude entities located in test files
-    #[serde(default)]
-    pub exclude_tests: Option<bool>,
-    /// Keep only entities under this directory prefix
-    #[serde(default)]
-    pub directory_prefix: Option<String>,
-    /// Comma-separated exact file paths to exclude
-    #[serde(default)]
-    pub excluded_files: Option<String>,
-    /// Keep only relations in these coarse domains (`call`, `dependency`,
-    /// `structural`, `reference`, `template`, `other`).
-    #[serde(default)]
-    pub domains: Option<String>,
-    /// Whether relations pointing outside the project are kept (default false).
-    #[serde(default)]
-    pub include_external: bool,
 }
 
 /// Query parameters for classification filtering
@@ -279,8 +233,8 @@ pub struct ClassificationQueryParams {
 /// Classification statistics response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClassificationStatsResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     /// Per-classification counts
     pub stats: std::collections::HashMap<String, usize>,
     /// Total number of classified relations
@@ -290,12 +244,14 @@ pub struct ClassificationStatsResponse {
 /// Classification detail response: the relations plus the count returned.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClassificationRelationsResponse {
-    pub success: bool,
-    pub relation_epoch: i64,
+    #[serde(flatten)]
+    pub relation: RelationMeta,
     pub relations: Vec<ClassificationRelation>,
-    /// Number of relations in this response (the backend returns at most
-    /// the requested limit without a pre-pagination total).
-    pub returned: usize,
+    /// The backend returns at most the requested limit without a
+    /// pre-pagination total, so `total` is null and `truncated` reports
+    /// whether the probe filled the limit.
+    #[serde(flatten)]
+    pub page: PageMeta,
 }
 
 /// One resolved relation in an external-call classification detail view.
@@ -305,16 +261,15 @@ pub struct ClassificationRelationsResponse {
 /// an internal field cannot silently change the HTTP response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ClassificationRelation {
-    /// Numeric entity id of the caller.
-    pub caller_id: u64,
-    /// Stable symbol id of the caller, falling back to `entity:<id>`.
+    /// Stable symbol id of the caller.
     pub caller_stable_id: String,
     /// Caller name, or `Unknown` when the snapshot has no function record.
     pub caller_name: String,
     /// File that contains the call site.
     pub caller_file_path: String,
-    /// Numeric entity id of the callee, absent for external references.
-    pub callee_id: Option<u64>,
+    /// Stable symbol id of the callee, absent for external references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callee_stable_id: Option<String>,
     /// Callee name as extracted or resolved.
     pub callee_name: String,
     /// Wire name of the relation type, e.g. `call.method`.
@@ -324,8 +279,8 @@ pub struct ClassificationRelation {
     /// Library, package or raw target carried by the classification, if any.
     pub external_target: Option<String>,
     pub is_external: bool,
-    /// Zero-indexed row of the call site.
-    pub call_row: usize,
+    /// One-based line of the call site.
+    pub call_line: usize,
     pub overload_signature: Option<String>,
     pub call_frequency: u64,
 }
@@ -341,27 +296,22 @@ pub struct EntitySearchRequest {
     /// qualifiers) is a local-backend enhancement, not portable across
     /// storage backends, and must not be relied upon by callers.
     pub query: String,
-    /// Project ID to search within
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<i64>,
-    /// Project root path
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_path: Option<String>,
+    /// Project ID to search within (must be positive).
+    pub project_id: i64,
     /// Maximum number of results
     #[serde(default = "default_entity_search_limit")]
     pub limit: usize,
-    /// Filter by entity kind or comma-separated kinds (e.g. `function` or `function,method`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind_filter: Option<String>,
+    /// Restrict results to these entity kinds (e.g. `function`, `method`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
 }
 
 /// Entity search result
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EntitySearchResult {
-    pub id: i64,
     /// Stable symbol ID from the relation snapshot symbol key, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stable_symbol_id: Option<String>,
+    pub stable_id: Option<String>,
     pub name: String,
     pub kind: String,
     pub file_id: i64,
@@ -371,12 +321,12 @@ pub struct EntitySearchResult {
     pub file_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
-    /// Zero-based start row in the source file.
+    /// One-based start line in the source file.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub span_start_row: Option<i64>,
-    /// Zero-based end row in the source file.
+    pub start_line: Option<u32>,
+    /// One-based end line in the source file.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub span_end_row: Option<i64>,
+    pub end_line: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub depth: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -388,10 +338,8 @@ pub struct EntitySearchResult {
 /// Entity search response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EntitySearchResponse {
-    pub success: bool,
-    /// Number of results in this response. The metadata backend pages by
-    /// limit without a total count, so no pre-pagination total exists.
-    pub returned: usize,
+    #[serde(flatten)]
+    pub page: PageMeta,
     pub items: Vec<EntitySearchResult>,
     pub elapsed_ms: u64,
 }
@@ -405,13 +353,9 @@ fn default_query_max_depth() -> usize {
 }
 
 fn default_query_limit() -> usize {
-    20
-}
-
-fn default_direction() -> String {
-    "forward".to_string()
+    DEFAULT_RELATION_LIMIT
 }
 
 fn default_entity_search_limit() -> usize {
-    20
+    DEFAULT_ENTITY_SEARCH_LIMIT
 }

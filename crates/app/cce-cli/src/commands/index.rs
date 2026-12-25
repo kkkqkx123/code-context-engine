@@ -7,8 +7,8 @@ use anyhow::Result;
 use crate::error::{fail, fail_client};
 use crate::output::{format_duration, print_error, print_success};
 use cce_api::models::{
-    DeadLetterAcknowledgeRequest, DeadLetterRetryRequest, IncrementalIndexRequest, IndexRequest,
-    ParseRequest,
+    CreateProjectRequest, DeadLetterAcknowledgeRequest, DeadLetterRetryRequest,
+    IncrementalIndexRequest, ParseRequest,
 };
 use cce_client::Client;
 
@@ -58,48 +58,67 @@ pub async fn execute_with_client(
                         .collect()
                 })
                 .unwrap_or_default();
-            let request = IndexRequest {
-                project_id: *project_id,
-                path: path.to_string(),
-                extensions: ext_list,
-                exclude_dirs: exclude_list,
-                respect_gitignore: *gitignore,
-                ignore_patterns: ignore_list,
-                custom_gitignore: custom_gitignore.clone(),
+            if custom_gitignore.is_some() {
+                crate::output::print_warning(
+                    "custom_gitignore has no project equivalent and is ignored; use ignore patterns instead",
+                );
+            }
+            // The full-index entry point is project-scoped now: resolve the
+            // project by id, creating it from the flags when unregistered.
+            let resolved_id = match client.get_project(*project_id).await {
+                Ok(found) => {
+                    if found.project.root_path != *path {
+                        return Err(fail(format!(
+                            "project {} is rooted at {}, not {path}; create a project for this path or index the registered root",
+                            found.project.project_id, found.project.root_path
+                        )));
+                    }
+                    *project_id
+                }
+                Err(_) => {
+                    let created = client
+                        .create_project(&CreateProjectRequest {
+                            name: None,
+                            root_path: path.to_string(),
+                            extensions: ext_list,
+                            exclude_dirs: exclude_list,
+                            respect_gitignore: *gitignore,
+                            ignore_patterns: ignore_list,
+                            supply_mode: None,
+                        })
+                        .await?;
+                    created.project.project_id
+                }
             };
             if verbose {
                 println!("Indexing directory: {}", path);
             }
-            match client.index(&request).await {
+            match client.index_project(resolved_id).await {
                 Ok(response) => {
-                    if response.success {
+                    println!();
+                    print_success(&response.message);
+                    println!();
+                    println!("  Files scanned:   {}", response.files_scanned);
+                    println!("  Files indexed:   {}", response.files_indexed);
+                    println!("  Failed files:    {}", response.failed_files);
+                    println!("  Degraded files:  {}", response.degraded_files);
+                    println!("  Skipped (perm):  {}", response.skipped_permanent);
+                    println!("  Total entities:  {}", response.total_entities);
+                    println!("  Total relations: {}", response.total_relations);
+                    println!("  Total vectors:   {}", response.total_vectors);
+                    if response.circuit_open {
+                        print_error("Backend circuit breaker opened during this run");
+                    }
+                    println!(
+                        "  Elapsed time:    {}",
+                        format_duration(response.elapsed_ms)
+                    );
+                    if !response.errors.is_empty() {
                         println!();
-                        print_success(&response.message);
-                        println!();
-                        println!("  Files scanned:   {}", response.files_scanned);
-                        println!("  Files indexed:   {}", response.files_indexed);
-                        println!("  Failed files:    {}", response.failed_files);
-                        println!("  Degraded files:  {}", response.degraded_files);
-                        println!("  Skipped (perm):  {}", response.skipped_permanent);
-                        println!("  Total entities:  {}", response.total_entities);
-                        println!("  Total relations: {}", response.total_relations);
-                        println!("  Total vectors:   {}", response.total_vectors);
-                        if response.circuit_open {
-                            print_error("Backend circuit breaker opened during this run");
+                        println!("Errors:");
+                        for error in &response.errors {
+                            print_error(error);
                         }
-                        println!(
-                            "  Elapsed time:    {}",
-                            format_duration(response.elapsed_ms)
-                        );
-                        if !response.errors.is_empty() {
-                            println!();
-                            println!("Errors:");
-                            for error in &response.errors {
-                                print_error(error);
-                            }
-                        }
-                    } else {
-                        return Err(fail(response.message.clone()));
                     }
                 }
                 Err(e) => return Err(fail_client("Index execution failed", &e)),
@@ -204,12 +223,8 @@ async fn retry_dead_letter(
     };
     let response = client.retry_dead_letters(project_id, &request).await?;
 
-    if response.success {
-        print_success(&response.message);
-        println!("  affected={}", response.affected);
-    } else {
-        return Err(fail(response.message.clone()));
-    }
+    print_success(&response.message);
+    println!("  affected={}", response.affected);
     Ok(())
 }
 
@@ -240,11 +255,7 @@ async fn acknowledge_dead_letter(
         module: module.map(str::to_string),
     };
     let response = client.acknowledge_dead_letter(project_id, &request).await?;
-    if response.success {
-        print_success(&response.message);
-    } else {
-        return Err(fail(response.message.clone()));
-    }
+    print_success(&response.message);
     Ok(())
 }
 
@@ -267,7 +278,6 @@ async fn incremental_index(
         .unwrap_or_default();
 
     let request = IncrementalIndexRequest {
-        project_id,
         files_to_index,
         files_to_remove,
         force_reindex: force,
@@ -277,9 +287,9 @@ async fn incremental_index(
         println!("Executing incremental index...");
     }
 
-    let response = client.incremental_index(&request).await?;
+    let response = client.incremental_index(project_id, &request).await?;
 
-    if response.success {
+    {
         print_success("Incremental index completed");
         println!();
         println!("  Files indexed:   {}", response.files_indexed);
@@ -298,8 +308,6 @@ async fn incremental_index(
                 print_error(error);
             }
         }
-    } else {
-        return Err(fail("Incremental index failed"));
     }
 
     Ok(())
@@ -316,7 +324,7 @@ async fn parse_file(client: &Client, file: &str, verbose: bool) -> Result<()> {
 
     let response = client.parse_file(&request).await?;
 
-    if response.success {
+    {
         print_success(&format!("Parsed {} successfully", response.file_path));
         println!();
         println!("  Language:  {}", response.language);
@@ -331,12 +339,10 @@ async fn parse_file(client: &Client, file: &str, verbose: bool) -> Result<()> {
             for entity in &response.entities {
                 println!(
                     "  [{:>4}] {:<10} {} (L{}-L{})",
-                    entity.id, entity.kind, entity.name, entity.start_line, entity.end_line
+                    entity.ordinal, entity.kind, entity.name, entity.start_line, entity.end_line
                 );
             }
         }
-    } else {
-        return Err(fail("Parse failed"));
     }
 
     Ok(())

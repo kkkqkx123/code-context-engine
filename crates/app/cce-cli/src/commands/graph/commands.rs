@@ -35,7 +35,7 @@ pub enum GraphCommands {
         relation_types: String,
 
         /// Include external edges
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Project ID
@@ -66,7 +66,7 @@ pub enum GraphCommands {
         relation_types: String,
 
         /// Include external edges
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Project ID
@@ -96,7 +96,7 @@ pub enum GraphCommands {
         relation_types: String,
 
         /// Include external edges
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Project ID
@@ -123,7 +123,7 @@ pub enum GraphCommands {
         relation_types: String,
 
         /// Include external edges
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Project ID
@@ -150,7 +150,7 @@ pub enum GraphCommands {
         relation_types: String,
 
         /// Include external edges
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Modularity resolution; larger values yield more communities
@@ -185,7 +185,7 @@ pub enum GraphCommands {
         relation_types: String,
 
         /// Include external edges
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Project ID
@@ -284,7 +284,7 @@ pub enum GraphCommands {
         domains: String,
 
         /// Include edges pointing outside the project
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = "false")]
         include_external: bool,
 
         /// Project ID

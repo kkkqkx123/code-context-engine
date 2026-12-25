@@ -336,7 +336,7 @@ pub async fn create_project_named(state: &SharedContext, root: &str, name: &str)
     )
     .await
     {
-        ApiResult::Success(detail) => detail.project.id.parse().expect("project id is numeric"),
+        ApiResult::Success(detail) => detail.project.project_id,
         ApiResult::Error(err) => panic!("create must succeed: {}", err.error.message),
     }
 }
@@ -368,22 +368,13 @@ pub fn write_code_fixture(root: &std::path::Path) {
 pub async fn index_fixture_project(
     state: &SharedContext,
     project_id: i64,
-    root: &std::path::Path,
+    _root: &std::path::Path,
 ) -> cce_api::models::IndexResponse {
     use axum::extract::State;
-    use cce_server::api::extract::Json;
-    use cce_server::api::handlers::index;
+    use cce_server::api::extract::Path;
+    use cce_server::api::handlers::project;
     use cce_server::api::response::ApiResult;
-    let request = cce_api::models::IndexRequest {
-        project_id,
-        path: root.to_string_lossy().to_string(),
-        extensions: vec!["rs".to_string(), "py".to_string()],
-        exclude_dirs: Vec::new(),
-        respect_gitignore: false,
-        ignore_patterns: Vec::new(),
-        custom_gitignore: None,
-    };
-    match index::execute::handle_index(State(state.clone()), Json(request)).await {
+    match project::indexing::handle_project_index(State(state.clone()), Path(project_id)).await {
         ApiResult::Success(response) => response,
         ApiResult::Error(err) => panic!("index must dispatch: {}", err.error.message),
     }

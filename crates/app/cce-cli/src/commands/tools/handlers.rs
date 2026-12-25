@@ -17,7 +17,6 @@ use cce_client::Client;
 pub async fn execute_compress_with_client(
     file_path: &str,
     include_entities: bool,
-    include_groups: bool,
     project_id: Option<i64>,
     client: &Client,
     verbose: bool,
@@ -29,7 +28,6 @@ pub async fn execute_compress_with_client(
         project_id,
         file_path: file_path.to_string(),
         include_entities,
-        include_groups,
     };
 
     if verbose {
@@ -260,7 +258,7 @@ pub async fn execute_keyword_search_with_client(
     };
     let request = KeywordSearchRequest {
         query: params.query.to_string(),
-        top_n: params.top_n,
+        limit: params.top_n,
         project_id: params.project_id,
         epoch: params.epoch,
         offset: params.offset,
@@ -274,7 +272,7 @@ pub async fn execute_keyword_search_with_client(
     let response = client.keyword_search(&request).await?;
 
     let result = response;
-    print_success(&format!("Found {} results", result.returned));
+    print_success(&format!("Found {} results", result.page.returned));
     println!();
 
     if result.results.is_empty() {
@@ -306,12 +304,19 @@ pub async fn execute_fold_with_client(
     client: &Client,
     verbose: bool,
 ) -> Result<()> {
+    let mode = mode
+        .map(|raw| {
+            cce_api::models::FoldMode::parse(raw).ok_or_else(|| {
+                fail_input(format!("mode must be 'detailed' or 'minimal', got '{raw}'"))
+            })
+        })
+        .transpose()?;
     let request = FoldRequest {
         text: text.to_string(),
         language: language.map(str::to_string),
         file_name: file_name.map(str::to_string),
         max_tokens,
-        mode: mode.map(str::to_string),
+        mode,
     };
     if verbose {
         println!("Folding file...");
@@ -328,6 +333,28 @@ pub async fn execute_fold_batch_with_client(
     params: &FoldBatchCliParams<'_>,
     verbose: bool,
 ) -> Result<()> {
+    let parse_mode = |raw: &str| -> Result<Option<cce_api::models::FoldMode>> {
+        if raw.trim().is_empty() {
+            Ok(None)
+        } else {
+            cce_api::models::FoldMode::parse(raw)
+                .map(Some)
+                .ok_or_else(|| {
+                    fail_input(format!("mode must be 'detailed' or 'minimal', got '{raw}'"))
+                })
+        }
+    };
+    let item_modes: Vec<Option<cce_api::models::FoldMode>> = params
+        .item_modes
+        .iter()
+        .map(|raw| parse_mode(raw))
+        .collect::<Result<_>>()?;
+    let mode = params
+        .mode
+        .as_ref()
+        .map(|raw| parse_mode(raw))
+        .transpose()?
+        .flatten();
     let request_items = params
         .items
         .iter()
@@ -338,14 +365,14 @@ pub async fn execute_fold_batch_with_client(
             language: params.languages.get(index).cloned(),
             file_name: params.file_names.get(index).cloned(),
             max_tokens: params.item_max_tokens.get(index).copied(),
-            mode: params.item_modes.get(index).cloned(),
+            mode: item_modes.get(index).copied().flatten(),
         })
         .collect();
     let request = BatchFoldRequest {
         items: request_items,
         language: params.language.clone(),
         max_tokens: *params.max_tokens,
-        mode: params.mode.clone(),
+        mode,
         max_concurrency: params.max_concurrency,
     };
     if verbose {

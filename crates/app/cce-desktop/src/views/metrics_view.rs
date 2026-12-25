@@ -144,7 +144,7 @@ impl MetricsView {
                 let task = ops_service::metrics_history(cx, client, input);
                 request::spawn_into(cx, task, |this, outcome, cx| {
                     this.answer = match outcome {
-                        Ok(rows) => Load::Ready(MetricsAnswer::History(rows)),
+                        Ok(response) => Load::Ready(MetricsAnswer::History(response.items)),
                         Err(error) => Load::Failed(request::Failure::from_error(&error)),
                     };
                     cx.notify();

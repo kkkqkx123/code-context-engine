@@ -9,7 +9,7 @@ use cce_api::models::{
     ContractEdge, ContractEvidence, ContractImpactQuery, ContractNeighborhoodQuery, ContractNode,
     ContractNodesQuery, ContractUnresolved, ContractUnresolvedQuery, ErrorResponse,
     GraphContractImpactResponse, GraphContractNeighborhoodResponse, GraphContractNodesResponse,
-    GraphContractUnresolvedResponse,
+    GraphContractUnresolvedResponse, PageMeta,
 };
 use cce_server_shared::services::contract;
 use cce_types::Confidence;
@@ -89,13 +89,15 @@ pub async fn handle_graph_contract_nodes(
 ) -> ApiResult<GraphContractNodesResponse> {
     let kind = (!params.kind.trim().is_empty()).then(|| params.kind.trim());
     match contract::nodes(&state, project_id, kind, params.offset, params.limit).await {
-        Ok(page) => ApiResult::Success(GraphContractNodesResponse {
-            success: true,
-            relation_epoch: page.stamp.relation_epoch,
-            nodes: page.nodes.into_iter().map(convert_node).collect(),
-            total_nodes: page.total,
-            relation_info: page.stamp.stale,
-        }),
+        Ok(page) => {
+            let nodes: Vec<_> = page.nodes.into_iter().map(convert_node).collect();
+            let returned = nodes.len();
+            ApiResult::Success(GraphContractNodesResponse {
+                relation: page.stamp.meta(),
+                nodes,
+                page: PageMeta::from_total(page.total, returned),
+            })
+        }
         Err(error) => ApiResult::Error(relation_error(error)),
     }
 }
@@ -119,13 +121,11 @@ pub async fn handle_graph_contract_node(
 ) -> ApiResult<GraphContractNeighborhoodResponse> {
     match contract::neighborhood(&state, project_id, &params.node, params.limit).await {
         Ok(view) => ApiResult::Success(GraphContractNeighborhoodResponse {
-            success: true,
-            relation_epoch: view.stamp.relation_epoch,
+            relation: view.stamp.meta(),
             node: convert_node(view.node),
             outgoing: view.outgoing.into_iter().map(convert_edge).collect(),
             incoming: view.incoming.into_iter().map(convert_edge).collect(),
             truncated: view.truncated,
-            relation_info: view.stamp.stale,
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }
@@ -150,12 +150,10 @@ pub async fn handle_graph_contract_impact(
 ) -> ApiResult<GraphContractImpactResponse> {
     match contract::impact(&state, project_id, &params.node, params.depth).await {
         Ok(view) => ApiResult::Success(GraphContractImpactResponse {
-            success: true,
-            relation_epoch: view.stamp.relation_epoch,
+            relation: view.stamp.meta(),
             start: convert_node(view.start),
             nodes: view.nodes.into_iter().map(convert_node).collect(),
             truncated: view.truncated,
-            relation_info: view.stamp.stale,
         }),
         Err(error) => ApiResult::Error(relation_error(error)),
     }
@@ -178,13 +176,15 @@ pub async fn handle_graph_contract_unresolved(
     QueryParams(params): QueryParams<ContractUnresolvedQuery>,
 ) -> ApiResult<GraphContractUnresolvedResponse> {
     match contract::unresolved(&state, project_id, params.offset, params.limit).await {
-        Ok(page) => ApiResult::Success(GraphContractUnresolvedResponse {
-            success: true,
-            relation_epoch: page.stamp.relation_epoch,
-            unresolved: page.entries.into_iter().map(convert_unresolved).collect(),
-            total: page.total,
-            relation_info: page.stamp.stale,
-        }),
+        Ok(page) => {
+            let unresolved: Vec<_> = page.entries.into_iter().map(convert_unresolved).collect();
+            let returned = unresolved.len();
+            ApiResult::Success(GraphContractUnresolvedResponse {
+                relation: page.stamp.meta(),
+                unresolved,
+                page: PageMeta::from_total(page.total, returned),
+            })
+        }
         Err(error) => ApiResult::Error(relation_error(error)),
     }
 }

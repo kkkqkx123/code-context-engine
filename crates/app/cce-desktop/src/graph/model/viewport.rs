@@ -1,7 +1,7 @@
 //! Viewport helpers.
 
-use super::*;
 use super::layout::*;
+use super::*;
 
 use compograph_graph::Positions;
 use compograph_render::graph_bounds;

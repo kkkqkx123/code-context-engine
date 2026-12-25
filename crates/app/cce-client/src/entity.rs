@@ -1,10 +1,10 @@
 //! Entity detail, call relations, class relations and classification queries.
 
 use cce_api::models::{
-    CallChainDirectionParams, CallChainResponse, CallPathQuery, CallPathResponse,
-    ClassImplementationsResponse, ClassInheritanceResponse, ClassificationQueryParams,
-    ClassificationRelationsResponse, ClassificationStatsResponse, DirectCallsQueryParams,
-    FunctionCallersResponse, FunctionCallsResponse, FunctionDetailResponse,
+    CallChainResponse, CallPathQuery, CallPathResponse, ClassImplementationsResponse,
+    ClassInheritanceResponse, ClassificationQueryParams, ClassificationRelationsResponse,
+    ClassificationStatsResponse, EntityRelationQuery, FunctionCallersResponse,
+    FunctionCallsResponse, FunctionDetailResponse,
 };
 use cce_api::paths;
 
@@ -30,7 +30,7 @@ impl Client {
         &self,
         project_id: i64,
         function_id: &str,
-        params: &DirectCallsQueryParams,
+        params: &EntityRelationQuery,
     ) -> Result<FunctionCallsResponse, ClientError> {
         self.get_json_query(
             id_scoped(paths::FUNCTION_CALLS_TEMPLATE, project_id, function_id),
@@ -45,7 +45,7 @@ impl Client {
         &self,
         project_id: i64,
         function_id: &str,
-        params: &DirectCallsQueryParams,
+        params: &EntityRelationQuery,
     ) -> Result<FunctionCallersResponse, ClientError> {
         self.get_json_query(
             id_scoped(paths::FUNCTION_CALLERS_TEMPLATE, project_id, function_id),
@@ -60,7 +60,7 @@ impl Client {
         &self,
         project_id: i64,
         function_id: &str,
-        params: &CallChainDirectionParams,
+        params: &EntityRelationQuery,
     ) -> Result<CallChainResponse, ClientError> {
         self.get_json_query(
             id_scoped(paths::CALL_CHAIN_TEMPLATE, project_id, function_id),

@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use crate::api::extract::Json;
+use crate::api::extract::{Json, Path};
 use axum::extract::State;
 use axum::{http::StatusCode, response::IntoResponse};
 use cce_api::models::{ErrorResponse, IncrementalIndexRequest, IncrementalIndexResponse};
@@ -14,7 +14,8 @@ use cce_storage_common::VectorStorage;
 
 /// Handle an explicit incremental index request.
 #[utoipa::path(
-    post, path = "/api/index/incremental", tag = "Index",
+    post, path = "/api/project/{project_id}/index/incremental", tag = "Index",
+    params(("project_id" = i64, Path, description = "Project id")),
     request_body = IncrementalIndexRequest,
     responses(
         (status = 200, body = IncrementalIndexResponse, description = "Success"),
@@ -25,10 +26,10 @@ use cce_storage_common::VectorStorage;
 )]
 pub async fn handle_incremental(
     State(state): State<cce_server_shared::context::SharedContext>,
+    Path(project_id): Path<i64>,
     Json(request): Json<IncrementalIndexRequest>,
 ) -> impl IntoResponse {
     let start = std::time::Instant::now();
-    let project_id = request.project_id;
     let files_indexed = request.files_to_index.len();
     let files_removed = request.files_to_remove.len();
     let changes: Vec<_> = request
@@ -86,7 +87,6 @@ pub async fn handle_incremental(
     }
 
     let response = IncrementalIndexResponse {
-        success: errors.is_empty(),
         files_indexed,
         files_removed,
         total_entities,

@@ -72,12 +72,12 @@ pub struct WatchStatus {
 /// Watch status response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct WatchStatusResponse {
-    pub success: bool,
     pub status: WatchStatus,
 }
 
 /// Start watch request
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StartWatchRequest {
     /// Directory to watch
     pub path: String,
@@ -92,7 +92,6 @@ pub struct StartWatchRequest {
 /// Start watch response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct StartWatchResponse {
-    pub success: bool,
     pub message: String,
     pub project_id: i64,
     /// Canonical path that is being watched
@@ -104,7 +103,6 @@ pub struct StartWatchResponse {
 /// Stop watch response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct StopWatchResponse {
-    pub success: bool,
     pub message: String,
     pub project_id: i64,
 }

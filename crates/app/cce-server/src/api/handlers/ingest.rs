@@ -9,7 +9,6 @@
 
 use axum::Router;
 use axum::routing::{get, post};
-pub mod admission;
 pub mod batch;
 pub mod commit;
 pub mod event;
@@ -21,7 +20,7 @@ mod staging_tests;
 
 use cce_server_shared::context::SharedContext;
 
-pub use admission::handle_admission_stats;
+pub use crate::api::handlers::admission::handle_admission_stats;
 pub use batch::handle_ingest_batch;
 pub use commit::handle_ingest_commit;
 pub use event::handle_ingest_event;

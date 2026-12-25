@@ -1,26 +1,6 @@
 //! DTO conversions.
 
-use cce_api::models::{QueryStageTimingsDto, SubQueryStatDto, SubQueryStatusDto};
-
-pub(crate) fn convert_query_stages(
-    stages: cce_orchestrator::QueryStageTimings,
-) -> QueryStageTimingsDto {
-    QueryStageTimingsDto {
-        coordinator_ms: stages.coordinator_ms,
-        filter_ms: stages.filter_ms,
-        cache_key_ms: stages.cache_key_ms,
-        rewrite_ms: stages.rewrite_ms,
-        embedding_ms: stages.embedding_ms,
-        embedding_provider_ms: stages.embedding_provider_ms,
-        embedding_first_ms: stages.embedding_first_ms,
-        embedding_overhead_ms: stages.embedding_overhead_ms,
-        embedding_cache_hits: stages.embedding_cache_hits,
-        vector_search_ms: stages.vector_search_ms,
-        bm25_retrieval_ms: stages.bm25_retrieval_ms,
-        fusion_ms: stages.fusion_ms,
-        post_process_ms: stages.post_process_ms,
-    }
-}
+use cce_api::models::{SubQueryStatDto, SubQueryStatusDto};
 
 /// Convert engine-side sub-query accounting into its wire shape.
 ///

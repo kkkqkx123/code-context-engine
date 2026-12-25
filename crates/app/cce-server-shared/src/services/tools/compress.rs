@@ -19,7 +19,6 @@ pub struct CompressSpec {
     /// Project-relative path to the source file.
     pub file_path: String,
     pub include_entities: bool,
-    pub include_groups: bool,
 }
 
 fn retrieval() -> CompressionRetrieval {
@@ -46,7 +45,7 @@ pub async fn compress(
         .compress(CompressionRequest {
             file_path: to_absolute_str(resolved),
             include_entities: spec.include_entities,
-            include_groups: spec.include_groups,
+            include_groups: false,
         })
         .await
         .map_err(|error| ToolsServiceError::Execution(error.to_string()))?;
@@ -62,7 +61,6 @@ pub struct BatchCompressSpec {
     /// Project-relative paths to the source files.
     pub file_paths: Vec<String>,
     pub include_entities: bool,
-    pub include_groups: bool,
     pub max_concurrency: usize,
 }
 
@@ -113,7 +111,7 @@ pub async fn compress_batch(
             .compress_batch(BatchCompressionRequest {
                 file_paths: resolved_paths,
                 include_entities: spec.include_entities,
-                include_groups: spec.include_groups,
+                include_groups: false,
                 max_concurrency: spec.max_concurrency,
             })
             .await;

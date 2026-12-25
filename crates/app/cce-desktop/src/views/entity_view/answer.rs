@@ -15,19 +15,17 @@ pub(crate) enum EntityAnswer {
 }
 
 impl EntityAnswer {
-    /// Epoch the answer was served from, when the payload carries one.
-    ///
-    /// The detail and classification answers have no epoch on the wire, so
-    /// they never raise a staleness warning instead of guessing.
+    /// Epoch the answer was served from.
     pub(crate) fn relation_epoch(&self) -> Option<i64> {
         match self {
-            Self::Detail(_) | Self::Classification(_) => None,
-            Self::Calls(response) => Some(response.relation_epoch),
-            Self::Callers(response) => Some(response.relation_epoch),
-            Self::Chain(response) => Some(response.relation_epoch),
-            Self::Path(response) => Some(response.relation_epoch),
-            Self::Inheritance(response) => Some(response.relation_epoch),
-            Self::Implementations(response) => Some(response.relation_epoch),
+            Self::Detail(response) => Some(response.relation.relation_epoch),
+            Self::Classification(response) => Some(response.relation.relation_epoch),
+            Self::Calls(response) => Some(response.relation.relation_epoch),
+            Self::Callers(response) => Some(response.relation.relation_epoch),
+            Self::Chain(response) => Some(response.relation.relation_epoch),
+            Self::Path(response) => Some(response.relation.relation_epoch),
+            Self::Inheritance(response) => Some(response.relation.relation_epoch),
+            Self::Implementations(response) => Some(response.relation.relation_epoch),
         }
     }
 }

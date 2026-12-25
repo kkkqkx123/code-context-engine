@@ -11,9 +11,9 @@ impl EntityView {
         let locale = locale(cx);
         let mut list = v_flex().gap_1().w_full();
         for item in response.items.iter().take(10) {
-            let id = item.id.to_string();
+            let id = item.stable_id.clone().unwrap_or_default();
             list = list.child(
-                Button::new(format!("entity-match-{}", item.id))
+                Button::new(format!("entity-match-{id}"))
                     .small()
                     .ghost()
                     .label(SharedString::from(format!(
@@ -36,7 +36,11 @@ impl EntityView {
         )
     }
 
-    pub(crate) fn render_answer(&self, answer: &EntityAnswer, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_answer(
+        &self,
+        answer: &EntityAnswer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let locale = locale(cx);
         match answer {
             EntityAnswer::Detail(response) => {
@@ -70,7 +74,11 @@ impl EntityView {
                 self.block(
                     &columns,
                     &rows,
-                    format!("{} {}", response.total_callees, t("entity.callees", locale)),
+                    format!(
+                        "{} {}",
+                        response.page.total.unwrap_or(response.callees.len()),
+                        t("entity.callees", locale)
+                    ),
                     cx,
                 )
             }
@@ -80,7 +88,11 @@ impl EntityView {
                 self.block(
                     &columns,
                     &rows,
-                    format!("{} {}", response.total_callers, t("entity.callers", locale)),
+                    format!(
+                        "{} {}",
+                        response.page.total.unwrap_or(response.callers.len()),
+                        t("entity.callers", locale)
+                    ),
                     cx,
                 )
             }
@@ -90,7 +102,10 @@ impl EntityView {
                 self.block(
                     &columns,
                     &rows,
-                    format!("{} · epoch {}", response.direction, response.relation_epoch),
+                    format!(
+                        "{} · epoch {}",
+                        response.direction, response.relation.relation_epoch
+                    ),
                     cx,
                 )
             }
@@ -100,7 +115,7 @@ impl EntityView {
                         t("entity.noPath", locale),
                         Some(SharedString::from(format!(
                             "epoch {}",
-                            response.relation_epoch
+                            response.relation.relation_epoch
                         ))),
                         None,
                         cx,
@@ -217,8 +232,7 @@ impl EntityView {
                                     )),
                                     Cell::muted(SharedString::from(format!(
                                         "{}:{}",
-                                        row.caller_file_path,
-                                        row.call_row + 1
+                                        row.caller_file_path, row.call_line
                                     ))),
                                 ]
                             })

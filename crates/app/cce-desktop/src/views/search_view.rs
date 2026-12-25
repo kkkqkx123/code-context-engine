@@ -121,7 +121,7 @@ impl SearchView {
     /// for the keyword view when at least one lexical source contributed.
     fn matches_view(&self, item: &SearchResultItem) -> bool {
         match self.result_view {
-            1 => !item.entity_ids.is_empty(),
+            1 => !item.entities.is_empty(),
             2 => item.sources.iter().any(|source| source == "bm25"),
             _ => true,
         }
@@ -158,7 +158,10 @@ impl SearchView {
 
     /// Highest page this answer can reach within the wire limit.
     fn max_page(&self, cx: &Context<Self>) -> usize {
-        let total = self.result.ready().map_or(0, |response| response.total);
+        let total = self
+            .result
+            .ready()
+            .map_or(0, |response| response.page.returned);
         search_service::max_page(total, self.page_size(cx))
     }
 
@@ -403,14 +406,21 @@ impl SearchView {
                             .child(SharedString::from(format!("{:.3}", item.score))),
                     ),
             )
-            .child(if item.entity_names.is_empty() {
-                hint(t("search.noEntities", locale), cx).into_any_element()
-            } else {
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(item.entity_names.join(", ")))
-                    .into_any_element()
+            .child({
+                let names: Vec<&str> = item
+                    .entities
+                    .iter()
+                    .filter_map(|entity| entity.name.as_deref())
+                    .collect();
+                if names.is_empty() {
+                    hint(t("search.noEntities", locale), cx).into_any_element()
+                } else {
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(SharedString::from(names.join(", ")))
+                        .into_any_element()
+                }
             })
             .child({
                 let mut badges = h_flex().gap_1().flex_wrap();
@@ -726,7 +736,7 @@ impl Render for SearchView {
                 t("search.noResults", locale),
                 Some(SharedString::from(format!(
                     "{} ms · {}",
-                    response.elapsed_ms, response.total
+                    response.elapsed_ms, response.page.returned
                 ))),
                 None,
                 cx,
@@ -734,8 +744,12 @@ impl Render for SearchView {
             .into_any_element(),
             Load::Ready(response) => {
                 let page_size = self.page_size(cx);
-                let page =
-                    search_service::page(&response.items, response.total, self.page, page_size);
+                let page = search_service::page(
+                    &response.items,
+                    response.page.returned,
+                    self.page,
+                    page_size,
+                );
                 let start = self.page.saturating_mul(page_size);
                 let items: Vec<AnyElement> = response
                     .items

@@ -3,36 +3,19 @@ use cce_orchestrator::SearchResult as OrchestratorResultItem;
 use super::*;
 
 #[test]
-fn search_sources_parse_each_wire_label() {
-    assert!(SearchService::parse_search_sources("vector", "query type").is_ok());
-    assert!(SearchService::parse_search_sources("bm25", "query type").is_ok());
-    assert!(SearchService::parse_search_sources("hybrid", "query type").is_ok());
-    let error = SearchService::parse_search_sources("summary", "query type")
-        .expect_err("summary query type must fail");
-    assert!(matches!(error, SearchServiceError::InvalidInput(_)));
-    let error = SearchService::parse_search_sources("nope", "query type")
-        .expect_err("unknown query type must fail");
-    assert!(matches!(error, SearchServiceError::InvalidInput(_)));
-}
-
-#[test]
-fn query_intent_empty_means_auto_detect() {
-    assert!(
-        SearchService::parse_query_intent(None)
-            .expect("none intent must parse")
-            .is_none()
-    );
-    assert!(
-        SearchService::parse_query_intent(Some(""))
-            .expect("empty intent must parse")
-            .is_none()
-    );
-    assert!(
-        SearchService::parse_query_intent(Some("semantic"))
-            .expect("known intent must parse")
-            .is_some()
-    );
-    assert!(SearchService::parse_query_intent(Some("nope")).is_err());
+fn search_channel_parses_each_wire_label() {
+    use cce_api::models::SearchChannel;
+    assert_eq!(SearchChannel::parse("vector"), Some(SearchChannel::Vector));
+    assert_eq!(SearchChannel::parse("bm25"), Some(SearchChannel::Bm25));
+    assert_eq!(SearchChannel::parse("hybrid"), Some(SearchChannel::Hybrid));
+    assert!(SearchChannel::parse("summary").is_none());
+    assert!(SearchChannel::parse("nope").is_none());
+    let vector_only = SearchService::search_sources(SearchChannel::Vector);
+    assert!(vector_only.vector && !vector_only.bm25);
+    let bm25_only = SearchService::search_sources(SearchChannel::Bm25);
+    assert!(!bm25_only.vector && bm25_only.bm25);
+    let hybrid = SearchService::search_sources(SearchChannel::Hybrid);
+    assert!(hybrid.vector && hybrid.bm25);
 }
 
 #[test]

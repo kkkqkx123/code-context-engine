@@ -5,7 +5,8 @@
 //! - Get all symbols in a file
 //! - Jump to the definition of a symbol
 //!
-//! Business fields sit directly at the top level alongside `relation_info`;
+//! Business fields sit directly at the top level alongside the flattened
+//! relation meta;
 //! failures use the shared error envelope so availability and execution
 //! failures classify identically to the graph endpoints.
 
@@ -76,7 +77,7 @@ pub async fn handle_find_references(
     match resolve_answer(answer) {
         Ok((result, relation_info)) => {
             ApiResult::Success(cce_api::models::FindReferencesResponse {
-                relation_info,
+                relation: cce_api::models::RelationMeta::new(0, relation_info),
                 ..find_refs_result_from_orch(result)
             })
         }
@@ -117,7 +118,7 @@ pub async fn handle_get_symbols(
     .await;
     match resolve_answer(answer) {
         Ok((result, relation_info)) => ApiResult::Success(cce_api::models::GetSymbolsResponse {
-            relation_info,
+            relation: cce_api::models::RelationMeta::new(0, relation_info),
             ..get_symbols_result_from_orch(result)
         }),
         Err(error) => ApiResult::Error(error),
@@ -162,7 +163,7 @@ pub async fn handle_goto_definition(
     match resolve_answer(answer) {
         Ok((result, relation_info)) => {
             ApiResult::Success(cce_api::models::GotoDefinitionResponse {
-                relation_info,
+                relation: cce_api::models::RelationMeta::new(0, relation_info),
                 ..goto_definition_result_from_orch(result)
             })
         }

@@ -1,6 +1,6 @@
 //! Neutral search specs.
 
-use cce_api::models::{QueryStageTimingsDto, SearchResultItem, SubQueryStatDto};
+use cce_api::models::{SearchResultItem, SubQueryStatDto};
 use cce_orchestrator::query::QueryIntent;
 use cce_orchestrator::query::types::{ExcludableContentType, SearchSources};
 use cce_types::FileCategory;
@@ -181,6 +181,4 @@ pub struct SearchOutcome {
     pub relation_stale: bool,
     /// Per-sub-query accounting in caller order (empty for single queries).
     pub sub_query_stats: Vec<SubQueryStatDto>,
-    /// Per-call stage accounting.
-    pub stages: QueryStageTimingsDto,
 }

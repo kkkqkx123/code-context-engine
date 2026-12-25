@@ -35,8 +35,7 @@ pub async fn handle_function_detail(
 ) -> DetailApiResponse {
     match relation::function_detail(&state, project_id, &id).await {
         Ok(detail) => DetailApiResponse::Success(FunctionDetailResponse {
-            success: true,
-            relation_epoch: detail.stamp.relation_epoch,
+            relation: detail.stamp.meta(),
             function: FunctionInfo {
                 id: detail.entity.stable_id,
                 name: detail.entity.name,
@@ -46,7 +45,6 @@ pub async fn handle_function_detail(
                 end_line: detail.end_line,
                 doc_comment: detail.doc_comment,
             },
-            relation_info: detail.stamp.stale,
         }),
         Err(error) => DetailApiResponse::Error(relation_error(error)),
     }

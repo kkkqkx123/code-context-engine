@@ -11,7 +11,7 @@ pub(crate) fn print_subgraph(response: &GraphSubgraphResponse) {
         response.total_nodes,
         response.edges.len(),
         response.total_edges,
-        response.relation_epoch
+        response.relation.relation_epoch
     ));
     println!();
     for node in &response.nodes {

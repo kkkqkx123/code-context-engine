@@ -240,7 +240,7 @@ impl ProjectsView {
                     toast::push_key("projects.indexDone", true, cx);
                     log::info!(
                         "project {project_id} indexed {} files / {} entities",
-                        response.indexed_files,
+                        response.files_indexed,
                         response.total_entities
                     );
                 }
@@ -344,14 +344,13 @@ impl ProjectsView {
         let rows: Vec<Vec<Cell>> = projects
             .iter()
             .map(|project| {
-                let id = project.id.parse::<i64>().ok();
-                let is_active = id.is_some() && id == active;
+                let is_active = active == Some(project.project_id);
                 vec![
                     Cell::toned(
                         SharedString::from(project.name.clone()),
                         if is_active { Tone::Info } else { Tone::Normal },
                     ),
-                    Cell::muted(SharedString::from(project.id.clone())),
+                    Cell::muted(SharedString::from(project.project_id.to_string())),
                     Cell::muted(SharedString::from(project.root_path.clone())),
                     Cell::muted(SharedString::from(
                         project

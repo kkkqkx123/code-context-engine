@@ -1,8 +1,8 @@
 //! Indexing, incremental indexing, single-file parsing and summary generation.
 
 use cce_api::models::{
-    IncrementalIndexRequest, IncrementalIndexResponse, IndexRequest, IndexResponse, ParseRequest,
-    ParseResponse, SummaryRequest, SummaryResponse,
+    IncrementalIndexRequest, IncrementalIndexResponse, ParseRequest, ParseResponse, SummaryRequest,
+    SummaryResponse,
 };
 use cce_api::paths;
 
@@ -10,19 +10,14 @@ use crate::error::ClientError;
 use crate::transport::{Client, INTERACTIVE_BUDGET};
 
 impl Client {
-    /// Run a full index pass over a directory the server can read.
-    pub async fn index(&self, request: &IndexRequest) -> Result<IndexResponse, ClientError> {
-        self.post_json(paths::INDEX.to_string(), request, self.long_task_budget())
-            .await
-    }
-
     /// Add and remove individual files from an existing index.
     pub async fn incremental_index(
         &self,
+        project_id: i64,
         request: &IncrementalIndexRequest,
     ) -> Result<IncrementalIndexResponse, ClientError> {
         self.post_json(
-            paths::INDEX_INCREMENTAL.to_string(),
+            paths::project_scoped(paths::PROJECT_INDEX_INCREMENTAL_TEMPLATE, project_id),
             request,
             self.long_task_budget(),
         )

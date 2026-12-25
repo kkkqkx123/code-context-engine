@@ -8,14 +8,15 @@
 //!
 //! Run: `cargo bench -p cce-server --bench service_retrieval_matrix`
 //! Latency trends are appended to `benches/results/service_retrieval_matrix.tsv`;
-//! per-stage accounting is appended to `benches/results/service_retrieval_stages.tsv`.
+//! per-stage accounting is appended to `benches/results/service_retrieval_stages.tsv`
+//! (zeros since stage timings left the wire contract).
 
 use std::fs;
 use std::io::Write as _;
 use std::time::Instant;
 
 use axum::extract::State;
-use cce_api::models::{QueryStageTimingsDto, SearchRequest};
+use cce_api::models::{SearchChannel, SearchRequest};
 use cce_bench_kit::{
     DEFAULT_LANG_DIST, ProjectSize, SyntheticProject, cpu_ms, resource_delta, resource_snapshot,
 };
@@ -34,7 +35,6 @@ struct RequestSample {
     latency_ms: u64,
     ok: bool,
     error: Option<String>,
-    stages: QueryStageTimingsDto,
     from_cache: bool,
 }
 
@@ -60,9 +60,9 @@ async fn run_wave(
         let query = query.clone();
         set.spawn(async move {
             let request = SearchRequest {
-                project_id: Some(project_id),
+                project_id,
                 query,
-                query_type,
+                query_type: SearchChannel::parse(&query_type).expect("bench mode is a channel"),
                 limit: 10,
                 ..Default::default()
             };
@@ -70,11 +70,10 @@ async fn run_wave(
             let response = search::handle_search(State(state), Json(request)).await;
             let elapsed = started.elapsed().as_millis() as u64;
             let outcome = match response {
-                ApiResult::Success(success) => (true, None, success.stages, success.from_cache),
+                ApiResult::Success(success) => (true, None, success.from_cache),
                 ApiResult::Error(error) => (
                     false,
                     Some(format!("{}: {}", error.error.code, error.error.message)),
-                    QueryStageTimingsDto::default(),
                     false,
                 ),
             };
@@ -82,8 +81,7 @@ async fn run_wave(
                 latency_ms: elapsed,
                 ok: outcome.0,
                 error: outcome.1,
-                stages: outcome.2,
-                from_cache: outcome.3,
+                from_cache: outcome.2,
             }
         });
     }
@@ -139,7 +137,7 @@ fn main() {
                     let mut errors = 0usize;
                     let mut first_error = String::new();
                     let mut cache_hits = 0usize;
-                    let mut stage_sums = QueryStageTimingsDto::default();
+                    let stage_sums = cce_orchestrator::QueryStageTimings::default();
                     let before = resource_snapshot();
                     let wave_started = Instant::now();
                     for wave in 0..WAVES {
@@ -161,19 +159,6 @@ fn main() {
                             if sample.from_cache {
                                 cache_hits += 1;
                             }
-                            stage_sums.coordinator_ms += sample.stages.coordinator_ms;
-                            stage_sums.filter_ms += sample.stages.filter_ms;
-                            stage_sums.cache_key_ms += sample.stages.cache_key_ms;
-                            stage_sums.rewrite_ms += sample.stages.rewrite_ms;
-                            stage_sums.embedding_ms += sample.stages.embedding_ms;
-                            stage_sums.embedding_provider_ms += sample.stages.embedding_provider_ms;
-                            stage_sums.embedding_first_ms += sample.stages.embedding_first_ms;
-                            stage_sums.embedding_overhead_ms += sample.stages.embedding_overhead_ms;
-                            stage_sums.embedding_cache_hits += sample.stages.embedding_cache_hits;
-                            stage_sums.vector_search_ms += sample.stages.vector_search_ms;
-                            stage_sums.bm25_retrieval_ms += sample.stages.bm25_retrieval_ms;
-                            stage_sums.fusion_ms += sample.stages.fusion_ms;
-                            stage_sums.post_process_ms += sample.stages.post_process_ms;
                             if !sample.ok {
                                 errors += 1;
                                 if first_error.is_empty() {

@@ -4,7 +4,6 @@ use clap::Subcommand;
 
 use anyhow::Result;
 
-use crate::error::fail;
 use crate::output::{format_duration, print_error, print_success};
 use cce_api::models::{BatchDeleteRequest, ClearIndexRequest};
 use cce_client::Client;
@@ -56,7 +55,7 @@ async fn storage_status(client: &Client, verbose: bool) -> Result<()> {
 
     let response = client.storage_status().await?;
 
-    if response.success {
+    {
         let status = &response.status;
         println!("Storage status:");
         println!();
@@ -85,8 +84,6 @@ async fn storage_status(client: &Client, verbose: bool) -> Result<()> {
             println!("  Status:       {}", process.status);
             println!("  Running:      {}", process.running);
         }
-    } else {
-        return Err(fail("Failed to get storage status"));
     }
 
     Ok(())
@@ -114,7 +111,7 @@ async fn index_stats(project_id: i64, client: &Client, verbose: bool) -> Result<
 
     let response = client.index_stats(project_id).await?;
 
-    if response.success {
+    {
         let stats = &response.statistics;
         println!("Index statistics:");
         println!();
@@ -127,8 +124,6 @@ async fn index_stats(project_id: i64, client: &Client, verbose: bool) -> Result<
             "  Elapsed:             {}",
             format_duration(response.elapsed_ms)
         );
-    } else {
-        return Err(fail("Failed to get index statistics"));
     }
 
     Ok(())
@@ -144,7 +139,6 @@ async fn clear_index(
     verbose: bool,
 ) -> Result<()> {
     let request = ClearIndexRequest {
-        project_id,
         vectors,
         bm25,
         relations,
@@ -155,9 +149,9 @@ async fn clear_index(
         println!("Clearing index...");
     }
 
-    let response = client.clear_index(&request).await?;
+    let response = client.clear_index(project_id, &request).await?;
 
-    if response.success {
+    {
         print_success(&response.message);
         println!();
         println!("  Backend results:");
@@ -169,8 +163,6 @@ async fn clear_index(
             "  Elapsed:           {}",
             format_duration(response.elapsed_ms)
         );
-    } else {
-        return Err(fail("Failed to clear index"));
     }
 
     Ok(())
@@ -183,7 +175,7 @@ async fn delete_file(project_id: i64, client: &Client, path: &str, verbose: bool
 
     let response = client.delete_file(project_id, path).await?;
 
-    if response.success {
+    {
         print_success(&response.message);
         println!();
         println!("  Vectors deleted:   {}", response.vectors_deleted);
@@ -193,8 +185,6 @@ async fn delete_file(project_id: i64, client: &Client, path: &str, verbose: bool
             "  Elapsed:           {}",
             format_duration(response.elapsed_ms)
         );
-    } else {
-        return Err(fail("Failed to delete file"));
     }
 
     Ok(())
@@ -210,7 +200,7 @@ async fn delete_entity(project_id: i64, client: &Client, id: &str, verbose: bool
         .map_err(|_| anyhow::anyhow!("entity id must be a number: {id}"))?;
     let response = client.delete_entity(project_id, entity_id).await?;
 
-    if response.success {
+    {
         print_success(&response.message);
         println!();
         println!("  Entity ID:         {}", response.entity_id);
@@ -221,8 +211,6 @@ async fn delete_entity(project_id: i64, client: &Client, id: &str, verbose: bool
             "  Elapsed:           {}",
             format_duration(response.elapsed_ms)
         );
-    } else {
-        return Err(fail("Failed to delete entity"));
     }
 
     Ok(())
@@ -260,7 +248,7 @@ async fn batch_delete(
 
     let response = client.batch_delete(project_id, &request).await?;
 
-    if response.success {
+    {
         print_success("Batch delete completed");
         println!();
         println!("  Files deleted:    {}", response.files_deleted);
@@ -277,8 +265,6 @@ async fn batch_delete(
                 print_error(error);
             }
         }
-    } else {
-        return Err(fail("Batch delete failed"));
     }
 
     Ok(())

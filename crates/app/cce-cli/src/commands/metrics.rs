@@ -5,7 +5,7 @@ use clap::Subcommand;
 use anyhow::Result;
 use chrono::{Duration, Utc};
 
-use crate::error::{fail, fail_client};
+use crate::error::fail_client;
 use crate::output::print_success;
 use cce_api::models::{MetricsCleanupQuery, MetricsHistoryQuery};
 use cce_client::Client;
@@ -78,15 +78,18 @@ pub async fn execute_history_with_client(
 
     let response = client.metrics_history(&query).await?;
 
-    if response.is_empty() {
+    if response.items.is_empty() {
         print_success("No historical records found");
         return Ok(());
     }
 
-    print_success(&format!("Found {} historical records", response.len()));
+    print_success(&format!(
+        "Found {} historical records",
+        response.items.len()
+    ));
     println!();
 
-    for (i, record) in response.iter().enumerate() {
+    for (i, record) in response.items.iter().enumerate() {
         println!(
             "  {:>3}. [{}] {}",
             i + 1,
@@ -153,14 +156,10 @@ pub async fn execute_cleanup_with_client(
         .cleanup_metrics(&MetricsCleanupQuery { all, before })
         .await?;
 
-    if response.success {
-        print_success(&format!(
-            "Cleaned up {} metrics records",
-            response.deleted_count
-        ));
-    } else {
-        return Err(fail("Failed to clean up metrics"));
-    }
+    print_success(&format!(
+        "Cleaned up {} metrics records",
+        response.deleted_count
+    ));
 
     Ok(())
 }

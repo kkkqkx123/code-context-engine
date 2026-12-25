@@ -3,9 +3,10 @@
 
 use cce_api::models::{
     BatchCompressRequest, BatchCompressResponse, BatchFoldRequest, BatchFoldResponse,
-    CompressRequest, CompressResult, DiagnoseRequest, DiagnoseResult, FindReferencesRequest,
-    FindReferencesResponse, FoldRequest, FoldResponse, GetSymbolsRequest, GetSymbolsResponse,
-    GotoDefinitionRequest, GotoDefinitionResponse, KeywordSearchRequest, KeywordSearchResult,
+    CompressRequest, CompressResult, DiagnoseRequest, DiagnoseResult, FileOutlineQuery,
+    FileOutlineResponse, FindReferencesRequest, FindReferencesResponse, FoldRequest, FoldResponse,
+    GetSymbolsRequest, GetSymbolsResponse, GotoDefinitionRequest, GotoDefinitionResponse,
+    KeywordSearchRequest, KeywordSearchResult, ReadFileQuery, ReadFileResponse,
 };
 use cce_api::paths;
 
@@ -71,7 +72,7 @@ impl Client {
         request: &KeywordSearchRequest,
     ) -> Result<KeywordSearchResult, ClientError> {
         self.post_json(
-            paths::TOOLS_KEYWORD_SEARCH.to_string(),
+            paths::SEARCH_KEYWORD.to_string(),
             request,
             INTERACTIVE_BUDGET,
         )
@@ -99,6 +100,34 @@ impl Client {
         self.post_json(
             paths::TOOLS_REFERENCES.to_string(),
             request,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Bounded line window of one project file.
+    pub async fn read_file(
+        &self,
+        project_id: i64,
+        query: &ReadFileQuery,
+    ) -> Result<ReadFileResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::PROJECT_FILE_CONTENT_TEMPLATE, project_id),
+            query,
+            INTERACTIVE_BUDGET,
+        )
+        .await
+    }
+
+    /// Symbol skeleton of one project file.
+    pub async fn file_outline(
+        &self,
+        project_id: i64,
+        query: &FileOutlineQuery,
+    ) -> Result<FileOutlineResponse, ClientError> {
+        self.get_json_query(
+            paths::project_scoped(paths::PROJECT_FILE_OUTLINE_TEMPLATE, project_id),
+            query,
             INTERACTIVE_BUDGET,
         )
         .await

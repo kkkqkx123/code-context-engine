@@ -6,7 +6,7 @@
 //! - Index statistics
 //! - Storage status
 
-use crate::api::extract::{Json, Path, Query};
+use crate::api::extract::{Json, Path};
 use crate::api::response::ApiResult;
 use crate::api::validation::validate_project_id;
 use axum::extract::State;
@@ -14,7 +14,7 @@ use cce_api::models::{
     BackendResultInfo, BatchDeleteRequest, BatchDeleteResponse, ClearIndexRequest,
     ClearIndexResponse, DeleteEntityResponse, DeleteFileResponse, ErrorResponse, IndexStatistics,
     IndexStatsResponse, QdrantProcessInfo, QdrantProcessStatus, StorageComponentStatus,
-    StorageQuery, StorageStatus, StorageStatusResponse,
+    StorageStatus, StorageStatusResponse,
 };
 use cce_orchestrator::index::{MetadataDiagnostics, MetadataStore};
 use cce_server_shared::maintenance::ProjectIndexMaintenanceService;
@@ -54,7 +54,8 @@ async fn metadata_diagnostics(store: &MetadataStore) -> MetadataDiagnostics {
 /// relations, and cache cleanup. Returns per-backend results so partial
 /// failures are observable. Always idempotent.
 #[utoipa::path(
-    delete, path = "/api/index", tag = "Storage",
+    delete, path = "/api/project/{project_id}/index", tag = "Storage",
+    params(("project_id" = i64, Path, description = "Project id")),
     request_body = ClearIndexRequest,
     responses(
         (status = 200, body = ClearIndexResponse, description = "Success"),
@@ -66,11 +67,12 @@ async fn metadata_diagnostics(store: &MetadataStore) -> MetadataDiagnostics {
 )]
 pub async fn handle_clear_index(
     State(state): State<cce_server_shared::context::SharedContext>,
-    Json(request): Json<ClearIndexRequest>,
+    Path(project_id): Path<i64>,
+    Json(_request): Json<ClearIndexRequest>,
 ) -> ApiResult<ClearIndexResponse> {
     let start = std::time::Instant::now();
 
-    if request.project_id <= 0 {
+    if project_id <= 0 {
         return ApiResult::Error(ErrorResponse::new(
             error_codes::INVALID_REQUEST,
             "project_id must be a positive integer",
@@ -84,7 +86,7 @@ pub async fn handle_clear_index(
         state.engine.metadata_store(),
     );
 
-    let m_result = maintenance.clear_project_index(request.project_id).await;
+    let m_result = maintenance.clear_project_index(project_id).await;
 
     if !m_result.success {
         let backends: Vec<BackendResultInfo> = m_result
@@ -102,7 +104,7 @@ pub async fn handle_clear_index(
             .map(|b| b.backend.as_str())
             .collect();
         let details = serde_json::json!({
-            "project_id": request.project_id,
+            "project_id": project_id,
             "backends": backends,
         });
         let mut error = ErrorResponse::with_details(
@@ -122,8 +124,7 @@ pub async fn handle_clear_index(
     }
 
     let response = ClearIndexResponse {
-        success: true,
-        project_id: request.project_id,
+        project_id,
         backends: m_result
             .backends
             .into_iter()
@@ -149,8 +150,8 @@ pub async fn handle_clear_index(
 /// Removes all data associated with a file across all storage backends,
 /// scoped to the specified project.
 #[utoipa::path(
-    delete, path = "/api/index/file/{path}", tag = "Storage",
-    params(StorageQuery, ("path" = String, Path, description = "File path")),
+    delete, path = "/api/project/{project_id}/index/file/{path}", tag = "Storage",
+    params(("project_id" = i64, Path, description = "Project id"), ("path" = String, Path, description = "File path")),
     responses(
         (status = 200, body = DeleteFileResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
@@ -160,11 +161,9 @@ pub async fn handle_clear_index(
 )]
 pub async fn handle_delete_file(
     State(state): State<cce_server_shared::context::SharedContext>,
-    Path(file_path): Path<String>,
-    Query(query): Query<StorageQuery>,
+    Path((project_id, file_path)): Path<(i64, String)>,
 ) -> ApiResult<DeleteFileResponse> {
     let start = std::time::Instant::now();
-    let project_id = query.project_id;
 
     if let Err(e) = validate_project_id(project_id) {
         tracing::warn!(%project_id, "Invalid project_id in delete file request");
@@ -278,7 +277,6 @@ pub async fn handle_delete_file(
     }
 
     let response = DeleteFileResponse {
-        success: true,
         message: format!("File deleted successfully: {}", file_path),
         file_path,
         vectors_deleted,
@@ -295,8 +293,8 @@ pub async fn handle_delete_file(
 /// Removes a specific entity and all its associated data
 /// across all storage backends, scoped to the specified project.
 #[utoipa::path(
-    delete, path = "/api/index/entity/{id}", tag = "Storage",
-    params(StorageQuery, ("id" = u64, Path, description = "Entity id")),
+    delete, path = "/api/project/{project_id}/index/entity/{id}", tag = "Storage",
+    params(("project_id" = i64, Path, description = "Project id"), ("id" = u64, Path, description = "Entity id")),
     responses(
         (status = 200, body = DeleteEntityResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
@@ -306,11 +304,9 @@ pub async fn handle_delete_file(
 )]
 pub async fn handle_delete_entity(
     State(state): State<cce_server_shared::context::SharedContext>,
-    Path(entity_id): Path<u64>,
-    Query(query): Query<StorageQuery>,
+    Path((project_id, entity_id)): Path<(i64, u64)>,
 ) -> ApiResult<DeleteEntityResponse> {
     let start = std::time::Instant::now();
-    let project_id = query.project_id;
 
     if let Err(e) = validate_project_id(project_id) {
         tracing::warn!(%project_id, "Invalid project_id in delete entity request");
@@ -396,7 +392,6 @@ pub async fn handle_delete_entity(
     }
 
     let response = DeleteEntityResponse {
-        success: true,
         message: format!("Entity deleted successfully: {}", entity_id),
         entity_id,
         vectors_deleted,
@@ -413,8 +408,8 @@ pub async fn handle_delete_entity(
 /// Batch deletes files and entities from all storage backends,
 /// scoped to the specified project.
 #[utoipa::path(
-    delete, path = "/api/index/batch", tag = "Storage",
-    params(StorageQuery),
+    delete, path = "/api/project/{project_id}/index/batch", tag = "Storage",
+    params(("project_id" = i64, Path, description = "Project id")),
     request_body = BatchDeleteRequest,
     responses(
         (status = 200, body = BatchDeleteResponse, description = "Success"),
@@ -425,11 +420,10 @@ pub async fn handle_delete_entity(
 )]
 pub async fn handle_batch_delete(
     State(state): State<cce_server_shared::context::SharedContext>,
-    Query(query): Query<StorageQuery>,
+    Path(project_id): Path<i64>,
     Json(request): Json<BatchDeleteRequest>,
 ) -> ApiResult<BatchDeleteResponse> {
     let start = std::time::Instant::now();
-    let project_id = query.project_id;
 
     if let Err(e) = validate_project_id(project_id) {
         tracing::warn!(%project_id, "Invalid project_id in batch delete request");
@@ -552,7 +546,6 @@ pub async fn handle_batch_delete(
     }
 
     let response = BatchDeleteResponse {
-        success: errors.is_empty(),
         files_deleted,
         entities_deleted,
         errors,
@@ -568,8 +561,8 @@ pub async fn handle_batch_delete(
 
 /// Handle index stats request
 #[utoipa::path(
-    get, path = "/api/index/stats", tag = "Storage",
-    params(StorageQuery),
+    get, path = "/api/project/{project_id}/index/stats", tag = "Storage",
+    params(("project_id" = i64, Path, description = "Project id")),
     responses(
         (status = 200, body = IndexStatsResponse, description = "Success"),
         (status = 400, body = ErrorResponse, description = "Invalid request"),
@@ -580,10 +573,9 @@ pub async fn handle_batch_delete(
 )]
 pub async fn handle_index_stats(
     State(state): State<cce_server_shared::context::SharedContext>,
-    Query(query): Query<StorageQuery>,
+    Path(project_id): Path<i64>,
 ) -> ApiResult<IndexStatsResponse> {
     let start = std::time::Instant::now();
-    let project_id = query.project_id;
 
     // Get statistics from the published relation snapshot (read-only).
     let Some((total_entities, total_relations)) =
@@ -637,7 +629,6 @@ pub async fn handle_index_stats(
     };
 
     let response = IndexStatsResponse {
-        success: true,
         statistics: IndexStatistics {
             total_entities,
             total_relations,
@@ -752,10 +743,7 @@ pub async fn handle_storage_status(
         process_status,
     };
 
-    let response = StorageStatusResponse {
-        success: true,
-        status,
-    };
+    let response = StorageStatusResponse { status };
 
     ApiResult::Success(response)
 }

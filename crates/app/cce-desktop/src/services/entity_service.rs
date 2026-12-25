@@ -4,9 +4,9 @@
 //! search, from the graph panel, or by pasting one directly.
 
 use cce_api::models::{
-    CallChainDirectionParams, CallChainResponse, CallPathQuery, CallPathResponse,
+    CallChainDirection, CallChainResponse, CallPathQuery, CallPathResponse,
     ClassImplementationsResponse, ClassInheritanceResponse, ClassificationQueryParams,
-    ClassificationRelationsResponse, ClassificationStatsResponse, DirectCallsQueryParams,
+    ClassificationRelationsResponse, ClassificationStatsResponse, EntityRelationQuery,
     FunctionCallersResponse, FunctionCallsResponse, FunctionDetailResponse,
 };
 use cce_client::{Client, ClientError};
@@ -15,7 +15,7 @@ use gpui_kit::{App, Task};
 use crate::runtime;
 
 /// Call chain directions the panel offers.
-pub const CHAIN_DIRECTIONS: [&str; 2] = ["forward", "backward"];
+pub const CHAIN_DIRECTIONS: [&str; 2] = ["out", "in"];
 
 /// Relation filters shared by the calls, callers and chain queries.
 ///
@@ -42,33 +42,12 @@ impl Default for ChainFilter {
 }
 
 impl ChainFilter {
-    /// Comma-separated domain selector; `None` keeps every domain.
-    fn domains(&self) -> Option<String> {
-        if self.domains.is_empty() {
-            None
-        } else {
-            Some(self.domains.join(","))
-        }
-    }
-
-    fn apply(&self, params: DirectCallsQueryParams) -> DirectCallsQueryParams {
-        DirectCallsQueryParams {
-            exclude_tests: Some(self.exclude_tests),
-            directory_prefix: self.directory_prefix.clone(),
-            domains: self.domains(),
-            include_external: self.include_external,
-            ..params
-        }
-    }
-
-    fn apply_direction(&self, params: CallChainDirectionParams) -> CallChainDirectionParams {
-        CallChainDirectionParams {
-            exclude_tests: Some(self.exclude_tests),
-            directory_prefix: self.directory_prefix.clone(),
-            domains: self.domains(),
-            include_external: self.include_external,
-            ..params
-        }
+    fn apply(&self, mut params: EntityRelationQuery) -> EntityRelationQuery {
+        params.exclude_tests = self.exclude_tests;
+        params.directory_prefix = self.directory_prefix.clone();
+        params.domains = self.domains.clone();
+        params.include_external = self.include_external;
+        params
     }
 }
 
@@ -134,15 +113,16 @@ pub fn chain(
     request: ChainRequest,
 ) -> Task<Result<CallChainResponse, ClientError>> {
     runtime::spawn(cx, async move {
-        let params = request.filter.apply_direction(CallChainDirectionParams {
-            direction: request.direction,
+        let params = request.filter.apply(EntityRelationQuery {
+            direction: CallChainDirection::parse(&request.direction)
+                .unwrap_or(CallChainDirection::Out),
             max_depth: request.max_depth,
-            offset: None,
+            offset: 0,
             limit: request.limit,
-            exclude_tests: None,
+            exclude_tests: false,
             directory_prefix: None,
-            excluded_files: None,
-            domains: None,
+            excluded_files: Vec::new(),
+            domains: Vec::new(),
             include_external: false,
         });
         client
@@ -221,14 +201,16 @@ pub fn classification_relations(
     })
 }
 
-fn direct_params(limit: usize) -> DirectCallsQueryParams {
-    DirectCallsQueryParams {
-        offset: None,
+fn direct_params(limit: usize) -> EntityRelationQuery {
+    EntityRelationQuery {
+        direction: CallChainDirection::Out,
+        max_depth: 1,
+        offset: 0,
         limit,
-        exclude_tests: None,
+        exclude_tests: false,
         directory_prefix: None,
-        excluded_files: None,
-        domains: None,
+        excluded_files: Vec::new(),
+        domains: Vec::new(),
         include_external: false,
     }
 }
@@ -247,9 +229,9 @@ mod tests {
     #[test]
     fn the_default_filter_excludes_external_and_keeps_call_domain_open() {
         let params = ChainFilter::default().apply(direct_params(20));
-        assert_eq!(params.exclude_tests, Some(false));
+        assert!(!params.exclude_tests);
         assert!(!params.include_external);
-        assert!(params.domains.is_none(), "an empty domain list means all");
+        assert!(params.domains.is_empty(), "an empty domain list means all");
         assert!(params.directory_prefix.is_none());
     }
 
@@ -262,14 +244,14 @@ mod tests {
             include_external: false,
         };
         let params = filter.apply(direct_params(10));
-        assert_eq!(params.exclude_tests, Some(true));
+        assert!(params.exclude_tests);
         assert_eq!(params.directory_prefix.as_deref(), Some("src/core"));
-        assert_eq!(params.domains.as_deref(), Some("runtime"));
+        assert_eq!(params.domains, vec!["runtime".to_string()]);
         assert!(!params.include_external);
     }
 
     #[test]
     fn directions_match_the_contract() {
-        assert_eq!(CHAIN_DIRECTIONS, ["forward", "backward"]);
+        assert_eq!(CHAIN_DIRECTIONS, ["out", "in"]);
     }
 }

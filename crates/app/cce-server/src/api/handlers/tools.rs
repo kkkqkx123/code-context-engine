@@ -14,12 +14,14 @@
 
 pub mod compression;
 pub mod diagnosis;
+pub mod files;
 pub mod fold;
 pub mod keyword;
 pub mod symbol;
 
 pub use compression::{handle_compress, handle_compress_batch};
 pub use diagnosis::handle_diagnose;
+pub use files::{handle_file_outline, handle_read_file};
 pub use fold::{handle_fold, handle_fold_batch};
 pub use keyword::handle_keyword_search;
 pub use symbol::{handle_find_references, handle_get_symbols, handle_goto_definition};
@@ -30,6 +32,7 @@ pub use symbol::{handle_find_references, handle_get_symbols, handle_goto_definit
 /// fields fail compilation instead of dropping silently.
 pub(crate) fn keyword_result_from_orch(
     response: cce_orchestrator::KeywordSearchResponse,
+    limit: usize,
 ) -> cce_api::models::KeywordSearchResult {
     let cce_orchestrator::KeywordSearchResponse {
         query,
@@ -38,7 +41,7 @@ pub(crate) fn keyword_result_from_orch(
     } = response;
     cce_api::models::KeywordSearchResult {
         query,
-        returned,
+        page: cce_api::models::PageMeta::unknown(returned, limit),
         results: results
             .into_iter()
             .map(|item| {
@@ -163,6 +166,7 @@ fn reference_location_from_orch(
         callee_file,
         callee_line,
         callee_end_line,
+        callee_stable_id,
     } = value;
     cce_api::models::ReferenceLocation {
         path,
@@ -174,11 +178,12 @@ fn reference_location_from_orch(
         caller_entity: caller_entity.map(|caller| cce_api::models::CallerEntityInfo {
             name: caller.name,
             kind: symbol_kind_name(caller.kind),
-            entity_id: caller.entity_id.0,
+            stable_id: caller.stable_id,
         }),
         callee_file,
         callee_line,
         callee_end_line,
+        callee_stable_id,
     }
 }
 
@@ -211,8 +216,7 @@ pub(crate) fn find_refs_result_from_orch(
         references,
     } = response;
     cce_api::models::FindReferencesResponse {
-        success: true,
-        relation_info: None,
+        relation: cce_api::models::RelationMeta::default(),
         symbol,
         total_count,
         file_count,
@@ -246,8 +250,7 @@ pub(crate) fn get_symbols_result_from_orch(
         fail_count,
     } = response;
     cce_api::models::GetSymbolsResponse {
-        success: true,
-        relation_info: None,
+        relation: cce_api::models::RelationMeta::default(),
         results: results
             .into_iter()
             .map(|entry| {
@@ -281,8 +284,7 @@ pub(crate) fn goto_definition_result_from_orch(
         definitions,
     } = response;
     cce_api::models::GotoDefinitionResponse {
-        success: true,
-        relation_info: None,
+        relation: cce_api::models::RelationMeta::default(),
         symbol,
         definitions: definitions
             .into_iter()
@@ -296,14 +298,14 @@ pub(crate) fn goto_definition_result_from_orch(
                 } = entry;
                 let cce_orchestrator::DefinitionLocation {
                     path,
-                    entity_id,
+                    stable_id,
                     line,
                     end_line,
                 } = location;
                 cce_api::models::DefinitionCode {
                     location: cce_api::models::DefinitionLocation {
                         path,
-                        entity_id: entity_id.0,
+                        stable_id,
                         line,
                         end_line,
                     },

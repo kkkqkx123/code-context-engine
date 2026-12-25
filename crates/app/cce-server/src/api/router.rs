@@ -29,9 +29,8 @@ async fn serve_openapi() -> ([(&'static str, &'static str); 1], String) {
 pub(crate) fn api_routes() -> Router<SharedContext> {
     let router = Router::new()
         // Index operations
-        .route(api_paths::INDEX, post(handlers::index::handle_index))
         .route(
-            api_paths::INDEX_INCREMENTAL,
+            api_paths::PROJECT_INDEX_INCREMENTAL_TEMPLATE,
             post(handlers::index::handle_incremental),
         )
         .route(api_paths::PARSE, post(handlers::index::handle_parse))
@@ -39,23 +38,23 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
         .route(api_paths::SUMMARY, post(handlers::summary::handle_summary))
         // Storage management
         .route(
-            api_paths::INDEX,
+            api_paths::PROJECT_INDEX_TEMPLATE,
             delete(handlers::storage::handle_clear_index),
         )
         .route(
-            api_paths::INDEX_FILE_TEMPLATE,
+            api_paths::PROJECT_INDEX_FILE_TEMPLATE,
             delete(handlers::storage::handle_delete_file),
         )
         .route(
-            api_paths::INDEX_ENTITY_TEMPLATE,
+            api_paths::PROJECT_INDEX_ENTITY_TEMPLATE,
             delete(handlers::storage::handle_delete_entity),
         )
         .route(
-            api_paths::INDEX_BATCH,
+            api_paths::PROJECT_INDEX_BATCH_TEMPLATE,
             delete(handlers::storage::handle_batch_delete),
         )
         .route(
-            api_paths::INDEX_STATS,
+            api_paths::PROJECT_INDEX_STATS_TEMPLATE,
             get(handlers::storage::handle_index_stats),
         )
         .route(
@@ -249,7 +248,7 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             api_paths::METRICS_CLEANUP,
             delete(handlers::metrics::handle_cleanup_metrics),
         )
-        // Log management (console-only, outside the shared contract)
+        // Log management (part of the shared contract)
         .route(log_paths::LOGS, get(handlers::logs::handle_get_logs))
         .route(
             log_paths::LOGS_FILES,
@@ -327,6 +326,20 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             api_paths::ENTITY_SEARCH,
             post(handlers::entity_search::handle_entity_search),
         )
+        // Fuzzy file-path search
+        .route(
+            api_paths::SEARCH_FILES,
+            post(handlers::search::handle_file_search),
+        )
+        // Bounded project file reads
+        .route(
+            api_paths::PROJECT_FILE_CONTENT_TEMPLATE,
+            get(handlers::tools::handle_read_file),
+        )
+        .route(
+            api_paths::PROJECT_FILE_OUTLINE_TEMPLATE,
+            get(handlers::tools::handle_file_outline),
+        )
         // Tools API
         .route(
             api_paths::TOOLS_COMPRESS,
@@ -346,7 +359,7 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
             post(handlers::tools::handle_fold_batch),
         )
         .route(
-            api_paths::TOOLS_KEYWORD_SEARCH,
+            api_paths::SEARCH_KEYWORD,
             post(handlers::tools::handle_keyword_search),
         )
         .route(
@@ -378,23 +391,23 @@ pub(crate) fn api_routes() -> Router<SharedContext> {
         // Retry queue management
         .route(
             api_paths::RETRY_QUEUE,
-            get(handlers::health::handle_retry_queue_status),
+            get(handlers::retry_queue::handle_retry_queue_status),
         )
         .route(
             api_paths::RETRY_QUEUE_DEAD,
-            get(handlers::health::handle_retry_queue_dead_list),
+            get(handlers::retry_queue::handle_retry_queue_dead_list),
         )
         .route(
             api_paths::RETRY_QUEUE_DEAD,
-            delete(handlers::health::handle_retry_queue_dead_clear),
+            delete(handlers::retry_queue::handle_retry_queue_dead_clear),
         )
         .route(
             api_paths::RETRY_QUEUE_PROCESS,
-            post(handlers::health::handle_retry_queue_process),
+            post(handlers::retry_queue::handle_retry_queue_process),
         )
         .route(
             api_paths::RETRY_QUEUE,
-            delete(handlers::health::handle_retry_queue_clear),
+            delete(handlers::retry_queue::handle_retry_queue_clear),
         );
 
     // Self-hosted OpenAPI document and WebSocket log stream are excluded from

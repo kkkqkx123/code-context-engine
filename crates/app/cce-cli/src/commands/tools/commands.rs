@@ -14,10 +14,6 @@ pub enum ToolCommands {
         /// Include entities in compression
         #[arg(long, default_value_t = false)]
         include_entities: bool,
-
-        /// Include groups in compression
-        #[arg(long, default_value_t = false)]
-        include_groups: bool,
     },
 
     /// Batch compress multiple files
@@ -29,10 +25,6 @@ pub enum ToolCommands {
         /// Include entities in compression
         #[arg(long, default_value_t = false)]
         include_entities: bool,
-
-        /// Include groups in compression
-        #[arg(long, default_value_t = false)]
-        include_groups: bool,
 
         /// Maximum concurrency
         #[arg(long)]

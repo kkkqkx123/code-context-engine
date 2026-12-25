@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::response::PageMeta;
+
 /// Aggregated historical metric record (mirrors cce-metrics storage rows)
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct AggregatedMetric {
@@ -57,9 +59,16 @@ pub struct MetricsCleanupQuery {
     pub before: Option<String>,
 }
 
+/// Historical metrics page response.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MetricsHistoryResponse {
+    #[serde(flatten)]
+    pub page: PageMeta,
+    pub items: Vec<AggregatedMetric>,
+}
+
 /// Metrics cleanup response
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MetricsCleanupResponse {
-    pub success: bool,
     pub deleted_count: usize,
 }

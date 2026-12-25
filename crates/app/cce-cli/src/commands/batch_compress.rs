@@ -12,7 +12,6 @@ use cce_client::Client;
 pub async fn execute_with_client(
     file_paths: &[String],
     include_entities: bool,
-    include_groups: bool,
     max_concurrency: usize,
     project_id: Option<i64>,
     client: &Client,
@@ -36,7 +35,6 @@ pub async fn execute_with_client(
         project_id,
         file_paths: file_paths.to_vec(),
         include_entities: Some(include_entities),
-        include_groups: Some(include_groups),
         max_concurrency,
     };
 

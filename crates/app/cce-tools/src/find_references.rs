@@ -272,17 +272,20 @@ impl FindReferencesTool {
                             None
                         };
 
-                        let (callee_file, callee_line, callee_end_line) = relation
-                            .callee_symbol
-                            .as_ref()
-                            .map(|sym| {
-                                (
-                                    Some(sym.location.file_path.clone()),
-                                    Some(sym.location.span.start_position.row + 1),
-                                    Some(sym.location.span.end_position.row + 1),
-                                )
-                            })
-                            .unwrap_or((None, None, None));
+                        let (callee_file, callee_line, callee_end_line, callee_stable_id) =
+                            relation
+                                .callee_symbol
+                                .as_ref()
+                                .map(|sym| {
+                                    (
+                                        Some(sym.location.file_path.clone()),
+                                        Some(sym.location.span.start_position.row + 1),
+                                        Some(sym.location.span.end_position.row + 1),
+                                        sym.entity_id
+                                            .map(|id| crate::common::stable_id_of(&self.index, id)),
+                                    )
+                                })
+                                .unwrap_or((None, None, None, None));
 
                         locations.push(ReferenceLocation {
                             path,
@@ -295,6 +298,7 @@ impl FindReferencesTool {
                             callee_file,
                             callee_line,
                             callee_end_line,
+                            callee_stable_id,
                         });
                     }
                 }
@@ -346,7 +350,7 @@ impl FindReferencesTool {
         Some(CallerEntityInfo {
             name: entity.name.clone(),
             kind: SymbolKind::from(entity.kind),
-            entity_id,
+            stable_id: crate::common::stable_id_of(&self.index, entity_id),
         })
     }
 
