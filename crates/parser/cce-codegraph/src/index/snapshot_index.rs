@@ -1306,8 +1306,6 @@ pub const LAYERED_CHAIN_COMPACTION_THRESHOLD: usize = 20;
 pub struct LayeredSnapshotIndex {
     pub base: Arc<RelationSnapshotIndex>,
     pub deltas: Vec<Arc<cce_types::SnapshotDelta>>,
-    /// Contract graph resolved from the build's semantic facts.
-    pub contract: Option<Arc<cce_contract::ContractGraph>>,
     /// Whole-graph analysis precomputed when the epoch was published.
     pub analysis: Option<Arc<RelationAnalysisSnapshot>>,
 }
@@ -1317,7 +1315,6 @@ impl LayeredSnapshotIndex {
         Self {
             base,
             deltas: Vec::new(),
-            contract: None,
             analysis: None,
         }
     }
@@ -1329,7 +1326,6 @@ impl LayeredSnapshotIndex {
         Self {
             base,
             deltas: vec![delta],
-            contract: None,
             analysis: None,
         }
     }
@@ -1352,7 +1348,6 @@ impl LayeredSnapshotIndex {
         Ok(Self {
             base,
             deltas,
-            contract: None,
             analysis: None,
         })
     }
@@ -1371,26 +1366,6 @@ impl LayeredSnapshotIndex {
     /// Per-query shard budget inherited from the base snapshot.
     pub fn shard_query_limit(&self) -> usize {
         self.base.shard_query_limit()
-    }
-
-    /// Attach the contract graph resolved during the build.
-    pub fn with_contract(mut self, contract: Arc<cce_contract::ContractGraph>) -> Self {
-        self.contract = Some(contract);
-        self
-    }
-
-    /// Attach the contract graph when the build produced one.
-    ///
-    /// Publication paths that may not run semantic extraction pass their
-    /// optional product through unchanged.
-    pub fn with_contract_opt(mut self, contract: Option<Arc<cce_contract::ContractGraph>>) -> Self {
-        self.contract = contract;
-        self
-    }
-
-    /// Contract graph attached to this snapshot, when available.
-    pub fn contract_graph(&self) -> Option<Arc<cce_contract::ContractGraph>> {
-        self.contract.as_ref().map(Arc::clone)
     }
 
     pub fn is_disk_backed(&self) -> bool {

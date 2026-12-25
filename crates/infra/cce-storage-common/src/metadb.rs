@@ -23,8 +23,9 @@ use std::future::Future;
 
 use cce_types::StorageError;
 use cce_types::{
-    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
-    RelationAnalysisSnapshot, RelationSnapshotManifest, SnapshotDelta,
+    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot, GraphEdge,
+    GraphNode, RelationAnalysisSnapshot, RelationSnapshotManifest, SnapshotDelta,
+    UnresolvedReference,
 };
 
 mod checkpoint;
@@ -1160,12 +1161,83 @@ metadata_storage_contract! {
     epoch: i64,
     graph: &ContractGraphSnapshot,
     ) -> Result<(), StorageError>;
+        /// Copy one epoch's persisted contract graph onto another epoch.
+        ///
+        /// Rows already present on the target epoch are replaced first, so the
+        /// copy is idempotent and keeps the target generation independently
+        /// queryable. Returns the number of copied rows across all tables.
+    fn contract_copy_graph(
+    &self,
+    project_id: i64,
+    source_epoch: i64,
+    target_epoch: i64,
+    ) -> Result<usize, StorageError>;
         /// Persisted contract graph of one epoch, if any.
+        ///
+        /// Assembles the whole payload from normalized rows; publish and
+        /// compaction paths use this explicitly.
     fn contract_graph(
     &self,
     project_id: i64,
     epoch: i64,
     ) -> Result<Option<ContractGraphSnapshot>, StorageError>;
+        /// Whether a contract graph payload was published for the epoch.
+        ///
+        /// Distinguishes "extraction disabled" (no payload) from "published
+        /// but empty" (payload present, zero rows).
+    fn contract_graph_published(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    ) -> Result<bool, StorageError>;
+        /// One indexed page of contract nodes, optionally restricted to a kind.
+        ///
+        /// Returns the page and the total matching count before pagination.
+    fn contract_nodes_page(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    kind: Option<&str>,
+    offset: usize,
+    limit: usize,
+    ) -> Result<(Vec<GraphNode>, usize), StorageError>;
+        /// One contract node by its external node id.
+    fn contract_node(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    node_id: &str,
+    ) -> Result<Option<GraphNode>, StorageError>;
+        /// Outgoing edges of one contract node, in published order.
+        ///
+        /// Fetches at most `limit + 1` rows so callers can derive truncation.
+    fn contract_edges_from(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    node_id: &str,
+    limit: usize,
+    ) -> Result<Vec<GraphEdge>, StorageError>;
+        /// Incoming edges of one contract node, in published order.
+        ///
+        /// Fetches at most `limit + 1` rows so callers can derive truncation.
+    fn contract_edges_to(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    node_id: &str,
+    limit: usize,
+    ) -> Result<Vec<GraphEdge>, StorageError>;
+        /// One indexed page of unresolved references.
+        ///
+        /// Returns the page and the total count before pagination.
+    fn contract_unresolved_page(
+    &self,
+    project_id: i64,
+    epoch: i64,
+    offset: usize,
+    limit: usize,
+    ) -> Result<(Vec<UnresolvedReference>, usize), StorageError>;
         /// Delete one epoch's facts and graph payload; returns removed rows.
     fn contract_delete_epoch(
     &self,

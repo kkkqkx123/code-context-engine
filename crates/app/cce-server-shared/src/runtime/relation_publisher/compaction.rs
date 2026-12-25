@@ -214,8 +214,7 @@ impl ServerRelationSnapshotPublisher {
             epoch,
             cce_types::ShardQueryConfig::default(),
         )?);
-        let layered =
-            Arc::new(LayeredSnapshotIndex::new(snapshot_index).with_contract_opt(carried_graph));
+        let layered = Arc::new(LayeredSnapshotIndex::new(snapshot_index));
         let analysis = super::super::relation_analysis::load_or_build_analysis(
             &self.store,
             project_id,

@@ -92,10 +92,7 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         let load_ms = load_started.elapsed().as_millis() as u64;
         Ok(RelationPublication {
             relation_epoch,
-            snapshot: Arc::new(
-                cce_codegraph::index::LayeredSnapshotIndex::new(base)
-                    .with_contract_opt(contract.map(|contract| contract.graph)),
-            ),
+            snapshot: Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(base)),
             validate_ms: 0,
             write_ms,
             activate_ms,

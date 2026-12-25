@@ -114,6 +114,8 @@ pub struct SharedContext {
     pub qdrant_control: Option<cce_storage_vector_qdrant::QdrantProcessHandle>,
     /// Per-project relation searcher cache (LRU caching for hot queries)
     pub relation_searcher_cache: RelationSearcherCache,
+    /// Bounded cache for indexed contract graph reads (nodes and adjacency).
+    pub contract_cache: crate::services::contract::ContractGraphCache,
     /// Snapshot-keyed cache of expensive WCP graph computations.
     pub wiki_graph_cache: WikiGraphCache,
     /// Per-key mutexes so concurrent exports of one snapshot build the
@@ -141,6 +143,7 @@ impl SharedContext {
             progress_tracker: engine.progress_tracker().clone(),
             qdrant_control: qdrant_handle,
             relation_searcher_cache: Arc::new(RwLock::new(HashMap::new())),
+            contract_cache: crate::services::contract::ContractGraphCache::default(),
             wiki_graph_cache: new_wiki_graph_cache(),
             wiki_graph_build_locks: Arc::new(RwLock::new(HashMap::new())),
         }

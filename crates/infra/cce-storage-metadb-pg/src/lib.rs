@@ -36,8 +36,8 @@ use cce_storage_common::metadb::{
 };
 use cce_types::error::common::ErrorClassify;
 use cce_types::{
-    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
-    RelationSnapshotManifest, SnapshotDelta, StorageError,
+    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot, GraphEdge,
+    GraphNode, RelationSnapshotManifest, SnapshotDelta, StorageError, UnresolvedReference,
 };
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use tokio::sync::Mutex;
@@ -784,6 +784,78 @@ impl MetadataStorage for PostgresClient {
         epoch: i64,
     ) -> Result<Option<ContractGraphSnapshot>, StorageError> {
         self.contract_graph(project_id, epoch).await
+    }
+
+    async fn contract_copy_graph(
+        &self,
+        project_id: i64,
+        source_epoch: i64,
+        target_epoch: i64,
+    ) -> Result<usize, StorageError> {
+        self.contract_copy_graph(project_id, source_epoch, target_epoch)
+            .await
+    }
+
+    async fn contract_graph_published(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<bool, StorageError> {
+        self.contract_graph_published(project_id, epoch).await
+    }
+
+    async fn contract_nodes_page(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        kind: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<GraphNode>, usize), StorageError> {
+        self.contract_nodes_page(project_id, epoch, kind, offset, limit)
+            .await
+    }
+
+    async fn contract_node(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        node_id: &str,
+    ) -> Result<Option<GraphNode>, StorageError> {
+        self.contract_node(project_id, epoch, node_id).await
+    }
+
+    async fn contract_edges_from(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        node_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GraphEdge>, StorageError> {
+        self.contract_edges_from(project_id, epoch, node_id, limit)
+            .await
+    }
+
+    async fn contract_edges_to(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        node_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GraphEdge>, StorageError> {
+        self.contract_edges_to(project_id, epoch, node_id, limit)
+            .await
+    }
+
+    async fn contract_unresolved_page(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<UnresolvedReference>, usize), StorageError> {
+        self.contract_unresolved_page(project_id, epoch, offset, limit)
+            .await
     }
 
     async fn contract_delete_epoch(

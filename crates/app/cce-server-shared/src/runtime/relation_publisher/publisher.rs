@@ -56,24 +56,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                     } else {
                         SnapshotIntegrity::Full
                     };
-                    let contract_graph =
-                        match self.load_contract_graph(project_id, active_epoch).await {
-                            Ok(graph) => graph,
-                            Err(error) => {
-                                tracing::warn!(
-                                    project_id,
-                                    active_epoch,
-                                    %error,
-                                    "Failed to load the contract graph of the previous generation; \
-                                     continuing without it"
-                                );
-                                None
-                            }
-                        };
-                    let layered = Arc::new(
-                        LayeredSnapshotIndex::new(Arc::new(index))
-                            .with_contract_opt(contract_graph),
-                    );
+                    let layered = Arc::new(LayeredSnapshotIndex::new(Arc::new(index)));
                     let analysis =
                         load_or_build_analysis(&self.store, project_id, active_epoch, &layered)
                             .await;
@@ -200,14 +183,9 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
             epoch,
             shard_config,
         )?);
-        let contract_graph = match contract {
-            Some(contract) => Some(contract.graph),
-            None => self.load_contract_graph(project_id, epoch).await?,
-        };
-        let layered = Arc::new(
-            cce_codegraph::index::LayeredSnapshotIndex::new(Arc::clone(&published))
-                .with_contract_opt(contract_graph),
-        );
+        let layered = Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(Arc::clone(
+            &published,
+        )));
         let analysis = load_or_build_analysis(&self.store, project_id, epoch, &layered).await;
         if let Some(analysis) = analysis.as_ref() {
             persist_analysis(&self.store, project_id, epoch, analysis).await;
@@ -359,7 +337,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 return Err(error);
             }
         };
-        let contract_graph = match contract {
+        match contract {
             Some(contract) => {
                 if let Err(error) = self
                     .persist_contract(project_id, epoch, Some(delta.base_epoch), &contract)
@@ -369,24 +347,26 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                     self.runtime.report_failure(error.to_string()).await;
                     return Err(error);
                 }
-                Some(contract.graph)
             }
-            // A delta that reuses the base generation's contract payload keeps
-            // the previous graph visible instead of dropping it. A load
+            // A delta without its own contract generation copies the base
+            // generation's persisted graph rows onto the new epoch so the
+            // compacted generation stays independently queryable. A copy
             // failure only costs the contract projection: the symbol delta is
             // still correct, so it is reported and published without it.
-            None => match self.load_contract_graph(project_id, delta.base_epoch).await {
-                Ok(graph) => graph,
-                Err(error) => {
+            None => {
+                if let Err(error) = self
+                    .store
+                    .contract_copy_graph(project_id, delta.base_epoch, epoch)
+                    .await
+                {
                     tracing::warn!(
                         project_id,
                         base_epoch = delta.base_epoch,
                         %error,
-                        "Failed to load the base generation's contract graph for a delta publish"
+                        "Failed to carry the base generation's contract graph into a delta publish"
                     );
-                    None
                 }
-            },
+            }
         };
 
         // Zero-copy runtime projection: share the base's maps into the
@@ -407,13 +387,11 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         }
         let base_layered = if scoped_base.deltas.is_empty() {
             LayeredSnapshotIndex::with_delta(Arc::clone(&scoped_base.base), delta_arc)
-                .with_contract_opt(contract_graph)
         } else {
             let mut deltas = scoped_base.deltas.clone();
             deltas.push(delta_arc);
             LayeredSnapshotIndex::with_deltas(Arc::clone(&scoped_base.base), deltas)
                 .map_err(|error| StorageError::Validation(error.to_string()))?
-                .with_contract_opt(contract_graph)
         };
         let base_layered = Arc::new(base_layered);
         let analysis = load_or_build_analysis(&self.store, project_id, epoch, &base_layered).await;

@@ -1396,14 +1396,11 @@ async fn published_contract_graph_is_persisted_with_its_epoch() {
         .expect("facts read");
     assert_eq!(facts.len(), 1, "per-file facts are persisted");
     assert!(
-        runtime
-            .get_snapshot()
+        store
+            .contract_graph_published(1, published.relation_epoch)
             .await
-            .expect("published snapshot")
-            .index
-            .contract_graph()
-            .is_some(),
-        "the live projection carries the contract graph"
+            .expect("publication check"),
+        "the epoch is marked as carrying a published contract graph"
     );
 }
 
@@ -1446,14 +1443,11 @@ async fn delta_without_a_contract_payload_keeps_the_base_graph_visible() {
         .expect("delta publish");
 
     assert!(
-        runtime
-            .get_snapshot()
+        store
+            .contract_graph_published(1, base.relation_epoch + 1)
             .await
-            .expect("delta snapshot")
-            .index
-            .contract_graph()
-            .is_some(),
-        "a delta without a contract payload keeps the base generation's graph"
+            .expect("publication check"),
+        "a delta without a contract payload carries the base generation's graph rows"
     );
 }
 
@@ -1563,14 +1557,12 @@ async fn rebuild_preparation_reloads_the_persisted_contract_graph() {
         .await
         .expect("rebuild preparation");
 
+    let snapshot = restarted.get_snapshot().await.expect("reloaded snapshot");
     assert!(
-        restarted
-            .get_snapshot()
+        store
+            .contract_graph_published(1, snapshot.relation_epoch)
             .await
-            .expect("reloaded snapshot")
-            .index
-            .contract_graph()
-            .is_some(),
-        "cold reload restores the contract graph"
+            .expect("publication check"),
+        "cold reload serves the persisted contract graph of the same epoch"
     );
 }

@@ -183,18 +183,56 @@ pub fn create_tables(conn: &Connection) -> Result<(), StorageError> {
                 REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
                 ON DELETE CASCADE
          );
-         CREATE TABLE IF NOT EXISTS contract_graph (
+         CREATE TABLE IF NOT EXISTS contract_graph_nodes (
+            project_id INTEGER NOT NULL,
+            relation_epoch INTEGER NOT NULL,
+            node_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            schema_version INTEGER NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY(project_id, relation_epoch, node_id),
+            FOREIGN KEY(project_id, relation_epoch)
+                REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
+                ON DELETE CASCADE
+         );
+         CREATE INDEX IF NOT EXISTS contract_graph_nodes_by_kind
+            ON contract_graph_nodes(project_id, relation_epoch, kind, node_id);
+         CREATE TABLE IF NOT EXISTS contract_graph_edges (
+            project_id INTEGER NOT NULL,
+            relation_epoch INTEGER NOT NULL,
+            edge_seq INTEGER NOT NULL,
+            from_node TEXT NOT NULL,
+            to_node TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY(project_id, relation_epoch, edge_seq),
+            FOREIGN KEY(project_id, relation_epoch)
+                REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
+                ON DELETE CASCADE
+         );
+         CREATE INDEX IF NOT EXISTS contract_graph_edges_by_source
+            ON contract_graph_edges(project_id, relation_epoch, from_node, edge_seq);
+         CREATE INDEX IF NOT EXISTS contract_graph_edges_by_target
+            ON contract_graph_edges(project_id, relation_epoch, to_node, edge_seq);
+         CREATE TABLE IF NOT EXISTS contract_graph_meta (
             project_id INTEGER NOT NULL,
             relation_epoch INTEGER NOT NULL,
             schema_version INTEGER NOT NULL,
-            nodes_json TEXT NOT NULL,
-            edges_json TEXT NOT NULL,
-            unresolved_json TEXT NOT NULL,
-            node_count INTEGER NOT NULL,
-            edge_count INTEGER NOT NULL,
-            unresolved_count INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
             PRIMARY KEY(project_id, relation_epoch),
+            FOREIGN KEY(project_id, relation_epoch)
+                REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
+                ON DELETE CASCADE
+         );
+         CREATE TABLE IF NOT EXISTS contract_graph_unresolved (
+            project_id INTEGER NOT NULL,
+            relation_epoch INTEGER NOT NULL,
+            seq INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            file TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY(project_id, relation_epoch, seq),
             FOREIGN KEY(project_id, relation_epoch)
                 REFERENCES relation_snapshot_manifest(project_id, relation_epoch)
                 ON DELETE CASCADE

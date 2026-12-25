@@ -6,14 +6,14 @@
 //! project-wide scans lives here as well, keeping both surfaces on the same
 //! bounds.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::HashSet;
 
 use cce_codegraph::index::snapshot_query::{SnapshotEntityQueryOps, SnapshotSymbolQueryOps};
-use cce_contract::ContractGraph;
 use cce_orchestrator::query::{
     GraphCommunityOptions, GraphDirection, GraphFilter, GraphPagination, GraphService,
     StructuralDirection, StructuralKind,
 };
+use cce_storage_common::MetadataStorage;
 use cce_types::{
     Confidence, EdgeKind, EntityId, EntityKind, Evidence, GraphEdge, GraphNode, NodeId, NodeKind,
     StableSymbolKey, UnresolvedReference,
@@ -896,46 +896,6 @@ where
     lookup_entity(index, &key)
 }
 
-/// Breadth-first contract neighborhood within `depth` hops (both
-/// directions), returned as induced nodes and edges in published order.
-fn contract_neighborhood(
-    graph: &ContractGraph,
-    start: &NodeId,
-    depth: usize,
-) -> (Vec<GraphNode>, Vec<GraphEdge>) {
-    let mut adjacency: BTreeMap<&NodeId, BTreeSet<&NodeId>> = BTreeMap::new();
-    for edge in &graph.edges {
-        adjacency.entry(&edge.from).or_default().insert(&edge.to);
-        adjacency.entry(&edge.to).or_default().insert(&edge.from);
-    }
-    let mut visited: BTreeSet<NodeId> = BTreeSet::from([start.clone()]);
-    let mut queue: VecDeque<(NodeId, usize)> = VecDeque::from([(start.clone(), 0)]);
-    while let Some((current, level)) = queue.pop_front() {
-        if level >= depth {
-            continue;
-        }
-        let Some(neighbors) = adjacency.get(&current) else {
-            continue;
-        };
-        for neighbor in neighbors {
-            if visited.insert((*neighbor).clone()) {
-                queue.push_back(((*neighbor).clone(), level + 1));
-            }
-        }
-    }
-    let nodes = visited
-        .iter()
-        .filter_map(|id| graph.node(id).cloned())
-        .collect();
-    let edges = graph
-        .edges
-        .iter()
-        .filter(|edge| visited.contains(&edge.from) && visited.contains(&edge.to))
-        .cloned()
-        .collect();
-    (nodes, edges)
-}
-
 /// Trace one contract node (or symbol seed) across both graphs.
 ///
 /// The contract neighborhood within `depth` hops is bridged into the symbol
@@ -967,17 +927,41 @@ pub async fn trace(
     let stamp = access.stamp().await;
     let index = access.snapshot.index.as_ref();
     let start_id = NodeId(node.trim().to_string());
-    let contract = index.contract_graph();
 
     let mut seeds: Vec<BridgeSeed> = Vec::new();
     let mut unresolved: Vec<UnresolvedReference> = Vec::new();
     let (mut nodes, mut edges) = (Vec::new(), Vec::new());
 
-    let contract_start = contract
-        .as_ref()
-        .filter(|graph| graph.node(&start_id).is_some());
-    if let Some(graph) = contract_start {
-        let (contract_nodes, contract_edges) = contract_neighborhood(graph, &start_id, depth);
+    // The contract neighborhood comes from indexed storage reads served
+    // through the bounded contract cache, not from a resident full graph.
+    let store = state.engine.metadata_store();
+    let contract_published = match &store {
+        Some(store) => store
+            .contract_graph_published(project_id, access.snapshot.relation_epoch)
+            .await
+            .unwrap_or(false),
+        None => false,
+    };
+    let contract_start = if contract_published {
+        super::contract::lookup_node(
+            state,
+            project_id,
+            access.snapshot.relation_epoch,
+            &start_id.0,
+        )
+        .await?
+    } else {
+        None
+    };
+    if let Some(_start_node) = contract_start {
+        let (contract_nodes, contract_edges) = super::contract::undirected_neighborhood(
+            state,
+            project_id,
+            access.snapshot.relation_epoch,
+            &start_id.0,
+            depth,
+        )
+        .await?;
         for contract_node in &contract_nodes {
             if contract_node.kind.as_str() == NodeKind::SYMBOL {
                 match bridge_symbol_node(index, contract_node) {
@@ -1023,7 +1007,7 @@ pub async fn trace(
         edges = contract_edges;
     } else {
         let entity = resolve_seed_in(&access.snapshot, node.trim()).map_err(|error| {
-            if contract.is_some() {
+            if contract_published {
                 RelationServiceError::UnknownContractNode {
                     id: node.trim().to_string(),
                 }
@@ -1247,68 +1231,5 @@ mod tests {
         let key = contract_symbol_key(&node).expect("key");
         assert_eq!(key.scoped_name, "A::run");
         assert_eq!(key.file_path, "src/A.java");
-    }
-
-    #[test]
-    fn contract_neighborhood_is_depth_bounded_and_induced() {
-        let endpoint = NodeId::http("get", "/order/{id}");
-        let dto = NodeId::dto("OrderRespVO");
-        let table = NodeId::table("order_item");
-        let symbol = NodeId::stable_symbol(&StableSymbolKey::synthetic(
-            "src/OrderController.java",
-            "OrderController::get",
-            EntityKind::Method,
-        ));
-        let nodes = vec![
-            GraphNode::new(
-                endpoint.clone(),
-                NodeKind("http_endpoint".to_string()),
-                "ep",
-            ),
-            GraphNode::new(
-                symbol.clone(),
-                NodeKind(NodeKind::SYMBOL.to_string()),
-                "get",
-            ),
-            GraphNode::new(dto.clone(), NodeKind(NodeKind::DTO.to_string()), "dto"),
-            GraphNode::new(
-                table.clone(),
-                NodeKind(NodeKind::TABLE.to_string()),
-                "table",
-            ),
-        ];
-        let mut nodes = nodes;
-        nodes.sort_by(|left, right| left.id.cmp(&right.id));
-        let edges = vec![
-            GraphEdge::new(
-                endpoint.clone(),
-                symbol.clone(),
-                EdgeKind::new("http.handled_by").expect("kind"),
-                Confidence::Extracted,
-            ),
-            GraphEdge::new(
-                endpoint.clone(),
-                dto.clone(),
-                EdgeKind::new("dto.returns").expect("kind"),
-                Confidence::Extracted,
-            ),
-            GraphEdge::new(
-                dto.clone(),
-                table.clone(),
-                EdgeKind::new("sql.reads_table").expect("kind"),
-                Confidence::Inferred,
-            ),
-        ];
-        let graph = ContractGraph {
-            nodes,
-            edges,
-            unresolved: Vec::new(),
-        };
-        let (one_hop_nodes, one_hop_edges) = contract_neighborhood(&graph, &endpoint, 1);
-        assert_eq!(one_hop_nodes.len(), 3);
-        assert_eq!(one_hop_edges.len(), 2);
-        let (two_hop_nodes, two_hop_edges) = contract_neighborhood(&graph, &endpoint, 2);
-        assert_eq!(two_hop_nodes.len(), 4);
-        assert_eq!(two_hop_edges.len(), 3);
     }
 }

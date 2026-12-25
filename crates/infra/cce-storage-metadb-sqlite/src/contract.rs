@@ -5,9 +5,11 @@
 
 use cce_types::StorageError;
 use cce_types::{
-    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot,
-    RelationAnalysisSnapshot, RelationSnapshotManifest, SnapshotDelta,
+    CanonicalRelationSnapshot, CanonicalSnapshotArtifact, ContractGraphSnapshot, GraphEdge,
+    GraphNode, RelationAnalysisSnapshot, RelationSnapshotManifest, SnapshotDelta,
+    UnresolvedReference,
 };
+use rusqlite::OptionalExtension;
 use rusqlite::params;
 
 use crate::SqliteClient;
@@ -91,6 +93,41 @@ fn visible_hashes_for_view(
         .into_iter()
         .map(|(path, content_hash)| FileHashEntry { path, content_hash })
         .collect())
+}
+
+/// Fetch one direction of a contract node's edges, in published order.
+///
+/// Fetches at most `limit + 1` rows so callers can derive truncation.
+fn contract_edges_direction(
+    conn: &rusqlite::Connection,
+    project_id: i64,
+    epoch: i64,
+    node_id: &str,
+    limit: usize,
+    outgoing: bool,
+) -> Result<Vec<GraphEdge>, StorageError> {
+    let column = if outgoing { "from_node" } else { "to_node" };
+    let query = format!(
+        "SELECT payload_json FROM contract_graph_edges \
+         WHERE project_id = ?1 AND relation_epoch = ?2 AND {column} = ?3 \
+         ORDER BY edge_seq LIMIT ?4"
+    );
+    let mut statement = conn
+        .prepare(&query)
+        .map_err(|error| StorageError::Query(error.to_string()))?;
+    let rows = statement
+        .query_map(
+            params![project_id, epoch, node_id, (limit + 1) as i64],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|error| StorageError::Query(error.to_string()))?;
+    rows.collect::<Result<Vec<String>, _>>()
+        .map_err(|error| StorageError::Query(error.to_string()))?
+        .iter()
+        .map(|payload| {
+            serde_json::from_str(payload).map_err(|error| StorageError::Query(error.to_string()))
+        })
+        .collect()
 }
 
 impl MetadataStorage for SqliteClient {
@@ -1137,33 +1174,159 @@ impl MetadataStorage for SqliteClient {
         epoch: i64,
         graph: &ContractGraphSnapshot,
     ) -> Result<(), StorageError> {
-        let nodes_json = serde_json::to_string(&graph.nodes)
-            .map_err(|error| StorageError::Query(error.to_string()))?;
-        let edges_json = serde_json::to_string(&graph.edges)
-            .map_err(|error| StorageError::Query(error.to_string()))?;
-        let unresolved_json = serde_json::to_string(&graph.unresolved)
-            .map_err(|error| StorageError::Query(error.to_string()))?;
+        fn encode(value: &impl serde::Serialize) -> Result<String, StorageError> {
+            serde_json::to_string(value).map_err(|error| StorageError::Query(error.to_string()))
+        }
+        let node_rows = graph
+            .nodes
+            .iter()
+            .map(|node| {
+                Ok((
+                    node.id.0.clone(),
+                    node.kind.0.clone(),
+                    i64::from(graph.schema_version),
+                    encode(node)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, StorageError>>()?;
+        let edge_rows = graph
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(seq, edge)| {
+                Ok((
+                    seq as i64,
+                    edge.from.0.clone(),
+                    edge.to.0.clone(),
+                    edge.kind.0.clone(),
+                    encode(edge)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, StorageError>>()?;
+        let unresolved_rows = graph
+            .unresolved
+            .iter()
+            .enumerate()
+            .map(|(seq, entry)| {
+                Ok((
+                    seq as i64,
+                    entry.kind.clone(),
+                    entry.subject.clone(),
+                    entry.file.clone(),
+                    encode(entry)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, StorageError>>()?;
+
         self.with_transaction(|tx| {
+            for table in [
+                "contract_graph_nodes",
+                "contract_graph_edges",
+                "contract_graph_unresolved",
+            ] {
+                tx.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE project_id = ?1 AND relation_epoch = ?2"
+                    ),
+                    params![project_id, epoch],
+                )
+                .map_err(|error| StorageError::delete(table, error.to_string()))?;
+            }
+            for (node_id, kind, schema_version, payload) in &node_rows {
+                tx.execute(
+                    "INSERT INTO contract_graph_nodes \
+                     (project_id, relation_epoch, node_id, kind, schema_version, payload_json) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![project_id, epoch, node_id, kind, schema_version, payload],
+                )
+                .map_err(|error| {
+                    StorageError::insert("contract_graph_nodes", error.to_string())
+                })?;
+            }
+            for (edge_seq, from, to, kind, payload) in &edge_rows {
+                tx.execute(
+                    "INSERT INTO contract_graph_edges \
+                     (project_id, relation_epoch, edge_seq, from_node, to_node, kind, payload_json) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![project_id, epoch, edge_seq, from, to, kind, payload],
+                )
+                .map_err(|error| {
+                    StorageError::insert("contract_graph_edges", error.to_string())
+                })?;
+            }
+            for (seq, kind, subject, file, payload) in &unresolved_rows {
+                tx.execute(
+                    "INSERT INTO contract_graph_unresolved \
+                     (project_id, relation_epoch, seq, kind, subject, file, payload_json) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![project_id, epoch, seq, kind, subject, file, payload],
+                )
+                .map_err(|error| {
+                    StorageError::insert("contract_graph_unresolved", error.to_string())
+                })?;
+            }
             tx.execute(
-                "INSERT OR REPLACE INTO contract_graph \
-                 (project_id, relation_epoch, schema_version, nodes_json, edges_json, \
-                  unresolved_json, node_count, edge_count, unresolved_count, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT OR REPLACE INTO contract_graph_meta \
+                 (project_id, relation_epoch, schema_version, created_at) \
+                 VALUES (?1, ?2, ?3, ?4)",
                 params![
                     project_id,
                     epoch,
                     i64::from(graph.schema_version),
-                    nodes_json,
-                    edges_json,
-                    unresolved_json,
-                    graph.nodes.len() as i64,
-                    graph.edges.len() as i64,
-                    graph.unresolved.len() as i64,
                     chrono::Utc::now().timestamp_millis()
                 ],
             )
-            .map_err(|error| StorageError::insert("contract_graph", error.to_string()))
-            .map(|_| ())
+            .map_err(|error| StorageError::insert("contract_graph_meta", error.to_string()))?;
+            Ok(())
+        })
+    }
+
+    async fn contract_copy_graph(
+        &self,
+        project_id: i64,
+        source_epoch: i64,
+        target_epoch: i64,
+    ) -> Result<usize, StorageError> {
+        self.with_transaction(|tx| {
+            let mut copied = 0usize;
+            for (table, columns) in [
+                (
+                    "contract_graph_meta",
+                    "project_id, relation_epoch, schema_version, created_at",
+                ),
+                (
+                    "contract_graph_nodes",
+                    "project_id, relation_epoch, node_id, kind, schema_version, payload_json",
+                ),
+                (
+                    "contract_graph_edges",
+                    "project_id, relation_epoch, edge_seq, from_node, to_node, kind, payload_json",
+                ),
+                (
+                    "contract_graph_unresolved",
+                    "project_id, relation_epoch, seq, kind, subject, file, payload_json",
+                ),
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE project_id = ?1 AND relation_epoch = ?2"),
+                    params![project_id, target_epoch],
+                )
+                .map_err(|error| StorageError::delete(table, error.to_string()))?;
+                // The epoch dimension is rewritten to the target while every
+                // other column is carried over verbatim.
+                let select_columns = columns.split(", ").skip(2).collect::<Vec<_>>().join(", ");
+                copied += tx
+                    .execute(
+                        &format!(
+                            "INSERT INTO {table} ({columns}) \
+                             SELECT project_id, ?2, {select_columns} FROM {table} \
+                             WHERE project_id = ?1 AND relation_epoch = ?3"
+                        ),
+                        params![project_id, target_epoch, source_epoch],
+                    )
+                    .map_err(|error| StorageError::insert(table, error.to_string()))?;
+            }
+            Ok(copied)
         })
     }
 
@@ -1173,48 +1336,233 @@ impl MetadataStorage for SqliteClient {
         epoch: i64,
     ) -> Result<Option<ContractGraphSnapshot>, StorageError> {
         let conn = self.read_connection()?;
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+        let mut unresolved = Vec::new();
         let mut statement = conn
             .prepare(
-                "SELECT schema_version, nodes_json, edges_json, unresolved_json \
-                 FROM contract_graph WHERE project_id = ?1 AND relation_epoch = ?2",
+                "SELECT payload_json, schema_version FROM contract_graph_nodes \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 ORDER BY node_id",
             )
             .map_err(|error| StorageError::Query(error.to_string()))?;
         let mut rows = statement
             .query(params![project_id, epoch])
             .map_err(|error| StorageError::Query(error.to_string()))?;
-        let Some(row) = rows
+        let mut schema_version: Option<i64> = None;
+        while let Some(row) = rows
             .next()
             .map_err(|error| StorageError::Query(error.to_string()))?
-        else {
+        {
+            let payload: String = row
+                .get(0)
+                .map_err(|error| StorageError::Query(error.to_string()))?;
+            let node: GraphNode = serde_json::from_str(&payload)
+                .map_err(|error| StorageError::Query(error.to_string()))?;
+            if schema_version.is_none() {
+                let version: i64 = row
+                    .get(1)
+                    .map_err(|error| StorageError::Query(error.to_string()))?;
+                schema_version = Some(version);
+            }
+            nodes.push(node);
+        }
+        let Some(schema_version) = schema_version else {
             return Ok(None);
         };
-        let schema_version: i64 = row
-            .get(0)
+        let mut statement = conn
+            .prepare(
+                "SELECT payload_json FROM contract_graph_edges \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 ORDER BY edge_seq",
+            )
             .map_err(|error| StorageError::Query(error.to_string()))?;
-        let nodes_json: String = row
-            .get(1)
+        let mut rows = statement
+            .query(params![project_id, epoch])
             .map_err(|error| StorageError::Query(error.to_string()))?;
-        let edges_json: String = row
-            .get(2)
+        while let Some(row) = rows
+            .next()
+            .map_err(|error| StorageError::Query(error.to_string()))?
+        {
+            let payload: String = row
+                .get(0)
+                .map_err(|error| StorageError::Query(error.to_string()))?;
+            edges.push(
+                serde_json::from_str(&payload)
+                    .map_err(|error| StorageError::Query(error.to_string()))?,
+            );
+        }
+        let mut statement = conn
+            .prepare(
+                "SELECT payload_json FROM contract_graph_unresolved \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 ORDER BY seq",
+            )
             .map_err(|error| StorageError::Query(error.to_string()))?;
-        let unresolved_json: String = row
-            .get(3)
+        let mut rows = statement
+            .query(params![project_id, epoch])
             .map_err(|error| StorageError::Query(error.to_string()))?;
-        let decode = |payload: &str| -> Result<serde_json::Value, StorageError> {
-            serde_json::from_str(payload).map_err(|error| StorageError::Query(error.to_string()))
-        };
-        let nodes = serde_json::from_value(decode(&nodes_json)?)
-            .map_err(|error| StorageError::Query(error.to_string()))?;
-        let edges = serde_json::from_value(decode(&edges_json)?)
-            .map_err(|error| StorageError::Query(error.to_string()))?;
-        let unresolved = serde_json::from_value(decode(&unresolved_json)?)
-            .map_err(|error| StorageError::Query(error.to_string()))?;
+        while let Some(row) = rows
+            .next()
+            .map_err(|error| StorageError::Query(error.to_string()))?
+        {
+            let payload: String = row
+                .get(0)
+                .map_err(|error| StorageError::Query(error.to_string()))?;
+            unresolved.push(
+                serde_json::from_str(&payload)
+                    .map_err(|error| StorageError::Query(error.to_string()))?,
+            );
+        }
         Ok(Some(ContractGraphSnapshot {
             schema_version: schema_version.max(0) as u32,
             nodes,
             edges,
             unresolved,
         }))
+    }
+
+    async fn contract_graph_published(
+        &self,
+        project_id: i64,
+        epoch: i64,
+    ) -> Result<bool, StorageError> {
+        let conn = self.read_connection()?;
+        let published: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM contract_graph_meta \
+                 WHERE project_id = ?1 AND relation_epoch = ?2",
+                params![project_id, epoch],
+                |row| row.get(0),
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        Ok(published > 0)
+    }
+
+    async fn contract_nodes_page(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        kind: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<GraphNode>, usize), StorageError> {
+        let conn = self.read_connection()?;
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM contract_graph_nodes \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 AND (?3 IS NULL OR kind = ?3)",
+                params![project_id, epoch, kind],
+                |row| row.get(0),
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let mut statement = conn
+            .prepare(
+                "SELECT payload_json FROM contract_graph_nodes \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 AND (?3 IS NULL OR kind = ?3) \
+                 ORDER BY node_id LIMIT ?4 OFFSET ?5",
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let rows = statement
+            .query_map(
+                params![project_id, epoch, kind, limit as i64, offset as i64],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let nodes = rows
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(|error| StorageError::Query(error.to_string()))?
+            .iter()
+            .map(|payload| {
+                serde_json::from_str(payload)
+                    .map_err(|error| StorageError::Query(error.to_string()))
+            })
+            .collect::<Result<Vec<GraphNode>, StorageError>>()?;
+        Ok((nodes, total as usize))
+    }
+
+    async fn contract_node(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        node_id: &str,
+    ) -> Result<Option<GraphNode>, StorageError> {
+        let conn = self.read_connection()?;
+        let payload: Option<String> = conn
+            .query_row(
+                "SELECT payload_json FROM contract_graph_nodes \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 AND node_id = ?3",
+                params![project_id, epoch, node_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        payload
+            .map(|payload| {
+                serde_json::from_str(&payload)
+                    .map_err(|error| StorageError::Query(error.to_string()))
+            })
+            .transpose()
+    }
+
+    async fn contract_edges_from(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        node_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GraphEdge>, StorageError> {
+        let conn = self.read_connection()?;
+        contract_edges_direction(&conn, project_id, epoch, node_id, limit, true)
+    }
+
+    async fn contract_edges_to(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        node_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GraphEdge>, StorageError> {
+        let conn = self.read_connection()?;
+        contract_edges_direction(&conn, project_id, epoch, node_id, limit, false)
+    }
+
+    async fn contract_unresolved_page(
+        &self,
+        project_id: i64,
+        epoch: i64,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<UnresolvedReference>, usize), StorageError> {
+        let conn = self.read_connection()?;
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM contract_graph_unresolved \
+                 WHERE project_id = ?1 AND relation_epoch = ?2",
+                params![project_id, epoch],
+                |row| row.get(0),
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let mut statement = conn
+            .prepare(
+                "SELECT payload_json FROM contract_graph_unresolved \
+                 WHERE project_id = ?1 AND relation_epoch = ?2 \
+                 ORDER BY seq LIMIT ?3 OFFSET ?4",
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let rows = statement
+            .query_map(
+                params![project_id, epoch, limit as i64, offset as i64],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| StorageError::Query(error.to_string()))?;
+        let entries = rows
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(|error| StorageError::Query(error.to_string()))?
+            .iter()
+            .map(|payload| {
+                serde_json::from_str(payload)
+                    .map_err(|error| StorageError::Query(error.to_string()))
+            })
+            .collect::<Result<Vec<UnresolvedReference>, StorageError>>()?;
+        Ok((entries, total as usize))
     }
 
     async fn contract_delete_epoch(
@@ -1224,7 +1572,13 @@ impl MetadataStorage for SqliteClient {
     ) -> Result<usize, StorageError> {
         self.with_transaction(|tx| {
             let mut removed = 0usize;
-            for table in ["contract_facts", "contract_graph"] {
+            for table in [
+                "contract_facts",
+                "contract_graph_meta",
+                "contract_graph_nodes",
+                "contract_graph_edges",
+                "contract_graph_unresolved",
+            ] {
                 removed += tx
                     .execute(
                         &format!(
@@ -3904,7 +4258,10 @@ mod tests {
         let removed = MetadataStorage::contract_delete_epoch(&client, 1, epoch)
             .await
             .expect("epoch delete");
-        assert_eq!(removed, 1);
+        assert_eq!(
+            removed,
+            graph.nodes.len() + graph.edges.len() + graph.unresolved.len() + 1
+        );
         assert!(
             MetadataStorage::contract_graph(&client, 1, epoch)
                 .await

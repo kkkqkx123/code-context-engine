@@ -192,26 +192,12 @@ impl super::CodeContextEngine {
         ) {
             Ok(snapshot_index) => {
                 // The published view holds only a bounded shard directory and
-                // LRU; no full graph is loaded on the cold path. The contract
-                // graph of the same epoch is loaded next to it so a restarted
-                // process serves contract queries without re-indexing.
-                let contract_graph = self
-                    .load_contract_graph(project_id, active_epoch)
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(
-                            project_id,
-                            active_epoch,
-                            %error,
-                            "Failed to load the persisted contract graph; \
-                             contract queries stay unavailable until the next publish"
-                        );
-                        None
-                    });
-                let layered = Arc::new(
-                    cce_codegraph::index::LayeredSnapshotIndex::new(Arc::new(snapshot_index))
-                        .with_contract_opt(contract_graph),
-                );
+                // LRU; no full graph is loaded on the cold path. Contract
+                // queries are served from indexed storage reads instead of a
+                // resident graph attached to the snapshot.
+                let layered = Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(Arc::new(
+                    snapshot_index,
+                )));
                 let analysis = crate::runtime::relation_analysis::load_or_build_analysis(
                     &store,
                     project_id,
@@ -297,23 +283,9 @@ impl super::CodeContextEngine {
         integrity: SnapshotIntegrity,
         manifest_id: Option<String>,
     ) -> Result<(), EngineError> {
-        let contract_graph = match self.load_contract_graph(project_id, relation_epoch).await {
-            Ok(graph) => graph,
-            Err(error) => {
-                tracing::warn!(
-                    project_id,
-                    relation_epoch,
-                    %error,
-                    "Failed to load the persisted contract graph during startup recovery; \
-                     contract queries stay unavailable until the next publish"
-                );
-                None
-            }
-        };
-        let layered = Arc::new(
-            cce_codegraph::index::LayeredSnapshotIndex::new(snapshot_index)
-                .with_contract_opt(contract_graph),
-        );
+        let layered = Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(
+            snapshot_index,
+        ));
         let analysis = match self.metadata_store.for_project(project_id) {
             Ok(store) => {
                 let analysis = crate::runtime::relation_analysis::load_or_build_analysis(
