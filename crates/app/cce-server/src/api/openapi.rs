@@ -135,7 +135,8 @@ use super::handlers;
         (name = "Tools", description = "Programming-task tools with in-band errors"),
         (name = "Health", description = "Health checks"),
         (name = "Retry Queue", description = "Query retry queue inspection and processing"),
-    )
+    ),
+    components(schemas(cce_api::models::WikiSection))
 )]
 struct BaseApiDoc;
 
@@ -223,12 +224,14 @@ mod tests {
         None
     }
 
-    /// Whether annotations in the file at `rel` join the contract. Ingest
-    /// annotations stabilize with the admission build; local builds skip
-    /// them so the local contract stays free of remote symbols.
+    /// Whether annotations in the file at `rel` join the contract. Ingest and
+    /// admission annotations stabilize with the admission build; local builds
+    /// skip them so the local contract stays free of remote symbols.
     fn annotations_included(rel: &str) -> bool {
         !(!cfg!(feature = "admission")
-            && (rel == "api/handlers/ingest.rs" || rel.starts_with("api/handlers/ingest/")))
+            && (rel == "api/handlers/ingest.rs"
+                || rel.starts_with("api/handlers/ingest/")
+                || rel == "api/handlers/admission.rs"))
     }
 
     /// Documentation endpoint and the WebSocket log stream, neither of which

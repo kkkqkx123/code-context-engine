@@ -27,7 +27,7 @@ pub struct SearchArgs {
     pub query: String,
     /// Maximum number of results to return (default 10).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = cce_api::models::MAX_SEARCH_LIMIT))]
     pub limit: Option<usize>,
     /// Retrieval source: vector, bm25, or hybrid (default).
     #[serde(default)]
@@ -98,11 +98,11 @@ pub struct AggregatedSearchArgs {
     #[serde(default)]
     pub query: Option<String>,
     /// Sub-queries to run concurrently and merge (1 to 10).
-    #[schemars(length(min = 1, max = 10))]
+    #[schemars(length(min = 1, max = cce_api::models::MAX_SUB_QUERIES))]
     pub sub_queries: Vec<AggregatedSubQueryArg>,
     /// Maximum number of merged results (default 10).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = cce_api::models::MAX_SEARCH_LIMIT))]
     pub limit: Option<usize>,
     /// Minimum merged score; results below are dropped.
     #[serde(default)]
@@ -150,7 +150,7 @@ pub struct FileSearchArgs {
     pub query: String,
     /// Maximum number of hits (default 10).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = cce_api::models::MAX_SEARCH_LIMIT))]
     pub limit: Option<usize>,
     /// When true attach size and line counts, otherwise paths only.
     #[serde(default)]
@@ -180,7 +180,7 @@ pub struct KeywordSearchArgs {
     pub query: String,
     /// Maximum number of results (default 10).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = cce_api::models::MAX_SEARCH_LIMIT))]
     pub limit: Option<usize>,
     /// Number of results to skip for pagination (default 0).
     #[serde(default)]
@@ -217,7 +217,7 @@ pub async fn search(
         project_id: args.project_id,
         query: args.query,
         query_type,
-        limit: args.limit.unwrap_or(10),
+        limit: args.limit.unwrap_or(cce_api::models::DEFAULT_SEARCH_LIMIT),
         min_score: args.min_score,
         directory_prefix: args.directory_prefix,
         exclude_patterns: args.exclude_patterns.unwrap_or_default(),
@@ -259,7 +259,7 @@ pub async fn aggregated_search(
         project_id: args.project_id,
         query: args.query,
         sub_queries,
-        limit: args.limit.unwrap_or(10),
+        limit: args.limit.unwrap_or(cce_api::models::DEFAULT_SEARCH_LIMIT),
         min_score: args.min_score,
         exclude_content_types: args.exclude_content_types.unwrap_or_default(),
         exclude_patterns: args.exclude_patterns.unwrap_or_default(),
@@ -302,11 +302,14 @@ pub async fn file_search(
             "file search failed: invalid query: query must not be empty".to_string(),
         ));
     }
-    let limit = args.limit.unwrap_or(10);
-    if limit == 0 || limit > 100 {
+    let limit = args.limit.unwrap_or(cce_api::models::DEFAULT_SEARCH_LIMIT);
+    if limit == 0 || limit > cce_api::models::MAX_SEARCH_LIMIT {
         return Ok(tool_failure(
             error_codes::INVALID_INPUT,
-            format!("file search failed: invalid limit {limit}: must be 1..=100"),
+            format!(
+                "file search failed: invalid limit {limit}: must be 1..={}",
+                cce_api::models::MAX_SEARCH_LIMIT
+            ),
         ));
     }
     let service = SearchService::new(state);
@@ -353,11 +356,14 @@ pub async fn keyword_search(
     state: &Arc<SharedContext>,
     args: KeywordSearchArgs,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
-    let top_n = args.limit.unwrap_or(10);
-    if !(1..=100).contains(&top_n) {
+    let top_n = args.limit.unwrap_or(cce_api::models::DEFAULT_SEARCH_LIMIT);
+    if !(1..=cce_api::models::MAX_SEARCH_LIMIT).contains(&top_n) {
         return Ok(tool_failure(
             error_codes::INVALID_INPUT,
-            format!("keyword_search failed: limit must be in 1..=100, got {top_n}"),
+            format!(
+                "keyword_search failed: limit must be in 1..={}, got {top_n}",
+                cce_api::models::MAX_SEARCH_LIMIT
+            ),
         ));
     }
     let operator = match KeywordOperator::parse(args.term_operator.as_deref()) {
@@ -460,7 +466,7 @@ mod tests {
         let props = &schema["properties"];
         assert_eq!(props["project_id"]["minimum"], 1);
         assert_eq!(props["limit"]["minimum"], 1);
-        assert_eq!(props["limit"]["maximum"], 100);
+        assert_eq!(props["limit"]["maximum"], cce_api::models::MAX_SEARCH_LIMIT);
         let query_type = props["query_type"]["enum"]
             .as_array()
             .expect("query_type enum is present");
@@ -475,7 +481,10 @@ mod tests {
             serde_json::to_value(schema_for!(AggregatedSearchArgs)).expect("schema serializes");
         let props = &schema["properties"];
         assert_eq!(props["sub_queries"]["minItems"], 1);
-        assert_eq!(props["sub_queries"]["maxItems"], 10);
+        assert_eq!(
+            props["sub_queries"]["maxItems"],
+            cce_api::models::MAX_SUB_QUERIES
+        );
     }
 
     #[test]

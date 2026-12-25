@@ -426,3 +426,79 @@ CLI、desktop、前端投影），不留中间双轨状态。
 - 审计命令（rg）覆盖：`forward`/`backward` wire 值、`project_path`、`query_intent`、
   查询 DTO 的数值 id 字段、成功 DTO 顶层 `pub success`（错误信封与条目级状态除外）、
   `stages` wire 字段、逗号分隔的列表字符串参数。审计结果记录在本文件末尾的实施记录中。
+
+## 实施记录
+
+### 基线与核对范围
+
+本记录基于提交 `669b7fd2`（`update query api 1`，165 个文件、+3860/-3315）的源码现状编写；该提交新增本设计文档并落地了绝大部分代码改动，但未附实施记录。核对覆盖 `cce-api`、`cce-server`、`cce-server-shared`、`cce-mcp`、`cce-client`、`cce-cli`、`cce-desktop`、OpenAPI 双快照与前端 TypeScript 投影。
+
+### 阶段进度
+
+| 阶段 | 范围 | 状态 | 核对要点 |
+| --- | --- | --- | --- |
+| 一 | 参数与标识基元 | 已完成 | `SearchChannel`、`GraphDirection`、`GraphLevel`、`StructuralKind`、`WikiSection`、`PageQuery`、`PageMeta`、`RelationMeta` 与按家族命名的默认/上限常量已在 `cce-api` 落地；查询响应无数值 entity id，parse 用 `ordinal`，`ProjectConfig.project_id` 为 `i64`；请求 DTO 补 `deny_unknown_fields` |
+| 二 | 搜索家族归一与文件端点 | 已完成 | `/api/search/keyword`、`/api/search/entities`、`/api/search/files` 与两个项目文件读取端点均在 router 注册，MCP 对应工具改走共享 DTO |
+| 三 | 响应净化 | 已完成 | 成功 DTO 顶层 `success` 删除，`RelationMeta` 与 `PageMeta` 平铺，搜索命中改结构化 `entities`，`stages` 不上 wire，compress 类型化且无 `groups` |
+| 四 | 索引与工具路径收编 | 已完成 | 全局 `/api/index` 删除，索引管理收编至 `/api/project/{project_id}/index/*`，`ProjectIndexResponse` 合并为 `IndexResponse`，parse/summary 迁至 `/api/tools/*` |
+| 五 | 运维归位与信封补全 | 已完成 | retry-queue 与 admission stats 独立成模块并改 tag，logs 与 metrics/json 走 `ApiResult`，`paths.rs` 注释矛盾消除 |
+| 六 | MCP 对齐与契约产物 | 已完成 | MCP 主体已改 DTO 直出与共享过滤基元；本轮补齐双快照、前端投影、API 清单、手工 API 文档与 MCP 收尾 |
+
+### 逐决策核对
+
+| 决策 | 落地情况 |
+| --- | --- |
+| D1 搜索双旋钮 | `query_type` 为 `SearchChannel`，`query_intent` 线参数已删；服务端决策保留在编排器内部 |
+| D2 项目寻址 | 线协议无 `project_path`，`project_id` 必填正数；CLI 保留本地 `--project-path` 解析为 ID |
+| D3 搜索命名空间 | 五个搜索端点统一在 `/api/search/*`，新增文件搜索与文件读取端点 |
+| D4 关系三入口 | entity 域 call 视图与 graph 域通用遍历按域划界，共用 `RelationFilterSpec` 与过滤基元 |
+| D5 方向词表 | 全站 `in`/`out`/`both`，结构关系仅 `in`/`out`；无 `forward`/`backward` wire 值 |
+| D6 列表与分页 | 列表参数改 `Vec`，`PageQuery`/`PageMeta` 与具名常量在 HTTP 与 MCP 共享 |
+| D7 include_external | 全站默认 `false` |
+| D8 标识体系 | 查询响应无数值 entity id，搜索命中用 `SearchEntityRef`，项目标识统一 `project_id: i64` |
+| D9 响应净化 | 顶层 `success` 与 `stages` 删除，`RelationMeta` 与 `PageMeta` 平铺 |
+| D10 自由 JSON | compress `entities` 为 `CompressEntityInfo` 且无 `groups`；配置与日志 `fields` 明示豁免 |
+| D11 全局 index 遗留 | 全部收编至项目作用域，索引触发响应统一 `IndexResponse` |
+| D12 无状态工具归位 | parse 与 summary 迁至 `/api/tools/*` |
+| D13 MCP 对齐 | 维持 20 个工具，查询与文件工具直出 `cce-api` DTO，过滤字段与方向词表同源 |
+| D14 运维归位与信封 | retry-queue tag 为 `Retry Queue`，logs 与 metrics/json 走 `ApiResult`，Prometheus 文本与 WebSocket 为明示例外 |
+
+### 本轮修正的契约缺陷
+
+核对时发现并修复三处会阻断契约生成与验证的问题：
+
+1. `entity_search.rs` 与 `tools/keyword.rs` 的 `#[utoipa::path]` 注解仍写迁移前路径 `/api/entities/search` 与 `/api/tools/keyword-search`，与 router 冲突，`routes_match_openapi_paths` 测试失败；已改为 `/api/search/entities` 与 `/api/search/keyword`，后者 tag 归为 `Search`。
+2. `WikiSection` 只作为查询参数数组元素被引用，未注册到 OpenAPI 组件，快照出现悬空 `$ref`，导致前端 `openapi-typescript` 生成失败；已在 `BaseApiDoc` 注册该 schema。
+3. 双快照与下游产物滞后于 router：已刷新 `openapi.json`（96 个操作 / 88 个路径）与 `openapi-admission.json`（101 个操作 / 93 个路径），重新生成 `frontend/src/lib/api/schema.d.ts` 与 `docs/app/server` 端点清单；同步更新 `docs/app/api` 手工文档中迁移的路径、分页元信息与响应格式，并修正清单生成脚本中的旧信封约定。
+
+### 审计结果
+
+- `cce-api`、`cce-server`、`cce-mcp` 中线协议 `query_intent`、`project_path`、`"forward"`/`"backward"` 均为 0；`cce-orchestrator` 内部保留 `QueryIntent` 作为服务端决策输入，不上 wire。
+- `cce-api` 中顶层 `pub success` 仅 3 处，全部属于错误信封或条目级状态（`ErrorResponse`、`FileSummaryItem`、`FileSymbolResult`）；`stages` wire 字段为 0；`deny_unknown_fields` 覆盖 33 处请求 DTO；`RelationMeta` 平铺 28 处、`PageMeta` 平铺 12 处。
+- 查询响应无数值 entity id；`SearchResultItem.entities` 为结构化引用；`EntitySearchResult.stable_id`、tools 定位结果的 `stable_id`/`callee_stable_id` 均已补齐，与关系/图查询的 seed 打通。
+- MCP 维持 20 个工具；`read_file`、`file_outline`、`file_search`、`entity_callees`、`entity_callers`、`call_chain`、`entity_detail` 均直出 `cce-api` DTO。
+
+### 收尾实施
+
+按上述遗留清单完成以下收尾：
+
+- MCP 表面：`profile.rs` 明确 20 个工具是 HTTP 能力的有意子集，并写明能力表与可缓存子集的维护规则，去掉与无兼容约束相冲突的措辞；`handler.rs` 的 `call_chain` 描述改为 `out`/`in` 词表；`handler/project.rs` 的 `incremental_index` 与 `health` 改为类型化载荷结构，消除手拼 `json!`，并保留 `relation` 为 `null` 的既有诊断形状。
+- 共享常量：`cce-api` 新增 `MAX_SUB_QUERIES` 并由 `cce-server-shared` 引用；`cce-server-shared` 公开 `READ_FILE_DEFAULT_LINES` 与 `READ_FILE_MAX_LINES`；MCP Args 的 `schemars` 约束与运行时默认/上限全部改引 `cce-api` 与共享服务常量，并新增 schema 边界与契约常量一致性测试。
+- 手工文档：刷新 `cli-api-comparison.md`、`entity.md`、`project.md`、`metrics-history.md`、`config-reload.md`、`project-config.md`、`watch.md`、`metrics.md`、`tools.md`，统一 `{project_id}`、字符串稳定 ID、规范方向词、平铺分页与关系元信息、无顶层 `success` 信封；全文链接校验通过。
+- 集成测试与契约守卫：修复 `http_entity_graph.rs` 中仍使用 `forward` 与逗号分隔 `ids` 的旧线协议用例；修复 `http_storage_search.rs` 中无法构造未知枚举值的失效用例，改为在 wire 反序列化边界断言拒绝；`openapi.rs` 的注解收集在默认构建下排除 admission handler，使非 admission 构建的路由一致性守卫通过。
+
+### 验证
+
+- `cargo fmt --all -- --check`：通过。
+- `cargo clippy --all-targets --all-features`：通过（无 error，仅既有告警，改动文件无新增告警）。
+- `cargo test -p cce-mcp --lib`：40 个测试全部通过，含新增的 schema 边界测试。
+- `cargo test -p cce-server`（默认构建）：单元与 8 个集成测试文件全部通过（23 + 13 + 17 + 3 + 39 + 1）。
+- `cargo test -p cce-server --features admission`：单元与集成测试通过，除下述预存问题外无失败。
+- `npm run gen`（`tools/openapi-codegen`）：前端 TypeScript 投影重新生成通过。
+- `cargo check --manifest-path crates/app/cce-desktop/Cargo.toml`：受第三方依赖 `gpui-pre-macros v0.3.15` 使用不稳定特性 `trim_prefix_suffix` 阻断，与本次改动无关。
+
+### 遗留边界与预存问题
+
+- `cargo test -p cce-server --features admission --test ingest_shadow_evidence` 的 `commit_applies_one_file_delta_incrementally` 在增量提交时把 `.cce/parse-input-cache` 计入变更文件（实际 2、期望 1），属于 ingest 增量证据链路的预存问题，与查询 API 收敛无关。
+- `cce-desktop` 独立 workspace 在当前稳定版工具链下受上游 `gpui-pre-macros` 不稳定特性阻断。
+- 全量 `clippy` 的既有告警（`cce-parser` 文档告警、`cce-cli`/`cce-server` 的 `result_large_err` 等）未在本次收敛范围内处理。

@@ -20,7 +20,7 @@ pub use diagnose::{
     AstNodeView, DiagnosisSpec, DiagnosisView, DiagnosticView, PositionView, SpanView, diagnose,
 };
 pub use error::{ToolAnswer, ToolFailure, ToolsServiceError};
-pub use file_io::{ReadFileView, read_file};
+pub use file_io::{READ_FILE_DEFAULT_LINES, READ_FILE_MAX_LINES, ReadFileView, read_file};
 pub use fold::{FoldBatchItemSpec, FoldBatchSpec, FoldSpec, fold, fold_batch};
 pub use keyword::{KeywordOperator, KeywordSpec, keyword_search};
 pub use navigate::{

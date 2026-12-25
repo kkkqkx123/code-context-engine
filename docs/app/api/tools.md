@@ -16,9 +16,9 @@
 
 ```json
 {
+  "project_id": 1,
   "file_path": "src/main.rs",
-  "include_entities": true,
-  "include_groups": false
+  "include_entities": true
 }
 ```
 
@@ -26,24 +26,28 @@
 
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |-----|------|------|--------|------|
-| `file_path` | string | 是 | - | 要压缩的文件路径 |
-| `include_entities` | boolean | 否 | `false` | 是否在响应中包含实体信息 |
-| `include_groups` | boolean | 否 | `false` | 是否在响应中包含分组信息 |
+| `project_id` | number | **是** | - | 项目 ID，必须为正整数 |
+| `file_path` | string | 是 | - | 项目相对文件路径 |
+| `include_entities` | boolean | 否 | `false` | 是否在响应中包含类型化实体信息 |
+
+分组是 grouper 的内部中间态，不进入 wire：`include_groups` 参数与 `groups` 字段已删除。
 
 ### 响应
 
 ```json
 {
-  "success": true,
-  "data": {
-    "file_path": "src/main.rs",
-    "compressed_text": "The file contains a main function that initializes the application...",
-    "entities": [...],
-    "groups": [...]
-  },
-  "error": null
+  "file_path": "src/main.rs",
+  "language": "rust",
+  "file_hash": "sha256:...",
+  "from_cache": false,
+  "entities": [
+    { "name": "main", "kind": "function", "signature": "fn main()", "start_line": 1, "end_line": 10 }
+  ],
+  "semantic_text": "The file contains a main function that initializes the application..."
 }
 ```
+
+`entities` 为类型化 `CompressEntityInfo[]`（名称、kind、可选签名、1-based 起止行），不提供时省略。成功响应直接返回业务字段，无顶层 `success`/`data`/`error` 包装。
 
 ### 示例
 
@@ -51,6 +55,7 @@
 curl -X POST "http://localhost:9000/api/tools/compress" \
   -H "Content-Type: application/json" \
   -d '{
+    "project_id": 1,
     "file_path": "src/main.rs",
     "include_entities": true
   }'
@@ -72,9 +77,9 @@ curl -X POST "http://localhost:9000/api/tools/compress" \
 
 ```json
 {
+  "project_id": 1,
   "file_paths": ["src/main.rs", "src/lib.rs"],
   "include_entities": false,
-  "include_groups": false,
   "max_concurrency": 4
 }
 ```
@@ -83,22 +88,25 @@ curl -X POST "http://localhost:9000/api/tools/compress" \
 
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |-----|------|------|--------|------|
-| `file_paths` | string[] | 是 | - | 要压缩的文件路径列表 |
-| `include_entities` | boolean | 否 | `false` | 是否包含实体信息 |
-| `include_groups` | boolean | 否 | `false` | 是否包含分组信息 |
-| `max_concurrency` | number | 否 | `4` | 最大并发任务数 |
+| `project_id` | number | **是** | - | 项目 ID，必须为正整数 |
+| `file_paths` | string[] | 是 | - | 项目相对文件路径列表 |
+| `include_entities` | boolean? | 否 | - | 是否包含实体信息 |
+| `max_concurrency` | number | 否 | 见服务默认 | 最大并发任务数 |
 
 ### 响应
 
 ```json
 {
   "successes": [
-    ["src/main.rs", {"file_path": "src/main.rs", "compressed_text": "..."}],
-    ["src/lib.rs", {"file_path": "src/lib.rs", "compressed_text": "..."}]
+    { "path": "src/main.rs", "result": { "file_path": "src/main.rs", "semantic_text": "..." } }
   ],
-  "failures": []
+  "failures": [
+    { "path": "src/lib.rs", "error": { "code": "PARSE_ERROR", "message": "..." } }
+  ]
 }
 ```
+
+逐条成败通过 `successes` 与 `failures` 两个数组带内表达，失败条目携带 `ErrorDetail`。
 
 ### 示例
 
@@ -106,6 +114,7 @@ curl -X POST "http://localhost:9000/api/tools/compress" \
 curl -X POST "http://localhost:9000/api/tools/compress/batch" \
   -H "Content-Type: application/json" \
   -d '{
+    "project_id": 1,
     "file_paths": ["src/main.rs", "src/lib.rs"]
   }'
 ```
@@ -150,35 +159,33 @@ Rust, Python, JavaScript, TypeScript, C, C++, C#, Go, Java, Kotlin, Ruby, PHP, J
 
 ### 响应
 
+返回扁平 `DiagnoseResult`（`language`、`is_valid`、`ast`、`diagnostics`），不含顶层 `success` 与 `result` 包装：
+
 ```json
 {
-  "success": true,
-  "result": {
-    "has_errors": false,
-    "errors": [],
-    "ast": null
-  },
-  "error": null
+  "language": "rust",
+  "is_valid": true,
+  "ast": null,
+  "diagnostics": []
 }
 ```
 
-或者当有错误时：
+有语法错误时：
 
 ```json
 {
-  "success": true,
-  "result": {
-    "has_errors": true,
-    "errors": [
-      {
-        "message": "Expected '}' to close block",
-        "line": 5,
-        "column": 0
-      }
-    ],
-    "ast": null
-  },
-  "error": null
+  "language": "rust",
+  "is_valid": false,
+  "ast": null,
+  "diagnostics": [
+    {
+      "kind": "MissingClosingBrace",
+      "position": {"row": 4, "column": 0},
+      "span": null,
+      "message": "Expected '}' to close block",
+      "precision": "High"
+    }
+  ]
 }
 ```
 
@@ -235,7 +242,6 @@ curl -X POST "http://localhost:9000/api/tools/diagnose" \
 
 ```json
 {
-  "success": true,
   "folded_text": "// Definitions:\n1 | struct User",
   "language": "Rust",
   "structure_known": true,
@@ -344,11 +350,9 @@ curl -X POST "http://localhost:9000/api/tools/fold/batch" \
 
 ---
 
-## POST /api/tools/keyword-search
+## POST /api/search/keyword
 
-BM25 关键词搜索。从 BM25 索引中检索匹配的代码块，从 SQLite 中读取对应的原始源码片段并附带文件路径与行号。
-
-该端点独立于向量搜索管道，专注于纯关键词搜索场景。返回的 `snippet` 为原始源码文本，不含任何标记，调用方可直接对其检索或按行号阅读。
+BM25 关键词搜索（原 `/api/tools/keyword-search` 已迁入搜索家族）。从 BM25 索引中检索匹配的代码块，并附带文件路径与行号；返回的 `snippet` 为原始源码文本，不含任何标记。
 
 ### 请求
 
@@ -361,8 +365,10 @@ BM25 关键词搜索。从 BM25 索引中检索匹配的代码块，从 SQLite �
 ```json
 {
   "query": "async fn handle",
-  "top_n": 10,
-  "project_id": 1
+  "limit": 10,
+  "project_id": 1,
+  "offset": 0,
+  "term_operator": "or"
 }
 ```
 
@@ -371,41 +377,44 @@ BM25 关键词搜索。从 BM25 索引中检索匹配的代码块，从 SQLite �
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |-----|------|------|--------|------|
 | `query` | string | 是 | - | 搜索关键词 |
-| `top_n` | number | 否 | `10` | 最大返回结果数 |
-| `project_id` | number | 否 | `0` | 项目 ID |
+| `limit` | number | 否 | `10` | 最大返回结果数，范围 `1..=100`（原 `top_n`） |
+| `project_id` | number | **是** | - | 项目 ID，必须为正整数 |
+| `epoch` | number? | 否 | - | 版本感知过滤的可选 epoch |
+| `offset` | number | 否 | `0` | 分页偏移 |
+| `term_operator` | `KeywordTermOperator` | 否 | `"or"` | 多词组合枚举：`or` / `and` |
 
 ### 响应
 
 ```json
 {
-  "success": true,
-  "data": {
-    "query": "async fn handle",
-    "total": 2,
-    "results": [
-      {
-        "chunk_id": "abc123",
-        "score": 0.85,
-        "file_path": "src/server.rs",
-        "title": "handle_request",
-        "snippet": "pub async fn handle(req: Request) -> Response { ... }",
-        "start_line": 10,
-        "end_line": 25
-      }
-    ]
-  },
-  "error": null
+  "query": "async fn handle",
+  "total": null,
+  "returned": 1,
+  "truncated": false,
+  "results": [
+    {
+      "chunk_id": "abc123",
+      "score": 0.85,
+      "file_path": "src/server.rs",
+      "title": "handle_request",
+      "snippet": "pub async fn handle(req: Request) -> Response { ... }",
+      "start_line": 10,
+      "end_line": 25
+    }
+  ]
 }
 ```
+
+BM25 后端按 offset/limit 分页且不提供总数，因此 `total` 为 `null`。
 
 ### 示例
 
 ```bash
-curl -X POST "http://localhost:9000/api/tools/keyword-search" \
+curl -X POST "http://localhost:9000/api/search/keyword" \
   -H "Content-Type: application/json" \
   -d '{
     "query": "async fn handle",
-    "top_n": 10,
+    "limit": 10,
     "project_id": 1
   }'
 ```
@@ -414,7 +423,7 @@ curl -X POST "http://localhost:9000/api/tools/keyword-search" \
 
 ## POST /api/tools/symbols
 
-获取文件中的符号信息。
+获取文件中的符号信息。响应平铺 `relation_epoch`（快照过期时附 `relation_info`），逐文件结果含条目级 `success` 与 `symbols`。
 
 ### 请求
 
@@ -426,6 +435,7 @@ curl -X POST "http://localhost:9000/api/tools/keyword-search" \
 
 ```json
 {
+  "project_id": 1,
   "paths": ["src/main.rs", "src/lib.rs"]
 }
 ```
@@ -434,27 +444,32 @@ curl -X POST "http://localhost:9000/api/tools/keyword-search" \
 
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |-----|------|------|--------|------|
-| `paths` | string[] | 是 | - | 文件路径列表 |
+| `project_id` | number | **是** | - | 项目 ID，必须为正整数 |
+| `paths` | string[] | 是 | - | 项目相对文件路径列表 |
 
 ### 响应
 
 ```json
 {
-  "success": true,
-  "result": {
-    "symbols": {
-      "src/main.rs": [
+  "results": [
+    {
+      "path": "src/main.rs",
+      "success": true,
+      "symbol_count": 1,
+      "symbols": [
         {
           "name": "main",
           "kind": "function",
-          "start_point": {"row": 0, "column": 0},
-          "end_point": {"row": 5, "column": 1}
+          "line": 1,
+          "end_line": 10,
+          "detail": "fn main()"
         }
-      ],
-      "src/lib.rs": [...]
+      ]
     }
-  },
-  "error": null
+  ],
+  "success_count": 1,
+  "fail_count": 0,
+  "relation_epoch": 42
 }
 ```
 
@@ -463,16 +478,14 @@ curl -X POST "http://localhost:9000/api/tools/keyword-search" \
 ```bash
 curl -X POST "http://localhost:9000/api/tools/symbols" \
   -H "Content-Type: application/json" \
-  -d '{
-    "paths": ["src/main.rs"]
-  }'
+  -d '{"project_id": 1, "paths": ["src/main.rs"]}'
 ```
 
 ---
 
 ## POST /api/tools/references
 
-查找符号的所有引用。
+查找符号的所有引用。响应平铺 `RelationMeta`，每条引用附可选 `callee_stable_id`，调用者实体信息含 `stable_id`，可直接衔接实体与图接口。
 
 ### 请求
 
@@ -484,11 +497,11 @@ curl -X POST "http://localhost:9000/api/tools/symbols" \
 
 ```json
 {
+  "project_id": 1,
   "path": "src/main.rs",
   "line": 10,
   "column": 5,
   "symbol": "parse_file",
-  "context_lines": 2,
   "include_snippet": true,
   "include_entity_info": false
 }
@@ -498,39 +511,41 @@ curl -X POST "http://localhost:9000/api/tools/symbols" \
 
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |-----|------|------|--------|------|
-| `path` | string | 是 | - | 包含符号的文件路径 |
-| `line` | number | 是 | - | 行号（从1开始） |
-| `column` | number | 否 | - | 列号（从1开始，可选） |
-| `symbol` | string | 否 | - | 符号名称（可选，用于文档） |
-| `context_lines` | number | 否 | - | 包含的上下文行数 |
-| `include_snippet` | boolean | 否 | - | 是否为每个引用包含代码片段 |
-| `include_entity_info` | boolean | 否 | - | 是否包含调用者实体信息 |
+| `project_id` | number | **是** | - | 项目 ID，必须为正整数 |
+| `path` | string | 是 | - | 包含符号的项目相对文件路径 |
+| `line` | number | 是 | - | 1-based 行号 |
+| `column` | number | 否 | - | 1-based 列号 |
+| `symbol` | string? | 否 | - | 符号名称（可选，用于文档） |
+| `context_lines` | number? | 否 | - | 包含的上下文行数 |
+| `include_snippet` | boolean? | 否 | - | 是否为每个引用包含代码片段 |
+| `include_entity_info` | boolean? | 否 | - | 是否包含调用者实体信息 |
 
 ### 响应
 
 ```json
 {
-  "success": true,
-  "result": {
-    "references": [
-      {
-        "file_path": "src/main.rs",
-        "line": 10,
-        "column": 5,
-        "snippet": "fn parse_file() { ... }",
-        "entity_info": null
-      },
-      {
-        "file_path": "src/indexer.rs",
-        "line": 45,
-        "column": 10,
-        "snippet": "let result = parse_file();",
-        "entity_info": null
-      }
-    ],
-    "total": 2
-  },
-  "error": null
+  "symbol": "parse_file",
+  "total_count": 2,
+  "file_count": 2,
+  "references": [
+    {
+      "path": "src/main.rs",
+      "count": 1,
+      "references": [
+        {
+          "path": "src/main.rs",
+          "line": 10,
+          "column": 5,
+          "end_line": 10,
+          "end_column": 18,
+          "snippet": "fn parse_file() { ... }",
+          "callee_stable_id": "sym_...",
+          "caller_entity": { "name": "main", "kind": "function", "stable_id": "sym_..." }
+        }
+      ]
+    }
+  ],
+  "relation_epoch": 42
 }
 ```
 
@@ -539,18 +554,14 @@ curl -X POST "http://localhost:9000/api/tools/symbols" \
 ```bash
 curl -X POST "http://localhost:9000/api/tools/references" \
   -H "Content-Type: application/json" \
-  -d '{
-    "path": "src/main.rs",
-    "line": 10,
-    "column": 5
-  }'
+  -d '{"project_id": 1, "path": "src/main.rs", "line": 10, "column": 5}'
 ```
 
 ---
 
 ## POST /api/tools/definition
 
-跳转到符号定义。
+跳转到符号定义。结果中的 `location.stable_id` 为稳定符号 id，可直接传入实体与图接口。
 
 ### 请求
 
@@ -562,6 +573,7 @@ curl -X POST "http://localhost:9000/api/tools/references" \
 
 ```json
 {
+  "project_id": 1,
   "path": "src/indexer.rs",
   "line": 45,
   "column": 10,
@@ -574,30 +586,33 @@ curl -X POST "http://localhost:9000/api/tools/references" \
 
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |-----|------|------|--------|------|
-| `path` | string | 是 | - | 文件路径 |
-| `line` | number | 是 | - | 行号（从1开始） |
-| `column` | number | 否 | - | 列号（从1开始，可选） |
-| `symbol` | string | 否 | - | 符号名称（可选，用于文档） |
+| `project_id` | number | **是** | - | 项目 ID，必须为正整数 |
+| `path` | string | 是 | - | 项目相对文件路径 |
+| `line` | number | 是 | - | 1-based 行号 |
+| `column` | number | 否 | - | 1-based 列号 |
+| `symbol` | string? | 否 | - | 符号名称（可选，用于文档） |
 | `include_body` | boolean | 否 | `false` | 是否包含完整的定义体 |
 
 ### 响应
 
 ```json
 {
-  "success": true,
-  "result": {
-    "definitions": [
-      {
-        "file_path": "src/parser.rs",
+  "symbol": "parse_file",
+  "definitions": [
+    {
+      "location": {
+        "path": "src/parser.rs",
+        "stable_id": "sym_...",
         "line": 10,
-        "column": 0,
-        "name": "parse_file",
-        "kind": "function",
-        "body": null
-      }
-    ]
-  },
-  "error": null
+        "end_line": 25
+      },
+      "name": "parse_file",
+      "kind": "function",
+      "code": "fn parse_file() { ... }",
+      "signature": "fn parse_file() -> Result<ParsedFile>"
+    }
+  ],
+  "relation_epoch": 42
 }
 ```
 
@@ -606,9 +621,31 @@ curl -X POST "http://localhost:9000/api/tools/references" \
 ```bash
 curl -X POST "http://localhost:9000/api/tools/definition" \
   -H "Content-Type: application/json" \
-  -d '{
-    "path": "src/indexer.rs",
-    "line": 45,
-    "column": 10
-  }'
+  -d '{"project_id": 1, "path": "src/indexer.rs", "line": 45, "column": 10}'
+```
+
+---
+
+## GET /api/project/{project_id}/file/content
+
+项目文件的有界、行号化读取，与 MCP `read_file` 共用 `ReadFileResponse` DTO。
+
+**Query 参数**: `path`（项目相对文件路径，必填）、`start_line`（1-based 起始行，默认 1）、`limit`（最大行数，默认 200，范围 `1..=2000`）。
+
+**响应**: `path`、`start_line`、`end_line`（均 1-based）、`total_lines`、`lines`（按行序排列的字符串数组）、`truncated`（是否触达行数上限）。
+
+```bash
+curl "http://localhost:9000/api/project/1/file/content?path=src/main.rs&start_line=1&limit=50"
+```
+
+## GET /api/project/{project_id}/file/outline
+
+单文件符号大纲，与 MCP `file_outline` 共用 `FileOutlineResponse` DTO。
+
+**Query 参数**: `path`（项目相对文件路径，必填）。
+
+**响应**: `path`、`total_lines`、`symbols`（`SymbolInfo[]`）。
+
+```bash
+curl "http://localhost:9000/api/project/1/file/outline?path=src/main.rs"
 ```

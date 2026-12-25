@@ -7,7 +7,7 @@
 | GET | `/api/project/{project_id}/class/{id}/implementations` | `handle_class_implementations` | project_id (p), id (p) |
 | GET | `/api/project/{project_id}/class/{id}/inheritance` | `handle_class_inheritance` | project_id (p), id (p) |
 | GET | `/api/project/{project_id}/function/{id}` | `handle_function_detail` | project_id (p), id (p) |
-| GET | `/api/project/{project_id}/function/{id}/callers` | `handle_function_callers` | offset (q), limit (q), exclude_tests (q), directory_prefix (q), excluded_files (q), domains (q), include_external (q), project_id (p), id (p) |
-| GET | `/api/project/{project_id}/function/{id}/calls` | `handle_function_calls` | offset (q), limit (q), exclude_tests (q), directory_prefix (q), excluded_files (q), domains (q), include_external (q), project_id (p), id (p) |
+| GET | `/api/project/{project_id}/function/{id}/callers` | `handle_function_callers` | direction (q), max_depth (q), offset (q), limit (q), exclude_tests (q), directory_prefix (q), excluded_files (q), domains (q), include_external (q), project_id (p), id (p) |
+| GET | `/api/project/{project_id}/function/{id}/calls` | `handle_function_calls` | direction (q), max_depth (q), offset (q), limit (q), exclude_tests (q), directory_prefix (q), excluded_files (q), domains (q), include_external (q), project_id (p), id (p) |
 | GET | `/api/project/{project_id}/relations/classification/stats` | `get_classification_stats` | project_id (p) |
 | GET | `/api/project/{project_id}/relations/classification/{classification}` | `get_relations_by_classification` | limit (q), project_id (p), classification (p) |

@@ -8,8 +8,7 @@ use cce_orchestrator::IndexOptions;
 use cce_server_shared::context::SharedContext;
 use cce_types::error_codes;
 use rmcp::model::CallToolResult;
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -143,6 +142,14 @@ pub async fn index_project(
     }
 }
 
+/// Typed payload of the incremental index tool.
+#[derive(Debug, Serialize)]
+pub struct IncrementalIndexPayload {
+    pub project_id: i64,
+    pub operation_id: String,
+    pub status: String,
+}
+
 /// Run the incremental index tool call.
 pub async fn incremental_index(
     state: &Arc<SharedContext>,
@@ -179,11 +186,11 @@ pub async fn incremental_index(
     };
     let coordinator = coordinator.lock().await;
     match coordinator.run_explicit_changes(changes).await {
-        Ok(result) => Ok(tool_success(json!({
-            "project_id": args.project_id,
-            "operation_id": result.operation_id,
-            "status": format!("{:?}", result.status),
-        }))),
+        Ok(result) => Ok(tool_success(IncrementalIndexPayload {
+            project_id: args.project_id,
+            operation_id: result.operation_id,
+            status: format!("{:?}", result.status),
+        })),
         Err(error) => Ok(tool_failure(
             error_codes::INTERNAL_ERROR,
             format!("incremental_index failed: {error}"),
@@ -194,17 +201,34 @@ pub async fn incremental_index(
 /// Relation fields exposed by the health tool.
 ///
 /// The shape is diagnostic-only: existing keys keep their meaning and the
-/// rebuild marker is added so a client can distinguish "serving a stale
-/// generation while a full rebuild runs" from "index needs a rebuild".
-fn relation_health_json(
-    info: &cce_server_shared::runtime::RelationCapabilityInfo,
-) -> serde_json::Value {
-    json!({
-        "active_epoch": info.active_epoch,
-        "runtime_epoch": info.runtime_epoch,
-        "rebuild_required": info.rebuild_required,
-        "relation_rebuilding": info.relation_rebuilding,
-    })
+/// rebuild marker lets a client distinguish "serving a stale generation while
+/// a full rebuild runs" from "index needs a rebuild".
+#[derive(Debug, Serialize)]
+pub struct RelationHealthPayload {
+    pub active_epoch: i64,
+    pub runtime_epoch: i64,
+    pub rebuild_required: bool,
+    pub relation_rebuilding: bool,
+}
+
+impl From<&cce_server_shared::runtime::RelationCapabilityInfo> for RelationHealthPayload {
+    fn from(info: &cce_server_shared::runtime::RelationCapabilityInfo) -> Self {
+        Self {
+            active_epoch: info.active_epoch,
+            runtime_epoch: info.runtime_epoch,
+            rebuild_required: info.rebuild_required,
+            relation_rebuilding: info.relation_rebuilding,
+        }
+    }
+}
+
+/// Typed payload of the project health tool.
+#[derive(Debug, Serialize)]
+pub struct HealthPayload {
+    pub project_id: i64,
+    pub metadata_store_configured: bool,
+    pub bm25_enabled: bool,
+    pub relation: Option<RelationHealthPayload>,
 }
 
 /// Run the engine health tool call.
@@ -217,14 +241,15 @@ pub async fn health(
         .get_relation_capability_info(args.project_id)
         .await
         .ok()
-        .map(|info| relation_health_json(&info));
+        .as_ref()
+        .map(RelationHealthPayload::from);
     let bm25_enabled = { state.engine.fulltext().diagnose_summary().await.reachable };
-    Ok(tool_success(json!({
-        "project_id": args.project_id,
-        "metadata_store_configured": state.engine.metadata_store().is_some(),
-        "bm25_enabled": bm25_enabled,
-        "relation": relation,
-    })))
+    Ok(tool_success(HealthPayload {
+        project_id: args.project_id,
+        metadata_store_configured: state.engine.metadata_store().is_some(),
+        bm25_enabled,
+        relation,
+    }))
 }
 
 #[cfg(test)]
@@ -248,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn relation_health_json_reports_the_rebuild_marker() {
+    fn relation_health_payload_reports_the_rebuild_marker() {
         let mut info = cce_server_shared::runtime::RelationCapabilityInfo {
             enabled: true,
             available: true,
@@ -269,15 +294,31 @@ mod tests {
             snapshot_integrity: None,
             rebuild_required: false,
         };
-        let value = relation_health_json(&info);
+        let value = serde_json::to_value(RelationHealthPayload::from(&info))
+            .expect("relation health payload serializes");
+        assert_eq!(value["active_epoch"], serde_json::json!(7));
         assert_eq!(value["relation_rebuilding"], serde_json::json!(true));
         assert_eq!(value["runtime_epoch"], serde_json::json!(7));
         assert_eq!(value["rebuild_required"], serde_json::json!(false));
 
         info.relation_rebuilding = false;
-        assert_eq!(
-            relation_health_json(&info)["relation_rebuilding"],
-            serde_json::json!(false)
-        );
+        let value = serde_json::to_value(RelationHealthPayload::from(&info))
+            .expect("relation health payload serializes");
+        assert_eq!(value["relation_rebuilding"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn health_payload_keeps_null_relation_when_unavailable() {
+        let payload = HealthPayload {
+            project_id: 3,
+            metadata_store_configured: true,
+            bm25_enabled: false,
+            relation: None,
+        };
+        let value = serde_json::to_value(payload).expect("health payload serializes");
+        assert_eq!(value["project_id"], serde_json::json!(3));
+        assert_eq!(value["metadata_store_configured"], serde_json::json!(true));
+        assert_eq!(value["bm25_enabled"], serde_json::json!(false));
+        assert!(value["relation"].is_null());
     }
 }

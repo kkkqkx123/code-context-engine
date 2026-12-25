@@ -127,6 +127,8 @@ pub struct RelationCapabilityInfo {
 pub const DEFAULT_SEARCH_LIMIT: usize = 10;
 /// Maximum result limit of hybrid, keyword and file search.
 pub const MAX_SEARCH_LIMIT: usize = 100;
+/// Maximum number of sub-queries in an aggregated search.
+pub const MAX_SUB_QUERIES: usize = 10;
 /// Default result limit of metadata entity search.
 pub const DEFAULT_ENTITY_SEARCH_LIMIT: usize = 20;
 /// Default page size of direct relation listings and call chains.

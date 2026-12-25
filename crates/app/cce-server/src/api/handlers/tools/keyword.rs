@@ -10,7 +10,7 @@ use crate::api::response::ApiResult;
 use axum::extract::State;
 
 #[utoipa::path(
-    post, path = "/api/tools/keyword-search", tag = "Tools",
+    post, path = "/api/search/keyword", tag = "Search",
     request_body = KeywordSearchRequest,
     responses(
         (status = 200, body = KeywordSearchResult, description = "Keyword search result"),

@@ -1,8 +1,8 @@
 # 文件摘要 API
 
-## POST /api/summary
+## POST /api/tools/summary
 
-生成文件摘要（不存储）。
+生成文件摘要（无状态，不存储）。原 `/api/summary` 已迁移至工具家族。
 
 ### 请求
 
@@ -42,7 +42,6 @@
 
 ```json
 {
-  "success": true,
   "total_files": 5,
   "success_count": 4,
   "failed_count": 1,
@@ -85,7 +84,6 @@
 
 | 字段 | 类型 | 描述 |
 |-----|------|------|
-| `success` | boolean | 操作是否成功 |
 | `total_files` | number | 处理的文件总数 |
 | `success_count` | number | 成功处理的文件数 |
 | `failed_count` | number | 失败的文件数 |
@@ -114,14 +112,14 @@
 
 ```bash
 # 为单个文件生成摘要
-curl -X POST "http://localhost:9000/api/summary" \
+curl -X POST "http://localhost:9000/api/tools/summary" \
   -H "Content-Type: application/json" \
   -d '{
     "file_paths": ["src/main.rs"]
   }'
 
 # 为目录生成摘要
-curl -X POST "http://localhost:9000/api/summary" \
+curl -X POST "http://localhost:9000/api/tools/summary" \
   -H "Content-Type: application/json" \
   -d '{
     "directory_paths": ["src/"],
@@ -131,7 +129,7 @@ curl -X POST "http://localhost:9000/api/summary" \
   }'
 
 # 为多个文件生成摘要
-curl -X POST "http://localhost:9000/api/summary" \
+curl -X POST "http://localhost:9000/api/tools/summary" \
   -H "Content-Type: application/json" \
   -d '{
     "file_paths": ["src/main.rs", "src/parser.rs", "src/indexer.rs"]

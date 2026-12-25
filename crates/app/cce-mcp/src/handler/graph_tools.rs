@@ -126,7 +126,9 @@ pub async fn graph_ego(
     };
     let page = GraphPageSpec {
         offset: args.offset.unwrap_or(0),
-        limit: args.limit.unwrap_or(2000),
+        limit: args
+            .limit
+            .unwrap_or(cce_api::models::DEFAULT_GRAPH_PAGE_LIMIT),
     };
     match graph::ego(
         state,

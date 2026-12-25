@@ -174,7 +174,7 @@ async fn graph_traversal_rejects_nonpositive_project() {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("path with project_id 0 must be rejected"),
     }
-    let subgraph = query(json!({"ids": "a,b"}));
+    let subgraph = query(json!({"ids": ["a", "b"]}));
     match graph::handle_graph_subgraph(State(env.state.clone()), Path(0), subgraph).await {
         ApiResult::Error(err) => assert_eq!(err.error.code, error_codes::INVALID_REQUEST),
         ApiResult::Success(_) => panic!("subgraph with project_id 0 must be rejected"),
@@ -286,7 +286,7 @@ async fn call_chain_and_path_succeed_between_fixture_symbols() {
     match entity::relation::handle_call_chain(
         State(env.state.clone()),
         Path((id, "fixture_caller".to_string())),
-        query(json!({"direction": "forward"})),
+        query(json!({"direction": "out"})),
     )
     .await
     {
@@ -388,7 +388,7 @@ async fn graph_traversal_succeeds_on_fixture_symbols() {
     match graph::handle_graph_subgraph(
         State(env.state.clone()),
         Path(id),
-        query(json!({"ids": "fixture_caller,fixture_callee"})),
+        query(json!({"ids": ["fixture_caller", "fixture_callee"]})),
     )
     .await
     {

@@ -39,7 +39,7 @@ fn validate_kinds(raw: &[String]) -> Result<Vec<String>, ErrorResponse> {
 
 /// Handle entity search request through the metadata full-text contract
 #[utoipa::path(
-    post, path = "/api/entities/search", tag = "Search",
+    post, path = "/api/search/entities", tag = "Search",
     request_body = EntitySearchRequest,
     responses(
         (status = 200, body = EntitySearchResponse, description = "Success"),

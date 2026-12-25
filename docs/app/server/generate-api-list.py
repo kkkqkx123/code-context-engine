@@ -114,6 +114,9 @@ tag_order = [
     "Health",
     "Ingest",
     "Admission",
+    "Logs",
+    "Wiki",
+    "Retry Queue",
 ]
 for tag in groups:
     if tag not in tag_order:
@@ -135,13 +138,16 @@ tag_files = {
     "Health": "14-health.md",
     "Ingest": "15-ingest.md",
     "Admission": "16-admission.md",
+    "Logs": "17-logs.md",
+    "Wiki": "18-wiki.md",
+    "Retry Queue": "19-retry-queue.md",
 }
 
 # Assign file names to any tag not in the explicit mapping.
-next_number = 17
+next_number = 20
 for tag in tag_order:
     if tag not in tag_files:
-        tag_files[tag] = f"{next_number:02d}-{tag.lower()}.md"
+        tag_files[tag] = f"{next_number:02d}-{tag.lower().replace(' ', '-')}.md"
         next_number += 1
 
 os.makedirs(OUT, exist_ok=True)
@@ -196,13 +202,13 @@ if admission_doc is not None:
     readme.append(
         f"> admission 构建（`--features admission`）额外 {admission_extra_ops} 个操作 / {admission_extra_paths} 个路径。"
     )
-readme.append("> 基础前缀：`/api`（控制台日志与 WebSocket 单独列出）。")
+readme.append("> 基础前缀：`/api`（WebSocket 日志流单独列出）。")
 readme.append("")
 readme.append("## 通用约定\n")
-readme.append("- JSON 响应统一为 `{ \"success\": bool, \"data\": ..., \"error\": { \"code\", \"message\", \"details?\" } }`。")
-readme.append("- 项目作用域端点使用路径参数 `{project_id}`（整数项目 ID）。")
+readme.append("- 成功响应直接返回业务 DTO，无 `data` 包装层与顶层 `success`；成功由 HTTP 状态码判定。失败统一返回 `ErrorResponse`（`{ \"success\": false, \"error\": { \"code\", \"message\", \"details?\", \"field?\", \"hint?\" } }`）。")
+readme.append("- 项目作用域端点使用路径参数 `{project_id}`（整数项目 ID）；线协议不接受 `project_path`。")
 readme.append("- admission 构建下，远程部署需要配置 `CCE_ADMISSION_TOKENS`；未配置时回退为本地路由。")
-readme.append("- 控制台专用端点（日志、WebSocket）见 `console-api.md`，不在 OpenAPI 契约中。")
+readme.append("- 控制台日志端点在 OpenAPI 契约内；WebSocket 日志流见 `console-api.md`，不在契约中。")
 readme.append("- MCP 工具见 `mcp-api.md`。")
 readme.append("")
 readme.append("## 文档索引\n")

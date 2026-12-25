@@ -1,8 +1,8 @@
 # 实体搜索 API
 
-## POST /api/entities/search
+## POST /api/search/entities
 
-使用SQLite FTS5进行实体全文搜索，支持按名称和签名快速查找实体。
+按实体名称、签名与限定名做子串全文搜索（本地 SQLite FTS5 后端另有前缀等增强语法，但不保证跨后端可移植）。原 `/api/entities/search` 已迁移至搜索家族。
 
 ### 请求
 
@@ -12,34 +12,23 @@
 
 ```json
 {
-  "query": "auth*",
+  "query": "auth",
   "project_id": 1,
-  "project_path": "/path/to/project",
   "limit": 20,
-  "kind_filter": "function"
+  "kinds": ["function"]
 }
 ```
 
-**注意**: `project_id` 和 `project_path` 必须提供其中一个，但不能同时提供。
-- 使用 `project_id`：直接通过内部项目ID访问（需要先查询获取ID）
-- 使用 `project_path`：直接通过项目根目录路径访问（更方便，系统会自动归一化路径并查找对应的项目）
+线协议不接受 `project_path`；项目 ID 必填且为正整数。
 
 **请求字段**:
 
 | 字段 | 类型 | 必填 | 描述 |
 |-----|------|------|------|
-| `query` | string | 是 | FTS5查询字符串（支持前缀匹配、短语匹配等） |
-| `project_id` | number? | 二选一 | 项目 ID，用于应用项目级配置 |
-| `project_path` | string? | 二选一 | 项目根目录路径（与 project_id 二选一） |
-| `limit` | number | 否 | 返回结果数量限制，默认20 |
-| `kind_filter` | string | 否 | 实体类型过滤（如 "function", "class", "module"） |
-
-**FTS5查询语法**:
-
-- **前缀匹配**: `auth*` 匹配 "authenticate", "authorization" 等
-- **短语匹配**: `"test function"` 匹配完整短语
-- **布尔运算符**: `AND`, `OR`, `NOT`
-- **字段特定搜索**: `name:main` 仅在名称字段中搜索
+| `query` | string | 是 | 空格分隔的子串词，最多使用前 8 个词，词间按 AND 组合 |
+| `project_id` | number | **是** | 项目 ID，必须为正整数 |
+| `limit` | number | 否 | 返回结果数量限制，默认 `20`，范围 `1..=100` |
+| `kinds` | string[] | 否 | 实体类型过滤数组（如 `["function", "class"]`），空数组表示不过滤 |
 
 ### 响应
 
@@ -47,17 +36,19 @@
 
 ```json
 {
-  "success": true,
   "total": 5,
+  "returned": 1,
+  "truncated": false,
   "items": [
     {
-      "id": 123,
+      "stable_id": "sym_...",
       "name": "authenticate_user",
       "kind": "function",
       "file_id": 456,
+      "file_path": "src/auth.rs",
       "signature": "fn authenticate_user(username: &str, password: &str) -> Result<User>",
-      "span_start_row": 10,
-      "span_end_row": 45,
+      "start_line": 10,
+      "end_line": 45,
       "depth": 2,
       "parent_id": null,
       "project_id": 1,
@@ -72,8 +63,9 @@
 
 | 字段 | 类型 | 描述 |
 |-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `total` | number | 返回的结果总数 |
+| `total` | number? | 过滤后分页前总数；后端无法提供时为 `null` |
+| `returned` | number | 本次返回条目数 |
+| `truncated` | boolean | 结果是否可能被截断 |
 | `items` | array | 搜索结果列表 |
 | `elapsed_ms` | number | 查询耗时（毫秒） |
 
@@ -81,43 +73,36 @@
 
 | 字段 | 类型 | 描述 |
 |-----|------|------|
-| `id` | number | 实体ID |
+| `stable_id` | string? | 关系快照中的稳定符号 id，可直接传入关系与图接口；无快照时省略 |
 | `name` | string | 实体名称 |
-| `kind` | string | 实体类型（function, class, module等） |
-| `file_id` | number | 所属文件ID |
-| `signature` | string | 函数/类签名 |
-| `span_start_row` | number | 起始行号 |
-| `span_end_row` | number | 结束行号 |
-| `depth` | number | AST深度 |
-| `parent_id` | number | 父实体ID |
-| `project_id` | number | 项目ID |
-| `rank` | number | FTS5相关性排名 |
+| `kind` | string | 实体类型（function, class, module 等） |
+| `file_id` | number | 所属文件 ID |
+| `file_path` | string? | 项目相对文件路径；文件行缺失时省略 |
+| `signature` | string? | 函数/类签名 |
+| `start_line` / `end_line` | number? | 1-based 起止行号 |
+| `depth` / `parent_id` | number? | AST 深度与父实体内部标识 |
+| `project_id` | number | 项目 ID |
+| `rank` | number | 相关性排名 |
+
+查询响应不返回数值 entity id，也不带顶层 `success`。
 
 ### 示例
 
 ```bash
-# 搜索以 "auth" 开头的实体（使用 project_path）
-curl -X POST "http://localhost:9000/api/entities/search" \
+# 搜索包含 "auth" 的实体
+curl -X POST "http://localhost:9000/api/search/entities" \
   -H "Content-Type: application/json" \
-  -d '{
-    "query": "auth*",
-    "project_path": "/path/to/my/project",
-    "limit": 10
-  }'
+  -d '{"query": "auth", "project_id": 1, "limit": 10}'
 
-# 搜索包含 "test" 的函数（使用 project_id）
-curl -X POST "http://localhost:9000/api/entities/search" \
+# 限定函数类型
+curl -X POST "http://localhost:9000/api/search/entities" \
   -H "Content-Type: application/json" \
-  -d '{
-    "query": "test",
-    "project_id": 1,
-    "kind_filter": "function"
-  }'
+  -d '{"query": "test", "project_id": 1, "kinds": ["function"]}'
 ```
 
 ### 使用场景
 
 1. **符号查找**: 快速定位函数、类等实体
-2. **自动补全**: IDE自动补全功能
-3. **代码导航**: 跳转到定义
+2. **自动补全**: IDE 自动补全功能
+3. **代码导航**: 获取稳定 id 后跳转到定义与关系视图
 4. **实体浏览**: 探索项目中的实体结构

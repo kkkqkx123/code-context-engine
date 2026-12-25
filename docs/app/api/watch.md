@@ -1,22 +1,18 @@
 # 热重载 API
 
+所有端点使用整数路径参数 `{project_id}`；成功响应不包裹顶层 `success`，失败统一使用 `ErrorResponse` 信封。
+
 ## POST /api/project/{project_id}/watch/start
 
-启动文件监视（热重载）。
+启动文件监视（热重载），请求体为 `StartWatchRequest`，响应为 `StartWatchResponse`。
 
 ### 请求
 
 **方法**: `POST`
 
+**路径参数**: `project_id`（number，必填，项目 ID）
+
 **Content-Type**: `application/json`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-
-**请求体**:
 
 ```json
 {
@@ -26,10 +22,8 @@
 }
 ```
 
-**请求字段**:
-
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
-|-----|------|------|--------|------|
+| --- | --- | --- | --- | --- |
 | `path` | string | 是 | - | 要监视的目录路径 |
 | `extensions` | string[] | 否 | `[]` | 要监视的文件扩展名 |
 | `debounce_ms` | number | 否 | `500` | 防抖间隔（毫秒） |
@@ -38,9 +32,11 @@
 
 ```json
 {
-  "success": true,
-  "message": "Watch started",
-  "watched_path": "/path/to/project"
+  "project_id": 1,
+  "path": "/path/to/project",
+  "extensions": ["rs", "py"],
+  "debounce_ms": 500,
+  "message": "Watch started"
 }
 ```
 
@@ -60,28 +56,14 @@ curl -X POST "http://localhost:9000/api/project/1/watch/start" \
 
 ## POST /api/project/{project_id}/watch/stop
 
-停止文件监视。
-
-### 请求
-
-**方法**: `POST`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-
-### 响应
+停止文件监视，返回 `StopWatchResponse`（`project_id`、`message`）。
 
 ```json
 {
-  "success": true,
+  "project_id": 1,
   "message": "Watch stopped"
 }
 ```
-
-### 示例
 
 ```bash
 curl -X POST "http://localhost:9000/api/project/1/watch/stop"
@@ -91,49 +73,23 @@ curl -X POST "http://localhost:9000/api/project/1/watch/stop"
 
 ## GET /api/project/{project_id}/watch/status
 
-获取文件监视状态。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-
-### 响应
+获取文件监视状态，返回 `WatchStatusResponse`（`status`: `WatchStatus`）。
 
 ```json
 {
-  "success": true,
   "status": {
     "active": true,
     "watched_dirs": ["/path/to/project"],
     "events_processed": 150,
-    "started_at": "2024-01-15T10:30:00Z"
+    "mode": "incremental",
+    "started_at": "2024-01-15T10:30:00Z",
+    "data_epoch": null,
+    "relation_epoch": 7
   }
 }
 ```
 
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `status` | WatchStatus | 监视状态 |
-
-**WatchStatus 字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `active` | boolean | 是否处于活动状态 |
-| `watched_dirs` | string[] | 监视的目录列表 |
-| `events_processed` | number | 已处理的事件数 |
-| `started_at` | string? | 启动时间 |
-
-### 示例
+`WatchStatus` 字段：`active`、`watched_dirs`、`events_processed` 为必填；`mode`、`started_at`、`data_epoch`、`relation_epoch` 可为空。
 
 ```bash
 curl "http://localhost:9000/api/project/1/watch/status"

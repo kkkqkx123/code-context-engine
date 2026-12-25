@@ -202,21 +202,19 @@ async fn aggregated_search_rejects_empty_subqueries() {
     }
 }
 
-#[tokio::test]
-async fn aggregated_search_rejects_unknown_subquery_type() {
-    let env = test_env().await;
-    let root = tempfile::TempDir::new().expect("project root");
-    let id = create_project(&env.state, &root.path().to_string_lossy()).await;
-    let mut request = aggregated_request(vec![SubQueryRequest {
+#[test]
+fn aggregated_search_rejects_unknown_subquery_type() {
+    let mut body = serde_json::to_value(aggregated_request(vec![SubQueryRequest {
         text: "fold".to_string(),
         query_type: SearchChannel::Bm25,
         weight: 1.0,
-    }]);
-    request.project_id = id;
-    match search::handle_aggregated_search(State(env.state), Json(request)).await {
-        ApiResult::Error(_) => {}
-        ApiResult::Success(_) => panic!("unknown sub-query type must be rejected"),
-    }
+    }]))
+    .expect("request serializes");
+    body["sub_queries"][0]["query_type"] = serde_json::json!("hierarchical");
+    assert!(
+        serde_json::from_value::<AggregatedSearchRequest>(body).is_err(),
+        "unknown sub-query type must be rejected at the wire boundary"
+    );
 }
 
 #[tokio::test]

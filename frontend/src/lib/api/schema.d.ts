@@ -70,23 +70,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/entities/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Handle entity search request through the metadata full-text contract */
-        post: operations["handle_entity_search"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -147,126 +130,6 @@ export interface paths {
         };
         /** GET /api/health/qdrant — Qdrant detailed diagnostic */
         get: operations["handle_qdrant_health"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Handle index request */
-        post: operations["handle_index"];
-        /**
-         * Handle clear index request
-         * @description Uses ProjectIndexMaintenanceService to coordinate Qdrant, BM25, SQLite,
-         *     relations, and cache cleanup. Returns per-backend results so partial
-         *     failures are observable. Always idempotent.
-         */
-        delete: operations["handle_clear_index"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/index/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Handle batch delete request
-         * @description Batch deletes files and entities from all storage backends,
-         *     scoped to the specified project.
-         */
-        delete: operations["handle_batch_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/index/entity/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Handle delete entity request
-         * @description Removes a specific entity and all its associated data
-         *     across all storage backends, scoped to the specified project.
-         */
-        delete: operations["handle_delete_entity"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/index/file/{path}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Handle delete file request
-         * @description Removes all data associated with a file across all storage backends,
-         *     scoped to the specified project.
-         */
-        delete: operations["handle_delete_file"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/index/incremental": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Handle an explicit incremental index request. */
-        post: operations["handle_incremental"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/index/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Handle index stats request */
-        get: operations["handle_index_stats"];
         put?: never;
         post?: never;
         delete?: never;
@@ -490,23 +353,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/parse": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Handle parse request */
-        post: operations["handle_parse"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/project": {
         parameters: {
             query?: never;
@@ -675,6 +521,40 @@ export interface paths {
         put?: never;
         /** Run a dead-letter truncate-retry pass restricted to the requested files */
         post: operations["handle_dead_letter_files_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/file/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle bounded file read request. */
+        get: operations["handle_read_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/file/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle single-file symbol outline request. */
+        get: operations["handle_file_outline"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1041,6 +921,109 @@ export interface paths {
         put?: never;
         /** Handle project indexing request */
         post: operations["handle_project_index"];
+        /**
+         * Handle clear index request
+         * @description Uses ProjectIndexMaintenanceService to coordinate Qdrant, BM25, SQLite,
+         *     relations, and cache cleanup. Returns per-backend results so partial
+         *     failures are observable. Always idempotent.
+         */
+        delete: operations["handle_clear_index"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/index/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Handle batch delete request
+         * @description Batch deletes files and entities from all storage backends,
+         *     scoped to the specified project.
+         */
+        delete: operations["handle_batch_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/index/entity/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Handle delete entity request
+         * @description Removes a specific entity and all its associated data
+         *     across all storage backends, scoped to the specified project.
+         */
+        delete: operations["handle_delete_entity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/index/file/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Handle delete file request
+         * @description Removes all data associated with a file across all storage backends,
+         *     scoped to the specified project.
+         */
+        delete: operations["handle_delete_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/index/incremental": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Handle an explicit incremental index request. */
+        post: operations["handle_incremental"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/{project_id}/index/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handle index stats request */
+        get: operations["handle_index_stats"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1439,6 +1422,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/search/entities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Handle entity search request through the metadata full-text contract */
+        post: operations["handle_entity_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Handle fuzzy file-path search request. */
+        post: operations["handle_file_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/keyword": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["handle_keyword_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/storage/status": {
         parameters: {
             query?: never;
@@ -1454,27 +1487,6 @@ export interface paths {
         get: operations["handle_storage_status"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Handle summary generation request
-         * @description Generates temporary file summaries without storing them.
-         *     Supports single files, multiple files, and directory scanning.
-         */
-        post: operations["handle_summary"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1616,7 +1628,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tools/keyword-search": {
+    "/api/tools/parse": {
         parameters: {
             query?: never;
             header?: never;
@@ -1625,7 +1637,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["handle_keyword_search"];
+        /** Handle parse request */
+        post: operations["handle_parse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1648,6 +1661,27 @@ export interface paths {
          *     `POST /api/tools/references`
          */
         post: operations["handle_find_references"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Handle summary generation request
+         * @description Generates temporary file summaries without storing them.
+         *     Supports single files, multiple files, and directory scanning.
+         */
+        post: operations["handle_summary"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1727,11 +1761,9 @@ export interface components {
             min_score?: number | null;
             /**
              * Format: int64
-             * @description Project ID for scoping the query (optional if project_path is provided)
+             * @description Project ID owning the index to search (must be positive).
              */
-            project_id?: number | null;
-            /** @description Project root path (optional if project_id is provided) */
-            project_path?: string | null;
+            project_id: number;
             /**
              * @description Original user question the sub-queries were derived from.
              *
@@ -1740,12 +1772,6 @@ export interface components {
              *     query to a semantic reranker.
              */
             query?: string | null;
-            /**
-             * @description Intent hint applied to every sub-query ("semantic", "keyword", "hybrid",
-             *     "entity"); only affects fusion weights when intent-based weights are
-             *     enabled on the server. `None` auto-detects per sub-query text.
-             */
-            query_intent?: string | null;
             /** @description Per-request rerank max candidates override */
             rerank_max_candidates?: number | null;
             /** @description Decomposed sub-queries */
@@ -1778,7 +1804,6 @@ export interface components {
             /** @description Project-relative file paths inside the project root. */
             file_paths: string[];
             include_entities?: boolean | null;
-            include_groups?: boolean | null;
             max_concurrency?: number;
             /**
              * Format: int64
@@ -1808,7 +1833,6 @@ export interface components {
             entities_deleted: number;
             errors?: string[];
             files_deleted: number;
-            success: boolean;
         };
         /**
          * @description One entry of a batch fold request
@@ -1821,7 +1845,7 @@ export interface components {
             id: string;
             language?: string | null;
             max_tokens?: number | null;
-            mode?: string | null;
+            mode?: null | components["schemas"]["FoldMode"];
             text: string;
         };
         /**
@@ -1835,7 +1859,7 @@ export interface components {
             language?: string | null;
             max_concurrency?: number | null;
             max_tokens?: number | null;
-            mode?: string | null;
+            mode?: null | components["schemas"]["FoldMode"];
         };
         /**
          * @description Batch file fold response
@@ -1871,8 +1895,15 @@ export interface components {
             enabled: boolean;
             index_path?: string | null;
         };
+        /**
+         * @description Traversal direction of a call-chain query: `out` follows callees,
+         *     `in` follows callers. Direct callees/callers listings ignore it.
+         * @enum {string}
+         */
+        CallChainDirection: "out" | "in";
         /** @description Call chain node */
         CallChainNode: {
+            /** @description One-based line of the call site, when known. */
             call_line?: number | null;
             depth: number;
             /** @description Project-relative file path; `None` for an external target outside the project. */
@@ -1885,45 +1916,30 @@ export interface components {
             relation_type: string;
         };
         /** @description Call chain response */
-        CallChainResponse: {
+        CallChainResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             call_chain: components["schemas"]["CallChainNode"][];
-            direction: string;
+            direction: components["schemas"]["CallChainDirection"];
             function_id: string;
             function_name: string;
             /** @description Effective maximum depth after applying project configuration limits. */
             max_depth: number;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            /** @description Number of nodes in this response page. */
-            returned: number;
-            success: boolean;
-            /** @description Nodes matching the query after filters, before pagination. */
-            total: number;
         };
         /** @description Call path response */
-        CallPathResponse: {
+        CallPathResponse: components["schemas"]["RelationMeta"] & {
             end_function_id: string;
             path: components["schemas"]["CallChainNode"][];
             path_found: boolean;
             path_length: number;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
             start_function_id: string;
-            success: boolean;
         };
         /** @description Information about the caller entity */
         CallerEntityInfo: {
-            /**
-             * Format: int64
-             * @description Entity ID
-             */
-            entity_id: number;
             /** @description Entity kind (LSP SymbolKind name) */
             kind: string;
             /** @description Entity name */
             name: string;
+            /** @description Stable symbol id of the caller entity. */
+            stable_id: string;
         };
         /**
          * @description Per-model chat parameter patch. All fields are optional; absent fields
@@ -1954,26 +1970,18 @@ export interface components {
             top_p: number;
         };
         /** @description Class implementations response */
-        ClassImplementationsResponse: {
+        ClassImplementationsResponse: components["schemas"]["RelationMeta"] & {
             class_id: string;
             class_name: string;
             implemented_interfaces: components["schemas"]["InterfaceRelation"][];
             implementing_classes: components["schemas"]["ClassRelation"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description Class inheritance response */
-        ClassInheritanceResponse: {
+        ClassInheritanceResponse: components["schemas"]["RelationMeta"] & {
             base_classes: components["schemas"]["ClassRelation"][];
             class_id: string;
             class_name: string;
             derived_classes: components["schemas"]["ClassRelation"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description Class relation */
         ClassRelation: {
@@ -1992,25 +2000,17 @@ export interface components {
         ClassificationRelation: {
             /** Format: int64 */
             call_frequency: number;
-            /** @description Zero-indexed row of the call site. */
-            call_row: number;
-            /**
-             * Format: int64
-             * @description Numeric entity id of the callee, absent for external references.
-             */
-            callee_id?: number | null;
+            /** @description One-based line of the call site. */
+            call_line: number;
             /** @description Callee name as extracted or resolved. */
             callee_name: string;
+            /** @description Stable symbol id of the callee, absent for external references. */
+            callee_stable_id?: string | null;
             /** @description File that contains the call site. */
             caller_file_path: string;
-            /**
-             * Format: int64
-             * @description Numeric entity id of the caller.
-             */
-            caller_id: number;
             /** @description Caller name, or `Unknown` when the snapshot has no function record. */
             caller_name: string;
-            /** @description Stable symbol id of the caller, falling back to `entity:<id>`. */
+            /** @description Stable symbol id of the caller. */
             caller_stable_id: string;
             /** @description Canonical classification label: stdlib, external, dev, local, unknown. */
             classification: string;
@@ -2022,26 +2022,15 @@ export interface components {
             relation_type: string;
         };
         /** @description Classification detail response: the relations plus the count returned. */
-        ClassificationRelationsResponse: {
-            /** Format: int64 */
-            relation_epoch: number;
+        ClassificationRelationsResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             relations: components["schemas"]["ClassificationRelation"][];
-            /**
-             * @description Number of relations in this response (the backend returns at most
-             *     the requested limit without a pre-pagination total).
-             */
-            returned: number;
-            success: boolean;
         };
         /** @description Classification statistics response */
-        ClassificationStatsResponse: {
-            /** Format: int64 */
-            relation_epoch: number;
+        ClassificationStatsResponse: components["schemas"]["RelationMeta"] & {
             /** @description Per-classification counts */
             stats: {
                 [key: string]: number;
             };
-            success: boolean;
             /** @description Total number of classified relations */
             total: number;
         };
@@ -2049,8 +2038,6 @@ export interface components {
         ClearIndexRequest: {
             bm25?: boolean;
             cache?: boolean;
-            /** Format: int64 */
-            project_id: number;
             relations?: boolean;
             vectors?: boolean;
         };
@@ -2062,14 +2049,29 @@ export interface components {
             message: string;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
+        };
+        /** @description One entity of a compressed file. */
+        CompressEntityInfo: {
+            /**
+             * Format: int32
+             * @description One-based end line.
+             */
+            end_line: number;
+            /** @description Entity kind (function, class, method, ...) */
+            kind: string;
+            name: string;
+            signature?: string | null;
+            /**
+             * Format: int32
+             * @description One-based start line.
+             */
+            start_line: number;
         };
         /** @description Compress request */
         CompressRequest: {
             /** @description Project-relative file path inside the project root. */
             file_path: string;
             include_entities?: boolean;
-            include_groups?: boolean;
             /**
              * Format: int64
              * @description Project ID owning the file (must be positive).
@@ -2078,15 +2080,13 @@ export interface components {
         };
         /** @description Semantic compression result */
         CompressResult: {
-            /** @description Entity list (free-form parser entities, present when requested) */
-            entities?: unknown;
+            /** @description Entity list (present when requested) */
+            entities?: components["schemas"]["CompressEntityInfo"][] | null;
             /** @description File hash (SHA-256) */
             file_hash: string;
             file_path: string;
             /** @description Whether the result came from cache */
             from_cache: boolean;
-            /** @description Entity group list (free-form grouper groups, present when requested) */
-            groups?: unknown;
             language: string;
             /** @description Semantic summary for human/LLM consumption */
             semantic_text: string;
@@ -2110,7 +2110,6 @@ export interface components {
         /** @description Config reload response */
         ConfigReloadResponse: {
             message: string;
-            success: boolean;
         };
         /** @description Config validate response */
         ConfigValidateResponse: {
@@ -2220,7 +2219,6 @@ export interface components {
             /** @description Files affected by the action (retained entries after acknowledge). */
             affected: number;
             message: string;
-            success: boolean;
         };
         /** @description One dead-lettered file in the project dead-letter list. */
         DeadLetterFileEntry: {
@@ -2285,15 +2283,12 @@ export interface components {
         DefinitionLocation: {
             /** @description End line number (1-based) */
             end_line: number;
-            /**
-             * Format: int64
-             * @description Entity ID
-             */
-            entity_id: number;
             /** @description Start line number (1-based) */
             line: number;
             /** @description File path */
             path: string;
+            /** @description Stable symbol id of the definition. */
+            stable_id: string;
         };
         /** @description Delete entity response */
         DeleteEntityResponse: {
@@ -2304,7 +2299,6 @@ export interface components {
             entity_id: number;
             message: string;
             relations_deleted: number;
-            success: boolean;
             vectors_deleted: number;
         };
         /** @description Delete file response */
@@ -2315,7 +2309,6 @@ export interface components {
             file_path: string;
             message: string;
             relations_deleted: number;
-            success: boolean;
             vectors_deleted: number;
         };
         /** @description Diagnose request */
@@ -2369,40 +2362,29 @@ export interface components {
             doc_comment?: string | null;
             /** Format: int32 */
             end_line: number;
-            /** Format: int64 */
-            id: number;
             kind: string;
             name: string;
+            /**
+             * Format: int64
+             * @description Parse-local ordinal of this entity within the response; not a
+             *     cross-endpoint identifier.
+             */
+            ordinal: number;
             signature?: string | null;
             /** Format: int32 */
             start_line: number;
         };
-        /** @description Fused score of one entity inside a multi-entity chunk group. */
-        EntityScoreDto: {
-            /**
-             * Format: int64
-             * @description Entity the score belongs to.
-             */
-            entity_id: number;
-            /**
-             * Format: float
-             * @description Fused score that entity earned on its own alignment key.
-             */
-            score: number;
-        };
         /** @description Entity search request (portable substring syntax) */
         EntitySearchRequest: {
-            /** @description Filter by entity kind or comma-separated kinds (e.g. `function` or `function,method`). */
-            kind_filter?: string | null;
+            /** @description Restrict results to these entity kinds (e.g. `function`, `method`). */
+            kinds?: string[];
             /** @description Maximum number of results */
             limit?: number;
             /**
              * Format: int64
-             * @description Project ID to search within
+             * @description Project ID to search within (must be positive).
              */
-            project_id?: number | null;
-            /** @description Project root path */
-            project_path?: string | null;
+            project_id: number;
             /**
              * @description Space-separated substring terms, combined with AND over entity name,
              *     signature and scoped name; at most 8 terms are used.
@@ -2414,21 +2396,20 @@ export interface components {
             query: string;
         };
         /** @description Entity search response */
-        EntitySearchResponse: {
+        EntitySearchResponse: components["schemas"]["PageMeta"] & {
             /** Format: int64 */
             elapsed_ms: number;
             items: components["schemas"]["EntitySearchResult"][];
-            /**
-             * @description Number of results in this response. The metadata backend pages by
-             *     limit without a total count, so no pre-pagination total exists.
-             */
-            returned: number;
-            success: boolean;
         };
         /** @description Entity search result */
         EntitySearchResult: {
             /** Format: int64 */
             depth?: number | null;
+            /**
+             * Format: int32
+             * @description One-based end line in the source file.
+             */
+            end_line?: number | null;
             /** Format: int64 */
             file_id: number;
             /**
@@ -2436,8 +2417,6 @@ export interface components {
              *     file row is missing, so callers without a second lookup stay actionable.
              */
             file_path?: string | null;
-            /** Format: int64 */
-            id: number;
             kind: string;
             name: string;
             /** Format: int64 */
@@ -2447,18 +2426,13 @@ export interface components {
             /** Format: float */
             rank: number;
             signature?: string | null;
-            /**
-             * Format: int64
-             * @description Zero-based end row in the source file.
-             */
-            span_end_row?: number | null;
-            /**
-             * Format: int64
-             * @description Zero-based start row in the source file.
-             */
-            span_start_row?: number | null;
             /** @description Stable symbol ID from the relation snapshot symbol key, when available. */
-            stable_symbol_id?: string | null;
+            stable_id?: string | null;
+            /**
+             * Format: int32
+             * @description One-based start line in the source file.
+             */
+            start_line?: number | null;
         };
         /** @description Error detail structure */
         ErrorDetail: {
@@ -2475,6 +2449,57 @@ export interface components {
         ErrorResponse: {
             error: components["schemas"]["ErrorDetail"];
             success: boolean;
+        };
+        /** @description Symbol skeleton of one project file. */
+        FileOutlineResponse: {
+            /** @description Project-relative file path. */
+            path: string;
+            symbols: components["schemas"]["SymbolInfo"][];
+            /** @description Total line count of the file. */
+            total_lines: number;
+        };
+        /** @description One file-path search hit. */
+        FileSearchItem: {
+            /**
+             * Format: int64
+             * @description Line count; present only in the detailed tier.
+             */
+            line_count?: number | null;
+            /** @description Project-relative path with forward slashes. */
+            path: string;
+            /**
+             * Format: int64
+             * @description File size in bytes; present only in the detailed tier.
+             */
+            size_bytes?: number | null;
+        };
+        /** @description Fuzzy file-path search request over one project's files. */
+        FileSearchRequest: {
+            /** @description When true, hits carry size and line counts; otherwise paths only. */
+            detail?: boolean;
+            /** @description Directory prefix restricting the search. */
+            directory_prefix?: string | null;
+            /** @description Content types to exclude ("test", "generated", "dependency"). */
+            exclude_content_types?: string[];
+            /** @description Glob exclude patterns. */
+            exclude_patterns?: string[];
+            /** @description Glob include patterns. */
+            include_patterns?: string[];
+            limit?: number;
+            /**
+             * Format: int64
+             * @description Project ID owning the file inventory (must be positive).
+             */
+            project_id: number;
+            /** @description Fuzzy path query text. */
+            query: string;
+        };
+        /**
+         * @description File-path search response. The backend pages by limit without a total,
+         *     so `total` is null.
+         */
+        FileSearchResponse: components["schemas"]["PageMeta"] & {
+            items: components["schemas"]["FileSearchItem"][];
         };
         /** @description File summary item */
         FileSummaryItem: {
@@ -2519,18 +2544,22 @@ export interface components {
             symbol?: string | null;
         };
         /** @description Find references response: business fields live directly at the top level. */
-        FindReferencesResponse: {
+        FindReferencesResponse: components["schemas"]["RelationMeta"] & {
             /** @description Number of files containing references */
             file_count: number;
             /** @description References grouped by file */
             references: components["schemas"]["GroupedReferences"][];
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             /** @description Symbol name (if provided) */
             symbol?: string | null;
             /** @description Total number of references */
             total_count: number;
         };
+        /**
+         * @description Folding detail level. `detailed` keeps signatures with bodies folded;
+         *     `minimal` keeps declarations only.
+         * @enum {string}
+         */
+        FoldMode: "detailed" | "minimal";
         /**
          * @description File fold request
          *
@@ -2542,7 +2571,7 @@ export interface components {
             file_name?: string | null;
             language?: string | null;
             max_tokens?: number | null;
-            mode?: string | null;
+            mode?: null | components["schemas"]["FoldMode"];
             text: string;
         };
         /**
@@ -2562,34 +2591,20 @@ export interface components {
             structure_known: boolean;
         };
         /** @description Function callers response */
-        FunctionCallersResponse: {
+        FunctionCallersResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             callers: components["schemas"]["CallChainNode"][];
             function_id: string;
             function_name: string;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
-            total_callers: number;
         };
         /** @description Function calls response */
-        FunctionCallsResponse: {
+        FunctionCallsResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             callees: components["schemas"]["CallChainNode"][];
             function_id: string;
             function_name: string;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
-            total_callees: number;
         };
         /** @description Function detail response */
-        FunctionDetailResponse: {
+        FunctionDetailResponse: components["schemas"]["RelationMeta"] & {
             function: components["schemas"]["FunctionInfo"];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description Function information */
         FunctionInfo: {
@@ -2611,13 +2626,11 @@ export interface components {
             project_id: number;
         };
         /** @description Get symbols response: business fields live directly at the top level. */
-        GetSymbolsResponse: {
+        GetSymbolsResponse: components["schemas"]["RelationMeta"] & {
             /** @description Number of failed operations */
             fail_count: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
             /** @description Results for each file */
             results: components["schemas"]["FileSymbolResult"][];
-            success: boolean;
             /** @description Number of successful operations */
             success_count: number;
         };
@@ -2632,23 +2645,19 @@ export interface components {
             symbol?: string | null;
         };
         /** @description Goto definition response: business fields live directly at the top level. */
-        GotoDefinitionResponse: {
+        GotoDefinitionResponse: components["schemas"]["RelationMeta"] & {
             /** @description List of definitions (may be multiple for interface implementations) */
             definitions: components["schemas"]["DefinitionCode"][];
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             /** @description Symbol name (if provided) */
             symbol?: string | null;
         };
         /** @description Community partition response (stable id groups with metadata). */
-        GraphCommunitiesResponse: {
+        GraphCommunitiesResponse: components["schemas"]["RelationMeta"] & {
             communities: components["schemas"]["GraphCommunityView"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             /** @description Community count before pagination. */
             total_communities?: number;
+            /** @description Whether the community list was cut by the page limit. */
+            truncated?: boolean;
         };
         /** @description One community in a response. */
         GraphCommunityView: {
@@ -2663,56 +2672,35 @@ export interface components {
             members: string[];
         };
         /** @description Connected components response (stable id groups). */
-        GraphComponentsResponse: {
+        GraphComponentsResponse: components["schemas"]["RelationMeta"] & {
             components: string[][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             /** @description Component count before pagination. */
             total_components?: number;
+            /** @description Whether the component list was cut by the page limit. */
+            truncated?: boolean;
         };
         /** @description Contract impact response. */
-        GraphContractImpactResponse: {
+        GraphContractImpactResponse: components["schemas"]["RelationMeta"] & {
             /** @description Reachable nodes including the start node. */
             nodes: components["schemas"]["ContractNode"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
             start: components["schemas"]["ContractNode"];
-            success: boolean;
             /** @description Whether the node budget stopped the walk early. */
             truncated: boolean;
         };
         /** @description Contract neighborhood response. */
-        GraphContractNeighborhoodResponse: {
+        GraphContractNeighborhoodResponse: components["schemas"]["RelationMeta"] & {
             incoming: components["schemas"]["ContractEdge"][];
             node: components["schemas"]["ContractNode"];
             outgoing: components["schemas"]["ContractEdge"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             /** @description Whether the per-direction edge limit dropped any edge. */
             truncated: boolean;
         };
         /** @description Contract node listing response. */
-        GraphContractNodesResponse: {
+        GraphContractNodesResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             nodes: components["schemas"]["ContractNode"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
-            /** @description Matching nodes before pagination. */
-            total_nodes: number;
         };
         /** @description Unresolved reference listing response. */
-        GraphContractUnresolvedResponse: {
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
-            total: number;
+        GraphContractUnresolvedResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             unresolved: components["schemas"]["ContractUnresolved"][];
         };
         /**
@@ -2724,21 +2712,15 @@ export interface components {
             members: string[];
         };
         /** @description Dependency cycles response. */
-        GraphCyclesResponse: {
+        GraphCyclesResponse: components["schemas"]["RelationMeta"] & components["schemas"]["PageMeta"] & {
             cycles: components["schemas"]["GraphCycle"][];
-            level: string;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            /**
-             * @description Number of cycles returned in this bounded probe; not the true project
-             *     total. `truncated` indicates the probe reached `limit`.
-             */
-            returned_cycles?: number;
-            success: boolean;
-            /** @description Whether more cycles exist than were reported. */
-            truncated?: boolean;
+            level: components["schemas"]["GraphLevel"];
         };
+        /**
+         * @description Traversal direction shared by the graph query endpoints.
+         * @enum {string}
+         */
+        GraphDirection: "in" | "out" | "both";
         /**
          * @description An edge in a returned subgraph.
          *
@@ -2785,7 +2767,7 @@ export interface components {
             weight?: number;
         };
         /** @description Entity impact response. */
-        GraphEntityImpactResponse: {
+        GraphEntityImpactResponse: components["schemas"]["RelationMeta"] & {
             changed_entity: string;
             /** @description Callers exactly one hop away. */
             direct_dependents: string[];
@@ -2793,13 +2775,9 @@ export interface components {
             impact_score: number;
             /** @description Callers two or more hops away; disjoint from `direct_dependents`. */
             indirect_dependents: string[];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description File impact response. */
-        GraphImpactResponse: {
+        GraphImpactResponse: components["schemas"]["RelationMeta"] & {
             changed_file: string;
             /** @description Dependents exactly one hop away. */
             direct_dependents: string[];
@@ -2807,13 +2785,14 @@ export interface components {
             impact_score: number;
             /** @description Dependents two or more hops away; disjoint from `direct_dependents`. */
             indirect_dependents: string[];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
+        /**
+         * @description Granularity of a graph analysis: entity-level or file-level.
+         * @enum {string}
+         */
+        GraphLevel: "entity" | "file";
         /** @description File module relations response. */
-        GraphModuleResponse: {
+        GraphModuleResponse: components["schemas"]["RelationMeta"] & {
             /** @description Files whose module-level edges target this file. */
             caller_files: string[];
             /** @description Stable symbol ids exported by the file. */
@@ -2821,10 +2800,6 @@ export interface components {
             file: string;
             /** @description Module-level edges originating at the file. */
             imports: components["schemas"]["ModuleRelation"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /**
          * @description A node in a returned subgraph.
@@ -2846,39 +2821,27 @@ export interface components {
             source_location: string;
         };
         /** @description Path response. */
-        GraphPathResponse: {
+        GraphPathResponse: components["schemas"]["RelationMeta"] & {
             edges?: components["schemas"]["GraphEdge"][];
             nodes?: components["schemas"]["GraphNode"][];
             path_found: boolean;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description One structural relation family resolved for an entity. */
-        GraphStructuralResponse: {
+        GraphStructuralResponse: components["schemas"]["RelationMeta"] & {
             /** @description The requested direction (`out` or `in`). */
-            direction: string;
+            direction: components["schemas"]["GraphDirection"];
             /** @description The requested relation family. */
-            kind: string;
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
+            kind: components["schemas"]["StructuralKind"];
             relations: components["schemas"]["StructuralRelation"][];
-            success: boolean;
             /** @description Relation count before the `limit` cap. */
             total_relations?: number;
             /** @description Whether more relations exist than were returned. */
             truncated?: boolean;
         };
         /** @description Subgraph response (ego, subgraph, export). */
-        GraphSubgraphResponse: {
+        GraphSubgraphResponse: components["schemas"]["RelationMeta"] & {
             edges: components["schemas"]["GraphEdge"][];
             nodes: components["schemas"]["GraphNode"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             total_edges?: number;
             total_nodes?: number;
             /** @description Whether the result was truncated due to safety limits. */
@@ -2891,13 +2854,9 @@ export interface components {
          *     neighborhoods in one node-link shape; bridges that found no symbol
          *     counterpart are listed in `unresolved`.
          */
-        GraphTraceResponse: {
+        GraphTraceResponse: components["schemas"]["RelationMeta"] & {
             edges: components["schemas"]["GraphEdge"][];
             nodes: components["schemas"]["GraphNode"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
             unresolved?: components["schemas"]["ContractUnresolved"][];
         };
         /** @description References grouped by file */
@@ -2926,8 +2885,6 @@ export interface components {
             files_to_index?: string[];
             files_to_remove?: string[];
             force_reindex?: boolean;
-            /** Format: int64 */
-            project_id: number;
         };
         /** @description Incremental index response */
         IncrementalIndexResponse: {
@@ -2936,22 +2893,8 @@ export interface components {
             errors?: string[];
             files_indexed: number;
             files_removed: number;
-            success: boolean;
             total_entities: number;
             total_vectors: number;
-        };
-        /** @description Index request */
-        IndexRequest: {
-            /** @description Path to custom gitignore file */
-            custom_gitignore?: string | null;
-            exclude_dirs?: string[];
-            extensions?: string[];
-            /** @description Additional ignore patterns (gitignore-style) */
-            ignore_patterns?: string[];
-            path: string;
-            /** Format: int64 */
-            project_id: number;
-            respect_gitignore?: boolean;
         };
         /** @description Index response */
         IndexResponse: {
@@ -2972,215 +2915,13 @@ export interface components {
             files_indexed: number;
             files_scanned: number;
             message: string;
+            /** Format: int64 */
+            project_id: number;
             /** @description Files with deterministic failures skipped without retry. */
             skipped_permanent?: number;
-            /** @description Per-stage accounting for the run. */
-            stages?: components["schemas"]["IndexStageTimingsDto"];
-            success: boolean;
             total_entities: number;
             total_relations: number;
             total_vectors: number;
-        };
-        /** @description Wall-clock accounting for one full-index run. */
-        IndexStageTimingsDto: {
-            /** Format: int64 */
-            batch_dispatch_ms: number;
-            /** Format: int64 */
-            batch_overhead_ms: number;
-            /** Format: int64 */
-            batch_process_ms: number;
-            /** Format: int64 */
-            batch_setup_ms: number;
-            batches: number;
-            /** Format: int64 */
-            bm25_commit_ms: number;
-            /** Format: int64 */
-            bm25_commits: number;
-            /** Format: int64 */
-            bm25_document_ms: number;
-            /** Format: int64 */
-            bm25_documents: number;
-            /** Format: int64 */
-            bm25_merge_ms: number;
-            /** Format: int64 */
-            bm25_pending_documents_max: number;
-            /** Format: int64 */
-            bm25_refresh_ms: number;
-            /** Format: int64 */
-            bm25_staged_documents: number;
-            bm25_store_calls: number;
-            /** Format: int64 */
-            bm25_store_ms: number;
-            /** Format: int64 */
-            canonical_write_batches: number;
-            /** Format: int64 */
-            canonical_write_buffer_peak_bytes: number;
-            /** Format: int64 */
-            checkpoint_ms: number;
-            /** Format: int64 */
-            cross_file_candidate_truncated: number;
-            /** Format: int64 */
-            entity_id_map_entries: number;
-            /** Format: int64 */
-            entity_id_map_estimated_bytes: number;
-            entity_store_calls: number;
-            /** Format: int64 */
-            entity_store_ms: number;
-            /** Format: int64 */
-            export_ms: number;
-            /** Format: int64 */
-            export_spool_bytes: number;
-            /** Format: int64 */
-            export_spool_entries: number;
-            /** Format: int64 */
-            export_spool_ms: number;
-            /** Format: int64 */
-            manifest_ms: number;
-            /** Format: int64 */
-            progress_ms: number;
-            /** Format: int64 */
-            propagation_not_converged: number;
-            /** Format: int64 */
-            published_snapshot_entries: number;
-            /** Format: int64 */
-            relation_edges: number;
-            /** Format: int64 */
-            relation_estimated_bytes: number;
-            /** Format: int64 */
-            relation_ms: number;
-            /** Format: int64 */
-            relation_nodes: number;
-            /** Format: int64 */
-            relation_shard_count: number;
-            /** Format: int64 */
-            relation_shard_directory_entries: number;
-            /** Format: int64 */
-            relation_shard_directory_estimated_bytes: number;
-            /** Format: int64 */
-            relation_snapshot_entries: number;
-            /** Format: int64 */
-            relation_snapshot_estimated_bytes: number;
-            /** Format: int64 */
-            relation_spool_bytes: number;
-            /** Format: int64 */
-            relation_spool_entries: number;
-            /** Format: int64 */
-            relation_spool_ms: number;
-            /** Format: int64 */
-            relation_spool_write_ms: number;
-            /** Format: int64 */
-            relation_symbols_ms: number;
-            /** Format: int64 */
-            rss_after_batches_kb: number;
-            /** Format: int64 */
-            rss_after_relation_kb: number;
-            /** Format: int64 */
-            rss_after_scan_kb: number;
-            /** Format: int64 */
-            rss_final_kb: number;
-            /** Format: int64 */
-            rss_peak_batch_kb: number;
-            /** Format: int64 */
-            scan_ms: number;
-            /** Format: int64 */
-            state_projection_ms: number;
-            /** Format: int64 */
-            summary_ms: number;
-            /** Format: int64 */
-            symbol_cross_file_ms: number;
-            /** Format: int64 */
-            symbol_flat_ms: number;
-            /** Format: int64 */
-            symbol_modules_ms: number;
-            /** Format: int64 */
-            symbol_overload_ms: number;
-            /** Format: int64 */
-            symbol_table_entries: number;
-            /** Format: int64 */
-            symbol_table_estimated_bytes: number;
-            /** Format: int64 */
-            symbol_table_persisted_entries: number;
-            /** Format: int64 */
-            symbol_type_index_ms: number;
-            /** Format: int64 */
-            symbol_view_candidate_truncated: number;
-            /** Format: int64 */
-            symbol_view_global_index_entries: number;
-            /** Format: int64 */
-            symbol_view_global_index_hits: number;
-            /** Format: int64 */
-            symbol_view_global_index_queries: number;
-            /** Format: int64 */
-            symbol_view_module_peak_bytes: number;
-            /** Format: int64 */
-            symbol_view_module_peak_entries: number;
-            /** Format: int64 */
-            symbol_view_name_bucket_peak_candidates: number;
-            /** Format: int64 */
-            symbol_view_name_peak_bytes: number;
-            /** Format: int64 */
-            symbol_view_name_peak_entries: number;
-            /** Format: int64 */
-            symbol_view_namespace_index_entries: number;
-            /** Format: int64 */
-            symbol_view_namespace_index_hits: number;
-            /** Format: int64 */
-            symbol_view_namespace_index_queries: number;
-            /** Format: int64 */
-            symbol_view_queries: number;
-            /** Format: int64 */
-            vector_checkpoint_ms: number;
-            /** Format: int64 */
-            vector_checkpoints: number;
-            /** Format: int64 */
-            vector_chunk_rows: number;
-            /** Format: int64 */
-            vector_commit_wait_ms: number;
-            /** Format: int64 */
-            vector_delay_ms: number;
-            /** Format: int64 */
-            vector_embed_ms: number;
-            /** Format: int64 */
-            vector_entity_lookup_ms: number;
-            /** Format: int64 */
-            vector_entity_mappings: number;
-            /** Format: int64 */
-            vector_flush_ms: number;
-            /** Format: int64 */
-            vector_hnsw_build_ms: number;
-            /** Format: int64 */
-            vector_hnsw_builds: number;
-            /** Format: int64 */
-            vector_metadata_ms: number;
-            /** Format: int64 */
-            vector_microbatches: number;
-            /** Format: int64 */
-            vector_pending_points_max: number;
-            /** Format: int64 */
-            vector_point_build_ms: number;
-            /** Format: int64 */
-            vector_points_written: number;
-            /** Format: int64 */
-            vector_stage_push_ms: number;
-            /** Format: int64 */
-            vector_staged_records_max: number;
-            vector_store_calls: number;
-            /** Format: int64 */
-            vector_store_ms: number;
-            /** Format: int64 */
-            vector_txns_applied: number;
-            /** Format: int64 */
-            vector_wal_flushes: number;
-            /** Format: int64 */
-            vector_wal_txns: number;
-            /** Format: int64 */
-            vector_work_unit_ms: number;
-            /** Format: int64 */
-            vector_work_unit_queries: number;
-            /** Format: int64 */
-            vector_work_unit_query_ms: number;
-            /** Format: int64 */
-            write_commit_ms: number;
         };
         /** @description Index statistics */
         IndexStatistics: {
@@ -3195,7 +2936,6 @@ export interface components {
             /** Format: int64 */
             elapsed_ms: number;
             statistics: components["schemas"]["IndexStatistics"];
-            success: boolean;
         };
         /** @description Interface relation */
         InterfaceRelation: {
@@ -3236,6 +2976,8 @@ export interface components {
              * @description Optional epoch for version-aware filtering
              */
             epoch?: number | null;
+            /** @description Maximum number of results to return (must be > 0) */
+            limit?: number;
             /** @description Number of results to skip (for pagination) */
             offset?: number;
             /**
@@ -3247,20 +2989,13 @@ export interface components {
             query: string;
             /** @description Operator for combining multiple query terms */
             term_operator?: components["schemas"]["KeywordTermOperator"];
-            /** @description Maximum number of results to return (must be > 0) */
-            top_n: number;
         };
         /** @description Keyword search result payload */
-        KeywordSearchResult: {
+        KeywordSearchResult: components["schemas"]["PageMeta"] & {
             /** @description The original query */
             query: string;
             /** @description Search results with raw source snippets */
             results: components["schemas"]["KeywordSearchItem"][];
-            /**
-             * @description Number of results in this response. The BM25 backend pages by
-             *     offset/top_n without a total count, so no pre-pagination total exists.
-             */
-            returned: number;
         };
         /**
          * @description Operator for combining multiple query terms
@@ -3322,7 +3057,6 @@ export interface components {
             message: string;
             model_key: string;
             service: string;
-            success: boolean;
         };
         /**
          * @description Effective logger configuration.
@@ -3391,7 +3125,10 @@ export interface components {
         /** @description Metrics cleanup response */
         MetricsCleanupResponse: {
             deleted_count: number;
-            success: boolean;
+        };
+        /** @description Historical metrics page response. */
+        MetricsHistoryResponse: components["schemas"]["PageMeta"] & {
+            items: components["schemas"]["AggregatedMetric"][];
         };
         /** @description One module-level relation of a file. */
         ModuleRelation: {
@@ -3407,6 +3144,21 @@ export interface components {
             /** @description Raw relation target as written in the source. */
             target: string;
         };
+        /**
+         * @description Pagination accounting carried by list-shaped responses.
+         *
+         *     `total` is the count after filtering and before paging when the backend
+         *     can report it; `None` (serialized as null) means the backend pages
+         *     without a pre-pagination count, so no total exists to report.
+         *     `truncated` signals that the returned page may not be the whole filtered
+         *     set: either the page is smaller than `total`, or a bounded probe reached
+         *     its limit.
+         */
+        PageMeta: {
+            returned?: number;
+            total?: number | null;
+            truncated?: boolean;
+        };
         /** @description Parse request */
         ParseRequest: {
             file_path: string;
@@ -3420,7 +3172,6 @@ export interface components {
             file_path: string;
             language: string;
             relations: components["schemas"]["RelationInfo"][];
-            success: boolean;
         };
         /** @description Line/column position (0-indexed) */
         PositionInfo: {
@@ -3435,14 +3186,17 @@ export interface components {
             exclude_dirs?: string[];
             /** @description File extensions to include */
             extensions?: string[];
-            /** @description Project ID */
-            id: string;
             /** @description Additional ignore patterns */
             ignore_patterns?: string[];
             /** @description Last indexed timestamp (RFC 3339) */
             last_indexed?: string | null;
             /** @description Project name */
             name: string;
+            /**
+             * Format: int64
+             * @description Project ID
+             */
+            project_id: number;
             /** @description Whether to respect .gitignore */
             respect_gitignore?: boolean;
             /** @description Root directory path */
@@ -3460,7 +3214,6 @@ export interface components {
             config_version: number;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
         };
         /** @description Response for reloading project config from file */
         ProjectConfigReloadResponse: {
@@ -3469,7 +3222,6 @@ export interface components {
             message: string;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
         };
         /** @description Request body for updating project config */
         ProjectConfigUpdateRequest: {
@@ -3492,36 +3244,20 @@ export interface components {
             config_version?: number;
             hot_reload_applied: boolean;
             message: string;
-            success: boolean;
         };
         /** @description Delete project response */
         ProjectDeleteResponse: {
             message: string;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
         };
         /** @description Project detail response */
         ProjectDetailResponse: {
             project: components["schemas"]["ProjectConfig"];
-            success: boolean;
-        };
-        /** @description Project index trigger response */
-        ProjectIndexResponse: {
-            /** Format: int64 */
-            elapsed_ms: number;
-            indexed_files: number;
-            /** Format: int64 */
-            project_id: number;
-            project_name: string;
-            success: boolean;
-            total_entities: number;
-            total_vectors: number;
         };
         /** @description Project list response */
         ProjectListResponse: {
             projects: components["schemas"]["ProjectConfig"][];
-            success: boolean;
             total: number;
         };
         /**
@@ -3550,7 +3286,6 @@ export interface components {
             rerank_enabled: boolean;
             rerank_max_candidates: number;
             rerank_models: components["schemas"]["RerankModelView"][];
-            success: boolean;
             unknown_provider_refs: string[];
         };
         /**
@@ -3576,13 +3311,11 @@ export interface components {
             message: string;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
         };
         /** @description Qdrant process action response */
         QdrantActionResponse: {
             message: string;
             status: components["schemas"]["QdrantProcessStatus"];
-            success: boolean;
         };
         /** @description Qdrant diagnostic */
         QdrantDiagnostic: {
@@ -3641,73 +3374,20 @@ export interface components {
             managed: boolean;
             status: components["schemas"]["QdrantProcessStatus"];
         };
-        /** @description Per-call query stage accounting shared by single and aggregated search. */
-        QueryStageTimingsDto: {
-            /**
-             * Format: int64
-             * @description Wall-clock time spent in BM25 recall.
-             */
-            bm25_retrieval_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent building the query cache key.
-             */
-            cache_key_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent resolving the project and building the query coordinator.
-             */
-            coordinator_ms: number;
-            /**
-             * Format: int64
-             * @description Number of query embeddings served without a remote call.
-             */
-            embedding_cache_hits: number;
-            /**
-             * Format: int64
-             * @description Provider time of the first transport call made by this client.
-             */
-            embedding_first_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent producing the query embedding.
-             */
-            embedding_ms: number;
-            /**
-             * Format: int64
-             * @description Time spent in embedding batching and resilience orchestration.
-             */
-            embedding_overhead_ms: number;
-            /**
-             * Format: int64
-             * @description Time spent inside the embedding transport, including connection setup.
-             */
-            embedding_provider_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent loading the epoch view for the query.
-             */
-            filter_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent fusing recall paths, including key completion.
-             */
-            fusion_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent enriching and post-processing results.
-             */
-            post_process_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent rewriting the query before recall.
-             */
-            rewrite_ms: number;
-            /**
-             * Format: int64
-             * @description Wall-clock time spent in the vector engine search.
-             */
-            vector_search_ms: number;
+        /** @description Bounded read of one project file: a line-numbered window. */
+        ReadFileResponse: {
+            /** @description One-based last returned line. */
+            end_line: number;
+            /** @description Returned lines in file order; element `i` is line `start_line + i`. */
+            lines: string[];
+            /** @description Project-relative file path. */
+            path: string;
+            /** @description One-based first returned line. */
+            start_line: number;
+            /** @description Total lines in the file. */
+            total_lines: number;
+            /** @description Whether the window hit the line cap before the file ended. */
+            truncated: boolean;
         };
         /**
          * @description Recall path of a secondary evidence reference.
@@ -3722,6 +3402,8 @@ export interface components {
             callee_file?: string | null;
             /** @description Callee definition start line (1-based, if available) */
             callee_line?: number | null;
+            /** @description Stable symbol id of the callee definition, when resolved. */
+            callee_stable_id?: string | null;
             caller_entity?: null | components["schemas"]["CallerEntityInfo"];
             /** @description Start column number (1-based) */
             column: number;
@@ -3786,12 +3468,24 @@ export interface components {
         /** @description Relation info from parse */
         RelationInfo: {
             /** Format: int64 */
-            callee_id: number;
+            callee_ordinal: number;
             /** Format: int64 */
-            caller_id: number;
+            caller_ordinal: number;
             /** Format: int32 */
             line: number;
             relation_type: string;
+        };
+        /**
+         * @description Relation snapshot stamp carried by relation-dependent responses.
+         *
+         *     Flattened into the response so the epoch sits beside the payload.
+         *     `relation_info` is present only while the served snapshot is stale.
+         *     A zero epoch means the transport could not supply one and is omitted.
+         */
+        RelationMeta: {
+            /** Format: int64 */
+            relation_epoch?: number;
+            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
         };
         /** @description Rerank model entry in the project LLM overview. */
         RerankModelView: {
@@ -3836,6 +3530,38 @@ export interface components {
             is_empty: boolean;
             pending_count: number;
         };
+        /**
+         * @description Retrieval channel of a search request. Selects which recall paths run;
+         *     intent-based fusion weighting is decided server-side from the query.
+         * @enum {string}
+         */
+        SearchChannel: "vector" | "bm25" | "hybrid";
+        /** @description One entity associated with a search hit. */
+        SearchEntityRef: {
+            /** @description Entity name, when known for this entry. */
+            name?: string | null;
+            /**
+             * Format: float
+             * @description Fused score this entity earned on its own when one physical chunk
+             *     carries several entities (chunk grouping enabled). Absent otherwise.
+             */
+            score?: number | null;
+            /**
+             * @description Stable symbol id, joinable against graph query interfaces. Absent
+             *     when no relation snapshot is available.
+             */
+            stable_id?: string | null;
+        };
+        /** @description Relation snapshot version stamp of a search response. */
+        SearchRelationStamp: {
+            /**
+             * Format: int64
+             * @description Relation epoch the backing index was at when the query ran.
+             */
+            relation_epoch: number;
+            /** @description True when the serving relation snapshot reports itself stale. */
+            relation_stale: boolean;
+        };
         /** @description Search request */
         SearchRequest: {
             /** @description Path filter */
@@ -3861,24 +3587,18 @@ export interface components {
             min_score?: number | null;
             /**
              * Format: int64
-             * @description Project ID for scoping the query (optional if project_path is provided)
+             * @description Project ID owning the index to search (must be positive). Resolving
+             *     a project root path to an id is the caller's local step before
+             *     issuing the request.
              */
-            project_id?: number | null;
-            /** @description Project root path (optional if project_id is provided) */
-            project_path?: string | null;
+            project_id: number;
             query: string;
-            /**
-             * @description Intent hint ("semantic", "keyword", "hybrid", "entity") that only adjusts
-             *     fusion weights when the server enables intent-based weights; it does not
-             *     change which recall channels run. `None` means auto-detect.
-             */
-            query_intent?: string | null;
-            query_type?: string;
+            query_type?: components["schemas"]["SearchChannel"];
             /** @description Per-request rerank max candidates override */
             rerank_max_candidates?: number | null;
         };
         /** @description Search response shared by single and aggregated search endpoints */
-        SearchResponse: {
+        SearchResponse: components["schemas"]["PageMeta"] & {
             /** Format: int64 */
             elapsed_ms: number;
             /**
@@ -3896,20 +3616,8 @@ export interface components {
             items: components["schemas"]["SearchResultItem"][];
             /** @description Number of sub-queries supplied by the caller. */
             planned_sub_queries?: number;
-            /**
-             * Format: int64
-             * @description Relation epoch the backing index was at when the query ran, when a
-             *     relation snapshot is available. Lets callers judge result freshness
-             *     against graph query versions.
-             */
-            relation_epoch?: number | null;
-            /** @description True when the serving relation snapshot reports itself stale. */
-            relation_stale?: boolean;
-            /** @description Number of items in this response (after limiting). */
-            returned?: number;
+            relation?: null | components["schemas"]["SearchRelationStamp"];
             sources_used?: string[];
-            /** @description Per-call stage accounting (zero when the answer came from cache). */
-            stages?: components["schemas"]["QueryStageTimingsDto"];
             /** @description Number of executed sub-queries served by their own cached results. */
             sub_query_cache_hits?: number;
             /**
@@ -3923,12 +3631,6 @@ export interface components {
             sub_query_stats?: components["schemas"]["SubQueryStatDto"][];
             /** @description Number of sub-queries whose candidate lists contributed to this result. */
             succeeded_sub_queries?: number;
-            success: boolean;
-            /**
-             * @description Number of final hits in this result set after fusion and limiting.
-             *     Prefer `returned` when checking how many items this page contains.
-             */
-            total: number;
         };
         /** @description Search result item */
         SearchResultItem: {
@@ -3945,20 +3647,11 @@ export interface components {
             /** Format: int32 */
             end_line: number;
             /**
-             * @description All entity IDs associated with this result (a chunk may contain
-             *     multiple entities).
+             * @description Entities associated with this hit (a chunk may contain several).
+             *     Each entry carries the stable symbol id joinable against the graph
+             *     query interfaces when a relation snapshot is available.
              */
-            entity_ids?: number[];
-            /**
-             * @description Primary matched entity name (at most one element); `entity_ids` lists
-             *     all contributing entity IDs and may be longer than `entity_names`.
-             */
-            entity_names?: string[];
-            /**
-             * @description Per-entity fused scores when one physical chunk carries several
-             *     entities (chunk grouping is enabled). Empty otherwise.
-             */
-            entity_scores?: components["schemas"]["EntityScoreDto"][];
+            entities?: components["schemas"]["SearchEntityRef"][];
             entity_type?: string | null;
             /** @description True when relation expansion attached at least one neighbour unit. */
             expanded?: boolean;
@@ -3977,11 +3670,6 @@ export interface components {
             secondary_evidence?: null | components["schemas"]["SecondaryEvidenceDto"];
             /** @description Retrieval sources that contributed to this result (e.g. "vector", "bm25"). */
             sources?: string[];
-            /**
-             * @description Stable symbol IDs for the hit's entities, joinable against the graph
-             *     query interfaces. Empty when no relation snapshot is available.
-             */
-            stable_symbol_ids?: string[];
             /** Format: int32 */
             start_line: number;
         };
@@ -4048,14 +3736,12 @@ export interface components {
             path: string;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
         };
         /** @description Stop watch response */
         StopWatchResponse: {
             message: string;
             /** Format: int64 */
             project_id: number;
-            success: boolean;
         };
         /** @description Storage component status */
         StorageComponentStatus: {
@@ -4093,8 +3779,12 @@ export interface components {
         /** @description Storage status response */
         StorageStatusResponse: {
             status: components["schemas"]["StorageStatus"];
-            success: boolean;
         };
+        /**
+         * @description Typed structural/frontend relation family rooted at an entity.
+         * @enum {string}
+         */
+        StructuralKind: "trait_bound" | "child_elements" | "parent_element" | "event_handlers" | "handler_elements" | "parameter_bindings" | "template_references" | "template_ref_owners";
         /** @description One relation inside a structural answer. */
         StructuralRelation: {
             /** @description Coarse relation domain of `relation`. */
@@ -4110,8 +3800,8 @@ export interface components {
         };
         /** @description Sub-query definition for aggregated search */
         SubQueryRequest: {
-            /** @description Query type (vector, bm25, hybrid) */
-            query_type?: string;
+            /** @description Retrieval channel for this sub-query. */
+            query_type?: components["schemas"]["SearchChannel"];
             /** @description Query text */
             text: string;
             /**
@@ -4163,7 +3853,6 @@ export interface components {
             /** Format: int64 */
             elapsed_ms: number;
             failed_count: number;
-            success: boolean;
             success_count: number;
             summaries: components["schemas"]["FileSummaryItem"][];
             total_files: number;
@@ -4251,7 +3940,6 @@ export interface components {
         /** @description Watch status response */
         WatchStatusResponse: {
             status: components["schemas"]["WatchStatus"];
-            success: boolean;
         };
         /**
          * @description One community of the relation graph, projected to files.
@@ -4295,7 +3983,7 @@ export interface components {
             weight: number;
         };
         /** @description The full Wiki Context Package export response. */
-        WikiContextResponse: {
+        WikiContextResponse: components["schemas"]["RelationMeta"] & {
             clusters: components["schemas"]["WikiClusters"];
             dep_graph: components["schemas"]["WikiDepGraph"];
             entities: components["schemas"]["WikiEntityEntry"][];
@@ -4307,10 +3995,6 @@ export interface components {
             mermaid?: null | components["schemas"]["WikiMermaid"];
             metrics: components["schemas"]["WikiFileMetrics"][];
             reading_path: components["schemas"]["WikiReadingPath"];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description One file-level dependency edge. */
         WikiDepEdge: {
@@ -4348,7 +4032,7 @@ export interface components {
             baseline?: components["schemas"]["WikiFileHash"][] | null;
         };
         /** @description Incremental invalidation result for wiki page regeneration. */
-        WikiDiffResponse: {
+        WikiDiffResponse: components["schemas"]["RelationMeta"] & {
             /** @description Changed files plus their one-hop dependency neighbours. */
             affected_files: string[];
             /** @description Module labels of the affected files (wiki module pages). */
@@ -4365,10 +4049,6 @@ export interface components {
              */
             baseline_relation_epoch?: number | null;
             changes: components["schemas"]["WikiFileChange"][];
-            /** Format: int64 */
-            relation_epoch: number;
-            relation_info?: null | components["schemas"]["RelationCapabilityInfo"];
-            success: boolean;
         };
         /** @description One entity (symbol) of the project. */
         WikiEntityEntry: {
@@ -4399,10 +4079,15 @@ export interface components {
         /** @description External dependency listing in the configured presentation mode. */
         WikiExternalDeps: {
             entries: components["schemas"]["WikiExternalDep"][];
-            /** @description Mode in effect: `symbol` or `package`. */
-            mode: string;
+            /** @description Mode in effect. */
+            mode?: components["schemas"]["WikiExternalDepsMode"];
             truncated: boolean;
         };
+        /**
+         * @description Presentation mode for external dependencies in the export.
+         * @enum {string}
+         */
+        WikiExternalDepsMode: "symbol" | "package";
         /** @description One file-level change classification. */
         WikiFileChange: {
             /** @description `added`, `changed` or `removed`. */
@@ -4459,8 +4144,8 @@ export interface components {
              *     active metadata generation and the package spans two generations.
              */
             epoch_aligned: boolean;
-            /** @description External dependency presentation mode in effect (`symbol`/`package`). */
-            external_deps_mode: string;
+            /** @description External dependency presentation mode in effect. */
+            external_deps_mode: components["schemas"]["WikiExternalDepsMode"];
             file_count: number;
             /** @description Selected files before file paging. */
             file_total?: number;
@@ -4501,6 +4186,11 @@ export interface components {
         WikiReadingPath: {
             entries: components["schemas"]["WikiReadingEntry"][];
         };
+        /**
+         * @description One selectable section of the wiki context package.
+         * @enum {string}
+         */
+        WikiSection: "files" | "entities" | "dep_graph" | "external_deps" | "metrics" | "clusters" | "reading_path" | "mermaid";
     };
     responses: never;
     parameters: never;
@@ -4645,66 +4335,6 @@ export interface operations {
             };
             /** @description Internal error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_entity_search: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EntitySearchRequest"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntitySearchResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Index unavailable */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4938,387 +4568,6 @@ export interface operations {
             };
         };
     };
-    handle_index: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IndexRequest"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IndexResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_clear_index: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClearIndexRequest"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ClearIndexResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description One or more backends failed to clear */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_batch_delete: {
-        parameters: {
-            query: {
-                /** @description Project ID for scoped storage operations */
-                project_id: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BatchDeleteRequest"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchDeleteResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_delete_entity: {
-        parameters: {
-            query: {
-                /** @description Project ID for scoped storage operations */
-                project_id: number;
-            };
-            header?: never;
-            path: {
-                /** @description Entity id */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteEntityResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_delete_file: {
-        parameters: {
-            query: {
-                /** @description Project ID for scoped storage operations */
-                project_id: number;
-            };
-            header?: never;
-            path: {
-                /** @description File path */
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteFileResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_incremental: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IncrementalIndexRequest"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncrementalIndexResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_index_stats: {
-        parameters: {
-            query: {
-                /** @description Project ID for scoped storage operations */
-                project_id: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IndexStatsResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Relation snapshot unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     handle_get_logs: {
         parameters: {
             query?: {
@@ -5406,7 +4655,7 @@ export interface operations {
         };
         responses: {
             /** @description Applied */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5464,8 +4713,8 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted */
-            204: {
+            /** @description Applied */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5551,7 +4800,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Retention applied */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5666,7 +4915,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AggregatedMetric"][];
+                    "application/json": components["schemas"]["MetricsHistoryResponse"];
                 };
             };
             /** @description Invalid request */
@@ -5713,57 +4962,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    handle_parse: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ParseRequest"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ParseResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
             };
             /** @description Internal error */
             500: {
@@ -6031,9 +5229,12 @@ export interface operations {
     handle_call_chain: {
         parameters: {
             query?: {
-                /** @description Traversal direction: `forward` (callees) or `backward` (callers). */
-                direction?: string;
-                /** @description Maximum traversal depth (must be at least 1; clamped by project config). */
+                /** @description Traversal direction for call-chain queries: `out` (callees) or `in` (callers). */
+                direction?: components["schemas"]["CallChainDirection"];
+                /**
+                 * @description Maximum traversal depth (must be at least 1; clamped by project config
+                 *     and echoed back as the effective depth).
+                 */
                 max_depth?: number;
                 offset?: number;
                 limit?: number;
@@ -6041,13 +5242,14 @@ export interface operations {
                 exclude_tests?: boolean;
                 /** @description Keep only entities under this directory prefix */
                 directory_prefix?: string;
-                /** @description Comma-separated exact file paths to exclude */
-                excluded_files?: string;
+                /** @description Exact file paths to exclude; repeat the parameter per path. */
+                excluded_files?: string[];
                 /**
-                 * @description Keep only relations in these coarse domains (`call`, `dependency`,
-                 *     `structural`, `reference`, `template`, `other`).
+                 * @description Coarse relation domains to keep (`call`, `dependency`, `structural`,
+                 *     `reference`, `template`, `other`); repeat per domain. Empty defaults
+                 *     to the `call` domain on these endpoints.
                  */
-                domains?: string;
+                domains?: string[];
                 /** @description Whether relations pointing outside the project are kept (default false). */
                 include_external?: boolean;
             };
@@ -6566,6 +5768,125 @@ export interface operations {
             };
         };
     };
+    handle_read_file: {
+        parameters: {
+            query: {
+                /** @description Project-relative file path. */
+                path: string;
+                /** @description One-based first line to return (default 1). */
+                start_line?: number;
+                /** @description Maximum lines to return (default 200, range 1..=2000). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File window */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadFileResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project or file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Read execution failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_file_outline: {
+        parameters: {
+            query: {
+                /** @description Project-relative file path. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File outline */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileOutlineResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project or file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Outline execution failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Relation index unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     handle_function_detail: {
         parameters: {
             query?: never;
@@ -6639,16 +5960,27 @@ export interface operations {
     handle_function_callers: {
         parameters: {
             query?: {
+                /** @description Traversal direction for call-chain queries: `out` (callees) or `in` (callers). */
+                direction?: components["schemas"]["CallChainDirection"];
+                /**
+                 * @description Maximum traversal depth (must be at least 1; clamped by project config
+                 *     and echoed back as the effective depth).
+                 */
+                max_depth?: number;
                 offset?: number;
                 limit?: number;
                 /** @description Exclude entities located in test files */
                 exclude_tests?: boolean;
                 /** @description Keep only entities under this directory prefix */
                 directory_prefix?: string;
-                /** @description Comma-separated exact file paths to exclude */
-                excluded_files?: string;
-                /** @description Comma-separated coarse domains; defaults to `call` when omitted. */
-                domains?: string;
+                /** @description Exact file paths to exclude; repeat the parameter per path. */
+                excluded_files?: string[];
+                /**
+                 * @description Coarse relation domains to keep (`call`, `dependency`, `structural`,
+                 *     `reference`, `template`, `other`); repeat per domain. Empty defaults
+                 *     to the `call` domain on these endpoints.
+                 */
+                domains?: string[];
                 /** @description Whether relations pointing outside the project are kept (default false). */
                 include_external?: boolean;
             };
@@ -6722,16 +6054,27 @@ export interface operations {
     handle_function_calls: {
         parameters: {
             query?: {
+                /** @description Traversal direction for call-chain queries: `out` (callees) or `in` (callers). */
+                direction?: components["schemas"]["CallChainDirection"];
+                /**
+                 * @description Maximum traversal depth (must be at least 1; clamped by project config
+                 *     and echoed back as the effective depth).
+                 */
+                max_depth?: number;
                 offset?: number;
                 limit?: number;
                 /** @description Exclude entities located in test files */
                 exclude_tests?: boolean;
                 /** @description Keep only entities under this directory prefix */
                 directory_prefix?: string;
-                /** @description Comma-separated exact file paths to exclude */
-                excluded_files?: string;
-                /** @description Comma-separated coarse domains; defaults to `call` when omitted. */
-                domains?: string;
+                /** @description Exact file paths to exclude; repeat the parameter per path. */
+                excluded_files?: string[];
+                /**
+                 * @description Coarse relation domains to keep (`call`, `dependency`, `structural`,
+                 *     `reference`, `template`, `other`); repeat per domain. Empty defaults
+                 *     to the `call` domain on these endpoints.
+                 */
+                domains?: string[];
                 /** @description Whether relations pointing outside the project are kept (default false). */
                 include_external?: boolean;
             };
@@ -6807,9 +6150,9 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
-                domains?: string;
-                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
-                relation_types?: string;
+                domains?: string[];
+                /** @description Exact relation types to keep; repeat per type. Empty keeps all. */
+                relation_types?: string[];
                 include_external?: boolean;
                 /** @description Modularity resolution; larger values yield more communities. */
                 resolution?: number;
@@ -6877,9 +6220,9 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
-                domains?: string;
-                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
-                relation_types?: string;
+                domains?: string[];
+                /** @description Exact relation types to keep; repeat per type. Empty keeps all. */
+                relation_types?: string[];
                 include_external?: boolean;
             };
             header?: never;
@@ -7180,8 +6523,8 @@ export interface operations {
     handle_graph_cycles: {
         parameters: {
             query?: {
-                /** @description `entity` or `file`. */
-                level?: string;
+                /** @description Granularity of the cycle probe. */
+                level?: components["schemas"]["GraphLevel"];
                 limit?: number;
             };
             header?: never;
@@ -7247,12 +6590,12 @@ export interface operations {
                 /** @description Traversal depth (default 2, minimum 1). */
                 depth?: number;
                 /** @description Direction: `out`, `in`, or `both` (default `both`). */
-                direction?: string;
+                direction?: components["schemas"]["GraphDirection"];
                 offset?: number;
                 limit?: number;
-                domains?: string;
-                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
-                relation_types?: string;
+                domains?: string[];
+                /** @description Exact relation types to keep; repeat per type. Empty keeps all. */
+                relation_types?: string[];
                 include_external?: boolean;
             };
             header?: never;
@@ -7320,7 +6663,7 @@ export interface operations {
                  * @description `entity` (default) uses entity-level edges; `file` uses file-level
                  *     dependency graph after locating the entity's file.
                  */
-                scope?: string;
+                scope?: components["schemas"]["GraphLevel"];
             };
             header?: never;
             path: {
@@ -7383,9 +6726,9 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                domains?: string;
-                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
-                relation_types?: string;
+                domains?: string[];
+                /** @description Exact relation types to keep; repeat per type. Empty keeps all. */
+                relation_types?: string[];
                 include_external?: boolean;
             };
             header?: never;
@@ -7572,9 +6915,9 @@ export interface operations {
                 start: string;
                 end: string;
                 max_depth?: number;
-                domains?: string;
-                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
-                relation_types?: string;
+                domains?: string[];
+                /** @description Exact relation types to keep; repeat per type. Empty keeps all. */
+                relation_types?: string[];
                 include_external?: boolean;
             };
             header?: never;
@@ -7637,14 +6980,13 @@ export interface operations {
         parameters: {
             query: {
                 entity_id: string;
+                /** @description Relation family to resolve. */
+                kind: components["schemas"]["StructuralKind"];
                 /**
-                 * @description Relation family: `trait_bound`, `child_elements`, `parent_element`,
-                 *     `event_handlers`, `handler_elements`, `parameter_bindings`,
-                 *     `template_references`, `template_ref_owners`.
+                 * @description `out` follows the family forward, `in` follows it in reverse.
+                 *     `both` is rejected on this endpoint.
                  */
-                kind: string;
-                /** @description `out` follows the family forward, `in` follows it in reverse. */
-                direction?: string;
+                direction?: components["schemas"]["GraphDirection"];
                 limit?: number;
             };
             header?: never;
@@ -7706,12 +7048,12 @@ export interface operations {
     handle_graph_subgraph: {
         parameters: {
             query: {
-                ids: string;
+                ids: string[];
                 offset?: number;
                 limit?: number;
-                domains?: string;
-                /** @description Exact relation types to keep (comma-separated). Empty keeps all. */
-                relation_types?: string;
+                domains?: string[];
+                /** @description Exact relation types to keep; repeat per type. Empty keeps all. */
+                relation_types?: string[];
                 include_external?: boolean;
             };
             header?: never;
@@ -7776,7 +7118,7 @@ export interface operations {
                 node: string;
                 /** @description Traversal depth applied to both graphs (default 3, minimum 1). */
                 depth?: number;
-                domains?: string;
+                domains?: string[];
                 include_external?: boolean;
             };
             header?: never;
@@ -7853,7 +7195,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectIndexResponse"];
+                    "application/json": components["schemas"]["IndexResponse"];
                 };
             };
             /** @description Invalid request */
@@ -7876,6 +7218,340 @@ export interface operations {
             };
             /** @description Internal error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_clear_index: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearIndexRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearIndexResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description One or more backends failed to clear */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_batch_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDeleteResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_delete_entity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+                /** @description Entity id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteEntityResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_delete_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+                /** @description File path */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteFileResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_incremental: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncrementalIndexRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncrementalIndexResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_index_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexStatsResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Relation snapshot unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8375,22 +8051,21 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description External dependency presentation mode: `symbol` (default) or `package`. */
-                external_deps_mode: string | null;
+                /** @description External dependency presentation mode. */
+                external_deps_mode: null | components["schemas"]["WikiExternalDepsMode"];
                 /** @description Whether entity entries carry short source snippets. */
                 include_snippets: boolean | null;
                 /** @description Whether the package carries deterministic Mermaid graph skeletons. */
                 include_mermaid: boolean | null;
                 /**
-                 * @description Comma-separated section subset: files, entities, dep_graph,
-                 *     external_deps, metrics, clusters, reading_path, mermaid.
-                 *     Absent means every section.
+                 * @description Section subset to include; repeat per section. Empty means every
+                 *     section.
                  */
-                sections: string | null;
+                sections: components["schemas"]["WikiSection"][];
                 /** @description Module label filter: only files in this module are exported. */
                 module: string | null;
-                /** @description Comma-separated exact file paths limiting the export scope. */
-                files: string | null;
+                /** @description Exact file paths limiting the export scope; repeat per path. */
+                files: string[];
                 /** @description Maximum file entries returned after filtering. */
                 file_limit: number | null;
                 /** @description File entries skipped after filtering. */
@@ -9065,14 +8740,18 @@ export interface operations {
             };
         };
     };
-    handle_storage_status: {
+    handle_entity_search: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntitySearchRequest"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -9080,7 +8759,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StorageStatusResponse"];
+                    "application/json": components["schemas"]["EntitySearchResponse"];
                 };
             };
             /** @description Invalid request */
@@ -9110,9 +8789,18 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Index unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
-    handle_summary: {
+    handle_file_search: {
         parameters: {
             query?: never;
             header?: never;
@@ -9121,7 +8809,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SummaryRequest"];
+                "application/json": components["schemas"]["FileSearchRequest"];
             };
         };
         responses: {
@@ -9131,7 +8819,105 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SummaryResponse"];
+                    "application/json": components["schemas"]["FileSearchResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Index unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_keyword_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeywordSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Keyword search result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeywordSearchResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Keyword search execution failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_storage_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageStatusResponse"];
                 };
             };
             /** @description Invalid request */
@@ -9415,7 +9201,7 @@ export interface operations {
             };
         };
     };
-    handle_keyword_search: {
+    handle_parse: {
         parameters: {
             query?: never;
             header?: never;
@@ -9424,17 +9210,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["KeywordSearchRequest"];
+                "application/json": components["schemas"]["ParseRequest"];
             };
         };
         responses: {
-            /** @description Keyword search result */
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["KeywordSearchResult"];
+                    "application/json": components["schemas"]["ParseResponse"];
                 };
             };
             /** @description Invalid request */
@@ -9446,7 +9232,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Keyword search execution failed */
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -9499,6 +9294,57 @@ export interface operations {
             };
             /** @description Relation index unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    handle_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

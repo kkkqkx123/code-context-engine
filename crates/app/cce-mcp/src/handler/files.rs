@@ -32,7 +32,7 @@ pub struct ReadFileArgs {
     pub start_line: Option<usize>,
     /// Maximum lines to return (default 200, range 1..=2000).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 2000))]
+    #[schemars(range(min = 1, max = cce_server_shared::services::tools::READ_FILE_MAX_LINES))]
     pub limit: Option<usize>,
 }
 

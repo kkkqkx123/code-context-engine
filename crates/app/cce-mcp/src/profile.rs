@@ -1,5 +1,14 @@
 //! Tool capability table and profile resolution for the MCP surface.
 //!
+//! The MCP tool set is an intentional subset of the HTTP capabilities: query,
+//! relation, file lookup, project indexing, and stateless folding are exposed
+//! through thin adapters over the shared engine services, while storage
+//! administration, metrics history, watch, configuration, ingest, and the
+//! HTTP-only graph traversal endpoints stay on the HTTP surface. Tool
+//! arguments and responses reuse the shared API contract where applicable;
+//! the MCP transport carries structured payloads without the HTTP success
+//! envelope.
+//!
 //! A capability is declared once per tool in [`TOOL_CAPABILITIES`] instead of
 //! hand-maintaining a read-only allow-list. A unit test in the handler pins the
 //! table's key set to the router's registered tools, so adding or removing a
@@ -21,8 +30,11 @@ pub enum ToolCapability {
 
 /// Capability of every registered MCP tool, keyed by its wire name.
 ///
-/// Keep this table in sync with `#[tool_router]`; the key-coverage test in the
-/// handler is the enforcement point.
+/// This table is the single source of truth for read/write classification and
+/// the effective full tool set. When adding, removing, or renaming a tool in
+/// `#[tool_router]`, update this table in the same change; the key-coverage
+/// test in the handler is the enforcement point. Only tools that intentionally
+/// mutate the index or project state are marked [`ToolCapability::Write`].
 pub const TOOL_CAPABILITIES: &[(&str, ToolCapability)] = &[
     ("search", ToolCapability::Read),
     ("aggregated_search", ToolCapability::Read),
@@ -48,6 +60,13 @@ pub const TOOL_CAPABILITIES: &[(&str, ToolCapability)] = &[
 
 /// Deterministic read tools whose repeated calls within one run and snapshot
 /// epoch may be served from cache without consuming a step.
+///
+/// This is an intentional subset of the read-capable tools: only tools whose
+/// output depends solely on their arguments and the current index snapshot
+/// belong here. Search and traversal tools that rerank or aggregate dynamically
+/// are excluded. Register a new tool here only after confirming that repeated
+/// calls within one run are equivalent; the subset test below enforces that
+/// every cacheable tool is read-capable.
 const CACHEABLE_TOOLS: &[&str] = &[
     "read_file",
     "file_outline",
@@ -79,7 +98,7 @@ pub fn is_cacheable(tool: &str) -> bool {
 
 /// Resolve the effective tool set from a profile and an optional allow-list.
 ///
-/// - `full` + `None` -> every tool (backward compatible).
+/// - `full` + `None` -> every tool in [`TOOL_CAPABILITIES`].
 /// - `full` + `Some(list)` -> exactly `list`.
 /// - `read_only` + `None` -> every read-capable tool.
 /// - `read_only` + `Some(list)` -> intersection of `list` and read tools; the

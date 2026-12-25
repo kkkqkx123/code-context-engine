@@ -1,36 +1,36 @@
 # 实体查询 API
 
+所有端点均为项目作用域，路径参数为整数 `{project_id}`；`{id}` 为稳定符号 ID 或可解析为唯一符号的名称种子，名称匹配到多个符号时返回 HTTP 409 `AMBIGUOUS_SYMBOL`，`error.details` 为候选数组。成功响应平铺 `relation_epoch`（快照过期时附 `relation_info`），列表端点额外平铺 `page`（`total`/`returned`/`truncated`），不再包含顶层 `success`；失败统一使用 `ErrorResponse` 信封。实体标识为字符串稳定 ID，不含数值 entity id。
+
+## 通用查询参数
+
+`calls`、`callers` 与 `call-chain` 共用 `EntityRelationQuery`：
+
+| 参数 | 类型 | 默认值 | 描述 |
+| --- | --- | --- | --- |
+| `direction` | string | `out` | 仅 `out`（被调用者）或 `in`（调用者），不再接受 `forward`/`backward`/`up`/`down` |
+| `max_depth` | number | 3 | 调用链最大深度，仅 `call-chain` 使用；`calls`/`callers` 忽略 |
+| `offset` | number | `0` | 分页偏移 |
+| `limit` | number | `20` | 分页大小，范围 `1..=200` |
+| `exclude_tests` | boolean | `false` | 排除测试文件中的实体 |
+| `directory_prefix` | string | - | 仅保留指定目录前缀下的实体 |
+| `excluded_files` | string[] | `[]` | 精确排除的文件路径 |
+| `domains` | string[] | 默认调用域 | 粗粒度关系域过滤 |
+| `include_external` | boolean | `false` | 是否保留指向项目外部的边 |
+
+`CallChainNode` 字段：`function_id`（字符串或 `null`）、`function_name`、`file_path`（字符串或 `null`）、`is_external`、`depth`、`relation_type`、`call_line`（可为 `null`）。
+
 ## GET /api/project/{project_id}/function/{id}
 
-获取函数详细信息。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-| `id` | string | 函数 ID（稳定符号 ID） |
-
-### 响应
+获取函数详细信息，返回 `FunctionDetailResponse`。
 
 ```json
 {
-  "success": true,
+  "relation_epoch": 7,
   "function": {
-    "id": 123,
+    "id": "sym_abc123",
     "name": "parse_file",
     "signature": "fn parse_file(path: &Path) -> Result<ParsedFile>",
-    "parameters": [
-      {
-        "name": "path",
-        "type_name": "&Path"
-      }
-    ],
-    "return_type": "Result<ParsedFile>",
     "file_path": "src/parser.rs",
     "start_line": 10,
     "end_line": 25,
@@ -39,413 +39,162 @@
 }
 ```
 
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `function` | FunctionInfo | 函数信息 |
-
-**FunctionInfo 字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `id` | number | 函数 ID |
-| `name` | string | 函数名称 |
-| `signature` | string | 函数签名 |
-| `parameters` | ParameterInfo[] | 参数列表 |
-| `return_type` | string? | 返回类型 |
-| `file_path` | string | 文件路径 |
-| `start_line` | number | 起始行号 |
-| `end_line` | number | 结束行号 |
-| `doc_comment` | string? | 文档注释 |
-
-### 示例
+`FunctionInfo` 字段：`id`（string）、`name`、`signature`、`file_path`、`start_line`、`end_line`、`doc_comment`（可空）。
 
 ```bash
-curl "http://localhost:9000/api/project/1/function/123"
+curl "http://localhost:9000/api/project/1/function/sym_abc123"
 ```
 
 ---
 
 ## GET /api/project/{project_id}/function/{id}/calls
 
-获取函数调用的所有函数（被调用者）。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-| `id` | string | 函数 ID（稳定符号 ID） |
-
-### 响应
+获取函数调用的所有函数（被调用者），返回 `FunctionCallsResponse`。
 
 ```json
 {
-  "success": true,
-  "function_id": 123,
+  "relation_epoch": 7,
+  "function_id": "sym_abc123",
   "function_name": "parse_file",
   "callees": [
     {
-      "function_id": 124,
+      "function_id": "sym_def456",
       "function_name": "read_file",
       "file_path": "src/io.rs",
+      "is_external": false,
       "depth": 1,
       "relation_type": "callee",
       "call_line": 12
     }
   ],
-  "total_callees": 5
+  "total": 5,
+  "returned": 1,
+  "truncated": true
 }
 ```
 
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `function_id` | number | 函数 ID |
-| `function_name` | string | 函数名称 |
-| `callees` | CallChainNode[] | 被调用函数列表 |
-| `total_callees` | number | 被调用函数总数 |
-
-### 示例
-
 ```bash
-curl "http://localhost:9000/api/project/1/function/123/calls"
+curl "http://localhost:9000/api/project/1/function/sym_abc123/calls?limit=20"
 ```
 
 ---
 
 ## GET /api/project/{project_id}/function/{id}/callers
 
-获取调用该函数的所有函数（调用者）。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-| `id` | string | 函数 ID（稳定符号 ID） |
-
-### 响应
-
-```json
-{
-  "success": true,
-  "function_id": 123,
-  "function_name": "parse_file",
-  "callers": [
-    {
-      "function_id": 125,
-      "function_name": "index_directory",
-      "file_path": "src/indexer.rs",
-      "depth": 1,
-      "relation_type": "caller",
-      "call_line": 45
-    }
-  ],
-  "total_callers": 3
-}
-```
-
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `function_id` | number | 函数 ID |
-| `function_name` | string | 函数名称 |
-| `callers` | CallChainNode[] | 调用者列表 |
-| `total_callers` | number | 调用者总数 |
-
-### 示例
+获取调用该函数的所有函数（调用者），返回 `FunctionCallersResponse`（字段与 `calls` 对应，`callers` 列表的节点 `relation_type` 为 `caller`）。
 
 ```bash
-curl "http://localhost:9000/api/project/1/function/123/callers"
+curl "http://localhost:9000/api/project/1/function/sym_abc123/callers?limit=20"
 ```
 
 ---
 
 ## GET /api/project/{project_id}/call-chain/{id}
 
-获取函数的完整调用链。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-| `id` | string | 函数 ID（稳定符号 ID） |
-
-**查询参数**:
-
-| 参数 | 类型 | 默认值 | 描述 |
-|-----|------|--------|------|
-| `direction` | string | `"down"` | 调用链方向（`"up"` 或 `"down"`） |
-| `max_depth` | number | `5` | 最大深度 |
-
-### 响应
+按方向遍历调用链，返回 `CallChainResponse`。
 
 ```json
 {
-  "success": true,
-  "function_id": 123,
+  "relation_epoch": 7,
+  "function_id": "sym_abc123",
   "function_name": "parse_file",
-  "direction": "down",
+  "direction": "out",
+  "max_depth": 3,
+  "total": 2,
+  "returned": 2,
+  "truncated": false,
   "call_chain": [
     {
-      "function_id": 124,
+      "function_id": "sym_def456",
       "function_name": "read_file",
       "file_path": "src/io.rs",
+      "is_external": false,
       "depth": 1,
       "relation_type": "callee",
       "call_line": 12
-    },
-    {
-      "function_id": 125,
-      "function_name": "detect_encoding",
-      "file_path": "src/encoding.rs",
-      "depth": 2,
-      "relation_type": "callee",
-      "call_line": 15
     }
   ]
 }
 ```
 
-### 示例
-
 ```bash
-# 向下追踪调用链
-curl "http://localhost:9000/api/project/1/call-chain/123?direction=down&max_depth=5"
+# 向下追踪被调用者
+curl "http://localhost:9000/api/project/1/call-chain/sym_abc123?direction=out&max_depth=3"
 
-# 向上追踪调用链
-curl "http://localhost:9000/api/project/1/call-chain/123?direction=up&max_depth=5"
+# 向上追踪调用者
+curl "http://localhost:9000/api/project/1/call-chain/sym_abc123?direction=in&max_depth=3"
 ```
 
 ---
 
 ## GET /api/project/{project_id}/call-path
 
-查询两个函数之间的调用路径。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-
-**查询参数**:
+查询两个函数之间的调用路径，返回 `CallPathResponse`。
 
 | 参数 | 类型 | 必填 | 默认值 | 描述 |
-|-----|------|------|--------|------|
-| `start_id` | number | 是 | - | 起始函数 ID |
-| `end_id` | number | 是 | - | 目标函数 ID |
+| --- | --- | --- | --- | --- |
+| `start_id` | string | 是 | - | 起始稳定符号 ID 或名称种子 |
+| `end_id` | string | 是 | - | 目标稳定符号 ID 或名称种子 |
 | `max_depth` | number | 否 | `10` | 最大搜索深度 |
-
-### 响应
 
 ```json
 {
-  "success": true,
-  "start_function_id": 123,
-  "end_function_id": 456,
+  "relation_epoch": 7,
+  "start_function_id": "sym_abc123",
+  "end_function_id": "sym_ghi789",
   "path_found": true,
   "path": [
     {
-      "function_id": 123,
+      "function_id": "sym_abc123",
       "function_name": "index_directory",
       "file_path": "src/indexer.rs",
+      "is_external": false,
       "depth": 0,
       "relation_type": "start",
       "call_line": null
-    },
-    {
-      "function_id": 124,
-      "function_name": "parse_file",
-      "file_path": "src/parser.rs",
-      "depth": 1,
-      "relation_type": "callee",
-      "call_line": 45
-    },
-    {
-      "function_id": 456,
-      "function_name": "read_file",
-      "file_path": "src/io.rs",
-      "depth": 2,
-      "relation_type": "callee",
-      "call_line": 12
     }
   ],
-  "path_length": 2
+  "path_length": 1
 }
 ```
 
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `start_function_id` | number | 起始函数 ID |
-| `end_function_id` | number | 目标函数 ID |
-| `path_found` | boolean | 是否找到路径 |
-| `path` | CallChainNode[] | 调用路径 |
-| `path_length` | number | 路径长度 |
-
-### 示例
-
 ```bash
-curl "http://localhost:9000/api/project/1/call-path?start_id=123&end_id=456&max_depth=10"
+curl "http://localhost:9000/api/project/1/call-path?start_id=sym_abc123&end_id=sym_ghi789&max_depth=10"
 ```
 
 ---
 
 ## GET /api/project/{project_id}/class/{id}/inheritance
 
-获取类的继承关系。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-| `id` | string | 类 ID（稳定符号 ID） |
-
-### 响应
+获取类的继承关系，返回 `ClassInheritanceResponse`。`base_classes` 与 `derived_classes` 均为 `ClassRelation` 数组，字段为 `class_id`（string）、`class_name`、`file_path`、`depth`。
 
 ```json
 {
-  "success": true,
-  "class_id": 123,
+  "relation_epoch": 7,
+  "class_id": "sym_cls1",
   "class_name": "Parser",
   "base_classes": [
     {
-      "class_id": 124,
+      "class_id": "sym_cls2",
       "class_name": "BaseParser",
       "file_path": "src/base.rs",
       "depth": 1
     }
   ],
-  "derived_classes": [
-    {
-      "class_id": 125,
-      "class_name": "RustParser",
-      "file_path": "src/rust_parser.rs",
-      "depth": 1
-    }
-  ]
+  "derived_classes": []
 }
 ```
 
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `class_id` | number | 类 ID |
-| `class_name` | string | 类名称 |
-| `base_classes` | ClassRelation[] | 基类列表 |
-| `derived_classes` | ClassRelation[] | 派生类列表 |
-
-**ClassRelation 字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `class_id` | number | 类 ID |
-| `class_name` | string | 类名称 |
-| `file_path` | string | 文件路径 |
-| `depth` | number | 继承深度 |
-
-### 示例
-
 ```bash
-curl "http://localhost:9000/api/project/1/class/123/inheritance"
+curl "http://localhost:9000/api/project/1/class/sym_cls1/inheritance"
 ```
 
 ---
 
 ## GET /api/project/{project_id}/class/{id}/implementations
 
-获取类的实现关系（接口实现）。
-
-### 请求
-
-**方法**: `GET`
-
-**路径参数**:
-
-| 参数 | 类型 | 描述 |
-|-----|------|------|
-| `project_id` | number | 项目 ID |
-| `id` | string | 类 ID（稳定符号 ID） |
-
-### 响应
-
-```json
-{
-  "success": true,
-  "class_id": 123,
-  "class_name": "Parser",
-  "implemented_interfaces": [
-    {
-      "interface_id": 124,
-      "interface_name": "IParser",
-      "file_path": "src/interfaces.rs"
-    }
-  ],
-  "implementing_classes": [
-    {
-      "class_id": 125,
-      "class_name": "RustParser",
-      "file_path": "src/rust_parser.rs",
-      "depth": 1
-    }
-  ]
-}
-```
-
-**响应字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `success` | boolean | 操作是否成功 |
-| `class_id` | number | 类 ID |
-| `class_name` | string | 类名称 |
-| `implemented_interfaces` | InterfaceRelation[] | 实现的接口列表 |
-| `implementing_classes` | ClassRelation[] | 实现该类的类列表 |
-
-**InterfaceRelation 字段**:
-
-| 字段 | 类型 | 描述 |
-|-----|------|------|
-| `interface_id` | number | 接口 ID |
-| `interface_name` | string | 接口名称 |
-| `file_path` | string | 文件路径 |
-
-### 示例
+获取类的实现关系，返回 `ClassImplementationsResponse`。`implemented_interfaces` 为 `InterfaceRelation` 数组（`interface_id`、`interface_name`、`file_path`），`implementing_classes` 为 `ClassRelation` 数组。
 
 ```bash
-curl "http://localhost:9000/api/project/1/class/123/implementations"
+curl "http://localhost:9000/api/project/1/class/sym_cls1/implementations"
 ```

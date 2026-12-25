@@ -17,7 +17,7 @@ use super::specs::{
 };
 
 pub(crate) const MAX_SEARCH_LIMIT: usize = cce_api::models::MAX_SEARCH_LIMIT;
-pub(crate) const MAX_SUB_QUERIES: usize = 10;
+pub(crate) const MAX_SUB_QUERIES: usize = cce_api::models::MAX_SUB_QUERIES;
 
 /// Validate glob patterns using one shared rule set for all transports.
 pub fn validate_glob_patterns(patterns: &[String]) -> Result<(), String> {

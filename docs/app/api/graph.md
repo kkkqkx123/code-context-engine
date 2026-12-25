@@ -64,7 +64,7 @@
 |------|------|------|--------|------|
 | `entity_id` | string | **是** | - | 符号种子 |
 | `depth` | number | 否 | `2` | 遍历深度（受项目 `max_call_depth` 限制） |
-| `direction` | string | 否 | `both` | `in`/`backward`/`up`、`out`/`forward`/`down`、`both`/`bidirectional` |
+| `direction` | `GraphDirection` | 否 | `both` | 规范枚举 `in` / `out` / `both`；旧词 `forward`/`backward` 已从线协议删除 |
 | `offset` | number | 否 | `0` | 节点分页偏移 |
 | `limit` | number | 否 | `2000` | 节点分页上限 |
 | `domains` | string | 否 | `""` | 关系域过滤 |
@@ -251,7 +251,7 @@
 |------|------|------|--------|------|
 | `entity_id` | string | **是** | - | 符号种子 |
 | `kind` | string | **是** | - | 关系族，见下表 |
-| `direction` | string | 否 | `out` | `out`/`outgoing`/`forward` 或 `in`/`incoming`/`backward` |
+| `direction` | `GraphDirection` | 否 | `out` | 仅 `out` 或 `in`；`both` 在此端点被拒绝 |
 | `limit` | number | 否 | `200` | 最大返回条数（1–2000，超出返回 `400`） |
 
 ### 关系族（`kind`）

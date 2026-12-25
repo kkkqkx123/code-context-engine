@@ -9,6 +9,9 @@
 //! Item shapes reuse the shared API DTO field names so HTTP and MCP callers
 //! observe the same `SearchResultItem`, `KeywordSearchItem`, and fold payloads.
 //! The MCP transport returns tool payloads without the HTTP success envelope.
+//! The twenty tools below are an intentional subset of the HTTP capabilities:
+//! the router and the capability table must be updated together when the
+//! exposed surface changes.
 //! Covered here: search, aggregated search, file search, keyword search, entity callees/callers,
 //! call chain, project listing, full and incremental indexing, single and
 //! batch fold, engine health, bounded file reads, file outlines, entity
@@ -208,7 +211,7 @@ impl McpServerHandler {
     }
 
     #[tool(
-        description = "Traverse the call chain from an entity in one direction (forward/down = callees, backward/up = callers)."
+        description = "Traverse the call chain from an entity in one direction (`out` = callees, `in` = callers)."
     )]
     async fn call_chain(
         &self,
@@ -646,6 +649,25 @@ mod tests {
         assert_eq!(set.len(), 1);
         assert!(set.contains("read_file"));
         assert!(!set.contains("index_project"));
+    }
+
+    /// Argument schema bounds must come from the shared API contract so MCP
+    /// and HTTP advertise the same limits.
+    #[test]
+    fn argument_schema_bounds_match_shared_contract() {
+        use schemars::schema_for;
+
+        let relation = serde_json::to_value(schema_for!(EntityArgs)).expect("schema serializes");
+        assert_eq!(
+            relation["properties"]["limit"]["maximum"],
+            cce_api::models::MAX_RELATION_LIMIT
+        );
+
+        let file = serde_json::to_value(schema_for!(ReadFileArgs)).expect("schema serializes");
+        assert_eq!(
+            file["properties"]["limit"]["maximum"],
+            cce_server_shared::services::tools::READ_FILE_MAX_LINES
+        );
     }
 
     /// Call direction accepts only the canonical `out`/`in` wire labels

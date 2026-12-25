@@ -31,7 +31,7 @@ pub struct EntityArgs {
     pub offset: Option<usize>,
     /// Pagination limit for callees/callers listing (default 20, range 1..=200).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 200))]
+    #[schemars(range(min = 1, max = cce_api::models::MAX_RELATION_LIMIT))]
     pub limit: Option<usize>,
     /// Exclude entities located in test files.
     #[serde(default)]
@@ -73,7 +73,7 @@ pub struct CallChainArgs {
     pub offset: Option<usize>,
     /// Pagination limit for chain nodes (default 20, range 1..=200).
     #[serde(default)]
-    #[schemars(range(min = 1, max = 200))]
+    #[schemars(range(min = 1, max = cce_api::models::MAX_RELATION_LIMIT))]
     pub limit: Option<usize>,
     /// Exclude entities located in test files.
     #[serde(default)]
@@ -118,7 +118,12 @@ fn call_options(args: &EntityArgs) -> cce_orchestrator::query::RelationQueryOpti
         args.domains.clone(),
         args.include_external,
     )
-    .into_options(1, args.offset.unwrap_or(0), args.limit.unwrap_or(20))
+    .into_options(
+        1,
+        args.offset.unwrap_or(0),
+        args.limit
+            .unwrap_or(cce_api::models::DEFAULT_RELATION_LIMIT),
+    )
 }
 
 /// Run the entity callees tool call.
@@ -207,7 +212,8 @@ pub async fn call_chain(
     .into_options(
         max_depth,
         args.offset.unwrap_or(0),
-        args.limit.unwrap_or(20),
+        args.limit
+            .unwrap_or(cce_api::models::DEFAULT_RELATION_LIMIT),
     );
     let page =
         match relation::call_chain(state, args.project_id, &args.entity_id, direction, options)

@@ -176,6 +176,8 @@ curl "http://localhost:9000/api/health/bm25"
 
 ## 重试队列管理
 
+重试队列的 handler 已从健康模块独立，OpenAPI tag 为 `Retry Queue`；路径不变，支持可选的 `project_id` query 参数（正整数）限定项目范围。
+
 ### GET /api/retry-queue
 
 查看重试队列状态。
@@ -189,7 +191,8 @@ curl "http://localhost:9000/api/health/bm25"
 ```json
 {
   "pending_count": 3,
-  "is_empty": false
+  "is_empty": false,
+  "dead_count": 1
 }
 ```
 
@@ -199,6 +202,7 @@ curl "http://localhost:9000/api/health/bm25"
 |------|------|------|
 | `pending_count` | number | 等待重试的查询数量 |
 | `is_empty` | bool | 队列是否为空 |
+| `dead_count` | number | 进入死信列表的查询数量 |
 
 #### 示例
 
@@ -268,6 +272,36 @@ curl -X POST "http://localhost:9000/api/retry-queue/process"
 
 ```bash
 curl -X DELETE "http://localhost:9000/api/retry-queue"
+```
+
+---
+
+### GET /api/retry-queue/dead
+
+查看重试队列死信列表快照。
+
+#### 响应
+
+```json
+{
+  "dead_count": 1,
+  "entries": [
+    { "query": "error handling", "retry_count": 3 }
+  ]
+}
+```
+
+### DELETE /api/retry-queue/dead
+
+清空重试队列死信列表。
+
+#### 响应
+
+```json
+{
+  "cleared": 1,
+  "message": "Retry queue dead list cleared, 1 entries discarded"
+}
 ```
 
 ---

@@ -149,23 +149,30 @@ curl "http://localhost:9000/api/metrics/json"
 **Content-Type**: `application/json`
 
 ```json
-[
-  {
-    "timestamp": "2026-01-15T10:30:00Z",
-    "metric_name": "embedding_latency_ms",
-    "metric_type": "histogram",
-    "labels_json": "{\"provider\":\"openai\"}",
-    "count": 42,
-    "avg": 120.5,
-    "median": 100.0,
-    "max": 800.0,
-    "p90": 500.0,
-    "p99": 1000.0,
-    "project_id": null,
-    "operation_type": null
-  }
-]
+{
+  "total": 1,
+  "returned": 1,
+  "truncated": false,
+  "items": [
+    {
+      "timestamp": "2026-01-15T10:30:00Z",
+      "metric_name": "embedding_latency_ms",
+      "metric_type": "histogram",
+      "labels_json": "{\"provider\":\"openai\"}",
+      "count": 42,
+      "avg": 120.5,
+      "median": 100.0,
+      "max": 800.0,
+      "p90": 500.0,
+      "p99": 1000.0,
+      "project_id": null,
+      "operation_type": null
+    }
+  ]
+}
 ```
+
+响应平铺分页元信息（`total`/`returned`/`truncated`）与 `items`，不含顶层 `success`；详见 [metrics-history.md](./metrics-history.md)。
 
 ### metric_type 与列语义
 
@@ -200,7 +207,6 @@ curl "http://localhost:9000/api/metrics/history?from=2026-01-15T00:00:00Z&to=202
 
 ```json
 {
-  "success": true,
   "deleted_count": 1234
 }
 ```
