@@ -27,6 +27,18 @@ pub struct PatternLoadOptions {
     pub gitignore_path: Option<PathBuf>,
 }
 
+/// Engine-owned directory under a project root holding spools, parse caches
+/// and exported NL documents. It is never user source code and must stay
+/// excluded regardless of user-configured include or exclude patterns.
+pub const ENGINE_INTERNAL_DIR: &str = ".cce";
+
+/// Whether a scan-relative path starts inside the engine-owned directory.
+fn is_engine_internal_path(path: &Path) -> bool {
+    path.components()
+        .next()
+        .is_some_and(|component| component.as_os_str() == ENGINE_INTERNAL_DIR)
+}
+
 /// Pattern matcher for file filtering
 ///
 /// Combines include patterns, exclude patterns, and gitignore matching
@@ -234,6 +246,10 @@ impl PatternMatcher {
     /// 2. File must not match any exclude pattern
     /// 3. File must not be ignored by gitignore
     pub fn should_include_file(&self, path: &Path) -> bool {
+        if is_engine_internal_path(path) {
+            return false;
+        }
+
         // Check include patterns first
         if !self.include_patterns.is_empty() {
             let matched = self.match_any(path, &self.include_patterns);
@@ -271,6 +287,10 @@ impl PatternMatcher {
     ///
     /// Directories are excluded if they match exclude patterns or gitignore
     pub fn should_exclude_dir(&self, path: &Path) -> bool {
+        if is_engine_internal_path(path) {
+            return true;
+        }
+
         // Check exclude patterns
         if self.match_any(path, &self.exclude_patterns) {
             return true;
@@ -526,5 +546,20 @@ mod tests {
         assert!(matcher.gitignore_pattern_count() >= 2);
         assert!(!matcher.should_include_file(&temp_dir.path().join("test.log")));
         assert!(!matcher.should_include_file(&temp_dir.path().join("test.tmp")));
+    }
+
+    #[test]
+    fn test_engine_internal_directory_is_always_excluded() {
+        let matcher = PatternMatcher::new(
+            vec!["**/*.json".to_string(), "**/*.rs".to_string()],
+            Vec::new(),
+        );
+        assert!(matcher.should_exclude_dir(Path::new(".cce")));
+        assert!(matcher.should_exclude_dir(Path::new(".cce/parse-input-cache-1-1")));
+        assert!(
+            !matcher.should_include_file(Path::new(".cce/parse-input-cache-1-1/manifest.json"))
+        );
+        assert!(!matcher.should_include_file(Path::new(".cce/nl_docs/src/main.rs.md")));
+        assert!(matcher.should_include_file(Path::new("src/main.rs")));
     }
 }

@@ -27,14 +27,16 @@ fn classifies_every_label_aliases() {
 #[test]
 fn canonicalizes_every_direction_spelling() {
     for (raw, expected) in [
-        ("forward", CallDirection::Forward),
-        ("FORWARD", CallDirection::Forward),
-        ("backward", CallDirection::Backward),
-        ("Backward", CallDirection::Backward),
+        ("out", CallDirection::Forward),
+        ("OUT", CallDirection::Forward),
+        ("in", CallDirection::Backward),
+        ("In", CallDirection::Backward),
     ] {
         assert_eq!(CallDirection::parse(raw), Some(expected));
     }
-    for raw in ["down", "up", "callees", "callers", "sideways"] {
+    for raw in [
+        "forward", "backward", "down", "up", "callees", "callers", "sideways",
+    ] {
         assert_eq!(CallDirection::parse(raw), None);
     }
 }

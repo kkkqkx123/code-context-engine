@@ -16,7 +16,7 @@ use cce_types::error_codes;
 pub struct CliError {
     pub code: String,
     pub message: String,
-    pub details: Option<serde_json::Value>,
+    pub details: Option<Box<serde_json::Value>>,
     pub field: Option<String>,
     pub hint: Option<String>,
 }
@@ -58,10 +58,10 @@ impl CliError {
         let code = error.code().map(str::to_string).unwrap_or_else(|| {
             let fallback = match error {
                 ClientError::Unavailable { .. } => error_codes::SERVICE_UNAVAILABLE,
-                ClientError::Rejected { status, .. } if *status < 500 => {
+                ClientError::Rejected(rejected) if rejected.status < 500 => {
                     error_codes::INVALID_REQUEST
                 }
-                ClientError::Rejected { .. } => error_codes::INTERNAL_ERROR,
+                ClientError::Rejected(_) => error_codes::INTERNAL_ERROR,
                 ClientError::Unauthorized { .. } => error_codes::INVALID_REQUEST,
                 ClientError::Config { .. } | ClientError::Protocol { .. } => {
                     error_codes::INTERNAL_ERROR
@@ -70,7 +70,7 @@ impl CliError {
             fallback.to_string()
         });
         let details = match error {
-            ClientError::Rejected { details, .. } => details.clone(),
+            ClientError::Rejected(rejected) => rejected.details.clone().map(Box::new),
             _ => None,
         };
         Self {
@@ -119,7 +119,7 @@ mod tests {
     use cce_client::ApiMethod;
 
     fn rejected(code: &str, status: u16) -> ClientError {
-        ClientError::Rejected {
+        ClientError::Rejected(Box::new(cce_client::RejectedFailure {
             method: ApiMethod::Get,
             path: "/api/project/7".to_string(),
             status,
@@ -128,7 +128,7 @@ mod tests {
             details: None,
             field: None,
             hint: None,
-        }
+        }))
     }
 
     #[test]

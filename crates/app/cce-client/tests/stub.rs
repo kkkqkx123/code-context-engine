@@ -14,6 +14,8 @@ pub struct Recorded {
     pub target: String,
     pub authorization: Option<String>,
     pub user_agent: Option<String>,
+    /// Captured request body, retained for diagnosing request-payload regressions.
+    #[allow(dead_code)]
     pub body: String,
 }
 

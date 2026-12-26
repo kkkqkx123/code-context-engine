@@ -63,7 +63,7 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         project_id: i64,
         operation_id: &str,
         artifact: &CanonicalSnapshotArtifact,
-        contract: Option<cce_orchestrator::index::ContractGeneration>,
+        _contract: Option<cce_orchestrator::index::ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         self.ensure_project(project_id).await?;
         // Same sub-step split as the production publisher so stage timings

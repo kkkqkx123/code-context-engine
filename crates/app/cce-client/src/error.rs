@@ -28,6 +28,30 @@ impl fmt::Display for ApiMethod {
     }
 }
 
+/// Payload of a non-2xx rejection carrying structured server diagnostics.
+///
+/// Boxed inside [`ClientError::Rejected`] so the error enum stays small on
+/// every `Result` return path.
+#[derive(Debug)]
+pub struct RejectedFailure {
+    pub method: ApiMethod,
+    pub path: String,
+    pub status: u16,
+    pub code: Option<String>,
+    pub message: String,
+    /// Machine-readable payload the server attached, verbatim.
+    ///
+    /// It used to be folded into `message`, which made an ambiguous-symbol
+    /// answer ("pass one of the candidate stable IDs") impossible to act
+    /// on: the ids were inside a sentence. Keeping it separate lets a
+    /// caller render the candidates without re-parsing prose.
+    pub details: Option<serde_json::Value>,
+    /// Offending request field reported by the server.
+    pub field: Option<String>,
+    /// Actionable remediation hint reported by the server.
+    pub hint: Option<String>,
+}
+
 /// One failed client call.
 #[derive(Debug)]
 pub enum ClientError {
@@ -55,24 +79,7 @@ pub enum ClientError {
     },
     /// The server refused the request (other 4xx). Repeating it unchanged
     /// cannot succeed.
-    Rejected {
-        method: ApiMethod,
-        path: String,
-        status: u16,
-        code: Option<String>,
-        message: String,
-        /// Machine-readable payload the server attached, verbatim.
-        ///
-        /// It used to be folded into `message`, which made an ambiguous-symbol
-        /// answer ("pass one of the candidate stable IDs") impossible to act
-        /// on: the ids were inside a sentence. Keeping it separate lets a
-        /// caller render the candidates without re-parsing prose.
-        details: Option<serde_json::Value>,
-        /// Offending request field reported by the server.
-        field: Option<String>,
-        /// Actionable remediation hint reported by the server.
-        hint: Option<String>,
-    },
+    Rejected(Box<RejectedFailure>),
     /// A 2xx response whose body does not match the declared response type.
     Protocol {
         method: ApiMethod,
@@ -111,16 +118,17 @@ impl fmt::Display for ClientError {
                 code,
                 message,
             } => write_failure(f, "unauthorized", method, path, *status, code, message),
-            ClientError::Rejected {
-                method,
-                path,
-                status,
-                code,
-                message,
-                details,
-                field,
-                hint,
-            } => {
+            ClientError::Rejected(rejected) => {
+                let RejectedFailure {
+                    method,
+                    path,
+                    status,
+                    code,
+                    message,
+                    details,
+                    field,
+                    hint,
+                } = rejected.as_ref();
                 write_failure(f, "rejected", method, path, *status, code, message)?;
                 if let Some(field) = field {
                     write!(f, " (field: {field})")?;
@@ -174,18 +182,18 @@ impl ClientError {
         match self {
             ClientError::Config { .. } | ClientError::Protocol { .. } => None,
             ClientError::Unavailable { status, .. } => *status,
-            ClientError::Unauthorized { status, .. } | ClientError::Rejected { status, .. } => {
-                Some(*status)
-            }
+            ClientError::Unauthorized { status, .. } => Some(*status),
+            ClientError::Rejected(rejected) => Some(rejected.status),
         }
     }
 
     /// Server error code when the failure body carried one.
     pub fn code(&self) -> Option<&str> {
         match self {
-            ClientError::Unavailable { code, .. }
-            | ClientError::Unauthorized { code, .. }
-            | ClientError::Rejected { code, .. } => code.as_deref(),
+            ClientError::Unavailable { code, .. } | ClientError::Unauthorized { code, .. } => {
+                code.as_deref()
+            }
+            ClientError::Rejected(rejected) => rejected.code.as_deref(),
             _ => None,
         }
     }
@@ -205,7 +213,7 @@ impl ClientError {
     /// Structured detail the server attached, when it sent one.
     pub fn details(&self) -> Option<&serde_json::Value> {
         match self {
-            ClientError::Rejected { details, .. } => details.as_ref(),
+            ClientError::Rejected(rejected) => rejected.details.as_ref(),
             _ => None,
         }
     }
@@ -213,7 +221,7 @@ impl ClientError {
     /// Offending request field reported by the server.
     pub fn field(&self) -> Option<&str> {
         match self {
-            ClientError::Rejected { field, .. } => field.as_deref(),
+            ClientError::Rejected(rejected) => rejected.field.as_deref(),
             _ => None,
         }
     }
@@ -221,7 +229,7 @@ impl ClientError {
     /// Remediation hint reported by the server.
     pub fn hint(&self) -> Option<&str> {
         match self {
-            ClientError::Rejected { hint, .. } => hint.as_deref(),
+            ClientError::Rejected(rejected) => rejected.hint.as_deref(),
             _ => None,
         }
     }
@@ -233,8 +241,8 @@ impl ClientError {
             ClientError::Config { .. } => "",
             ClientError::Unavailable { path, .. }
             | ClientError::Unauthorized { path, .. }
-            | ClientError::Rejected { path, .. }
             | ClientError::Protocol { path, .. } => path,
+            ClientError::Rejected(rejected) => &rejected.path,
         }
     }
 
@@ -261,7 +269,7 @@ impl ClientError {
                 detail: message,
                 code,
             },
-            _ => ClientError::Rejected {
+            _ => ClientError::Rejected(Box::new(RejectedFailure {
                 method,
                 path: path.to_string(),
                 status,
@@ -270,7 +278,7 @@ impl ClientError {
                 details,
                 field,
                 hint,
-            },
+            })),
         }
     }
 }
@@ -289,7 +297,7 @@ fn parse_error_body(
         Ok(error) => (
             Some(error.error.code),
             error.error.message,
-            error.error.details,
+            error.error.details.map(|details| *details),
             error.error.field,
             error.error.hint,
         ),
@@ -360,12 +368,12 @@ mod tests {
         })
         .to_string();
         let error = ClientError::from_failure(ApiMethod::Post, "/api/graph/ego", 400, &raw);
-        let ClientError::Rejected {
-            message, details, ..
-        } = &error
-        else {
+        let ClientError::Rejected(rejected) = &error else {
             panic!("expected a rejection");
         };
+        let RejectedFailure {
+            message, details, ..
+        } = rejected.as_ref();
         assert_eq!(message, "3 entities match");
         assert!(
             details
@@ -413,7 +421,7 @@ mod tests {
                 status,
                 &body("ENTITY_NOT_FOUND", "no such project"),
             );
-            assert!(matches!(error, ClientError::Rejected { .. }));
+            assert!(matches!(error, ClientError::Rejected(_)));
             assert_eq!(error.code(), Some("ENTITY_NOT_FOUND"));
         }
     }

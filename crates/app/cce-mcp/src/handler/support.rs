@@ -14,7 +14,7 @@ pub fn relation_tool_error(
 ) -> Result<CallToolResult, rmcp::ErrorData> {
     let parts = relation_error_parts(error);
     let mut envelope = ErrorResponse::new(parts.code, parts.message);
-    envelope.error.details = parts.details;
+    envelope.error.details = parts.details.map(Box::new);
     envelope.error.hint = parts.hint;
     Ok(error_envelope_result(&envelope))
 }

@@ -61,7 +61,7 @@ pub fn convert_relation_info(
 pub fn relation_error(error: RelationServiceError) -> ErrorResponse {
     let parts = relation_error_parts(&error);
     let mut response = ErrorResponse::new(parts.code, parts.message);
-    response.error.details = parts.details;
+    response.error.details = parts.details.map(Box::new);
     response.error.hint = parts.hint;
     response
 }

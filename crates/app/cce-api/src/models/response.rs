@@ -52,7 +52,7 @@ impl ErrorResponse {
             error: ErrorDetail {
                 code: code.into(),
                 message: message.into(),
-                details: Some(details.into()),
+                details: Some(Box::new(details.into())),
                 field: None,
                 hint: None,
             },
@@ -73,7 +73,7 @@ impl ErrorResponse {
 
     /// Attach a native JSON `details` payload to an existing error.
     pub fn with_detail_value(mut self, details: impl Into<serde_json::Value>) -> Self {
-        self.error.details = Some(details.into());
+        self.error.details = Some(Box::new(details.into()));
         self
     }
 }
@@ -232,7 +232,7 @@ pub struct ErrorDetail {
     pub message: String,
     /// Native JSON machine-readable detail (never a JSON-encoded string).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<serde_json::Value>,
+    pub details: Option<Box<serde_json::Value>>,
     /// Request field that caused the rejection, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,

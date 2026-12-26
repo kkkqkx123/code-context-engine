@@ -33,7 +33,7 @@ impl Failure {
             ClientError::Config { .. } => "error.config",
             ClientError::Unavailable { .. } => "error.unavailable",
             ClientError::Unauthorized { .. } => "error.unauthorized",
-            ClientError::Rejected { .. } => "error.rejected",
+            ClientError::Rejected(_) => "error.rejected",
             ClientError::Protocol { .. } => "error.protocol",
         };
         Self {
@@ -126,7 +126,7 @@ mod tests {
         };
         assert_eq!(Failure::from_error(&unavailable).key, "error.unavailable");
 
-        let rejected = ClientError::Rejected {
+        let rejected = ClientError::Rejected(Box::new(cce_client::RejectedFailure {
             method: ApiMethod::Post,
             path: "/api/search".to_string(),
             status: 400,
@@ -135,7 +135,7 @@ mod tests {
             details: None,
             field: None,
             hint: None,
-        };
+        }));
         assert_eq!(Failure::from_error(&rejected).key, "error.rejected");
 
         let unauthorized = ClientError::Unauthorized {
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn ambiguous_rejections_carry_their_candidates() {
-        let rejected = ClientError::Rejected {
+        let rejected = ClientError::Rejected(Box::new(cce_client::RejectedFailure {
             method: ApiMethod::Post,
             path: "/api/graph/ego".to_string(),
             status: 409,
@@ -173,7 +173,7 @@ mod tests {
             ])),
             field: None,
             hint: None,
-        };
+        }));
         let failure = Failure::from_error(&rejected);
         assert_eq!(failure.key, "error.rejected");
         assert_eq!(failure.candidates.len(), 1);
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_plain_rejection_has_no_candidates() {
-        let rejected = ClientError::Rejected {
+        let rejected = ClientError::Rejected(Box::new(cce_client::RejectedFailure {
             method: ApiMethod::Post,
             path: "/api/search".to_string(),
             status: 400,
@@ -191,7 +191,7 @@ mod tests {
             details: None,
             field: None,
             hint: None,
-        };
+        }));
         assert!(Failure::from_error(&rejected).candidates.is_empty());
     }
 

@@ -1042,7 +1042,10 @@ impl<'a> DirectoryWalker<'a> {
             } else if target_path.is_file() {
                 let start = Instant::now();
 
-                if !self.pattern_matcher.should_include_file(&target_path) {
+                if !self
+                    .pattern_matcher
+                    .should_include_file(self.pattern_path(&target_path))
+                {
                     if let Some(ref metrics) = self.scanner_metrics {
                         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
                         metrics.record_scan(elapsed, true, false);

@@ -33,6 +33,7 @@ impl DocCommentQuality {
     /// 2. Estimates token count for language-agnostic length evaluation
     /// 3. Checks for structured documentation patterns
     /// 4. Applies bonuses for valuable content (examples, params) and penalties for TODO/FIXME
+    ///
     /// Evaluate the quality of a documentation comment with an explicit
     /// estimator so session pricing follows the owning model.
     pub fn evaluate_with(doc: &str, estimator: &TokenEstimator) -> Self {

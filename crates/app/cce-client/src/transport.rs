@@ -9,8 +9,61 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::error::{ApiMethod, ClientError};
+
+/// Encode a query struct into form-encoded key/value pairs.
+///
+/// `reqwest`'s `query()` uses `serde_urlencoded`, which rejects sequence
+/// fields. The HTTP contract uses repeated keys for list parameters, so
+/// traverse the serialized value and emit one pair per element.
+fn encode_query<Q: Serialize>(query: &Q) -> Result<String, ClientError> {
+    let invalid = |detail: String| ClientError::Protocol {
+        method: ApiMethod::Get,
+        path: String::new(),
+        detail,
+    };
+    let Value::Object(map) = serde_json::to_value(query)
+        .map_err(|source| invalid(format!("query could not be serialized: {source}")))?
+    else {
+        return Err(invalid("query must serialize to an object".to_string()));
+    };
+    let mut pairs = Vec::new();
+    for (key, value) in map {
+        let encoded_key = urlencoding::encode(&key);
+        let values = match value {
+            Value::Array(items) => items,
+            single => vec![single],
+        };
+        for item in values {
+            if let Some(text) = scalar_query_value(item) {
+                pairs.push(format!("{encoded_key}={}", urlencoding::encode(&text)));
+            }
+        }
+    }
+    Ok(pairs.join("&"))
+}
+
+fn scalar_query_value(value: Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::Bool(flag) => Some(flag.to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::String(text) => Some(text),
+        Value::Array(_) | Value::Object(_) => Some(value.to_string()),
+    }
+}
+
+fn append_query(path: String, query: &str) -> String {
+    if query.is_empty() {
+        path
+    } else if path.contains('?') {
+        format!("{path}&{query}")
+    } else {
+        format!("{path}?{query}")
+    }
+}
 
 /// Environment variable holding the admission token.
 pub const TOKEN_ENV: &str = "CCE_API_TOKEN";
@@ -192,7 +245,8 @@ impl Client {
         query: &Q,
         budget: Duration,
     ) -> Result<T, ClientError> {
-        let request = self.get(path.clone(), budget).query(query);
+        let query = encode_query(query)?;
+        let request = self.get(append_query(path.clone(), &query), budget);
         let body = self.send(ApiMethod::Get, &path, budget, request).await?;
         decode(ApiMethod::Get, &path, &body)
     }
@@ -240,9 +294,12 @@ impl Client {
         query: &Q,
         budget: Duration,
     ) -> Result<T, ClientError> {
-        let request = self
-            .prepare(reqwest::Method::POST, &path, budget)
-            .query(query);
+        let query = encode_query(query)?;
+        let request = self.prepare(
+            reqwest::Method::POST,
+            &append_query(path.clone(), &query),
+            budget,
+        );
         let body = self.send(ApiMethod::Post, &path, budget, request).await?;
         decode(ApiMethod::Post, &path, &body)
     }
@@ -333,28 +390,12 @@ impl Client {
         query: &Q,
         budget: Duration,
     ) -> Result<T, ClientError> {
-        let request = self
-            .prepare(reqwest::Method::DELETE, &path, budget)
-            .query(query);
-        let body = self.send(ApiMethod::Delete, &path, budget, request).await?;
-        decode(ApiMethod::Delete, &path, &body)
-    }
-
-    pub(crate) async fn delete_json_body_with_query<
-        T: DeserializeOwned,
-        B: Serialize,
-        Q: Serialize,
-    >(
-        &self,
-        path: String,
-        query: &Q,
-        body: &B,
-        budget: Duration,
-    ) -> Result<T, ClientError> {
-        let request = self
-            .prepare(reqwest::Method::DELETE, &path, budget)
-            .query(query)
-            .json(body);
+        let query = encode_query(query)?;
+        let request = self.prepare(
+            reqwest::Method::DELETE,
+            &append_query(path.clone(), &query),
+            budget,
+        );
         let body = self.send(ApiMethod::Delete, &path, budget, request).await?;
         decode(ApiMethod::Delete, &path, &body)
     }
@@ -433,6 +474,28 @@ fn decode<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_encoding_repeats_list_keys_and_percent_encodes_values() {
+        let query = serde_json::json!({
+            "entity_id": "sym::foo/bar",
+            "domains": ["core", "app"],
+            "include_external": true,
+            "empty": Vec::<String>::new(),
+            "missing": null
+        });
+        let encoded = encode_query(&query).expect("query encodes");
+        assert!(encoded.contains("entity_id=sym%3A%3Afoo%2Fbar"));
+        assert!(encoded.contains("domains=core"));
+        assert!(encoded.contains("domains=app"));
+        assert!(encoded.contains("include_external=true"));
+        assert!(!encoded.contains("empty="));
+        assert!(!encoded.contains("missing="));
+        assert_eq!(
+            append_query("/api/project/3/graph/ego".to_string(), &encoded),
+            format!("/api/project/3/graph/ego?{encoded}")
+        );
+    }
 
     #[test]
     fn base_url_drops_trailing_slashes() {

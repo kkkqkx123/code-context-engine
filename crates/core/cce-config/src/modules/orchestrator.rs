@@ -893,6 +893,7 @@ fn default_exclude_dirs() -> Vec<String> {
         "vendor".to_string(),
         "dist".to_string(),
         "build".to_string(),
+        ".cce".to_string(),
     ]
 }
 
@@ -900,14 +901,7 @@ impl Default for IndexerConfig {
     fn default() -> Self {
         Self {
             extensions: default_extensions(),
-            exclude_dirs: vec![
-                "node_modules".to_string(),
-                "target".to_string(),
-                ".git".to_string(),
-                "vendor".to_string(),
-                "dist".to_string(),
-                "build".to_string(),
-            ],
+            exclude_dirs: default_exclude_dirs(),
             // Storage flags default to enabled, matching the field-level
             // serde defaults and the documented configuration defaults:
             // "no configuration file" must index vectors and BM25 rather

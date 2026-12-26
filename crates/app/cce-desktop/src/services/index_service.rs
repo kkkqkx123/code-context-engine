@@ -131,7 +131,7 @@ fn record_matches(project: &ProjectConfig, project_id: i64) -> bool {
 }
 
 fn refused(project_id: i64, code: &str, message: String) -> ClientError {
-    ClientError::Rejected {
+    ClientError::Rejected(Box::new(cce_client::RejectedFailure {
         method: cce_client::ApiMethod::Post,
         path: format!("/api/project/{project_id}/index"),
         status: 400,
@@ -140,7 +140,7 @@ fn refused(project_id: i64, code: &str, message: String) -> ClientError {
         details: None,
         field: None,
         hint: None,
-    }
+    }))
 }
 
 pub fn incremental(

@@ -145,7 +145,7 @@ async fn client_error_status_is_rejected_with_code() {
         .get_project(7)
         .await
         .expect_err("404 rejects the call");
-    assert!(matches!(error, ClientError::Rejected { .. }));
+    assert!(matches!(error, ClientError::Rejected(_)));
     assert_eq!(error.code(), Some("ENTITY_NOT_FOUND"));
     assert_eq!(error.status(), Some(404));
     assert_eq!(error.path(), "/api/project/7");

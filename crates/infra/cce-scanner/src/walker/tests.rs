@@ -592,3 +592,29 @@ fn test_scan_parallelism_modes_agree() {
     assert_eq!(paths(&serial_entries), paths(&pooled_entries));
     assert_eq!(paths(&serial_entries), paths(&default_entries));
 }
+
+#[test]
+fn test_engine_internal_directory_is_never_scanned() {
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let cache = temp_dir.path().join(".cce/parse-input-cache-1-1");
+    let docs = temp_dir.path().join(".cce/nl_docs/src");
+    let src = temp_dir.path().join("src");
+    std::fs::create_dir_all(&cache).expect("create cache dir");
+    std::fs::create_dir_all(&docs).expect("create docs dir");
+    std::fs::create_dir_all(&src).expect("create src dir");
+    std::fs::write(cache.join("manifest.json"), "{}").expect("write manifest");
+    std::fs::write(docs.join("main.rs.md"), "# main").expect("write nl doc");
+    std::fs::write(src.join("main.rs"), "fn main() {}").expect("write source");
+
+    let opts = ScanOptions {
+        root_path: temp_dir
+            .path()
+            .to_str()
+            .expect("root path is utf-8")
+            .to_string(),
+        ..Default::default()
+    };
+    let entries = create_test_scanner().scan(&opts).expect("Scan failed");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].relative_path, PathBuf::from("src/main.rs"));
+}

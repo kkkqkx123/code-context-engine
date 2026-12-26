@@ -90,7 +90,7 @@ pub(crate) fn should_merge_with_budget(
     budget: &ChunkBudget,
 ) -> bool {
     if path == ChunkPath::Embedding && (prev.self_contained || next.self_contained) {
-        let (min_threshold, _) = merge_limits(path, &budget);
+        let (min_threshold, _) = merge_limits(path, budget);
         let protects_small_topic = (prev.self_contained
             && is_topic_unit(prev)
             && budget.unit.cost_with(&prev.text, &budget.token_estimator) < min_threshold)
@@ -120,7 +120,7 @@ pub(crate) fn should_merge_with_budget(
     // applies there. Documented topics are protected by the veto above
     // and never reach this branch; the test boundary is never crossed.
     {
-        let (min_threshold, _) = merge_limits(path, &budget);
+        let (min_threshold, _) = merge_limits(path, budget);
         let tiny = min_threshold / 3;
         let prev_cost = budget.unit.cost_with(&prev.text, &budget.token_estimator);
         let next_cost = budget.unit.cost_with(&next.text, &budget.token_estimator);
@@ -149,12 +149,12 @@ pub(crate) fn should_merge_with_budget(
         && !ChunkBuilder::states_own_topic(&next.text)
         && is_topic_unit(prev)
     {
-        let (_, ceiling) = merge_limits(path, &budget);
+        let (_, ceiling) = merge_limits(path, budget);
         if combined_cost(prev, next, path, &budget.token_estimator) <= ceiling {
             return true;
         }
     }
-    let (min_threshold, ceiling) = merge_limits(path, &budget);
+    let (min_threshold, ceiling) = merge_limits(path, budget);
     let prev_cost = budget.unit.cost_with(&prev.text, &budget.token_estimator);
     let next_cost = budget.unit.cost_with(&next.text, &budget.token_estimator);
     let combined = combined_cost(prev, next, path, &budget.token_estimator);
