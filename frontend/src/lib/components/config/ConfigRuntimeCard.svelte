@@ -10,6 +10,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
+	import type { AppError } from '$lib/utils/errors';
 	import type { ConfigValidateResponse } from '$lib/api/config';
 	import type { ProjectConfigUpdateResponse } from '$lib/api';
 
@@ -18,7 +19,7 @@
 		runtimeLoaded?: boolean;
 		runtimeLoading?: boolean;
 		runtimeSaving?: boolean;
-		runtimeError?: string | null;
+		runtimeError?: AppError | null;
 		runtimeResult?: ProjectConfigUpdateResponse | null;
 		runtimeVersion?: number | null;
 		reloadMessage?: string | null;
@@ -97,7 +98,11 @@
 		</div>
 
 		{#if runtimeError}
-			<InlineError message={runtimeError} />
+			<InlineError
+				message={runtimeError.message}
+				code={runtimeError.code}
+				hint={runtimeError.hint}
+			/>
 		{/if}
 
 		{#if runtimeResult}

@@ -6,7 +6,7 @@
  * non-JSON cases called out below.
  */
 
-import { ApiError, BASE_URL, call, client } from '#api/client';
+import { BASE_URL, call, client } from '#api/client';
 import type { components } from './schema';
 
 export type LogEntry = components['schemas']['LogEntry'];
@@ -44,30 +44,16 @@ export const logsApi = {
 
 	// Remove one log file; the server refuses the active file with 403
 	deleteFile: async (name: string): Promise<void> => {
-		const res = await client.DELETE('/api/logs/files/{name}', {
-			params: { path: { name } },
-		});
-		if (res.error !== undefined && res.error !== null) {
-			throw new ApiError(
-				'Log file could not be deleted',
-				res.response?.status ?? 0,
-				undefined,
-				res.error,
-			);
-		}
+		await call(
+			client.DELETE('/api/logs/files/{name}', {
+				params: { path: { name } },
+			}),
+		);
 	},
 
 	// Apply the retention policy now
 	rotate: async (): Promise<void> => {
-		const res = await client.POST('/api/logs/rotate');
-		if (res.error !== undefined && res.error !== null) {
-			throw new ApiError(
-				'Log retention could not be applied',
-				res.response?.status ?? 0,
-				undefined,
-				res.error,
-			);
-		}
+		await call(client.POST('/api/logs/rotate'));
 	},
 
 	// Effective logger configuration of the running process
@@ -75,15 +61,7 @@ export const logsApi = {
 
 	// Change level, format or filter of the running logger
 	updateConfig: async (data: UpdateLogConfigRequest): Promise<void> => {
-		const res = await client.PUT('/api/logs/config', { body: data });
-		if (res.error !== undefined && res.error !== null) {
-			throw new ApiError(
-				'Logger settings could not be saved',
-				res.response?.status ?? 0,
-				undefined,
-				res.error,
-			);
-		}
+		await call(client.PUT('/api/logs/config', { body: data }));
 	},
 };
 

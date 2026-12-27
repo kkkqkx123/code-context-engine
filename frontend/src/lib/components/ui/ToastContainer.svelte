@@ -5,6 +5,10 @@
 
 	type ToastIcon = 'success' | 'error' | 'warning' | 'info';
 
+	let hasError = $derived(
+		toastStore.toasts.some((toast) => toast.type === 'error'),
+	);
+
 	function getIcon(type: string): ToastIcon {
 		switch (type) {
 			case 'success':
@@ -19,9 +23,13 @@
 	}
 </script>
 
-<div class="toast-container" aria-live="polite" aria-atomic="true">
+<div
+	class="toast-container"
+	aria-live={hasError ? 'assertive' : 'polite'}
+	aria-atomic="true"
+>
 	{#each toastStore.toasts as toast (toast.id)}
-		<div class="toast toast-{toast.type}" role="alert">
+		<div class="toast toast-{toast.type}">
 			<span class="toast-icon" aria-hidden="true">
 				<Icon name={getIcon(toast.type)} />
 			</span>

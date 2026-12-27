@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import {
+		createAppError,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import PageShell from '$lib/components/ui/PageShell.svelte';
@@ -23,7 +27,7 @@
 	let filePath = $state('');
 	let result = $state<SummaryResponse | null>(null);
 	let loading = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state<AppError | null>(null);
 
 	// Batch mode
 	let filePathsText = $state('');
@@ -52,14 +56,17 @@
 				request.file_paths = [filePath];
 			} else if (activeTab === 'batch') {
 				if (filePaths.length === 0) {
-					error = 'Please enter at least one file path';
+					error = createAppError('INVALID_INPUT', t('summary.enterPaths'));
 					loading = false;
 					return;
 				}
 				request.file_paths = filePaths;
 			} else {
 				if (!directoryPath) {
-					error = 'Please enter a directory path';
+					error = createAppError(
+						'INVALID_INPUT',
+						t('summary.enterDirectory'),
+					);
 					loading = false;
 					return;
 				}
@@ -77,7 +84,7 @@
 
 			result = await summaryApi.generate(request);
 		} catch (e) {
-			error = errorMessage(e) || 'Failed to generate summary';
+			error = toAppError(e, t('summary.failed'));
 		} finally {
 			loading = false;
 		}
@@ -101,7 +108,12 @@
 		/>
 
 		{#if error}
-			<ErrorBanner message={error} onDismiss={() => (error = null)} />
+			<ErrorBanner
+				message={error.message}
+				code={error.code}
+				hint={error.hint}
+				onDismiss={() => (error = null)}
+			/>
 		{/if}
 
 		<!-- Input Card -->

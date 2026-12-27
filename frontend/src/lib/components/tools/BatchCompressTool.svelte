@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -15,7 +15,7 @@
 	let maxConcurrency = $state(4);
 	let result = $state<BatchCompressResponse | null>(null);
 	let loading = $state(false);
-	let error = $state('');
+	let error = $state<AppError | null>(null);
 
 	async function handleBatch() {
 		const paths = pathsText
@@ -24,7 +24,7 @@
 			.filter((line) => line.length > 0);
 		if (paths.length === 0) return;
 		loading = true;
-		error = '';
+		error = null;
 		result = null;
 		try {
 			result = await toolsApi.batchCompress({
@@ -34,7 +34,7 @@
 				max_concurrency: maxConcurrency,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? t('tools.batchCompressFailed');
+			error = toAppError(e, t('tools.batchCompressFailed'));
 		} finally {
 			loading = false;
 		}

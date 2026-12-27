@@ -5,8 +5,14 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import InlineError from '$lib/components/ui/InlineError.svelte';
+	import {
+		createAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 
 	let entries = $state<LogEntry[]>([]);
+	let socketError = $state<AppError | null>(null);
 	let paused = $state(false);
 	let connected = $state(false);
 	let levelFilter = $state<string[]>([
@@ -52,7 +58,16 @@
 
 	onMount(() => {
 		socket = new WebSocket(wsLogsUrl());
-		socket.onopen = () => (connected = true);
+		socket.onopen = () => {
+			connected = true;
+			socketError = null;
+		};
+		socket.onerror = () => {
+			socketError = createAppError(
+				'NETWORK',
+				t('logs.connectionFailed'),
+			);
+		};
 		socket.onclose = () => (connected = false);
 		socket.onmessage = (ev) => {
 			try {
@@ -118,6 +133,9 @@
 			{paused ? t('logs.resume') : t('logs.pause')}
 		</Button>
 	</div>
+	{#if socketError}
+		<InlineError message={socketError.message} code={socketError.code} />
+	{/if}
 	<div class="realtime-log surface" role="log" aria-live="polite">
 		{#if entries.length === 0}
 			<EmptyState message={paused ? t('logs.paused') : t('logs.waiting')} />

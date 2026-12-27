@@ -38,8 +38,10 @@ export interface EntityState {
 	isLoading: boolean;
 	/** Page-level failure for the entity itself (structured). */
 	error: AppError | null;
+	/** Failure of the call-chain query, kept separate from the entity. */
+	callChainError: AppError | null;
 	/** Failure of the two-point call-path query, kept separate from the entity. */
-	callPathError: string | null;
+	callPathError: AppError | null;
 }
 
 class EntityStore {
@@ -57,52 +59,98 @@ class EntityStore {
 	classificationCategory = $state('');
 	isLoading = $state(false);
 	error = $state<AppError | null>(null);
-	callPathError = $state<string | null>(null);
+	callChainError = $state<AppError | null>(null);
+	callPathError = $state<AppError | null>(null);
+	#detailSeq = 0;
 
 	async loadFunction(id: string, filter?: RelationFilter) {
+		const seq = ++this.#detailSeq;
 		this.isLoading = true;
 		this.error = null;
 
 		try {
 			const projId = projectStore.currentProjectId;
 
-			const [func, calls, callers] = await Promise.all([
-				entityApi.getFunction(projId, id),
-				entityApi.getCalls(projId, id, filter),
-				entityApi.getCallers(projId, id, filter),
-			]);
+			const [funcResult, callsResult, callersResult] =
+				await Promise.allSettled([
+					entityApi.getFunction(projId, id),
+					entityApi.getCalls(projId, id, filter),
+					entityApi.getCallers(projId, id, filter),
+				]);
+			if (seq !== this.#detailSeq) return;
 
-			this.currentEntity = func.function;
-			this.calls = calls;
-			this.callers = callers;
-			this.isLoading = false;
+			if (funcResult.status === 'rejected') {
+				this.currentEntity = null;
+				this.error = toAppError(
+					funcResult.reason,
+					t('entities.functionFailed'),
+				);
+				return;
+			}
+
+			this.currentEntity = funcResult.value.function;
+			this.calls = callsResult.status === 'fulfilled' ? callsResult.value : null;
+			this.callers =
+				callersResult.status === 'fulfilled' ? callersResult.value : null;
+			const sideFailure =
+				callsResult.status === 'rejected'
+					? callsResult.reason
+					: callersResult.status === 'rejected'
+						? callersResult.reason
+						: null;
+			this.error = sideFailure
+				? toAppError(sideFailure, t('entities.functionFailed'))
+				: null;
 		} catch (error) {
-			console.error('Failed to load function:', error);
-			this.isLoading = false;
+			if (seq !== this.#detailSeq) return;
+			this.currentEntity = null;
 			this.error = toAppError(error, t('entities.functionFailed'));
+		} finally {
+			if (seq === this.#detailSeq) this.isLoading = false;
 		}
 	}
 
 	async loadClass(id: string) {
+		const seq = ++this.#detailSeq;
 		this.isLoading = true;
 		this.error = null;
 
 		try {
 			const projId = projectStore.currentProjectId;
 
-			const [inheritance, implementations] = await Promise.all([
-				entityApi.getInheritance(projId, id),
-				entityApi.getImplementations(projId, id),
-			]);
+			const [inheritanceResult, implementationsResult] =
+				await Promise.allSettled([
+					entityApi.getInheritance(projId, id),
+					entityApi.getImplementations(projId, id),
+				]);
+			if (seq !== this.#detailSeq) return;
 
 			this.currentEntity = null;
-			this.inheritance = inheritance;
-			this.implementations = implementations;
-			this.isLoading = false;
+			if (inheritanceResult.status === 'rejected') {
+				this.error = toAppError(
+					inheritanceResult.reason,
+					t('entities.classFailed'),
+				);
+				return;
+			}
+			this.inheritance = inheritanceResult.value;
+			this.implementations =
+				implementationsResult.status === 'fulfilled'
+					? implementationsResult.value
+					: null;
+			const sideFailure =
+				implementationsResult.status === 'rejected'
+					? implementationsResult.reason
+					: null;
+			this.error = sideFailure
+				? toAppError(sideFailure, t('entities.classFailed'))
+				: null;
 		} catch (error) {
-			console.error('Failed to load class:', error);
-			this.isLoading = false;
+			if (seq !== this.#detailSeq) return;
+			this.currentEntity = null;
 			this.error = toAppError(error, t('entities.classFailed'));
+		} finally {
+			if (seq === this.#detailSeq) this.isLoading = false;
 		}
 	}
 
@@ -111,6 +159,7 @@ class EntityStore {
 		direction: 'up' | 'down' = 'down',
 		filter?: RelationFilter,
 	) {
+		this.callChainError = null;
 		try {
 			const projId = projectStore.currentProjectId;
 
@@ -122,7 +171,10 @@ class EntityStore {
 			);
 			this.callChain = response.call_chain;
 		} catch (error) {
-			console.error('Failed to load call chain:', error);
+			this.callChainError = toAppError(
+				error,
+				t('entities.callChainFailed'),
+			);
 		}
 	}
 
@@ -151,16 +203,12 @@ class EntityStore {
 			this.callPathFound = response.path_found;
 			this.callPath = response.path ?? [];
 			this.callPathLength = response.path_length ?? 0;
-			this.isLoading = false;
-			this.callPathError = response.path_found
-				? null
-				: 'No call path found between the given functions';
 			return response;
 		} catch (error) {
-			console.error('Failed to load call path:', error);
-			this.isLoading = false;
-			this.callPathError = 'Failed to load call path';
+			this.callPathError = toAppError(error, t('entities.callPathFailed'));
 			return null;
+		} finally {
+			this.isLoading = false;
 		}
 	}
 
@@ -178,6 +226,7 @@ class EntityStore {
 		this.classificationRelations = [];
 		this.classificationCategory = '';
 		this.error = null;
+		this.callChainError = null;
 		this.callPathError = null;
 	}
 

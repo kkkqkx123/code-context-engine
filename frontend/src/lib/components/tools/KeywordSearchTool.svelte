@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -17,13 +17,13 @@
 	let epochText = $state('');
 	let result = $state<KeywordSearchResult | null>(null);
 	let loading = $state(false);
-	let error = $state('');
+	let error = $state<AppError | null>(null);
 
 	async function handleSearch() {
 		const q = query.trim();
 		if (!q) return;
 		loading = true;
-		error = '';
+		error = null;
 		result = null;
 		const trimmedEpoch = epochText.trim();
 		const epoch = trimmedEpoch === '' ? null : Number(trimmedEpoch);
@@ -43,7 +43,7 @@
 				epoch,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? t('tools.keywordFailed');
+			error = toAppError(e, t('tools.keywordFailed'));
 		} finally {
 			loading = false;
 		}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import SplitPane from '$lib/components/ui/SplitPane.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -27,7 +27,7 @@
 		diagnostics: Diagnostic[];
 	} | null = $state(null);
 	let loading = $state(false);
-	let error: string | null = $state(null);
+	let error = $state<AppError | null>(null);
 
 	async function handleDiagnose() {
 		if (!code.trim()) return;
@@ -43,7 +43,7 @@
 				file_name: fileName || undefined,
 			});
 		} catch (err) {
-			error = errorMessage(err);
+			error = toAppError(err, t('tools.diagnoseFailed'));
 		} finally {
 			loading = false;
 		}

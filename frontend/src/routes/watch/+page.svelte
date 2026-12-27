@@ -49,12 +49,15 @@
 
 		{#if watchStore.error}
 			<ErrorBanner
-				message={watchStore.error}
+				message={watchStore.error.message}
+				code={watchStore.error.code}
+				hint={watchStore.error.hint}
+				onRetry={() => watchStore.loadStatus()}
 				onDismiss={() => (watchStore.error = null)}
 			/>
 		{/if}
 
-		{#if watchStore.error && watchStore.error.includes('gateway-supplied')}
+		{#if watchStore.error?.message.includes('gateway-supplied')}
 			<div class="gateway-hint surface">
 				<span>{t('watch.gatewayHint')}</span>
 			</div>

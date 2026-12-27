@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import SplitPane from '$lib/components/ui/SplitPane.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -16,7 +16,7 @@
 	let includeGroups = $state(false);
 	let result: CompressResult | null = $state(null);
 	let loading = $state(false);
-	let error: string | null = $state(null);
+	let error = $state<AppError | null>(null);
 
 	async function handleCompress() {
 		if (!filePath.trim()) return;
@@ -32,7 +32,7 @@
 				include_groups: includeGroups || undefined,
 			});
 		} catch (err) {
-			error = errorMessage(err);
+			error = toAppError(err, t('tools.compressFailed'));
 		} finally {
 			loading = false;
 		}

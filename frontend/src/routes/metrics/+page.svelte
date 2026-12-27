@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { Tone } from '$lib/utils/tone';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
@@ -29,7 +29,7 @@
 	let scopeProject = $state(true);
 	let historyRows = $state<AggregatedMetric[]>([]);
 	let historyLoading = $state(false);
-	let historyError = $state<string | null>(null);
+	let historyError = $state<AppError | null>(null);
 	let historyLoaded = $state(false);
 
 	async function loadHistory() {
@@ -44,7 +44,7 @@
 			});
 			historyLoaded = true;
 		} catch (e) {
-			historyError = errorMessage(e) ?? t('metrics.historyFailed');
+			historyError = toAppError(e, t('metrics.historyFailed'));
 		} finally {
 			historyLoading = false;
 		}
@@ -73,7 +73,7 @@
 	// ─── Prometheus export state ─────────────────────────────────
 	let prometheusText = $state<string | null>(null);
 	let prometheusLoading = $state(false);
-	let prometheusError = $state<string | null>(null);
+	let prometheusError = $state<AppError | null>(null);
 
 	async function loadPrometheus() {
 		prometheusLoading = true;
@@ -81,7 +81,7 @@
 		try {
 			prometheusText = await metricsApi.getPrometheusMetrics();
 		} catch (e) {
-			prometheusError = errorMessage(e) ?? t('metrics.prometheusFailed');
+			prometheusError = toAppError(e, t('metrics.prometheusFailed'));
 		} finally {
 			prometheusLoading = false;
 		}
@@ -103,7 +103,7 @@
 	let cleanupConfirmOpen = $state(false);
 	let cleanupBusy = $state(false);
 	let cleanupMessage = $state<string | null>(null);
-	let cleanupError = $state<string | null>(null);
+	let cleanupError = $state<AppError | null>(null);
 
 	async function runCleanup() {
 		cleanupBusy = true;
@@ -121,7 +121,7 @@
 			historyLoaded = false;
 			historyRows = [];
 		} catch (e) {
-			cleanupError = errorMessage(e) ?? t('metrics.cleanupFailed');
+			cleanupError = toAppError(e, t('metrics.cleanupFailed'));
 		} finally {
 			cleanupBusy = false;
 		}
@@ -184,7 +184,11 @@
 			</div>
 
 			{#if historyError}
-				<InlineError message={historyError} />
+				<InlineError
+					message={historyError.message}
+					code={historyError.code}
+					hint={historyError.hint}
+				/>
 			{:else}
 				<ListShell
 					loading={historyLoading}
@@ -261,7 +265,11 @@
 				{/if}
 			</div>
 			{#if prometheusError}
-				<InlineError message={prometheusError} />
+				<InlineError
+					message={prometheusError.message}
+					code={prometheusError.code}
+					hint={prometheusError.hint}
+				/>
 			{:else if prometheusText}
 				<pre class="prom-output">{prometheusText}</pre>
 			{:else}
@@ -299,7 +307,11 @@
 				<Notice variant="info" message={cleanupMessage} />
 			{/if}
 			{#if cleanupError}
-				<InlineError message={cleanupError} />
+				<InlineError
+					message={cleanupError.message}
+					code={cleanupError.code}
+					hint={cleanupError.hint}
+				/>
 			{/if}
 		</Card>
 </PageShell>

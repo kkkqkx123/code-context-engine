@@ -9,6 +9,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
+	import type { AppError } from '$lib/utils/errors';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -23,7 +24,7 @@
 		basicLoaded?: boolean;
 		basicLoading?: boolean;
 		basicSaving?: boolean;
-		basicError?: string | null;
+		basicError?: AppError | null;
 		basicResult?: string | null;
 		onSave: () => void;
 	}
@@ -99,7 +100,11 @@
 		</div>
 
 		{#if basicError}
-			<InlineError message={basicError} />
+			<InlineError
+				message={basicError.message}
+				code={basicError.code}
+				hint={basicError.hint}
+			/>
 		{/if}
 		{#if basicResult}
 			<div class="reload-result">

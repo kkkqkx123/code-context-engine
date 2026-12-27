@@ -1,274 +1,57 @@
-# Toast Notification System - Quick Reference
+# Toast 通知系统速查
 
-## Overview
+## 概述
 
-The toast notification system provides user feedback for actions across the application. Toasts appear in the top-right corner on desktop and bottom-center on mobile.
+Toast 用于展示操作回执与轻量提醒，桌面端出现在右上角，移动端出现在底部居中。页面级错误应使用 `ErrorBanner`，表单与工具行内错误应使用 `InlineError`，不要用 Toast 代替持久错误状态。
 
----
-
-## Import
+## 引入
 
 ```typescript
-import { toastActions } from '$lib/stores/toast';
+import { toastStore } from '$lib/stores/toast.svelte';
 ```
 
----
+## API
 
-## API Methods
-
-### Basic Usage
+### 通用方法
 
 ```typescript
-// Show a toast with default settings (info type, 5s duration)
-toastActions.show('Message here');
-
-// Show with specific type
-toastActions.show('Saved successfully', 'success');
-toastActions.show('Error occurred', 'error');
-toastActions.show('Warning message', 'warning');
-toastActions.show('Information', 'info');
-
-// Custom duration (in milliseconds)
-toastActions.show('Brief message', 'info', 2000);
+toastStore.show('Message here');
+toastStore.show('Saved successfully', 'success');
+toastStore.show('Error occurred', 'error');
+toastStore.show('Warning message', 'warning');
+toastStore.show('Information', 'info');
+toastStore.show('Brief message', 'info', 2000);
 ```
 
-### Convenience Methods
+### 便捷方法
 
 ```typescript
-// Success toast (green border)
-toastActions.success('Operation completed');
-
-// Error toast (red border, 10s default)
-toastActions.error('Failed to save changes');
-
-// Warning toast (yellow border)
-toastActions.warning('Please review your input');
-
-// Info toast (blue border)
-toastActions.info('Processing your request');
+toastStore.success('Operation completed');
+toastStore.error('Failed to save changes');
+toastStore.warning('Please review your input');
+toastStore.info('Processing your request');
 ```
 
-### Manual Dismissal
+`duration` 为 `0` 时不会自动关闭；默认 `success/warning/info` 为 5 秒，`error` 为 10 秒。
+
+### 手动关闭
 
 ```typescript
-// Dismiss a specific toast by ID
-const id = 'toast-123';
-toastActions.dismiss(id);
+toastStore.dismiss('toast-123');
 ```
 
----
+## 行为约束
 
-## Toast Types & Styling
+- 同时最多保留 5 条 Toast，超出时移除最早的一条。
+- 手动关闭会清理对应定时器。
+- 存在错误 Toast 时，容器切换为 `aria-live="assertive"`，其余情况为 `polite`。
+- 错误文案应使用 `errorMessage(error, fallback)` 生成，保留后端返回的具体信息。
 
-| Type      | Color            | Default Duration | Use Case               |
-| --------- | ---------------- | ---------------- | ---------------------- |
-| `success` | Green (#00c853)  | 5s               | Successful operations  |
-| `error`   | Red (#ff3d00)    | 10s              | Errors and failures    |
-| `warning` | Yellow (#ffd600) | 5s               | Warnings and cautions  |
-| `info`    | Blue (#2196f3)   | 5s               | Informational messages |
+## 类型与默认时长
 
----
-
-## Examples by Module
-
-### Storage Module
-
-```typescript
-// After clearing storage
-try {
-	await storageActions.clearSelected();
-	toastActions.success('Storage cleared successfully');
-} catch (error) {
-	toastActions.error('Failed to clear storage');
-}
-```
-
-### Watch Module
-
-```typescript
-// When starting watch
-async function handleStartWatch() {
-	try {
-		await watchActions.startWatch(path, extensions, debounce);
-		toastActions.success('File watcher started');
-	} catch (error) {
-		toastActions.error(error.message);
-	}
-}
-
-// When stopping watch
-async function handleStopWatch() {
-	try {
-		await watchActions.stopWatch();
-		toastActions.success('File watcher stopped');
-	} catch (error) {
-		toastActions.error('Failed to stop watcher');
-	}
-}
-```
-
-### Tools Module
-
-```typescript
-// Code compression
-async function handleCompress() {
-	compressLoading = true;
-	try {
-		compressResult = await toolsApi.compress({ code, language });
-		toastActions.success(
-			`Code compressed: ${compressResult.reduction_percentage.toFixed(1)}% reduction`,
-		);
-	} catch (error) {
-		toastActions.error('Compression failed');
-	} finally {
-		compressLoading = false;
-	}
-}
-```
-
----
-
-## Best Practices
-
-### ✅ Do
-
-1. **Use appropriate types:**
-
-   ```typescript
-   // Good
-   toastActions.success('File uploaded');
-   toastActions.error('Upload failed');
-   ```
-
-2. **Keep messages concise:**
-
-   ```typescript
-   // Good
-   toastActions.success('Saved');
-
-   // Too verbose
-   toastActions.success(
-   	'Your changes have been successfully saved to the database',
-   );
-   ```
-
-3. **Provide context for errors:**
-
-   ```typescript
-   // Good
-   toastActions.error(`Failed to connect: ${error.message}`);
-   ```
-
-4. **Use longer durations for important messages:**
-   ```typescript
-   toastActions.warning('This action cannot be undone', 8000);
-   ```
-
-### ❌ Don't
-
-1. **Don't show toasts for every minor action:**
-
-   ```typescript
-   // Bad - too noisy
-   on:click={() => toastActions.info('Button clicked')}
-   ```
-
-2. **Don't use error toasts for validation:**
-
-   ```typescript
-   // Bad - use inline form validation instead
-   if (!email) toastActions.error('Email is required');
-
-   // Good - show error next to input field
-   ```
-
-3. **Don't stack too many toasts:**
-   - Limit to 2-3 concurrent toasts maximum
-   - Consider grouping related messages
-
----
-
-## Accessibility
-
-The toast system is fully accessible:
-
-- ✅ `aria-live="polite"` region announces toasts to screen readers
-- ✅ `role="alert"` on individual toasts
-- ✅ Keyboard accessible dismiss buttons
-- ✅ Touch-friendly 44px minimum touch targets
-- ✅ High contrast colors meet WCAG AA standards
-
----
-
-## Responsive Behavior
-
-### Desktop (>768px)
-
-- Position: Top-right corner
-- Animation: Slide in from right
-- Max width: 400px
-
-### Mobile (≤768px)
-
-- Position: Bottom center
-- Animation: Slide up from bottom
-- Width: Full width with 1rem margins
-
----
-
-## Customization
-
-To customize toast behavior, edit:
-
-- Store: `src/lib/stores/toast.ts`
-- Component: `src/lib/components/ui/ToastContainer.svelte`
-- Styles: Within ToastContainer.svelte `<style>` block
-
----
-
-## Troubleshooting
-
-### Toasts not appearing?
-
-1. Check that `<ToastContainer />` is in `+layout.svelte`
-2. Verify import path: `'$lib/stores/toast'`
-3. Check browser console for errors
-
-### Toasts not dismissing automatically?
-
-- Ensure `duration` parameter is > 0
-- Default duration is 5000ms (5 seconds)
-- Error toasts default to 10000ms (10 seconds)
-
-### Multiple toasts stacking?
-
-- This is normal behavior
-- Maximum visible toasts controlled by CSS z-index
-- Old toasts auto-dismiss based on duration
-
----
-
-## Future Enhancements
-
-Potential improvements for future iterations:
-
-1. **Toast queue management:**
-   - Limit maximum concurrent toasts
-   - Queue excess toasts
-
-2. **Action buttons:**
-   - Add undo/redo actions to toasts
-   - Link toasts to relevant pages
-
-3. **Persistent toasts:**
-   - Option for manual dismiss only
-   - Important announcements
-
-4. **Toast positioning options:**
-   - Allow custom positions per toast
-   - Center alignment option
-
----
-
-**Last Updated:** 2026-05-02  
-**Version:** 1.0.0
+| 类型 | 默认时长 | 使用场景 |
+| --- | --- | --- |
+| `success` | 5 秒 | 操作成功回执 |
+| `error` | 10 秒 | 操作失败提示 |
+| `warning` | 5 秒 | 提醒与注意事项 |
+| `info` | 5 秒 | 一般信息 |

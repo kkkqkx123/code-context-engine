@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -18,13 +18,13 @@
 	let includeEntityInfo: boolean | null = $state(null);
 	let result = $state<FindReferencesResult | null>(null);
 	let loading = $state(false);
-	let error = $state('');
+	let error = $state<AppError | null>(null);
 
 	async function handleFind() {
 		const path = filePath.trim();
 		if (!path) return;
 		loading = true;
-		error = '';
+		error = null;
 		result = null;
 		try {
 			result = await toolsApi.findReferences({
@@ -38,7 +38,7 @@
 				include_entity_info: includeEntityInfo,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? t('tools.referencesFailed');
+			error = toAppError(e, t('tools.referencesFailed'));
 		} finally {
 			loading = false;
 		}

@@ -37,6 +37,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { GraphDirection, GraphModuleResponse } from '$lib/api/graph';
 	import type { SymbolCandidate } from '$lib/api/client';
+	import { createAppError } from '$lib/utils/errors';
 	import {
 		buildServerFilter,
 		clampOverviewLimit,
@@ -416,7 +417,10 @@
 	async function runModule() {
 		const file = impactFile.trim();
 		if (!file) {
-			moduleQuery.error = 'Enter a file path to query module relations.';
+			moduleQuery.error = createAppError(
+				'INVALID_INPUT',
+				t('graph.moduleFileRequired'),
+			);
 			return;
 		}
 		await moduleQuery.run(() => graphStore.loadModule(file));
@@ -570,7 +574,11 @@
 		{/if}
 
 		{#if store.error}
-			<ErrorBanner message={store.error.message} code={store.error.code} />
+			<ErrorBanner
+				message={store.error.message}
+				code={store.error.code}
+				hint={store.error.hint}
+			/>
 			{#if candidates.length > 0}
 				<SymbolCandidatePanel {candidates} onPick={useCandidate} />
 			{/if}

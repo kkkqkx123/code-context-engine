@@ -38,6 +38,7 @@
 	let inputId = $derived(
 		id || `input-${Math.random().toString(36).slice(2, 11)}`,
 	);
+	let errorId = $derived(`${inputId}-error`);
 
 	export function focus() {
 		inputEl?.focus();
@@ -61,6 +62,8 @@
 			class="select"
 			{placeholder}
 			bind:value
+			aria-invalid={error ? 'true' : undefined}
+			aria-describedby={error ? errorId : undefined}
 			{...rest}
 		>
 			{#each options as opt (opt.value)}
@@ -74,6 +77,8 @@
 			class="textarea"
 			{placeholder}
 			bind:value
+			aria-invalid={error ? 'true' : undefined}
+			aria-describedby={error ? errorId : undefined}
 			{...rest}></textarea>
 	{:else}
 		<input
@@ -83,12 +88,14 @@
 			{type}
 			{placeholder}
 			bind:value
+			aria-invalid={error ? 'true' : undefined}
+			aria-describedby={error ? errorId : undefined}
 			{...rest}
 		/>
 	{/if}
 
 	{#if error}
-		<p class="error-message">{error}</p>
+		<p class="error-message" id={errorId} role="alert">{error}</p>
 	{/if}
 </div>
 

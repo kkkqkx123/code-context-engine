@@ -8,6 +8,7 @@
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import ListShell from '$lib/components/ui/ListShell.svelte';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 
 	let entries = $state<LogEntry[]>([]);
 	let total = $state(0);
@@ -19,7 +20,7 @@
 	let page = $state(1);
 	let pageSize = $state(100);
 	let loading = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state<AppError | null>(null);
 
 	async function search() {
 		loading = true;
@@ -37,7 +38,7 @@
 			entries = res.entries;
 			total = res.total;
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = toAppError(e, t('logs.loadFailed'));
 		} finally {
 			loading = false;
 		}
@@ -147,7 +148,11 @@
 		</label>
 	</div>
 	{#if error}
-		<InlineError message={error} />
+		<InlineError
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+		/>
 	{/if}
 	<Toolbar>
 		<span class="list-count">{t('logs.total', { total })}</span>

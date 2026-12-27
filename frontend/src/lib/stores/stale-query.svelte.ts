@@ -5,20 +5,22 @@
  * relations) repeats the same pattern: fire a request, record the
  * relation_epoch from the response, derive a `stale` flag when the watch
  * service reports a newer epoch, and discard nothing on race — the latest
- * resolved response wins because each panel owns exactly one query slot.
+ * issued request wins because each panel owns exactly one query slot.
  * This class centralizes that state machine so panels only supply the
  * loader function.
  */
 import type { GraphActionResult } from '$lib/stores/graph.svelte';
+import { toAppError, type AppError } from '$lib/utils/errors';
 
 export class StaleQuery<T extends { relation_epoch: number }> {
 	data = $state<T | null>(null);
 	loading = $state(false);
-	error = $state<string | null>(null);
+	error = $state<AppError | null>(null);
 	/** Relation epoch the current data was built from (0 = never loaded). */
 	epoch = $state(0);
 
 	#watchEpoch: () => number | null;
+	#seq = 0;
 
 	constructor(watchEpoch: () => number | null) {
 		this.#watchEpoch = watchEpoch;
@@ -31,32 +33,39 @@ export class StaleQuery<T extends { relation_epoch: number }> {
 	}
 
 	/**
-	 * Run one graph action and record its result. Concurrent calls are
-	 * ignored while a request is in flight, matching the previous
-	 * per-panel guards. Returns whether the query succeeded.
+	 * Run one graph action and record its result. A newer call supersedes an
+	 * older in-flight one; the latest issued request owns the state slot.
+	 * Returns whether the query succeeded.
 	 */
 	async run(load: () => Promise<GraphActionResult<T>>): Promise<boolean> {
-		if (this.loading) return false;
+		const seq = ++this.#seq;
 		this.loading = true;
 		this.error = null;
 		try {
 			const result = await load();
+			if (seq !== this.#seq) return false;
 			if (result.ok) {
 				this.data = result.value;
 				this.epoch = result.value.relation_epoch;
 			} else {
-				this.error = result.error.message;
+				this.error = result.error;
 			}
 			return result.ok;
+		} catch (error) {
+			if (seq !== this.#seq) return false;
+			this.error = toAppError(error);
+			return false;
 		} finally {
-			this.loading = false;
+			if (seq === this.#seq) this.loading = false;
 		}
 	}
 
 	/** Clear the result (used when the answer's subject changes). */
 	reset(): void {
+		this.#seq += 1;
 		this.data = null;
 		this.error = null;
 		this.epoch = 0;
+		this.loading = false;
 	}
 }

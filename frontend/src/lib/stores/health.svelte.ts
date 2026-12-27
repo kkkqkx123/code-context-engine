@@ -3,8 +3,9 @@
  * Rune-based replacement of the previous `writable<HealthState>` + `healthActions`
  * object. State is `$state` fields; actions are methods on the same instance.
  */
-import { errorMessage } from '../utils/errors';
+import { toAppError, type AppError } from '../utils/errors';
 import { healthApi } from '../api/health';
+import { t } from '$lib/i18n/locale.svelte';
 import type {
 	HealthStatus,
 	QdrantHealthStatus,
@@ -21,14 +22,17 @@ export interface HealthState {
 	retryQueue: RetryQueueStatus | null;
 	lastUpdated: Date | null;
 	isLoading: boolean;
-	error: string | null;
+	error: AppError | null;
 }
+
+type HealthKey = 'unified' | 'qdrant' | 'embedding' | 'bm25' | 'retryQueue';
 
 let refreshInterval: ReturnType<typeof setInterval> | null = null;
 
 class HealthStore {
 	/** Extra page-level refreshes that reuse the single health beat. */
 	#refreshListeners = new Set<() => void>();
+	#errors = $state<Partial<Record<HealthKey, AppError | null>>>({});
 	unified = $state<HealthStatus | null>(null);
 	qdrant = $state<QdrantHealthStatus | null>(null);
 	embedding = $state<EmbeddingHealthStatus | null>(null);
@@ -36,56 +40,86 @@ class HealthStore {
 	retryQueue = $state<RetryQueueStatus | null>(null);
 	lastUpdated = $state<Date | null>(null);
 	isLoading = $state(false);
-	error = $state<string | null>(null);
+
+	/** First active failure across the health probes. */
+	get error(): AppError | null {
+		return (
+			Object.values(this.#errors).find(
+				(value): value is AppError => value != null,
+			) ?? null
+		);
+	}
+
+	#setError(key: HealthKey, error: unknown) {
+		this.#errors[key] = toAppError(error, t('health.loadFailed'));
+	}
+
+	#clearError(key: HealthKey) {
+		this.#errors[key] = null;
+	}
+
+	clearError() {
+		for (const key of Object.keys(this.#errors) as HealthKey[]) {
+			this.#errors[key] = null;
+		}
+	}
 
 	/** Load unified health status and retry queue status */
 	async loadAll() {
+		if (this.isLoading) return;
 		this.isLoading = true;
-		this.error = null;
 
 		try {
-			const [unified, retryQueue] = await Promise.all([
+			const [unifiedResult, retryResult] = await Promise.allSettled([
 				healthApi.getHealth(),
-				healthApi.getRetryQueueStatus().catch(() => null),
+				healthApi.getRetryQueueStatus(),
 			]);
 
-			this.unified = unified;
-			this.retryQueue = retryQueue;
-			this.lastUpdated = new Date();
+			if (unifiedResult.status === 'fulfilled') {
+				this.unified = unifiedResult.value;
+				this.#clearError('unified');
+				this.lastUpdated = new Date();
+			} else {
+				this.#setError('unified', unifiedResult.reason);
+			}
+			if (retryResult.status === 'fulfilled') {
+				this.retryQueue = retryResult.value;
+				this.#clearError('retryQueue');
+			} else {
+				this.#setError('retryQueue', retryResult.reason);
+			}
+		} finally {
 			this.isLoading = false;
-		} catch (error) {
-			this.isLoading = false;
-			this.error = errorMessage(error);
 		}
 	}
 
 	/** Load Qdrant detailed diagnostics */
 	async loadQdrantHealth() {
 		try {
-			const qdrant = await healthApi.getQdrantHealth();
-			this.qdrant = qdrant;
+			this.qdrant = await healthApi.getQdrantHealth();
+			this.#clearError('qdrant');
 		} catch (error) {
-			this.error = errorMessage(error);
+			this.#setError('qdrant', error);
 		}
 	}
 
 	/** Load Embedding service health */
 	async loadEmbeddingHealth() {
 		try {
-			const embedding = await healthApi.getEmbeddingHealth();
-			this.embedding = embedding;
+			this.embedding = await healthApi.getEmbeddingHealth();
+			this.#clearError('embedding');
 		} catch (error) {
-			this.error = errorMessage(error);
+			this.#setError('embedding', error);
 		}
 	}
 
 	/** Load BM25 health */
 	async loadBm25Health() {
 		try {
-			const bm25 = await healthApi.getBm25Health();
-			this.bm25 = bm25;
+			this.bm25 = await healthApi.getBm25Health();
+			this.#clearError('bm25');
 		} catch (error) {
-			this.error = errorMessage(error);
+			this.#setError('bm25', error);
 		}
 	}
 
@@ -93,11 +127,11 @@ class HealthStore {
 	async processRetryQueue() {
 		try {
 			const result = await healthApi.processRetryQueue();
-			// Refresh status after processing
+			this.#clearError('retryQueue');
 			await this.loadAll();
 			return result;
 		} catch (error) {
-			this.error = errorMessage(error);
+			this.#setError('retryQueue', error);
 			return null;
 		}
 	}
@@ -106,11 +140,11 @@ class HealthStore {
 	async clearRetryQueue() {
 		try {
 			const result = await healthApi.clearRetryQueue();
-			// Refresh status after clearing
+			this.#clearError('retryQueue');
 			await this.loadAll();
 			return result;
 		} catch (error) {
-			this.error = errorMessage(error);
+			this.#setError('retryQueue', error);
 			return null;
 		}
 	}

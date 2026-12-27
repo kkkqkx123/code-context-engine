@@ -35,7 +35,11 @@
 	} from '$lib/api';
 	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
 	import { authStore } from '$lib/stores/auth.svelte';
-	import { errorMessage } from '$lib/utils/errors';
+	import {
+		createAppError,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 	import { parseList } from '$lib/utils/text';
 
 	// Scope-based navigation: global state is read-only, project state is editable.
@@ -46,12 +50,12 @@
 	let validateResult = $state<ConfigValidateResponse | null>(null);
 	let loading = $state(false);
 	let validating = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state<AppError | null>(null);
 
 	// ─── Project basic metadata (SQLite-backed, via PUT /api/project/{id}) ──
 	let basicLoaded = $state(false);
 	let basicLoading = $state(false);
-	let basicError = $state<string | null>(null);
+	let basicError = $state<AppError | null>(null);
 	let basicResult = $state<string | null>(null);
 	let basicSaving = $state(false);
 	let rootPath = $state('');
@@ -65,7 +69,7 @@
 	let runtimeText = $state('');
 	let runtimeLoaded = $state(false);
 	let runtimeLoading = $state(false);
-	let runtimeError = $state<string | null>(null);
+	let runtimeError = $state<AppError | null>(null);
 	let runtimeResult = $state<ProjectConfigUpdateResponse | null>(null);
 	let runtimeSaving = $state(false);
 	let runtimeVersion = $state<number | null>(null);
@@ -81,9 +85,9 @@
 	let llmOverview = $state<ProjectLlmOverviewResponse | null>(null);
 	let llmLoaded = $state(false);
 	let llmLoading = $state(false);
-	let llmLoadError = $state<string | null>(null);
+	let llmLoadError = $state<AppError | null>(null);
 	let llmSaving = $state(false);
-	let llmSaveError = $state<string | null>(null);
+	let llmSaveError = $state<AppError | null>(null);
 	let llmSaveResult = $state<ProjectLlmUpdateResponse | null>(null);
 	let llmDefaultChat = $state('');
 	let llmDefaultRerank = $state('');
@@ -95,17 +99,19 @@
 	let llmChatMaxInputTokens = $state('');
 	let llmTesting = $state(false);
 	let llmTestResult = $state<LlmTestResponse | null>(null);
-	let llmTestError = $state<string | null>(null);
+	let llmTestError = $state<AppError | null>(null);
 	let reindexBusy = $state(false);
 	let reindexMessage = $state<string | null>(null);
 
-	async function loadInfo() {
+	async function loadInfo(): Promise<boolean> {
 		loading = true;
 		error = null;
 		try {
 			configInfo = await configApi.getInfo();
+			return true;
 		} catch (e) {
-			error = errorMessage(e);
+			error = toAppError(e);
+			return false;
 		} finally {
 			loading = false;
 		}
@@ -139,7 +145,7 @@
 			basicLoaded = true;
 			basicResult = null;
 		} catch (e) {
-			basicError = errorMessage(e);
+			basicError = toAppError(e);
 		} finally {
 			basicLoading = false;
 		}
@@ -157,7 +163,7 @@
 			runtimeLoaded = true;
 			runtimeResult = null;
 		} catch (e) {
-			runtimeError = errorMessage(e);
+			runtimeError = toAppError(e);
 		} finally {
 			runtimeLoading = false;
 		}
@@ -195,7 +201,7 @@
 			llmTestResult = null;
 			llmTestError = null;
 		} catch (e) {
-			llmLoadError = errorMessage(e);
+			llmLoadError = toAppError(e);
 		} finally {
 			llmLoading = false;
 		}
@@ -215,7 +221,7 @@
 		const trimmedRerank = llmDefaultRerank.trim();
 		const maxCandidates = parseOptionalNumber(llmRerankMaxCandidates);
 		if (llmRerankMaxCandidates.trim() && maxCandidates === undefined) {
-			llmSaveError = t('config.numRerank');
+			llmSaveError = createAppError('INVALID_INPUT', t('config.numRerank'));
 			return;
 		}
 		const temperature = llmChatTemperature.trim()
@@ -228,19 +234,19 @@
 			llmChatTemperature.trim() &&
 			(temperature === undefined || !Number.isFinite(temperature))
 		) {
-			llmSaveError = t('config.numTemp');
+			llmSaveError = createAppError('INVALID_INPUT', t('config.numTemp'));
 			return;
 		}
 		if (llmChatMaxTokens.trim() && maxTokens === undefined) {
-			llmSaveError = t('config.numTokens');
+			llmSaveError = createAppError('INVALID_INPUT', t('config.numTokens'));
 			return;
 		}
 		if (llmChatTopP.trim() && (topP === undefined || !Number.isFinite(topP))) {
-			llmSaveError = t('config.numTopP');
+			llmSaveError = createAppError('INVALID_INPUT', t('config.numTopP'));
 			return;
 		}
 		if (llmChatMaxInputTokens.trim() && maxInputTokens === undefined) {
-			llmSaveError = t('config.numInput');
+			llmSaveError = createAppError('INVALID_INPUT', t('config.numInput'));
 			return;
 		}
 		const chatModelParams =
@@ -275,7 +281,7 @@
 			void loadLlmOverview();
 			void loadValidate();
 		} catch (e) {
-			llmSaveError = errorMessage(e);
+			llmSaveError = toAppError(e);
 		} finally {
 			llmSaving = false;
 		}
@@ -294,7 +300,7 @@
 				},
 			);
 		} catch (e) {
-			llmTestError = errorMessage(e);
+			llmTestError = toAppError(e);
 		} finally {
 			llmTesting = false;
 		}
@@ -311,7 +317,7 @@
 				response.message ??
 				t('config.clearFinished', { success: response.success });
 		} catch (e) {
-			reindexMessage = errorMessage(e);
+			reindexMessage = toAppError(e).message;
 		} finally {
 			reindexBusy = false;
 		}
@@ -328,7 +334,7 @@
 				id: response.project_id ?? projectStore.currentProjectId ?? '',
 			});
 		} catch (e) {
-			reindexMessage = errorMessage(e);
+			reindexMessage = toAppError(e).message;
 		} finally {
 			reindexBusy = false;
 		}
@@ -338,7 +344,10 @@
 		basicError = null;
 		basicResult = null;
 		if (!basicName.trim()) {
-			basicError = 'Project name is required';
+			basicError = createAppError(
+				'INVALID_INPUT',
+				t('config.nameRequired'),
+			);
 			return;
 		}
 		basicSaving = true;
@@ -350,9 +359,9 @@
 				respect_gitignore: basicRespectGitignore,
 				ignore_patterns: parseList(basicIgnorePatterns),
 			});
-			basicResult = 'Project metadata saved';
+			basicResult = t('config.metadataSaved');
 		} catch (e) {
-			basicError = errorMessage(e);
+			basicError = toAppError(e);
 		} finally {
 			basicSaving = false;
 		}
@@ -366,7 +375,10 @@
 		try {
 			parsed = JSON.parse(runtimeText);
 		} catch {
-			runtimeError = 'Invalid JSON: fix syntax errors before saving';
+			runtimeError = createAppError(
+				'INVALID_INPUT',
+				t('config.jsonInvalid'),
+			);
 			return;
 		}
 
@@ -381,7 +393,7 @@
 			void loadProjectRuntimeVersion();
 			void loadValidate();
 		} catch (e) {
-			runtimeError = errorMessage(e);
+			runtimeError = toAppError(e);
 		} finally {
 			runtimeSaving = false;
 		}
@@ -413,7 +425,7 @@
 			void loadProjectRuntime();
 			void loadLlmOverview();
 		} catch (e) {
-			runtimeError = errorMessage(e);
+			runtimeError = toAppError(e);
 		} finally {
 			reloading = false;
 		}
@@ -422,17 +434,22 @@
 	async function saveAccessToken() {
 		tokenMessage = null;
 		tokenSaving = true;
+		const previous = authStore.token;
 		try {
 			authStore.setApiToken(tokenDraft);
 			tokenDraft = authStore.token;
-			await loadInfo();
+			const ok = await loadInfo();
+			if (!ok) {
+				authStore.setApiToken(previous);
+				tokenDraft = previous;
+				tokenMessage = t('config.tokenRejected', {
+					message: error?.message ?? t('common.requestFailed'),
+				});
+				return;
+			}
 			tokenMessage = authStore.token
 				? t('config.tokenSaved')
 				: t('config.tokenCleared');
-		} catch (e) {
-			tokenMessage = t('config.tokenRejected', {
-				message: errorMessage(e) ?? '',
-			});
 		} finally {
 			tokenSaving = false;
 		}
@@ -469,7 +486,13 @@
 		<PageHeader title={t('config.title')} subtitle={t('config.subtitle')} />
 
 		{#if error}
-			<ErrorBanner message={error} onDismiss={() => (error = null)} />
+			<ErrorBanner
+				message={error.message}
+				code={error.code}
+				hint={error.hint}
+				onRetry={() => void loadInfo()}
+				onDismiss={() => (error = null)}
+			/>
 		{/if}
 
 		<Tabs

@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import {
+		createAppError,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import { indexApi, type ParseResult } from '$lib/api/index';
 	import Card from '../ui/Card.svelte';
@@ -12,11 +16,14 @@
 	let filePath = $state('');
 	let isLoading = $state(false);
 	let parseResult = $state<ParseResult | null>(null);
-	let error = $state<string | null>(null);
+	let error = $state<AppError | null>(null);
 
 	async function handleParse() {
 		if (!filePath) {
-			error = 'File path is required';
+			error = createAppError(
+				'INVALID_INPUT',
+				t('index.filePathRequired'),
+			);
 			return;
 		}
 
@@ -28,7 +35,7 @@
 			const result = await indexApi.parseFile(filePath);
 			parseResult = result;
 		} catch (err) {
-			error = errorMessage(err) || t('index.parseFailed');
+			error = toAppError(err, t('index.parseFailed'));
 		} finally {
 			isLoading = false;
 		}
@@ -73,7 +80,11 @@
 	</div>
 
 	{#if error}
-		<InlineError message={error} />
+		<InlineError
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+		/>
 	{/if}
 
 	{#if parseResult}

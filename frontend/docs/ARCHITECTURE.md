@@ -667,79 +667,35 @@ Heavy components are lazy-loaded using dynamic imports to reduce initial bundle 
 
 ## Error Handling Architecture
 
-### Centralized Error Management
+错误处理分为四层，所有页面级失败都收敛到同一套结构化错误模型，避免在不同组件里把错误重新压扁成字符串。
 
-#### 1. API Error Handling
+### 1. 传输层
 
-```typescript
-// src/lib/api/client.ts
-async function handleResponse(response: Response) {
-	if (!response.ok) {
-		const error = await response.json().catch(() => ({}));
-		throw new ApiError({
-			status: response.status,
-			message: error.message || response.statusText,
-			code: error.code,
-		});
-	}
-	return response.json();
-}
-```
+- `src/lib/api/error.ts` 提供共享的 `ApiError`、`callWithError`、`fetchWithTimeout` 与响应错误解析；真实客户端和预览客户端复用同一份实现。
+- `ApiError` 保留 HTTP 状态、后端错误码、原始错误体，并直接暴露 `details`、`hint`、`field`。`details` 按后端契约作为原生 JSON 解析，`AMBIGUOUS_SYMBOL` 候选从数组读取。
+- 请求默认带超时（`REQUEST_TIMEOUT_MS`），超时与网络失败分别归类为 `REQUEST_TIMEOUT` 和 `NETWORK`；取消请求归类为 `REQUEST_ABORTED`。
+- 除 Prometheus 文本导出等非 JSON 例外外，所有接口都经 `call()` 统一解包，失败时抛出 `ApiError`，不再丢弃后端消息和错误码。
+- 准入令牌由 `src/lib/api/auth.ts` 统一附加，避免裸 `fetch` 漏带鉴权头。
 
-#### 2. Component Error Boundaries
+### 2. 归一化层
 
-```svelte
-<script lang="ts">
-	import { onError } from 'svelte';
+- `src/lib/utils/errors.ts` 定义唯一的 UI 错误结构 `AppError`，包含 `code`、`message`、`candidates`、`status`、`hint`、`field`、`details`、`retryable`。
+- `toAppError` 将任意异常转换为 `AppError`；`createAppError` 用于前端本地校验错误；`errorCodeOf` 优先后端错误码，缺失时按 HTTP 状态兜底；`errorMessage` 在消息缺失时使用调用方传入的本地化兜底文案，并对 401 追加本地化令牌提示。
+- 图模块的 `GraphError` 直接复用 `AppError`，不再维护第二套错误类型和解析逻辑。
 
-	let error: Error | null = null;
+### 3. 状态层
 
-	onError((e) => {
-		error = e;
-		toastActions.error('Failed to load component');
-	});
-</script>
+- 所有 Store 的错误字段统一为 `AppError | null`，不再出现字符串错误或静默 `console.error` 吞错。
+- 轮询型 Store 增加并发保护；并行子请求使用 `Promise.allSettled` 保留部分成功结果，只对失败部分给出错误。
+- 详情类请求使用序号守卫，后发请求覆盖先发结果，避免切换项目或筛选条件时旧响应写回。
+- 面板级 `StaleQuery` 保留结构化错误并支持最新请求胜出，不再丢弃并发点击。
 
-{#if error}
-	<div class="error-state">
-		<p>An error occurred</p>
-		<button on:click={retry}>Retry</button>
-	</div>
-{:else}
-	<slot />
-{/if}
-```
+### 4. 展示层
 
-#### 3. Toast Notification System
-
-```typescript
-// src/lib/stores/toast.ts
-export const toastActions = {
-	success(message: string) {
-		toasts.update((state) => [
-			...state,
-			{
-				id: generateId(),
-				message,
-				type: 'success',
-				duration: 5000,
-			},
-		]);
-	},
-
-	error(message: string) {
-		toasts.update((state) => [
-			...state,
-			{
-				id: generateId(),
-				message,
-				type: 'error',
-				duration: 10000,
-			},
-		]);
-	},
-};
-```
+- 页面级错误使用 `ErrorBanner`，行内与表单错误使用 `InlineError`，两者均支持展示 `code` 与 `hint`，并提供 `role="alert"` 供读屏播报。
+- 陈旧/警告信息使用 `Notice`；操作回执使用 `Toast`，错误 Toast 会提升为 assertive 播报，Store 对 Toast 去重、限流并清理定时器。
+- 表单输入通过 `aria-invalid` 和 `aria-describedby` 关联字段错误。
+- 路由级异常由 `src/routes/+error.svelte` 与 `src/hooks.client.ts` 兜底，避免未捕获渲染错误直接暴露内部信息。
 
 ---
 

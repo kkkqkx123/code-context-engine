@@ -194,6 +194,7 @@
 				<ErrorBanner
 					message={t('search.failed', { message: searchStore.error.message })}
 					code={searchStore.error.code}
+					hint={searchStore.error.hint}
 				/>
 				{#if searchStore.error.candidates.length > 0}
 					<SymbolCandidatePanel

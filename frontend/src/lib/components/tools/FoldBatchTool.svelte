@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -26,7 +26,7 @@
 	let globalMode = $state('');
 	let result = $state<BatchFoldResponse | null>(null);
 	let loading = $state(false);
-	let error = $state('');
+	let error = $state<AppError | null>(null);
 
 	function addItem() {
 		items = [
@@ -52,7 +52,7 @@
 			.filter((item) => item.text.trim());
 		if (payload.length === 0) return;
 		loading = true;
-		error = '';
+		error = null;
 		result = null;
 		try {
 			result = await toolsApi.foldBatch({
@@ -62,7 +62,7 @@
 				mode: globalMode.trim() || undefined,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? t('tools.foldBatchFailed');
+			error = toAppError(e, t('tools.foldBatchFailed'));
 		} finally {
 			loading = false;
 		}

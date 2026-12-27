@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import SplitPane from '$lib/components/ui/SplitPane.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -24,7 +24,7 @@
 	let mode = $state('detailed');
 	let result: FoldResponse | null = $state(null);
 	let loading = $state(false);
-	let error: string | null = $state(null);
+	let error = $state<AppError | null>(null);
 
 	async function handleFold() {
 		if (!text.trim()) return;
@@ -42,7 +42,7 @@
 				mode: mode,
 			});
 		} catch (err) {
-			error = errorMessage(err);
+			error = toAppError(err, t('tools.foldFailed'));
 		} finally {
 			loading = false;
 		}

@@ -3,7 +3,8 @@
  * Rune-based replacement of the previous `writable<IndexState>` + `indexActions`
  * object. State is `$state` fields; actions are methods on the same instance.
  */
-import { errorMessage } from '../utils/errors';
+import { toAppError, type AppError } from '../utils/errors';
+import { t } from '$lib/i18n/locale.svelte';
 import {
 	indexApi,
 	projectApi,
@@ -17,7 +18,7 @@ export interface IndexState {
 	currentFile: string;
 	phase: 'scan' | 'parse' | 'embed' | 'store' | null;
 	errorCount: number;
-	lastError: string | null;
+	lastError: AppError | null;
 }
 
 class IndexStore {
@@ -26,7 +27,7 @@ class IndexStore {
 	currentFile = $state('');
 	phase = $state<IndexState['phase']>(null);
 	errorCount = $state(0);
-	lastError = $state<string | null>(null);
+	lastError = $state<AppError | null>(null);
 
 	/**
 	 * Index a project from its registered configuration (root path, extensions,
@@ -37,6 +38,8 @@ class IndexStore {
 		this.isIndexing = true;
 		this.progress = 0;
 		this.phase = 'scan';
+		this.errorCount = 0;
+		this.lastError = null;
 
 		try {
 			await projectApi.indexProject(projectId);
@@ -47,7 +50,7 @@ class IndexStore {
 		} catch (error) {
 			this.isIndexing = false;
 			this.errorCount += 1;
-			this.lastError = errorMessage(error);
+			this.lastError = toAppError(error, t('common.requestFailed'));
 		}
 	}
 
@@ -55,6 +58,8 @@ class IndexStore {
 		this.isIndexing = true;
 		this.progress = 0;
 		this.phase = 'scan';
+		this.errorCount = 0;
+		this.lastError = null;
 
 		try {
 			await indexApi.incrementalIndex(data);
@@ -64,7 +69,7 @@ class IndexStore {
 		} catch (error) {
 			this.isIndexing = false;
 			this.errorCount += 1;
-			this.lastError = errorMessage(error);
+			this.lastError = toAppError(error, t('common.requestFailed'));
 		}
 	}
 

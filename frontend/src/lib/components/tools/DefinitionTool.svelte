@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -18,13 +18,13 @@
 	let includeBody = $state(true);
 	let result = $state<GotoDefinitionResult | null>(null);
 	let loading = $state(false);
-	let error = $state('');
+	let error = $state<AppError | null>(null);
 
 	async function handleGoto() {
 		const path = filePath.trim();
 		if (!path) return;
 		loading = true;
-		error = '';
+		error = null;
 		result = null;
 		try {
 			result = await toolsApi.getDefinition({
@@ -35,7 +35,7 @@
 				include_body: includeBody,
 			});
 		} catch (e) {
-			error = errorMessage(e) ?? t('tools.definitionFailed');
+			error = toAppError(e, t('tools.definitionFailed'));
 		} finally {
 			loading = false;
 		}

@@ -203,7 +203,11 @@
 	{/if}
 
 	{#if searchError}
-		<ErrorBanner message={searchError.message} code={searchError.code} />
+		<ErrorBanner
+			message={searchError.message}
+			code={searchError.code}
+			hint={searchError.hint}
+		/>
 		{#if candidates.length > 0}
 			<SymbolCandidatePanel
 				{candidates}
@@ -349,7 +353,11 @@
 	</div>
 
 	{#if entityStore.error}
-		<InlineError message={entityStore.error.message} />
+		<InlineError
+			message={entityStore.error.message}
+			code={entityStore.error.code}
+			hint={entityStore.error.hint}
+		/>
 	{:else}
 		<ListShell
 			loading={classificationBusy && !entityStore.classificationStats}

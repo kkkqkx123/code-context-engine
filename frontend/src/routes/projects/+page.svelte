@@ -22,12 +22,17 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectApi, type Project } from '$lib/api/index';
 	import { toastStore } from '$lib/stores/toast.svelte';
-	import { errorMessage, toAppError, type AppError } from '$lib/utils/errors';
+	import {
+		createAppError,
+		errorMessage,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 
 	let loading = $state(false);
 	let pageError = $state<AppError | null>(null);
-	let formError = $state<string | null>(null);
+	let formError = $state<AppError | null>(null);
 	let deleteTarget = $state<Project | null>(null);
 
 	// Create / edit form
@@ -73,7 +78,7 @@
 
 	async function handleSubmit() {
 		if (!formName || !formPath) {
-			formError = t('project.nameRequired');
+			formError = createAppError('INVALID_INPUT', t('project.nameRequired'));
 			return;
 		}
 
@@ -114,11 +119,12 @@
 			resetForm();
 			await projectStore.loadProjects();
 		} catch (e) {
-			formError =
-				errorMessage(e) ||
+			formError = toAppError(
+				e,
 				t('project.saveFailed', {
 					op: editingProject ? t('project.opUpdate') : t('project.opCreate'),
-				});
+				}),
+			);
 		} finally {
 			loading = false;
 		}
@@ -154,7 +160,7 @@
 			toastStore.success(response.message);
 			await projectStore.loadProjects();
 		} catch (e) {
-			toastStore.error(errorMessage(e));
+			toastStore.error(errorMessage(e, t('common.requestFailed')));
 		} finally {
 			loading = false;
 		}
@@ -211,7 +217,11 @@
 		<PageHeader title={t('project.title')} subtitle={t('project.subtitle')} />
 
 		{#if pageError}
-			<ErrorBanner message={pageError.message} code={pageError.code} />
+			<ErrorBanner
+				message={pageError.message}
+				code={pageError.code}
+				hint={pageError.hint}
+			/>
 		{/if}
 
 		<div class="workbench">
@@ -267,7 +277,11 @@
 							</div>
 
 							{#if formError}
-								<InlineError message={formError} />
+								<InlineError
+									message={formError.message}
+									code={formError.code}
+									hint={formError.hint}
+								/>
 							{/if}
 
 							<div class="tool-actions">

@@ -60,8 +60,15 @@ interface InBand<T> {
 }
 
 function unwrapInBand<T>(response: InBand<T>): T {
-	if (!response.success || response.result == null) {
-		throw new ApiError(response.error || 'Tool request failed', 0);
+	if (!response.success) {
+		throw new ApiError(
+			response.error || 'Tool request failed',
+			200,
+			'TOOL_ERROR',
+		);
+	}
+	if (response.result == null) {
+		throw new ApiError('Tool returned no result', 200, 'TOOL_ERROR');
 	}
 	return response.result;
 }

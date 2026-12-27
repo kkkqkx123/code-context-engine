@@ -6,6 +6,7 @@
 	 * props and actions as callbacks.
 	 */
 	import type { GraphModuleResponse } from '$lib/api/graph';
+	import type { AppError } from '$lib/utils/errors';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import SelectChip from '$lib/components/ui/SelectChip.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -14,7 +15,7 @@
 	interface Props {
 		data: GraphModuleResponse | null;
 		loading?: boolean;
-		error: string | null;
+		error: AppError | null;
 		stale: boolean;
 		watchEpoch: number | null;
 		onFocusEntity: (entityId: string) => void;
@@ -43,7 +44,7 @@
 		{/if}
 	</div>
 	{#if error}
-		<InlineError message={error} />
+		<InlineError message={error.message} code={error.code} hint={error.hint} />
 	{:else if loading && data === null}
 		<p class="empty-hint empty-hint--compact">{t('graph.loadingModule')}</p>
 	{:else if data !== null}

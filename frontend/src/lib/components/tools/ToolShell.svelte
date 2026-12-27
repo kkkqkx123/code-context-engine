@@ -1,9 +1,10 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
+	import type { AppError } from '$lib/utils/errors';
 
 	interface Props {
-		error?: string | null;
+		error?: AppError | null;
 		children?: Snippet;
 	}
 
@@ -12,7 +13,7 @@
 
 <div class="tool-shell">
 	{#if error}
-		<InlineError message={error} />
+		<InlineError message={error.message} code={error.code} hint={error.hint} />
 	{/if}
 	{@render children?.()}
 </div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { localeStore, t } from '$lib/i18n/locale.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -12,18 +12,18 @@
 	let stats = $state<IndexStatsResponse['statistics'] | null>(null);
 	let statsElapsedMs = $state(0);
 	let statsLoading = $state(false);
-	let statsError = $state('');
+	let statsError = $state<AppError | null>(null);
 
 	async function loadStats() {
 		statsLoading = true;
-		statsError = '';
+		statsError = null;
 		stats = null;
 		try {
 			const response = await indexApi.getStats(projectStore.currentProjectId);
 			stats = response.statistics;
 			statsElapsedMs = response.elapsed_ms;
 		} catch (e) {
-			statsError = errorMessage(e) ?? t('index.statsFailed');
+			statsError = toAppError(e, t('index.statsFailed'));
 		} finally {
 			statsLoading = false;
 		}
@@ -54,7 +54,11 @@
 			</Button>
 		</div>
 		{#if statsError}
-			<InlineError message={statsError} />
+			<InlineError
+				message={statsError.message}
+				code={statsError.code}
+				hint={statsError.hint}
+			/>
 		{:else if statsLoading}
 			<p class="stats-loading">{t('index.loadingStats')}</p>
 		{:else if stats}

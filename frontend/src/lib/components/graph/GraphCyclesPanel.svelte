@@ -84,7 +84,11 @@
 		</Button>
 	</div>
 	{#if query.error}
-		<InlineError message={query.error} />
+		<InlineError
+			message={query.error.message}
+			code={query.error.code}
+			hint={query.error.hint}
+		/>
 	{:else if query.data !== null}
 		{#if sortedCycles.length === 0}
 			<p class="empty-hint empty-hint--compact">

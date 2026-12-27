@@ -95,7 +95,16 @@
 	async function loadEntity() {
 		if (!entityId) return;
 		await entityStore.loadFunction(entityId, relationFilter());
-		if (!entityStore.currentEntity) {
+		const code = entityStore.error?.code;
+		const retryableTransport =
+			code === 'NETWORK' ||
+			code === 'REQUEST_TIMEOUT' ||
+			code === 'SERVICE_UNAVAILABLE';
+		if (
+			!entityStore.currentEntity &&
+			!retryableTransport &&
+			code !== 'AMBIGUOUS_SYMBOL'
+		) {
 			await entityStore.loadClass(entityId);
 		}
 	}
@@ -147,21 +156,23 @@
 </svelte:head>
 
 <PageShell>
-		{#if entityStore.isLoading}
+		{#if entityStore.isLoading && !entityStore.currentEntity}
 			<LoadingState message={t('entities.loading')} />
-		{:else if entityStore.error}
-			<ErrorBanner
-				message={entityStore.error.message}
-				code={entityStore.error.code}
-			/>
-			{#if entityStore.error.candidates.length > 0}
-				<SymbolCandidatePanel
-					candidates={entityStore.error.candidates}
-					onPick={(candidate) =>
-						goto(resolve(`/entities/${candidate.stable_id}`))}
-				/>
-			{/if}
 		{:else if entityStore.currentEntity}
+			{#if entityStore.error}
+				<ErrorBanner
+					message={entityStore.error.message}
+					code={entityStore.error.code}
+					hint={entityStore.error.hint}
+				/>
+				{#if entityStore.error.candidates.length > 0}
+					<SymbolCandidatePanel
+						candidates={entityStore.error.candidates}
+						onPick={(candidate) =>
+							goto(resolve(`/entities/${candidate.stable_id}`))}
+					/>
+				{/if}
+			{/if}
 			<PageHeader
 				title={t('entities.title')}
 				subtitle={t('entities.subtitle', {
@@ -326,6 +337,13 @@
 					title={t('entities.callChain')}
 					subtitle={t('entities.chainSubtitle')}
 				>
+					{#if entityStore.callChainError}
+						<InlineError
+							message={entityStore.callChainError.message}
+							code={entityStore.callChainError.code}
+							hint={entityStore.callChainError.hint}
+						/>
+					{/if}
 					{#if entityStore.callChain.length > 0}
 						<CallChainList nodes={entityStore.callChain} />
 					{:else}
@@ -376,7 +394,11 @@
 					</div>
 
 					{#if entityStore.callPathError}
-						<InlineError message={entityStore.callPathError} />
+						<InlineError
+							message={entityStore.callPathError.message}
+							code={entityStore.callPathError.code}
+							hint={entityStore.callPathError.hint}
+						/>
 					{/if}
 
 					{#if entityStore.callPath.length > 0}
@@ -390,6 +412,19 @@
 						</p>
 					{/if}
 				</Card>
+			{/if}
+		{:else if entityStore.error}
+			<ErrorBanner
+				message={entityStore.error.message}
+				code={entityStore.error.code}
+				hint={entityStore.error.hint}
+			/>
+			{#if entityStore.error.candidates.length > 0}
+				<SymbolCandidatePanel
+					candidates={entityStore.error.candidates}
+					onPick={(candidate) =>
+						goto(resolve(`/entities/${candidate.stable_id}`))}
+				/>
 			{/if}
 		{:else}
 			<EmptyState

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -21,7 +21,7 @@
 
 	let result: GetSymbolsResult | null = $state(null);
 	let loading = $state(false);
-	let error: string | null = $state(null);
+	let error = $state<AppError | null>(null);
 
 	async function handleGetSymbols() {
 		if (!filePath.trim()) return;
@@ -36,7 +36,7 @@
 				paths: [filePath],
 			});
 		} catch (err) {
-			error = errorMessage(err);
+			error = toAppError(err, t('tools.symbolsFailed'));
 		} finally {
 			loading = false;
 		}

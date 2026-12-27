@@ -60,7 +60,7 @@
 				if (!paths.has(p)) selected.delete(p);
 			}
 		} catch (e) {
-			error = toAppError(e, 'Failed to load dead letters');
+			error = toAppError(e, t('ops.loadDeadFailed'));
 		} finally {
 			loading = false;
 		}
@@ -93,7 +93,7 @@
 			toastStore.show(res.message, 'success');
 			await load();
 		} catch (e) {
-			toastStore.show(errorMessage(e), 'error');
+			toastStore.show(errorMessage(e, t('common.requestFailed')), 'error');
 		} finally {
 			busy = false;
 		}
@@ -107,7 +107,7 @@
 			toastStore.show(res.message, 'success');
 			await load();
 		} catch (e) {
-			toastStore.show(errorMessage(e), 'error');
+			toastStore.show(errorMessage(e, t('common.requestFailed')), 'error');
 		} finally {
 			busy = false;
 			ackTarget = null;
@@ -122,15 +122,24 @@
 			try {
 				await deadLetterApi.acknowledge(projectId, path);
 			} catch (e) {
-				failures.push(`${path}: ${errorMessage(e)}`);
+				failures.push(
+					`${path}: ${errorMessage(e, t('common.requestFailed'))}`,
+				);
 			}
 		}
 		busy = false;
 		if (failures.length === 0) {
-			toastStore.show(`Acknowledged ${selected.size} file(s)`, 'success');
+			toastStore.show(
+				t('ops.ackBatchSuccess', { count: selected.size }),
+				'success',
+			);
 		} else {
 			toastStore.show(
-				`Acknowledged ${selected.size - failures.length}, failed ${failures.length}: ${failures.join('; ')}`,
+				t('ops.ackBatchPartial', {
+					success: selected.size - failures.length,
+					failed: failures.length,
+					failures: failures.join('; '),
+				}),
 				'warning',
 				10_000,
 			);
@@ -177,7 +186,12 @@
 		</PageHeader>
 
 		{#if error}
-			<ErrorBanner message={error.message} code={error.code} />
+			<ErrorBanner
+				message={error.message}
+				code={error.code}
+				hint={error.hint}
+				onRetry={() => void load()}
+			/>
 		{/if}
 
 		{#if projectId === null}

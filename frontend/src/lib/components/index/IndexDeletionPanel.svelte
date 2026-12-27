@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import {
+		createAppError,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -27,27 +31,30 @@
 	// ─── Delete file ─────────────────────────────────────────────
 	let deleteFilePath = $state('');
 	let deleteFileResult = $state<DeleteFileResponse | null>(null);
-	let deleteFileError = $state('');
+	let deleteFileError = $state<AppError | null>(null);
 
 	function requestDeleteFile() {
 		const path = deleteFilePath.trim();
 		if (!path) return;
-		deleteFileError = '';
+		deleteFileError = null;
 		pendingDelete = { kind: 'file', path };
 	}
 
 	// ─── Delete entity ───────────────────────────────────────────
 	let deleteEntityId = $state('');
 	let deleteEntityMessage = $state('');
-	let deleteEntityError = $state('');
+	let deleteEntityError = $state<AppError | null>(null);
 
 	function requestDeleteEntity() {
 		const id = Number(deleteEntityId.trim());
 		if (!Number.isFinite(id) || id <= 0) {
-			deleteEntityError = 'Enter a numeric entity id';
+			deleteEntityError = createAppError(
+				'INVALID_INPUT',
+				t('index.entityIdInvalid'),
+			);
 			return;
 		}
-		deleteEntityError = '';
+		deleteEntityError = null;
 		pendingDelete = { kind: 'entity', id };
 	}
 
@@ -58,7 +65,7 @@
 		files_deleted: number;
 		entities_deleted: number;
 	} | null>(null);
-	let batchError = $state('');
+	let batchError = $state<AppError | null>(null);
 
 	function requestBatchDelete() {
 		const files = batchFilesText
@@ -70,10 +77,13 @@
 			.map((token) => Number(token.trim()))
 			.filter((id) => Number.isFinite(id) && id > 0);
 		if (files.length === 0 && ids.length === 0) {
-			batchError = 'Provide at least one file path or entity id';
+			batchError = createAppError(
+				'INVALID_INPUT',
+				t('index.batchInputRequired'),
+			);
 			return;
 		}
-		batchError = '';
+		batchError = null;
 		pendingDelete = { kind: 'batch', files, ids };
 	}
 
@@ -83,14 +93,14 @@
 		busy = true;
 		try {
 			if (target.kind === 'file') {
-				deleteFileError = '';
+				deleteFileError = null;
 				deleteFileResult = await indexApi.deleteFile(
 					target.path,
 					projectStore.currentProjectId,
 				);
 				deleteFilePath = '';
 			} else if (target.kind === 'entity') {
-				deleteEntityError = '';
+				deleteEntityError = null;
 				const response = await indexApi.deleteEntity(
 					target.id,
 					projectStore.currentProjectId,
@@ -98,7 +108,7 @@
 				deleteEntityMessage = response.message || `Entity ${target.id} deleted`;
 				deleteEntityId = '';
 			} else {
-				batchError = '';
+				batchError = null;
 				const response = await indexApi.batchDelete(
 					projectStore.currentProjectId,
 					{
@@ -115,10 +125,10 @@
 			}
 			await onDeleted?.();
 		} catch (e) {
-			const message = errorMessage(e) ?? 'Delete failed';
-			if (target.kind === 'file') deleteFileError = message;
-			else if (target.kind === 'entity') deleteEntityError = message;
-			else batchError = message;
+			const appError = toAppError(e, t('index.deleteFailed'));
+			if (target.kind === 'file') deleteFileError = appError;
+			else if (target.kind === 'entity') deleteEntityError = appError;
+			else batchError = appError;
 		} finally {
 			busy = false;
 			pendingDelete = null;
@@ -163,7 +173,11 @@
 		</Button>
 	</div>
 	{#if deleteFileError}
-		<InlineError message={deleteFileError} />
+		<InlineError
+			message={deleteFileError.message}
+			code={deleteFileError.code}
+			hint={deleteFileError.hint}
+		/>
 	{/if}
 	{#if deleteFileResult}
 		<div class="result-row">
@@ -202,7 +216,11 @@
 		</Button>
 	</div>
 	{#if deleteEntityError}
-		<InlineError message={deleteEntityError} />
+		<InlineError
+			message={deleteEntityError.message}
+			code={deleteEntityError.code}
+			hint={deleteEntityError.hint}
+		/>
 	{/if}
 	{#if deleteEntityMessage}
 		<div class="result-row">
@@ -240,7 +258,11 @@
 		</Button>
 	</div>
 	{#if batchError}
-		<InlineError message={batchError} />
+		<InlineError
+			message={batchError.message}
+			code={batchError.code}
+			hint={batchError.hint}
+		/>
 	{/if}
 	{#if batchResult}
 		<div class="result-row">

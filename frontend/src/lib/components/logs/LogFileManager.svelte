@@ -8,10 +8,11 @@
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 
 	let files = $state<LogFileInfo[]>([]);
 	let loading = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state<AppError | null>(null);
 	let deleteTarget = $state<string | null>(null);
 
 	async function refresh() {
@@ -20,7 +21,7 @@
 		try {
 			files = await logsApi.listFiles();
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = toAppError(e, t('logs.loadFailed'));
 		} finally {
 			loading = false;
 		}
@@ -31,7 +32,7 @@
 			await logsApi.rotate();
 			await refresh();
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = toAppError(e, t('logs.rotateFailed'));
 		}
 	}
 
@@ -47,7 +48,7 @@
 			deleteTarget = null;
 			await refresh();
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = toAppError(e, t('logs.deleteFailed'));
 		}
 	}
 
@@ -62,7 +63,11 @@
 
 <Card title={t('logs.filesCard')} subtitle={t('logs.filesCardSubtitle')}>
 	{#if error}
-		<InlineError message={error} />
+		<InlineError
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+		/>
 	{/if}
 	<Toolbar>
 		<span class="count">{t('logs.fileCount', { count: files.length })}</span>

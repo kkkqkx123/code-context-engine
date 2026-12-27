@@ -64,7 +64,11 @@
 						>{t('index.errors', { count: indexStore.errorCount })}</span
 					>
 					{#if indexStore.lastError}
-						<InlineError message={indexStore.lastError} />
+						<InlineError
+							message={indexStore.lastError.message}
+							code={indexStore.lastError.code}
+							hint={indexStore.lastError.hint}
+						/>
 					{/if}
 				</div>
 			{/if}

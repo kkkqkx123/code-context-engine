@@ -24,6 +24,11 @@
 </script>
 
 <div class="project-selector">
+	{#if projectStore.error}
+		<p class="project-error" role="alert" title={projectStore.error.code}>
+			{projectStore.error.message}
+		</p>
+	{/if}
 	{#if projectStore.projects.length === 0}
 		<a class="empty-link" href={resolve('/projects')} onclick={goToProjects}>
 			{t('project.create')}
@@ -82,5 +87,13 @@
 
 	.empty-link:hover {
 		border-color: var(--accent);
+	}
+
+	.project-error {
+		margin: 0;
+		color: var(--danger);
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		word-break: break-word;
 	}
 </style>

@@ -10,13 +10,14 @@
 	import Input from '$lib/components/ui/Input.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 
 	let config = $state<LogConfig | null>(null);
 	let level = $state('info');
 	let format = $state('pretty');
 	let filter = $state('');
 	let saving = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state<AppError | null>(null);
 	let message = $state<string | null>(null);
 
 	let configItems = $derived<DescriptionItem[]>(
@@ -60,7 +61,7 @@
 			format = config.format;
 			filter = config.filter ?? '';
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = toAppError(e, t('logs.loadFailed'));
 		}
 	}
 
@@ -77,7 +78,7 @@
 			message = t('logs.configUpdated');
 			await load();
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = toAppError(e, t('logs.saveFailed'));
 		} finally {
 			saving = false;
 		}
@@ -97,7 +98,11 @@
 
 <Card title={t('logs.updateLogging')} subtitle={t('logs.updateSubtitle')}>
 	{#if error}
-		<InlineError message={error} />
+		<InlineError
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+		/>
 	{/if}
 	{#if message}
 		<div class="success-note">

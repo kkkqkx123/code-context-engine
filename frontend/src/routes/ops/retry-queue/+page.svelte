@@ -38,7 +38,7 @@
 			const dead = await retryQueueApi.getDead(selectedProjectId);
 			deadEntries = dead.entries;
 		} catch (e) {
-			error = toAppError(e, 'Failed to load the retry queue');
+			error = toAppError(e, t('ops.loadRetryFailed'));
 		} finally {
 			loading = false;
 		}
@@ -52,7 +52,7 @@
 			clearConfirmOpen = false;
 			await load();
 		} catch (e) {
-			toastStore.show(errorMessage(e), 'error');
+			toastStore.show(errorMessage(e, t('common.requestFailed')), 'error');
 		} finally {
 			busy = false;
 		}
@@ -88,7 +88,12 @@
 		</PageHeader>
 
 		{#if error}
-			<ErrorBanner message={error.message} code={error.code} />
+			<ErrorBanner
+				message={error.message}
+				code={error.code}
+				hint={error.hint}
+				onRetry={() => void load()}
+			/>
 		{/if}
 
 		<div class="graph-inline-field">

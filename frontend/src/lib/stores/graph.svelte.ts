@@ -12,7 +12,7 @@
  * two as private methods operating on the store instance).
  */
 
-import { errorMessage, errorCodeOf } from '../utils/errors';
+import { createAppError, toAppError, type AppError } from '../utils/errors';
 import { t } from '$lib/i18n/locale.svelte';
 import {
 	graphApi,
@@ -29,7 +29,6 @@ import {
 	type GraphStructuralResponse,
 	type StructuralOptions,
 } from '../api/graph';
-import { ApiError, type SymbolCandidate } from '../api/client';
 import {
 	edgeDomain,
 	RELATION_DOMAIN_ORDER,
@@ -47,19 +46,7 @@ import { SvelteSet } from 'svelte/reactivity';
 export const MAX_RENDERED_NODES = 800;
 
 /** Structured error attached to GraphActionResult when a graph action fails. */
-export interface GraphError {
-	/** Stable machine-readable code for UI branching and metrics. */
-	code: string;
-	/** Human-readable message suitable for end-user display. Preserves the
-	 *  original backend message instead of collapsing everything to a generic
-	 *  string. */
-	message: string;
-	/** Optional structured detail such as HTTP status or the underlying thrown
-	 *  value, for debugging and for callers that need to react precisely. */
-	details?: unknown;
-	/** Disambiguation candidates for an AMBIGUOUS_SYMBOL seed error. */
-	candidates?: SymbolCandidate[];
-}
+export type GraphError = AppError;
 
 /**
  * Uniform result type returned by every graph action. Callers can branch on
@@ -135,32 +122,7 @@ function toGraphError(
 	error: unknown,
 	fallback = t('graph.requestFailed'),
 ): GraphError {
-	// Preserve structured shape from fetch helpers.
-	if (error instanceof ApiError) {
-		const base: GraphError = {
-			code: errorCodeOf(error),
-			message: error.message,
-			details: { status: error.status },
-		};
-		if (error.code === 'AMBIGUOUS_SYMBOL') {
-			base.candidates = error.symbolCandidates();
-		}
-		return base;
-	}
-	if (error && typeof error === 'object') {
-		const obj = error as Record<string, unknown>;
-		if ('message' in obj && typeof obj.message === 'string') {
-			return {
-				code: errorCodeOf(error),
-				message: errorMessage(error),
-				details: { status: obj.status, url: obj.url },
-			};
-		}
-		if ('code' in obj && typeof obj.code === 'string') {
-			return { code: obj.code, message: fallback, details: error };
-		}
-	}
-	return { code: 'UNKNOWN', message: fallback, details: error };
+	return toAppError(error, fallback);
 }
 
 class GraphStore {
@@ -281,10 +243,10 @@ class GraphStore {
 	): Promise<GraphActionResult<number>> {
 		if (this.nodes.length >= MAX_RENDERED_NODES) {
 			this.truncated = true;
-			const ge: GraphError = {
-				code: 'LIMIT_EXCEEDED',
-				message: `Render limit of ${MAX_RENDERED_NODES} nodes reached. Reload a smaller seed to expand further.`,
-			};
+			const ge: GraphError = createAppError(
+				'LIMIT_EXCEEDED',
+				t('graph.renderLimit', { limit: MAX_RENDERED_NODES }),
+			);
 			this.error = ge;
 			return { ok: false, error: ge };
 		}
@@ -372,10 +334,10 @@ class GraphStore {
 					start,
 				);
 			} else {
-				const ge: GraphError = {
-					code: 'NO_PATH',
-					message: `No relation path found between '${start}' and '${end}' within depth ${maxDepth}.`,
-				};
+				const ge: GraphError = createAppError(
+					'NO_PATH',
+					t('graph.noPathDetail', { start, end, depth: maxDepth }),
+				);
 				this.error = ge;
 				return { ok: false, error: ge };
 			}

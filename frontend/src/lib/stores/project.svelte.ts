@@ -12,6 +12,8 @@
  */
 import { browser } from '$app/environment';
 import { projectApi, type Project } from '../api/index';
+import { toAppError, type AppError } from '../utils/errors';
+import { t } from '$lib/i18n/locale.svelte';
 
 const STORAGE_KEY = 'cce.currentProjectId';
 
@@ -30,6 +32,7 @@ function loadInitial(): number {
 
 class ProjectStore {
 	projects = $state<Project[]>([]);
+	error = $state<AppError | null>(null);
 	#currentProjectId = $state(loadInitial());
 	#changeHandlers: Array<(projectId: number) => void> = [];
 
@@ -73,6 +76,7 @@ class ProjectStore {
 		try {
 			const response = await projectApi.listProjects();
 			this.projects = response.projects;
+			this.error = null;
 
 			const selected = this.currentProjectId;
 			const selectionExists = response.projects.some(
@@ -82,7 +86,7 @@ class ProjectStore {
 				this.currentProjectId = Number(response.projects[0].id);
 			}
 		} catch (error) {
-			console.error('Failed to load projects:', error);
+			this.error = toAppError(error, t('project.loadFailed'));
 		}
 	}
 

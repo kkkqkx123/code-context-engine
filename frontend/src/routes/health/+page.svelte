@@ -36,7 +36,12 @@
 		</PageHeader>
 
 		{#if healthStore.error}
-			<ErrorBanner message={healthStore.error} />
+			<ErrorBanner
+				message={healthStore.error.message}
+				code={healthStore.error.code}
+				hint={healthStore.error.hint}
+				onRetry={() => healthStore.loadAll()}
+			/>
 		{/if}
 
 		<UnifiedStatusCard />

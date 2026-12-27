@@ -9,6 +9,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
+	import type { AppError } from '$lib/utils/errors';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -23,8 +24,8 @@
 		loaded?: boolean;
 		loading?: boolean;
 		saving?: boolean;
-		loadError?: string | null;
-		saveError?: string | null;
+		loadError?: AppError | null;
+		saveError?: AppError | null;
 		saveResult?: ProjectLlmUpdateResponse | null;
 		defaultChat?: string;
 		defaultRerank?: string;
@@ -36,7 +37,7 @@
 		chatMaxInputTokens?: string;
 		testing?: boolean;
 		testResult?: LlmTestResponse | null;
-		testError?: string | null;
+		testError?: AppError | null;
 		reindexBusy?: boolean;
 		reindexMessage?: string | null;
 		projectId?: string | number | null;
@@ -81,7 +82,11 @@
 	{#if loading && !loaded}
 		<p class="empty-hint">{t('config.loadingModel')}</p>
 	{:else if loadError && !overview}
-		<InlineError message={loadError} />
+		<InlineError
+			message={loadError.message}
+			code={loadError.code}
+			hint={loadError.hint}
+		/>
 		<div class="reload-actions">
 			<Button onclick={onReload} disabled={loading} variant="secondary"
 				>{t('config.retry')}</Button
@@ -365,7 +370,11 @@
 			<p class="empty-hint">{t('config.probing')}</p>
 		{/if}
 		{#if testError}
-			<InlineError message={testError} />
+			<InlineError
+				message={testError.message}
+				code={testError.code}
+				hint={testError.hint}
+			/>
 		{/if}
 		{#if testResult}
 			<div class="reload-result">
@@ -393,7 +402,11 @@
 			</Button>
 		</div>
 		{#if saveError}
-			<InlineError message={saveError} />
+			<InlineError
+				message={saveError.message}
+				code={saveError.code}
+				hint={saveError.hint}
+			/>
 		{/if}
 		{#if saveResult}
 			<div class="reload-result">

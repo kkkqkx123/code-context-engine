@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { errorMessage } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
@@ -18,7 +18,7 @@
 	let qdrantManaged = $state(false);
 	let qdrantStatus = $state<QdrantProcessStatus>({ type: 'Idle' });
 	let qdrantLoading = $state(false);
-	let qdrantError = $state<string | null>(null);
+	let qdrantError = $state<AppError | null>(null);
 
 	onMount(async () => {
 		storageStore.loadStatus();
@@ -48,7 +48,10 @@
 			const resp = await fn();
 			qdrantStatus = resp.status;
 		} catch (e) {
-			qdrantError = errorMessage(e) || t('storage.qdrantActionFailed', { action });
+			qdrantError = toAppError(
+				e,
+				t('storage.qdrantActionFailed', { action }),
+			);
 		} finally {
 			qdrantLoading = false;
 		}
@@ -96,7 +99,10 @@
 
 		{#if storageStore.error}
 			<ErrorBanner
-				message={storageStore.error}
+				message={storageStore.error.message}
+				code={storageStore.error.code}
+				hint={storageStore.error.hint}
+				onRetry={() => storageStore.loadStatus()}
 				onDismiss={storageStore.clearError}
 			/>
 		{/if}
@@ -211,7 +217,10 @@
 						/>
 					</div>
 					{#if qdrantError}
-						<div class="process-error">{qdrantError}</div>
+						<div class="process-error" role="alert">
+							<span class="mono-label">{qdrantError.code}</span>
+							{qdrantError.message}
+						</div>
 					{/if}
 				</div>
 				<div class="tool-actions">
