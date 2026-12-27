@@ -56,10 +56,19 @@ export function statusToErrorCode(status: number): string {
 	return ERROR_CODES.UNKNOWN;
 }
 
-/** Whether a status code represents a transient failure worth retrying. */
+/**
+ * Whether an HTTP status code represents a transient failure worth retrying.
+ *
+ * Status 0 is deliberately excluded: it is not a real HTTP status but the
+ * placeholder the transport layer uses for non-HTTP failures, which carry
+ * distinct error codes (`NETWORK`, `REQUEST_TIMEOUT`, `REQUEST_ABORTED`,
+ * `UNKNOWN`). Retryability for those is decided by the error code, so an
+ * aborted or unknown failure is never mistaken for a transient one, while a
+ * bare network failure still resolves to `NETWORK` via the status fallback and
+ * stays retryable.
+ */
 export function isRetryableStatus(status: number): boolean {
 	return (
-		status === 0 ||
 		status === 408 ||
 		status === 429 ||
 		status === 502 ||

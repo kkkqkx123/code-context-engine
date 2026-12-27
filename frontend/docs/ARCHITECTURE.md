@@ -248,12 +248,13 @@ src/lib/stores/
 ```typescript
 // src/lib/stores/search.ts
 import { writable } from 'svelte/store';
+import { toAppError, type AppError } from '$lib/utils/errors';
 
 export interface SearchState {
 	query: string;
 	results: SearchResult[];
 	loading: boolean;
-	error: string | null;
+	error: AppError | null;
 	filters: SearchFilters;
 }
 
@@ -286,7 +287,7 @@ export const searchActions = {
 		} catch (error) {
 			searchStore.update((state) => ({
 				...state,
-				error: error.message,
+				error: toAppError(error),
 				loading: false,
 			}));
 		}
@@ -673,14 +674,16 @@ Heavy components are lazy-loaded using dynamic imports to reduce initial bundle 
 
 - `src/lib/api/error.ts` 提供共享的 `ApiError`、`callWithError`、`fetchWithTimeout` 与响应错误解析；真实客户端和预览客户端复用同一份实现。
 - `ApiError` 保留 HTTP 状态、后端错误码、原始错误体，并直接暴露 `details`、`hint`、`field`。`details` 按后端契约作为原生 JSON 解析，`AMBIGUOUS_SYMBOL` 候选从数组读取。
-- 请求默认带超时（`REQUEST_TIMEOUT_MS`），超时与网络失败分别归类为 `REQUEST_TIMEOUT` 和 `NETWORK`；取消请求归类为 `REQUEST_ABORTED`。
+- 请求默认带超时（`REQUEST_TIMEOUT_MS`），超时与网络失败分别归类为 `REQUEST_TIMEOUT` 和 `NETWORK`；取消请求归类为 `REQUEST_ABORTED`。这些非 HTTP 失败统一以状态码 0 记录，其语义由错误码承载。
 - 除 Prometheus 文本导出等非 JSON 例外外，所有接口都经 `call()` 统一解包，失败时抛出 `ApiError`，不再丢弃后端消息和错误码。
 - 准入令牌由 `src/lib/api/auth.ts` 统一附加，避免裸 `fetch` 漏带鉴权头。
+- 传输层不直接依赖任何状态存储：解析到 401 时通过注入的「未授权回调」通知上层，由客户端入口 `src/hooks.client.ts` 注册回调并清理失效令牌，避免分层倒置。
 
 ### 2. 归一化层
 
 - `src/lib/utils/errors.ts` 定义唯一的 UI 错误结构 `AppError`，包含 `code`、`message`、`candidates`、`status`、`hint`、`field`、`details`、`retryable`。
 - `toAppError` 将任意异常转换为 `AppError`；`createAppError` 用于前端本地校验错误；`errorCodeOf` 优先后端错误码，缺失时按 HTTP 状态兜底；`errorMessage` 在消息缺失时使用调用方传入的本地化兜底文案，并对 401 追加本地化令牌提示。
+- 可重试性由错误码主导：状态码 0 不单独视为可重试，网络与超时经 `NETWORK` / `REQUEST_TIMEOUT` 判定为可重试，取消与未知错误判为不可重试，避免把用户主动取消误当成瞬时故障。
 - 图模块的 `GraphError` 直接复用 `AppError`，不再维护第二套错误类型和解析逻辑。
 
 ### 3. 状态层

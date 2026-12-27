@@ -7,13 +7,30 @@
  */
 
 import { t } from '$lib/i18n/locale.svelte';
-import { authStore } from '$lib/stores/auth.svelte';
 import {
 	asRecord,
 	nonEmptyString,
 	parseErrorFields,
 	type ErrorFields,
 } from '$lib/utils/error-payload';
+
+/**
+ * Callback invoked when a request is rejected with 401, so the composition
+ * layer can drop a known-invalid admission token. It is injected rather than
+ * importing the auth store here, which keeps this transport module free of
+ * state dependencies; the client entry hook performs the wiring.
+ */
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Register the 401 handler. Returns an unsubscribe function. */
+export function setUnauthorizedHandler(
+	handler: (() => void) | null,
+): () => void {
+	unauthorizedHandler = handler;
+	return () => {
+		if (unauthorizedHandler === handler) unauthorizedHandler = null;
+	};
+}
 
 /** Default per-request timeout before a request is aborted. */
 export const REQUEST_TIMEOUT_MS = 120_000;
@@ -82,7 +99,7 @@ export function apiErrorFromPayload(
 	status: number,
 	fallbackMessage?: string,
 ): ApiError {
-	if (status === 401) authStore.clearRejectedToken();
+	if (status === 401) unauthorizedHandler?.();
 	const fields = parseErrorFields(payload);
 	const message =
 		fields.message ??

@@ -29,10 +29,10 @@ test('status mapping keeps generic HTTP semantics', () => {
 });
 
 test('retry classification matches transient failures only', () => {
-	for (const status of [0, 408, 429, 502, 503, 504]) {
+	for (const status of [408, 429, 502, 503, 504]) {
 		assert.equal(isRetryableStatus(status), true, `status ${status}`);
 	}
-	for (const status of [400, 401, 403, 404, 409, 422, 500, 501]) {
+	for (const status of [0, 400, 401, 403, 404, 409, 422, 500, 501]) {
 		assert.equal(isRetryableStatus(status), false, `status ${status}`);
 	}
 
@@ -52,10 +52,22 @@ test('retry classification matches transient failures only', () => {
 		ERROR_CODES.BUDGET_EXHAUSTED,
 		ERROR_CODES.AMBIGUOUS_SYMBOL,
 		ERROR_CODES.WATCH_GATEWAY_SUPPLIED,
+		ERROR_CODES.REQUEST_ABORTED,
+		ERROR_CODES.UNKNOWN,
 		'UNKNOWN_CODE',
 	]) {
 		assert.equal(isRetryableCode(code), false, code);
 	}
+});
+
+test('status 0 is resolved by the error code, not by the status alone', () => {
+	// Status 0 is the transport placeholder for non-HTTP failures. It must not
+	// mark a failure retryable on its own; the accompanying code decides.
+	assert.equal(isRetryableStatus(0), false);
+	assert.equal(isRetryableCode(ERROR_CODES.NETWORK), true);
+	assert.equal(isRetryableCode(ERROR_CODES.REQUEST_TIMEOUT), true);
+	assert.equal(isRetryableCode(ERROR_CODES.REQUEST_ABORTED), false);
+	assert.equal(isRetryableCode(ERROR_CODES.UNKNOWN), false);
 });
 
 test('error payload parsing accepts nested and flat shapes', () => {

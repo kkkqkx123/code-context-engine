@@ -36,6 +36,7 @@ class ProjectStore {
 	isLoading = $state(false);
 	#currentProjectId = $state(loadInitial());
 	#changeHandlers: Array<(projectId: number) => void> = [];
+	#inFlight: Promise<void> | null = null;
 
 	get currentProjectId(): number {
 		return this.#currentProjectId;
@@ -72,28 +73,37 @@ class ProjectStore {
 	/**
 	 * Load the project list and keep the selection consistent with it, so the
 	 * selector can never display one project while requests carry another.
+	 *
+	 * Concurrent callers share one in-flight request instead of getting an
+	 * immediate empty result, so a caller cannot mistake an unfinished load for
+	 * a completed empty list.
 	 */
-	async loadProjects() {
-		if (this.isLoading) return;
+	loadProjects(): Promise<void> {
+		if (this.#inFlight) return this.#inFlight;
 		this.isLoading = true;
 		this.error = null;
-		try {
-			const response = await projectApi.listProjects();
-			this.projects = response.projects;
-			this.error = null;
+		const run = (async () => {
+			try {
+				const response = await projectApi.listProjects();
+				this.projects = response.projects;
+				this.error = null;
 
-			const selected = this.currentProjectId;
-			const selectionExists = response.projects.some(
-				(project) => Number(project.id) === selected,
-			);
-			if (!selectionExists && response.projects.length > 0) {
-				this.currentProjectId = Number(response.projects[0].id);
+				const selected = this.currentProjectId;
+				const selectionExists = response.projects.some(
+					(project) => Number(project.id) === selected,
+				);
+				if (!selectionExists && response.projects.length > 0) {
+					this.currentProjectId = Number(response.projects[0].id);
+				}
+			} catch (error) {
+				this.error = toAppError(error, t('project.loadFailed'));
+			} finally {
+				this.isLoading = false;
+				this.#inFlight = null;
 			}
-		} catch (error) {
-			this.error = toAppError(error, t('project.loadFailed'));
-		} finally {
-			this.isLoading = false;
-		}
+		})();
+		this.#inFlight = run;
+		return run;
 	}
 
 	/**

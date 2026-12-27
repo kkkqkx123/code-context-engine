@@ -103,3 +103,22 @@ test('no dead errorMessage fallback expressions remain', () => {
 		assert.doesNotMatch(source, /errorMessage\([^)]*\)\s*(\?\?|\|\|)/);
 	}
 });
+
+test('transport layer no longer depends on the auth store and injects 401 handling', () => {
+	const source = read('src/lib/api/error.ts');
+	assert.doesNotMatch(source, /stores\/auth/);
+	assert.match(source, /setUnauthorizedHandler/);
+	assert.match(source, /unauthorizedHandler\?\.\(\)/);
+
+	const hooks = read('src/hooks.client.ts');
+	assert.match(hooks, /setUnauthorizedHandler/);
+	assert.match(hooks, /authStore\.clearRejectedToken\(\)/);
+});
+
+test('status 0 is excluded from status-based retry classification', () => {
+	const source = read('src/lib/utils/error-codes.ts');
+	// The status retry check must not treat status 0 as retryable on its own.
+	assert.doesNotMatch(source, /status === 0\s*\|\|/);
+	// Status 0 still maps to NETWORK as a fallback code for bare failures.
+	assert.match(source, /if \(status === 0\) return ERROR_CODES\.NETWORK;/);
+});

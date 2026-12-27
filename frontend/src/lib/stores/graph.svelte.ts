@@ -151,6 +151,7 @@ class GraphStore {
 	filters = $state<GraphFilters>(makeInitialState().filters);
 	meta = $state<GraphMeta>(makeInitialState().meta);
 	#loadSeq = 0;
+	#impactSeq = 0;
 
 	/**
 	 * Replace the working set. Used when the focus entity changes, or when the
@@ -471,8 +472,12 @@ class GraphStore {
 		projectId?: number,
 	): Promise<GraphActionResult<GraphImpactResponse>> {
 		const pid = projectId ?? projectStore.currentProjectId;
+		const seq = ++this.#impactSeq;
 		try {
 			const response = await graphApi.getImpact(pid, file);
+			if (seq !== this.#impactSeq) {
+				return cancelledGraphResult<GraphImpactResponse>();
+			}
 			this.meta = {
 				...this.meta,
 				impactFile: response.changed_file,
@@ -481,6 +486,9 @@ class GraphStore {
 			};
 			return { ok: true, value: response };
 		} catch (error) {
+			if (seq !== this.#impactSeq) {
+				return cancelledGraphResult<GraphImpactResponse>();
+			}
 			return { ok: false, error: toGraphError(error) };
 		}
 	}
@@ -491,8 +499,12 @@ class GraphStore {
 		projectId?: number,
 	): Promise<GraphActionResult<number>> {
 		const pid = projectId ?? projectStore.currentProjectId;
+		const seq = ++this.#impactSeq;
 		try {
 			const response = await graphApi.getEntityImpact(pid, options);
+			if (seq !== this.#impactSeq) {
+				return cancelledGraphResult<number>();
+			}
 			this.meta = {
 				...this.meta,
 				impactFile: response.changed_entity,
@@ -501,6 +513,9 @@ class GraphStore {
 			};
 			return { ok: true, value: response.direct_dependents.length };
 		} catch (error) {
+			if (seq !== this.#impactSeq) {
+				return cancelledGraphResult<number>();
+			}
 			return { ok: false, error: toGraphError(error) };
 		}
 	}
@@ -576,6 +591,7 @@ class GraphStore {
 	/** Drop the working set, for example after switching projects. */
 	reset(projectId?: number) {
 		this.#loadSeq += 1;
+		this.#impactSeq += 1;
 		const fresh = makeInitialState();
 		this.projectId = projectId ?? fresh.projectId;
 		this.nodes = fresh.nodes;
