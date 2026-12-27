@@ -11,6 +11,7 @@
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import KpiCard from '$lib/components/ui/KpiCard.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
+	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import {
 		retryQueueApi,
 		type RetryQueueStatus,
@@ -20,7 +21,7 @@
 	import { healthStore } from '$lib/stores/health.svelte';
 	import { onMount } from 'svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { errorMessage, toAppError, type AppError } from '$lib/utils/errors';
+	import { toAppError, type AppError } from '$lib/utils/errors';
 
 	let status = $state<RetryQueueStatus | null>(null);
 	let deadEntries = $state<RetryQueueDeadEntry[]>([]);
@@ -28,6 +29,7 @@
 	let busy = $state(false);
 	let clearConfirmOpen = $state(false);
 	let error = $state<AppError | null>(null);
+	let actionError = $state<AppError | null>(null);
 	let selectedProjectId = $state<number | null>(null);
 
 	async function load() {
@@ -46,13 +48,14 @@
 
 	async function clearDead() {
 		busy = true;
+		actionError = null;
 		try {
 			const res = await retryQueueApi.clearDead(selectedProjectId);
 			toastStore.show(res.message, 'success');
 			clearConfirmOpen = false;
 			await load();
 		} catch (e) {
-			toastStore.show(errorMessage(e, t('common.requestFailed')), 'error');
+			actionError = toAppError(e, t('ops.clearDeadFailed'));
 		} finally {
 			busy = false;
 		}
@@ -92,7 +95,15 @@
 				message={error.message}
 				code={error.code}
 				hint={error.hint}
-				onRetry={() => void load()}
+				onRetry={error.retryable ? () => void load() : undefined}
+			/>
+		{/if}
+
+		{#if actionError}
+			<InlineError
+				message={actionError.message}
+				code={actionError.code}
+				hint={actionError.hint}
 			/>
 		{/if}
 

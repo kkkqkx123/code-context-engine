@@ -40,6 +40,7 @@
 		testError?: AppError | null;
 		reindexBusy?: boolean;
 		reindexMessage?: string | null;
+		reindexError?: AppError | null;
 		projectId?: string | number | null;
 		onReload: () => void;
 		onSave: () => void;
@@ -69,6 +70,7 @@
 		testError = null,
 		reindexBusy = false,
 		reindexMessage = null,
+		reindexError = null,
 		projectId = null,
 		onReload,
 		onSave,
@@ -150,6 +152,13 @@
 				<div class="reload-result">
 					<span class="reload-message">{reindexMessage}</span>
 				</div>
+			{/if}
+			{#if reindexError}
+				<InlineError
+					message={reindexError.message}
+					code={reindexError.code}
+					hint={reindexError.hint}
+				/>
 			{/if}
 		{/if}
 

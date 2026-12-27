@@ -57,6 +57,17 @@ class AuthStore {
 	clearApiToken(): void {
 		this.setApiToken('');
 	}
+
+	/**
+	 * Drop a stored token after the backend rejected it with 401 so later
+	 * requests stop sending a known-invalid credential. Returns whether a
+	 * token was actually cleared.
+	 */
+	clearRejectedToken(): boolean {
+		if (!this.hasApiToken) return false;
+		this.setApiToken('');
+		return true;
+	}
 }
 
 export const authStore = new AuthStore();

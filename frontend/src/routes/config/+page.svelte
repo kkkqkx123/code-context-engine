@@ -37,6 +37,7 @@
 	import { authStore } from '$lib/stores/auth.svelte';
 	import {
 		createAppError,
+		ERROR_CODES,
 		toAppError,
 		type AppError,
 	} from '$lib/utils/errors';
@@ -102,6 +103,7 @@
 	let llmTestError = $state<AppError | null>(null);
 	let reindexBusy = $state(false);
 	let reindexMessage = $state<string | null>(null);
+	let reindexError = $state<AppError | null>(null);
 
 	async function loadInfo(): Promise<boolean> {
 		loading = true;
@@ -309,6 +311,7 @@
 	async function clearProjectVectors() {
 		reindexBusy = true;
 		reindexMessage = null;
+		reindexError = null;
 		try {
 			const response = await indexApi.clearIndex(
 				Number(projectStore.currentProjectId),
@@ -317,7 +320,7 @@
 				response.message ??
 				t('config.clearFinished', { success: response.success });
 		} catch (e) {
-			reindexMessage = toAppError(e).message;
+			reindexError = toAppError(e, t('config.clearFailed'));
 		} finally {
 			reindexBusy = false;
 		}
@@ -326,6 +329,7 @@
 	async function reindexProject() {
 		reindexBusy = true;
 		reindexMessage = null;
+		reindexError = null;
 		try {
 			const response = await projectApi.indexProject(
 				String(projectStore.currentProjectId),
@@ -334,7 +338,7 @@
 				id: response.project_id ?? projectStore.currentProjectId ?? '',
 			});
 		} catch (e) {
-			reindexMessage = toAppError(e).message;
+			reindexError = toAppError(e, t('config.reindexFailed'));
 		} finally {
 			reindexBusy = false;
 		}
@@ -345,8 +349,9 @@
 		basicResult = null;
 		if (!basicName.trim()) {
 			basicError = createAppError(
-				'INVALID_INPUT',
+				ERROR_CODES.INVALID_INPUT,
 				t('config.nameRequired'),
+				{ field: 'name' },
 			);
 			return;
 		}
@@ -490,7 +495,7 @@
 				message={error.message}
 				code={error.code}
 				hint={error.hint}
-				onRetry={() => void loadInfo()}
+				onRetry={error.retryable ? () => void loadInfo() : undefined}
 				onDismiss={() => (error = null)}
 			/>
 		{/if}
@@ -569,6 +574,7 @@
 				testError={llmTestError}
 				{reindexBusy}
 				{reindexMessage}
+				{reindexError}
 				projectId={projectStore.currentProjectId}
 				onReload={() => void loadLlmOverview()}
 				onSave={() => void saveLlmConfig()}

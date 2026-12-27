@@ -259,11 +259,11 @@ class SearchStore {
 	}
 
 	async executeSearch(page = 1) {
-		this.isSearching = true;
-		this.error = null;
-
 		const query = this.query.trim();
 		if (!query) return;
+
+		this.isSearching = true;
+		this.error = null;
 
 		// Race guard: ignore responses from outdated requests.
 		const seq = ++requestSeq;
@@ -310,6 +310,10 @@ class SearchStore {
 			this.isSearching = false;
 			this.error = toAppError(error, t('search.searchFailed'));
 		}
+	}
+
+	clearError() {
+		this.error = null;
 	}
 
 	setPage(page: number) {

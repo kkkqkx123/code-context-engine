@@ -3,7 +3,7 @@
  * Rune-based replacement of the previous `writable<HealthState>` + `healthActions`
  * object. State is `$state` fields; actions are methods on the same instance.
  */
-import { toAppError, type AppError } from '../utils/errors';
+import { sameAppError, toAppError, type AppError } from '../utils/errors';
 import { healthApi } from '../api/health';
 import { t } from '$lib/i18n/locale.svelte';
 import type {
@@ -33,6 +33,7 @@ class HealthStore {
 	/** Extra page-level refreshes that reuse the single health beat. */
 	#refreshListeners = new Set<() => void>();
 	#errors = $state<Partial<Record<HealthKey, AppError | null>>>({});
+	#inFlight: Promise<void> | null = null;
 	unified = $state<HealthStatus | null>(null);
 	qdrant = $state<QdrantHealthStatus | null>(null);
 	embedding = $state<EmbeddingHealthStatus | null>(null);
@@ -51,46 +52,55 @@ class HealthStore {
 	}
 
 	#setError(key: HealthKey, error: unknown) {
-		this.#errors[key] = toAppError(error, t('health.loadFailed'));
+		const next = toAppError(error, t('health.loadFailed'));
+		if (!sameAppError(this.#errors[key] ?? null, next)) {
+			this.#errors[key] = next;
+		}
 	}
 
 	#clearError(key: HealthKey) {
-		this.#errors[key] = null;
-	}
-
-	clearError() {
-		for (const key of Object.keys(this.#errors) as HealthKey[]) {
+		if ((this.#errors[key] ?? null) !== null) {
 			this.#errors[key] = null;
 		}
 	}
 
-	/** Load unified health status and retry queue status */
-	async loadAll() {
-		if (this.isLoading) return;
-		this.isLoading = true;
-
-		try {
-			const [unifiedResult, retryResult] = await Promise.allSettled([
-				healthApi.getHealth(),
-				healthApi.getRetryQueueStatus(),
-			]);
-
-			if (unifiedResult.status === 'fulfilled') {
-				this.unified = unifiedResult.value;
-				this.#clearError('unified');
-				this.lastUpdated = new Date();
-			} else {
-				this.#setError('unified', unifiedResult.reason);
-			}
-			if (retryResult.status === 'fulfilled') {
-				this.retryQueue = retryResult.value;
-				this.#clearError('retryQueue');
-			} else {
-				this.#setError('retryQueue', retryResult.reason);
-			}
-		} finally {
-			this.isLoading = false;
+	clearError() {
+		for (const key of Object.keys(this.#errors) as HealthKey[]) {
+			this.#clearError(key);
 		}
+	}
+
+	/** Load unified health status and retry queue status */
+	loadAll(): Promise<void> {
+		if (this.#inFlight) return this.#inFlight;
+		this.isLoading = true;
+		const run = (async () => {
+			try {
+				const [unifiedResult, retryResult] = await Promise.allSettled([
+					healthApi.getHealth(),
+					healthApi.getRetryQueueStatus(),
+				]);
+
+				if (unifiedResult.status === 'fulfilled') {
+					this.unified = unifiedResult.value;
+					this.#clearError('unified');
+					this.lastUpdated = new Date();
+				} else {
+					this.#setError('unified', unifiedResult.reason);
+				}
+				if (retryResult.status === 'fulfilled') {
+					this.retryQueue = retryResult.value;
+					this.#clearError('retryQueue');
+				} else {
+					this.#setError('retryQueue', retryResult.reason);
+				}
+			} finally {
+				this.isLoading = false;
+				this.#inFlight = null;
+			}
+		})();
+		this.#inFlight = run;
+		return run;
 	}
 
 	/** Load Qdrant detailed diagnostics */

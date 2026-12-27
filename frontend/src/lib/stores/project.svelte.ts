@@ -33,6 +33,7 @@ function loadInitial(): number {
 class ProjectStore {
 	projects = $state<Project[]>([]);
 	error = $state<AppError | null>(null);
+	isLoading = $state(false);
 	#currentProjectId = $state(loadInitial());
 	#changeHandlers: Array<(projectId: number) => void> = [];
 
@@ -73,6 +74,9 @@ class ProjectStore {
 	 * selector can never display one project while requests carry another.
 	 */
 	async loadProjects() {
+		if (this.isLoading) return;
+		this.isLoading = true;
+		this.error = null;
 		try {
 			const response = await projectApi.listProjects();
 			this.projects = response.projects;
@@ -87,6 +91,8 @@ class ProjectStore {
 			}
 		} catch (error) {
 			this.error = toAppError(error, t('project.loadFailed'));
+		} finally {
+			this.isLoading = false;
 		}
 	}
 

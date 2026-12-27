@@ -19,7 +19,12 @@
 	import { searchApi, type EntitySearchResultItem } from '$lib/api/search';
 	import { entityStore } from '$lib/stores/entities.svelte';
 	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
-	import { toAppError, type AppError } from '$lib/utils/errors';
+	import {
+		createAppError,
+		ERROR_CODES,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -58,7 +63,7 @@
 	let elapsedMs = $state(0);
 	let loading = $state(false);
 	let searched = $state(false);
-	let validationError = $state<string | null>(null);
+	let validationError = $state<AppError | null>(null);
 	let searchError = $state<AppError | null>(null);
 	let classificationLimit = $state(50);
 	let classificationBusy = $state(false);
@@ -81,7 +86,11 @@
 	async function runSearch() {
 		const trimmed = query.trim();
 		if (!trimmed) {
-			validationError = t('entities.enterTerm');
+			validationError = createAppError(
+				ERROR_CODES.INVALID_INPUT,
+				t('entities.enterTerm'),
+				{ field: 'query' },
+			);
 			return;
 		}
 		validationError = null;
@@ -199,7 +208,11 @@
 	</div>
 
 	{#if validationError}
-		<InlineError message={validationError} />
+		<InlineError
+			message={validationError.message}
+			code={validationError.code}
+			hint={validationError.hint}
+		/>
 	{/if}
 
 	{#if searchError}
@@ -207,6 +220,7 @@
 			message={searchError.message}
 			code={searchError.code}
 			hint={searchError.hint}
+			onRetry={searchError.retryable ? () => void runSearch() : undefined}
 		/>
 		{#if candidates.length > 0}
 			<SymbolCandidatePanel

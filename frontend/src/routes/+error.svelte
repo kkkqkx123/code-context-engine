@@ -10,7 +10,7 @@
 	let message = $derived(
 		status === 404
 			? t('error.notFound')
-			: (page.error?.message ?? t('error.title')),
+			: t('error.unexpectedClient'),
 	);
 </script>
 

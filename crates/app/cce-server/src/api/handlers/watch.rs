@@ -50,7 +50,7 @@ pub async fn handle_start_watch(
             }
             cce_server_shared::services::watch::WatchStartError::GatewaySupplied => {
                 ApiResult::Error(ErrorResponse::with_details(
-                    error_codes::INVALID_REQUEST,
+                    error_codes::WATCH_GATEWAY_SUPPLIED,
                     "Project is gateway-supplied; local watching is disabled",
                     format!(
                         "Project {project_id} receives changes through POST /api/project/{project_id}/ingest/event; use the gateway watch loop instead of local watching"

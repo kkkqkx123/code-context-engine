@@ -9,7 +9,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
-	import type { AppError } from '$lib/utils/errors';
+	import { fieldErrorFor, type AppError } from '$lib/utils/errors';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -43,6 +43,17 @@
 		basicResult = null,
 		onSave,
 	}: Props = $props();
+
+	const MAPPED_FIELDS = [
+		'name',
+		'extensions',
+		'exclude_dirs',
+		'ignore_patterns',
+	];
+
+	let basicErrorMapped = $derived(
+		basicError?.field != null && MAPPED_FIELDS.includes(basicError.field),
+	);
 </script>
 
 <Card title={t('config.basicsTitle')} subtitle={t('config.basicsSubtitle')}>
@@ -59,6 +70,7 @@
 				<Input
 					bind:value={basicName}
 					placeholder={t('config.namePlaceholder')}
+					error={fieldErrorFor(basicError, 'name')}
 				/>
 			</label>
 			<label class="form-field">
@@ -66,6 +78,7 @@
 				<Input
 					bind:value={basicExtensions}
 					placeholder={t('config.extsPlaceholder')}
+					error={fieldErrorFor(basicError, 'extensions')}
 				/>
 			</label>
 			<label class="form-field">
@@ -73,6 +86,7 @@
 				<Input
 					bind:value={basicExcludeDirs}
 					placeholder={t('config.excludePlaceholder')}
+					error={fieldErrorFor(basicError, 'exclude_dirs')}
 				/>
 			</label>
 			<label class="form-field">
@@ -80,6 +94,7 @@
 				<Input
 					bind:value={basicIgnorePatterns}
 					placeholder={t('config.ignorePlaceholder')}
+					error={fieldErrorFor(basicError, 'ignore_patterns')}
 				/>
 			</label>
 		</div>
@@ -99,7 +114,7 @@
 			</Button>
 		</div>
 
-		{#if basicError}
+		{#if basicError && !basicErrorMapped}
 			<InlineError
 				message={basicError.message}
 				code={basicError.code}

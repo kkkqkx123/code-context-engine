@@ -112,6 +112,7 @@
 				message={error.message}
 				code={error.code}
 				hint={error.hint}
+				onRetry={error.retryable ? () => void handleGenerate() : undefined}
 				onDismiss={() => (error = null)}
 			/>
 		{/if}

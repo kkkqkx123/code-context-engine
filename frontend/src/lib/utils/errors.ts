@@ -9,6 +9,21 @@
 
 import { ApiError, type SymbolCandidate } from '#api/client';
 import { t } from '$lib/i18n/locale.svelte';
+import {
+	ERROR_CODES,
+	fieldErrorFor,
+	isRetryableCode,
+	isRetryableStatus,
+	statusToErrorCode,
+} from './error-codes';
+
+export {
+	ERROR_CODES,
+	fieldErrorFor,
+	isRetryableCode,
+	isRetryableStatus,
+	statusToErrorCode,
+};
 
 /** Minimal structural view of a backend failure, without importing the client. */
 interface FailureShape {
@@ -27,49 +42,6 @@ function asFailure(error: unknown): FailureShape | null {
 		: null;
 }
 
-/** Map an HTTP status to a stable machine-readable code. */
-export function statusToErrorCode(status: number): string {
-	if (status === 0) return 'NETWORK';
-	if (status === 400) return 'INVALID_REQUEST';
-	if (status === 401) return 'UNAUTHENTICATED';
-	if (status === 403) return 'FORBIDDEN';
-	if (status === 404) return 'ENTITY_NOT_FOUND';
-	if (status === 408) return 'REQUEST_TIMEOUT';
-	if (status === 409) return 'CONFLICT';
-	if (status === 422) return 'INVALID_INPUT';
-	if (status === 429) return 'BUDGET_EXHAUSTED';
-	if (status === 501) return 'NOT_IMPLEMENTED';
-	if (status === 502 || status === 503 || status === 504) {
-		return 'SERVICE_UNAVAILABLE';
-	}
-	if (status >= 400 && status < 500) return 'INVALID_REQUEST';
-	if (status >= 500) return 'INTERNAL_ERROR';
-	return 'UNKNOWN';
-}
-
-/** Whether a status code represents a transient failure worth retrying. */
-export function isRetryableStatus(status: number): boolean {
-	return (
-		status === 0 ||
-		status === 408 ||
-		status === 429 ||
-		status === 502 ||
-		status === 503 ||
-		status === 504
-	);
-}
-
-/** Whether a machine-readable code represents a transient failure. */
-export function isRetryableCode(code: string): boolean {
-	return (
-		code === 'NETWORK' ||
-		code === 'REQUEST_TIMEOUT' ||
-		code === 'SERVICE_UNAVAILABLE' ||
-		code === 'BUDGET_EXHAUSTED' ||
-		code === 'STORAGE_ERROR'
-	);
-}
-
 /**
  * Extract the most specific machine-readable code: backend error code first,
  * then the status-derived code, otherwise UNKNOWN.
@@ -80,8 +52,8 @@ export function errorCodeOf(error: unknown): string {
 	if (typeof code === 'string' && code.length > 0) return code;
 	const status = failure?.status;
 	if (typeof status === 'number') return statusToErrorCode(status);
-	if (failure?.name === 'AbortError') return 'REQUEST_ABORTED';
-	return 'UNKNOWN';
+	if (failure?.name === 'AbortError') return ERROR_CODES.REQUEST_ABORTED;
+	return ERROR_CODES.UNKNOWN;
 }
 
 /** Structured failure surfaced to the UI: stable code, readable text and
@@ -144,6 +116,23 @@ export function toAppError(
 		retryable:
 			isRetryableCode(code) || (status !== null && isRetryableStatus(status)),
 	};
+}
+
+/**
+ * Whether two structured errors describe the same failure. Polling stores use
+ * this to avoid replacing an unchanged error object, which would re-announce
+ * the alert on every poll tick.
+ */
+export function sameAppError(a: AppError | null, b: AppError | null): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return (
+		a.code === b.code &&
+		a.message === b.message &&
+		a.status === b.status &&
+		a.hint === b.hint &&
+		a.field === b.field
+	);
 }
 
 /** Extract a readable message from an unknown thrown value. */

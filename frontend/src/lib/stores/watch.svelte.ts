@@ -3,7 +3,7 @@
  * Rune-based replacement of the previous `writable<WatchState>` + `watchActions`
  * object. State is `$state` fields; actions are methods on the same instance.
  */
-import { toAppError, type AppError } from '../utils/errors';
+import { sameAppError, toAppError, type AppError } from '../utils/errors';
 import { t } from '$lib/i18n/locale.svelte';
 import { watchApi, type WatchStatus } from '../api/watch';
 import { projectStore, onProjectChange } from './project.svelte';
@@ -25,6 +25,15 @@ class WatchStore {
 	isLoading = $state(false);
 	error = $state<AppError | null>(null);
 
+	#setError(error: unknown) {
+		const next = toAppError(error, t('watch.statusFailed'));
+		if (!sameAppError(this.error, next)) this.error = next;
+	}
+
+	clearError() {
+		this.error = null;
+	}
+
 	async startWatch(path: string, extensions?: string[], debounceMs?: number) {
 		this.isLoading = true;
 		this.error = null;
@@ -41,7 +50,7 @@ class WatchStore {
 
 			this.isWatching = true;
 		} catch (error) {
-			this.error = toAppError(error, t('watch.statusFailed'));
+			this.#setError(error);
 		} finally {
 			this.isLoading = false;
 		}
@@ -59,7 +68,7 @@ class WatchStore {
 
 			this.isWatching = false;
 		} catch (error) {
-			this.error = toAppError(error, t('watch.statusFailed'));
+			this.#setError(error);
 		} finally {
 			this.isLoading = false;
 		}
@@ -72,9 +81,9 @@ class WatchStore {
 			const response = await watchApi.getStatus(pid);
 			this.status = response.status;
 			this.isWatching = response.status.active;
-			this.error = null;
+			this.clearError();
 		} catch (error) {
-			this.error = toAppError(error, t('watch.statusFailed'));
+			this.#setError(error);
 		}
 	}
 

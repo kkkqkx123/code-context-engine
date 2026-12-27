@@ -12,7 +12,12 @@
  * two as private methods operating on the store instance).
  */
 
-import { createAppError, toAppError, type AppError } from '../utils/errors';
+import {
+	createAppError,
+	ERROR_CODES,
+	toAppError,
+	type AppError,
+} from '../utils/errors';
 import { t } from '$lib/i18n/locale.svelte';
 import {
 	graphApi,
@@ -125,6 +130,16 @@ function toGraphError(
 	return toAppError(error, fallback);
 }
 
+function cancelledGraphResult<T>(): GraphActionResult<T> {
+	return {
+		ok: false,
+		error: createAppError(
+			ERROR_CODES.REQUEST_ABORTED,
+			t('common.requestAborted'),
+		),
+	};
+}
+
 class GraphStore {
 	projectId = $state(makeInitialState().projectId);
 	nodes = $state<GraphNode[]>([]);
@@ -135,6 +150,7 @@ class GraphStore {
 	truncated = $state(false);
 	filters = $state<GraphFilters>(makeInitialState().filters);
 	meta = $state<GraphMeta>(makeInitialState().meta);
+	#loadSeq = 0;
 
 	/**
 	 * Replace the working set. Used when the focus entity changes, or when the
@@ -205,6 +221,7 @@ class GraphStore {
 		filter?: GraphFilter,
 	): Promise<GraphActionResult<number>> {
 		const pid = projectId ?? projectStore.currentProjectId;
+		const seq = ++this.#loadSeq;
 		this.projectId = pid;
 		this.loading = true;
 		this.error = null;
@@ -215,6 +232,7 @@ class GraphStore {
 				direction,
 				...filter,
 			});
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.#replaceGraph(
 				response.nodes,
 				response.edges,
@@ -225,6 +243,7 @@ class GraphStore {
 			return { ok: true, value: response.nodes.length };
 		} catch (error) {
 			const ge = toGraphError(error);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.loading = false;
 			this.error = ge;
 			return { ok: false, error: ge };
@@ -244,12 +263,13 @@ class GraphStore {
 		if (this.nodes.length >= MAX_RENDERED_NODES) {
 			this.truncated = true;
 			const ge: GraphError = createAppError(
-				'LIMIT_EXCEEDED',
+				ERROR_CODES.LIMIT_EXCEEDED,
 				t('graph.renderLimit', { limit: MAX_RENDERED_NODES }),
 			);
 			this.error = ge;
 			return { ok: false, error: ge };
 		}
+		const seq = ++this.#loadSeq;
 		this.loading = true;
 		try {
 			const response = await graphApi.getEgo(this.projectId, {
@@ -258,6 +278,7 @@ class GraphStore {
 				direction,
 				...filter,
 			});
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			const added = this.#mergeGraph(
 				response.nodes,
 				response.edges,
@@ -268,6 +289,7 @@ class GraphStore {
 			return { ok: true, value: added };
 		} catch (error) {
 			const ge = toGraphError(error);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.error = ge;
 			this.loading = false;
 			return { ok: false, error: ge };
@@ -281,11 +303,13 @@ class GraphStore {
 		filter?: GraphFilter,
 	): Promise<GraphActionResult<number>> {
 		const pid = projectId ?? projectStore.currentProjectId;
+		const seq = ++this.#loadSeq;
 		this.projectId = pid;
 		this.loading = true;
 		this.error = null;
 		try {
 			const response = await graphApi.getSubgraph(pid, ids, filter);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.#replaceGraph(
 				response.nodes,
 				response.edges,
@@ -296,6 +320,7 @@ class GraphStore {
 			return { ok: true, value: response.nodes.length };
 		} catch (error) {
 			const ge = toGraphError(error);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.loading = false;
 			this.error = ge;
 			return { ok: false, error: ge };
@@ -316,6 +341,7 @@ class GraphStore {
 		filter?: GraphFilter,
 	): Promise<GraphActionResult<GraphPathResponse>> {
 		const pid = projectId ?? projectStore.currentProjectId;
+		const seq = ++this.#loadSeq;
 		this.projectId = pid;
 		this.loading = true;
 		this.error = null;
@@ -326,6 +352,7 @@ class GraphStore {
 				maxDepth,
 				...filter,
 			});
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			if (response.path_found) {
 				this.#replaceGraph(
 					response.nodes ?? [],
@@ -334,8 +361,9 @@ class GraphStore {
 					start,
 				);
 			} else {
+				this.loading = false;
 				const ge: GraphError = createAppError(
-					'NO_PATH',
+					ERROR_CODES.NO_PATH,
 					t('graph.noPathDetail', { start, end, depth: maxDepth }),
 				);
 				this.error = ge;
@@ -345,6 +373,7 @@ class GraphStore {
 			return { ok: true, value: response };
 		} catch (error) {
 			const ge = toGraphError(error);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.loading = false;
 			this.error = ge;
 			return { ok: false, error: ge };
@@ -358,11 +387,13 @@ class GraphStore {
 		filter?: GraphFilter,
 	): Promise<GraphActionResult<number>> {
 		const pid = projectId ?? projectStore.currentProjectId;
+		const seq = ++this.#loadSeq;
 		this.projectId = pid;
 		this.loading = true;
 		this.error = null;
 		try {
 			const response = await graphApi.exportGraph(pid, limit, filter);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.#replaceGraph(
 				response.nodes,
 				response.edges,
@@ -373,6 +404,7 @@ class GraphStore {
 			return { ok: true, value: response.nodes.length };
 		} catch (error) {
 			const ge = toGraphError(error);
+			if (seq !== this.#loadSeq) return cancelledGraphResult();
 			this.loading = false;
 			this.error = ge;
 			return { ok: false, error: ge };
@@ -449,9 +481,7 @@ class GraphStore {
 			};
 			return { ok: true, value: response };
 		} catch (error) {
-			const ge = toGraphError(error);
-			this.error = ge;
-			return { ok: false, error: ge };
+			return { ok: false, error: toGraphError(error) };
 		}
 	}
 
@@ -471,9 +501,7 @@ class GraphStore {
 			};
 			return { ok: true, value: response.direct_dependents.length };
 		} catch (error) {
-			const ge = toGraphError(error);
-			this.error = ge;
-			return { ok: false, error: ge };
+			return { ok: false, error: toGraphError(error) };
 		}
 	}
 
@@ -488,9 +516,7 @@ class GraphStore {
 			const response = await graphApi.getCycles(pid, { level, limit });
 			return { ok: true, value: response };
 		} catch (error) {
-			const ge = toGraphError(error);
-			this.error = ge;
-			return { ok: false, error: ge };
+			return { ok: false, error: toGraphError(error) };
 		}
 	}
 
@@ -504,9 +530,7 @@ class GraphStore {
 			const response = await graphApi.getStructural(pid, options);
 			return { ok: true, value: response };
 		} catch (error) {
-			const ge = toGraphError(error);
-			this.error = ge;
-			return { ok: false, error: ge };
+			return { ok: false, error: toGraphError(error) };
 		}
 	}
 
@@ -520,9 +544,7 @@ class GraphStore {
 			const response = await graphApi.getModule(pid, file);
 			return { ok: true, value: response };
 		} catch (error) {
-			const ge = toGraphError(error);
-			this.error = ge;
-			return { ok: false, error: ge };
+			return { ok: false, error: toGraphError(error) };
 		}
 	}
 
@@ -553,6 +575,7 @@ class GraphStore {
 
 	/** Drop the working set, for example after switching projects. */
 	reset(projectId?: number) {
+		this.#loadSeq += 1;
 		const fresh = makeInitialState();
 		this.projectId = projectId ?? fresh.projectId;
 		this.nodes = fresh.nodes;

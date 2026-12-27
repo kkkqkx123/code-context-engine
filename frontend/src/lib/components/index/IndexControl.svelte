@@ -58,21 +58,6 @@
 				</div>
 			{/if}
 
-			{#if indexStore.errorCount > 0}
-				<div class="error-info">
-					<span class="error-count"
-						>{t('index.errors', { count: indexStore.errorCount })}</span
-					>
-					{#if indexStore.lastError}
-						<InlineError
-							message={indexStore.lastError.message}
-							code={indexStore.lastError.code}
-							hint={indexStore.lastError.hint}
-						/>
-					{/if}
-				</div>
-			{/if}
-
 			<div class="progress-actions">
 				<Button variant="danger" onclick={indexStore.stopIndex}>
 					{t('index.cancelIndexing')}
@@ -147,6 +132,19 @@
 					</Button>
 				</EmptyState>
 			{/if}
+		</div>
+	{/if}
+
+	{#if indexStore.lastError}
+		<div class="error-info">
+			<span class="error-count"
+				>{t('index.errors', { count: indexStore.errorCount })}</span
+			>
+			<InlineError
+				message={indexStore.lastError.message}
+				code={indexStore.lastError.code}
+				hint={indexStore.lastError.hint}
+			/>
 		</div>
 	{/if}
 </Card>

@@ -40,7 +40,9 @@
 				message={healthStore.error.message}
 				code={healthStore.error.code}
 				hint={healthStore.error.hint}
-				onRetry={() => healthStore.loadAll()}
+				onRetry={healthStore.error.retryable
+					? () => healthStore.loadAll()
+					: undefined}
 			/>
 		{/if}
 

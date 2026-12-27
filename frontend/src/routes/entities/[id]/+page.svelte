@@ -11,6 +11,7 @@
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
+	import { ERROR_CODES } from '$lib/utils/errors';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -95,15 +96,12 @@
 	async function loadEntity() {
 		if (!entityId) return;
 		await entityStore.loadFunction(entityId, relationFilter());
-		const code = entityStore.error?.code;
-		const retryableTransport =
-			code === 'NETWORK' ||
-			code === 'REQUEST_TIMEOUT' ||
-			code === 'SERVICE_UNAVAILABLE';
+		const error = entityStore.error;
 		if (
 			!entityStore.currentEntity &&
-			!retryableTransport &&
-			code !== 'AMBIGUOUS_SYMBOL'
+			error &&
+			!error.retryable &&
+			error.code !== ERROR_CODES.AMBIGUOUS_SYMBOL
 		) {
 			await entityStore.loadClass(entityId);
 		}
@@ -164,6 +162,9 @@
 					message={entityStore.error.message}
 					code={entityStore.error.code}
 					hint={entityStore.error.hint}
+					onRetry={entityStore.error.retryable
+						? () => void loadEntity()
+						: undefined}
 				/>
 				{#if entityStore.error.candidates.length > 0}
 					<SymbolCandidatePanel
@@ -385,9 +386,9 @@
 							variant="primary"
 							size="xs"
 							onclick={runCallPath}
-							disabled={entityStore.isLoading}
+							disabled={entityStore.callPathLoading}
 						>
-							{entityStore.isLoading
+							{entityStore.callPathLoading
 								? t('entities.searching')
 								: t('entities.findPath')}
 						</Button>
@@ -406,7 +407,7 @@
 						<p class="path-meta mono-label">
 							{t('entities.hops', { count: entityStore.callPathLength })}
 						</p>
-					{:else if !entityStore.callPathFound && !entityStore.isLoading}
+					{:else if !entityStore.callPathFound && !entityStore.callPathLoading}
 						<p class="empty-hint">
 							{t('entities.noPath')}
 						</p>
@@ -418,6 +419,9 @@
 				message={entityStore.error.message}
 				code={entityStore.error.code}
 				hint={entityStore.error.hint}
+				onRetry={entityStore.error.retryable
+					? () => void loadEntity()
+					: undefined}
 			/>
 			{#if entityStore.error.candidates.length > 0}
 				<SymbolCandidatePanel

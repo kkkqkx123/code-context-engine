@@ -8,6 +8,7 @@
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import {
 		createAppError,
+		ERROR_CODES,
 		type AppError,
 	} from '$lib/utils/errors';
 
@@ -25,6 +26,11 @@
 	let keyword = $state('');
 	let moduleFilter = $state('');
 	let socket: WebSocket | null = null;
+	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let reconnectAttempt = 0;
+	let disposed = false;
+
+	const MAX_RECONNECT_DELAY_MS = 30_000;
 
 	type LevelVariant = 'default' | 'info' | 'success' | 'warning' | 'danger';
 
@@ -56,31 +62,108 @@
 		entries = [...entries.slice(-499), entry];
 	}
 
-	onMount(() => {
-		socket = new WebSocket(wsLogsUrl());
-		socket.onopen = () => {
+	function setSocketError(code: string, messageKey: string) {
+		const next = createAppError(code, t(messageKey));
+		if (
+			!socketError ||
+			socketError.code !== next.code ||
+			socketError.message !== next.message
+		) {
+			socketError = next;
+		}
+	}
+
+	function clearReconnectTimer() {
+		if (reconnectTimer !== null) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
+		}
+	}
+
+	function closeSocket() {
+		const current = socket;
+		socket = null;
+		if (!current) return;
+		current.onopen = null;
+		current.onerror = null;
+		current.onclose = null;
+		current.onmessage = null;
+		current.close();
+	}
+
+	function scheduleReconnect() {
+		if (disposed || reconnectTimer !== null) return;
+		const delay = Math.min(
+			1000 * 2 ** reconnectAttempt,
+			MAX_RECONNECT_DELAY_MS,
+		);
+		reconnectAttempt += 1;
+		reconnectTimer = setTimeout(() => {
+			reconnectTimer = null;
+			connect();
+		}, delay);
+	}
+
+	function connect() {
+		if (disposed) return;
+		clearReconnectTimer();
+		closeSocket();
+		connected = false;
+
+		let current: WebSocket | null = null;
+		try {
+			current = new WebSocket(wsLogsUrl());
+		} catch {
+			setSocketError(ERROR_CODES.NETWORK, 'logs.connectionFailed');
+			scheduleReconnect();
+			return;
+		}
+		if (!current) return;
+		socket = current;
+		current.onopen = () => {
+			if (disposed || socket !== current) return;
 			connected = true;
+			reconnectAttempt = 0;
 			socketError = null;
 		};
-		socket.onerror = () => {
-			socketError = createAppError(
-				'NETWORK',
-				t('logs.connectionFailed'),
-			);
+		current.onerror = () => {
+			if (disposed || socket !== current) return;
+			setSocketError(ERROR_CODES.NETWORK, 'logs.connectionFailed');
 		};
-		socket.onclose = () => (connected = false);
-		socket.onmessage = (ev) => {
+		current.onclose = () => {
+			if (disposed || socket !== current) return;
+			connected = false;
+			if (!socketError) {
+				setSocketError(ERROR_CODES.NETWORK, 'logs.connectionLost');
+			}
+			scheduleReconnect();
+		};
+		current.onmessage = (ev) => {
 			try {
 				const data = JSON.parse(ev.data) as LogEntry;
 				append(data);
 			} catch {
-				// ignore
+				// Malformed frames are ignored; the stream keeps running.
 			}
 		};
+	}
+
+	function retryNow() {
+		clearReconnectTimer();
+		reconnectAttempt = 0;
+		socketError = null;
+		connect();
+	}
+
+	onMount(() => {
+		disposed = false;
+		connect();
 	});
 
 	onDestroy(() => {
-		socket?.close();
+		disposed = true;
+		clearReconnectTimer();
+		closeSocket();
 	});
 
 	function toggleLevel(level: string) {
@@ -134,7 +217,12 @@
 		</Button>
 	</div>
 	{#if socketError}
-		<InlineError message={socketError.message} code={socketError.code} />
+		<div class="realtime-error">
+			<InlineError message={socketError.message} code={socketError.code} />
+			<Button variant="secondary" size="xs" onclick={retryNow}>
+				{t('common.retry')}
+			</Button>
+		</div>
 	{/if}
 	<div class="realtime-log surface" role="log" aria-live="polite">
 		{#if entries.length === 0}
@@ -173,6 +261,12 @@
 		display: flex;
 		border: var(--border-soft);
 		width: fit-content;
+	}
+
+	.realtime-error {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-sm);
 	}
 
 	.realtime-log {

@@ -10,6 +10,7 @@
 	import StatusDot from '$lib/components/ui/StatusDot.svelte';
 	import { watchStore } from '$lib/stores/watch.svelte';
 	import { localeStore, t } from '$lib/i18n/locale.svelte';
+	import { ERROR_CODES } from '$lib/utils/errors';
 
 	let watchPath = $state('');
 	let extensions = $state('ts,js,tsx,jsx,rs,py,go');
@@ -52,12 +53,14 @@
 				message={watchStore.error.message}
 				code={watchStore.error.code}
 				hint={watchStore.error.hint}
-				onRetry={() => watchStore.loadStatus()}
-				onDismiss={() => (watchStore.error = null)}
+				onRetry={watchStore.error.retryable
+					? () => watchStore.loadStatus()
+					: undefined}
+				onDismiss={() => watchStore.clearError()}
 			/>
 		{/if}
 
-		{#if watchStore.error?.message.includes('gateway-supplied')}
+		{#if watchStore.error?.code === ERROR_CODES.WATCH_GATEWAY_SUPPLIED}
 			<div class="gateway-hint surface">
 				<span>{t('watch.gatewayHint')}</span>
 			</div>

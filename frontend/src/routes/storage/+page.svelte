@@ -102,7 +102,9 @@
 				message={storageStore.error.message}
 				code={storageStore.error.code}
 				hint={storageStore.error.hint}
-				onRetry={() => storageStore.loadStatus()}
+				onRetry={storageStore.error.retryable
+					? () => storageStore.loadStatus()
+					: undefined}
 				onDismiss={storageStore.clearError}
 			/>
 		{/if}

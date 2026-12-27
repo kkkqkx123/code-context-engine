@@ -21,6 +21,7 @@
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
+	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
@@ -37,7 +38,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { GraphDirection, GraphModuleResponse } from '$lib/api/graph';
 	import type { SymbolCandidate } from '$lib/api/client';
-	import { createAppError } from '$lib/utils/errors';
+	import { createAppError, type AppError } from '$lib/utils/errors';
 	import {
 		buildServerFilter,
 		clampOverviewLimit,
@@ -149,6 +150,7 @@
 	let impactDepth = $state(10);
 	let impactBusy = $state(false);
 	let impactMessage = $state<string | null>(null);
+	let impactError = $state<AppError | null>(null);
 
 	let pathStart = $state(initialSeed.pathStart);
 	let pathEnd = $state(initialSeed.pathEnd);
@@ -207,7 +209,8 @@
 		selectedId = seedMode === 'focus' && seedId ? seedId : null;
 		await runSeed();
 		if (impactFile.trim()) {
-			await graphStore.loadImpact(impactFile.trim());
+			const result = await graphStore.loadImpact(impactFile.trim());
+			if (!result.ok) impactError = result.error;
 		}
 	}
 
@@ -257,36 +260,50 @@
 	async function runSeed() {
 		const id = seedId.trim();
 		const filter = serverFilter();
+		let loaded = true;
 		if (seedMode === 'focus') {
 			if (!id) return;
 			selectedId = id;
 			syncSeedUrl();
-			await graphStore.loadEgo(id, egoDepth, egoDirection, undefined, filter);
+			loaded = (
+				await graphStore.loadEgo(
+					id,
+					egoDepth,
+					egoDirection,
+					undefined,
+					filter,
+				)
+			).ok;
 		} else if (seedMode === 'path') {
 			const start = pathStart.trim();
 			const end = pathEnd.trim();
 			if (!start || !end) return;
 			syncSeedUrl();
-			await graphStore.loadPath(
-				start,
-				end,
-				clampPositive(pathDepth, 10, 100),
-				undefined,
-				filter,
-			);
+			loaded = (
+				await graphStore.loadPath(
+					start,
+					end,
+					clampPositive(pathDepth, 10, 100),
+					undefined,
+					filter,
+				)
+			).ok;
 		} else if (seedMode === 'subgraph') {
 			const ids = parseEntityIds(subgraphIds);
 			if (ids.length === 0) return;
 			syncSeedUrl();
-			await graphStore.loadSubgraph(ids, undefined, filter);
+			loaded = (await graphStore.loadSubgraph(ids, undefined, filter)).ok;
 		} else {
 			syncSeedUrl();
-			await graphStore.loadOverview(
-				clampOverviewLimit(overviewLimit),
-				undefined,
-				filter,
-			);
+			loaded = (
+				await graphStore.loadOverview(
+					clampOverviewLimit(overviewLimit),
+					undefined,
+					filter,
+				)
+			).ok;
 		}
+		if (!loaded) return;
 		await graphStore.loadComponentsIfStale(undefined, filter);
 	}
 
@@ -341,6 +358,7 @@
 		if (impactBusy) return;
 		impactBusy = true;
 		impactMessage = null;
+		impactError = null;
 		try {
 			if (impactMode === 'entity') {
 				const entityId = impactEntity.trim();
@@ -365,6 +383,8 @@
 									direct,
 									transitive,
 								});
+				} else {
+					impactError = result.error;
 				}
 			} else {
 				const file = impactFile.trim();
@@ -380,6 +400,8 @@
 						direct + transitive === 0
 							? t('graph.noDependentsFile', { file })
 							: t('graph.dependentsFile', { file, direct, transitive });
+				} else {
+					impactError = result.error;
 				}
 			}
 		} finally {
@@ -391,6 +413,7 @@
 		impactFile = '';
 		impactEntity = '';
 		impactMessage = null;
+		impactError = null;
 		graphStore.clearImpact();
 		syncSeedUrl();
 	}
@@ -522,6 +545,14 @@
 			/>
 		{/if}
 
+		{#if impactError}
+			<InlineError
+				message={impactError.message}
+				code={impactError.code}
+				hint={impactError.hint}
+			/>
+		{/if}
+
 		{#if store.meta.impactDirect.length || store.meta.impactTransitive.length}
 			<div class="impact-dependents">
 				{#if store.meta.impactDirect.length}
@@ -578,6 +609,7 @@
 				message={store.error.message}
 				code={store.error.code}
 				hint={store.error.hint}
+				onRetry={store.error.retryable ? () => void runSeed() : undefined}
 			/>
 			{#if candidates.length > 0}
 				<SymbolCandidatePanel {candidates} onPick={useCandidate} />

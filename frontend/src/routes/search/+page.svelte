@@ -192,9 +192,12 @@
 
 			{#if searchStore.error}
 				<ErrorBanner
-					message={t('search.failed', { message: searchStore.error.message })}
+					message={searchStore.error.message}
 					code={searchStore.error.code}
 					hint={searchStore.error.hint}
+					onRetry={searchStore.error.retryable
+						? () => void searchStore.executeSearch(1)
+						: undefined}
 				/>
 				{#if searchStore.error.candidates.length > 0}
 					<SymbolCandidatePanel

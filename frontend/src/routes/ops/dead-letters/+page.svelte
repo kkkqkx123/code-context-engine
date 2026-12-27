@@ -10,6 +10,7 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
+	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import ListShell from '$lib/components/ui/ListShell.svelte';
 	import {
@@ -20,12 +21,18 @@
 	import { toastStore } from '$lib/stores/toast.svelte';
 	import { healthStore } from '$lib/stores/health.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { errorMessage, toAppError, type AppError } from '$lib/utils/errors';
+	import {
+		createAppError,
+		ERROR_CODES,
+		toAppError,
+		type AppError,
+	} from '$lib/utils/errors';
 
 	let projectId = $state<number | null>(null);
 	let files = $state<DeadLetterFileEntry[]>([]);
 	let loading = $state(false);
 	let error = $state<AppError | null>(null);
+	let actionError = $state<AppError | null>(null);
 	let busy = $state(false);
 	let selected = new SvelteSet<string>();
 	let ackTarget = $state<DeadLetterFileEntry | null>(null);
@@ -88,12 +95,13 @@
 	async function runRetry(paths: string[]) {
 		if (projectId === null) return;
 		busy = true;
+		actionError = null;
 		try {
 			const res = await deadLetterApi.retry(projectId, paths);
 			toastStore.show(res.message, 'success');
 			await load();
 		} catch (e) {
-			toastStore.show(errorMessage(e, t('common.requestFailed')), 'error');
+			actionError = toAppError(e, t('ops.retryFailed'));
 		} finally {
 			busy = false;
 		}
@@ -102,12 +110,13 @@
 	async function runAcknowledge(path: string, module?: string) {
 		if (projectId === null) return;
 		busy = true;
+		actionError = null;
 		try {
 			const res = await deadLetterApi.acknowledge(projectId, path, module);
 			toastStore.show(res.message, 'success');
 			await load();
 		} catch (e) {
-			toastStore.show(errorMessage(e, t('common.requestFailed')), 'error');
+			actionError = toAppError(e, t('ops.ackFailed'));
 		} finally {
 			busy = false;
 			ackTarget = null;
@@ -117,13 +126,14 @@
 	async function acknowledgeSelected() {
 		if (projectId === null || selected.size === 0) return;
 		busy = true;
+		actionError = null;
 		const failures: string[] = [];
 		for (const path of selected) {
 			try {
 				await deadLetterApi.acknowledge(projectId, path);
 			} catch (e) {
 				failures.push(
-					`${path}: ${errorMessage(e, t('common.requestFailed'))}`,
+					`${path}: ${toAppError(e, t('common.requestFailed')).message}`,
 				);
 			}
 		}
@@ -134,14 +144,14 @@
 				'success',
 			);
 		} else {
-			toastStore.show(
+			actionError = createAppError(
+				ERROR_CODES.PARTIAL_FAILURE,
 				t('ops.ackBatchPartial', {
 					success: selected.size - failures.length,
 					failed: failures.length,
 					failures: failures.join('; '),
 				}),
-				'warning',
-				10_000,
+				{ details: failures },
 			);
 		}
 		await load();
@@ -190,7 +200,15 @@
 				message={error.message}
 				code={error.code}
 				hint={error.hint}
-				onRetry={() => void load()}
+				onRetry={error.retryable ? () => void load() : undefined}
+			/>
+		{/if}
+
+		{#if actionError}
+			<InlineError
+				message={actionError.message}
+				code={actionError.code}
+				hint={actionError.hint}
 			/>
 		{/if}
 

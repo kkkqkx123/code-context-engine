@@ -19,21 +19,42 @@
 	} from '$lib/components/ui/DescriptionList.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import LazyPanel from '$lib/components/ui/LazyPanel.svelte';
+	import { onMount } from 'svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectApi, type Project } from '$lib/api/index';
 	import { toastStore } from '$lib/stores/toast.svelte';
 	import {
 		createAppError,
-		errorMessage,
+		ERROR_CODES,
+		fieldErrorFor,
 		toAppError,
 		type AppError,
 	} from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 
+	const MAPPED_FORM_FIELDS = [
+		'name',
+		'root_path',
+		'path',
+		'extensions',
+		'exclude_dirs',
+		'ignore_patterns',
+	];
+
 	let loading = $state(false);
 	let pageError = $state<AppError | null>(null);
 	let formError = $state<AppError | null>(null);
 	let deleteTarget = $state<Project | null>(null);
+
+	let formErrorMapped = $derived(
+		formError?.field != null && MAPPED_FORM_FIELDS.includes(formError.field),
+	);
+
+	onMount(() => {
+		if (projectStore.projects.length === 0 && !projectStore.isLoading) {
+			void projectStore.loadProjects();
+		}
+	});
 
 	// Create / edit form
 	let showForm = $state(false);
@@ -77,8 +98,20 @@
 	}
 
 	async function handleSubmit() {
-		if (!formName || !formPath) {
-			formError = createAppError('INVALID_INPUT', t('project.nameRequired'));
+		if (!formName) {
+			formError = createAppError(
+				ERROR_CODES.INVALID_INPUT,
+				t('project.nameRequired'),
+				{ field: 'name' },
+			);
+			return;
+		}
+		if (!formPath) {
+			formError = createAppError(
+				ERROR_CODES.INVALID_INPUT,
+				t('project.pathRequired'),
+				{ field: 'root_path' },
+			);
 			return;
 		}
 
@@ -160,7 +193,7 @@
 			toastStore.success(response.message);
 			await projectStore.loadProjects();
 		} catch (e) {
-			toastStore.error(errorMessage(e, t('common.requestFailed')));
+			pageError = toAppError(e, t('project.reloadFailed'));
 		} finally {
 			loading = false;
 		}
@@ -216,6 +249,17 @@
 <PageShell>
 		<PageHeader title={t('project.title')} subtitle={t('project.subtitle')} />
 
+		{#if projectStore.error}
+			<ErrorBanner
+				message={projectStore.error.message}
+				code={projectStore.error.code}
+				hint={projectStore.error.hint}
+				onRetry={projectStore.error.retryable
+					? () => void projectStore.loadProjects()
+					: undefined}
+			/>
+		{/if}
+
 		{#if pageError}
 			<ErrorBanner
 				message={pageError.message}
@@ -244,6 +288,7 @@
 									bind:value={formName}
 									required={true}
 									placeholder="my-project"
+									error={fieldErrorFor(formError, 'name')}
 								/>
 								<Input
 									label={t('project.pathLabel')}
@@ -251,24 +296,28 @@
 									bind:value={formPath}
 									required={true}
 									placeholder="/path/to/project"
+									error={fieldErrorFor(formError, 'root_path', 'path')}
 								/>
 								<Input
 									label={t('project.extsLabel')}
 									type="text"
 									bind:value={formExtensions}
 									placeholder="rs, ts, js, py"
+									error={fieldErrorFor(formError, 'extensions')}
 								/>
 								<Input
 									label={t('project.excludeDirsLabel')}
 									type="text"
 									bind:value={formExcludeDirs}
 									placeholder="node_modules, target, .git"
+									error={fieldErrorFor(formError, 'exclude_dirs')}
 								/>
 								<Input
 									label={t('project.ignoreLabel')}
 									type="text"
 									bind:value={formIgnorePatterns}
 									placeholder="*.log, *.tmp"
+									error={fieldErrorFor(formError, 'ignore_patterns')}
 								/>
 								<FieldCheck
 									label={t('project.gitignore')}
@@ -276,7 +325,7 @@
 								/>
 							</div>
 
-							{#if formError}
+							{#if formError && !formErrorMapped}
 								<InlineError
 									message={formError.message}
 									code={formError.code}
@@ -305,7 +354,7 @@
 							>
 						</div>
 
-						{#if projectStore.projects.length === 0}
+						{#if projectStore.projects.length === 0 && !projectStore.error}
 							<EmptyState padded message={t('project.noProjects')} />
 						{:else}
 							<div class="scroll-list">

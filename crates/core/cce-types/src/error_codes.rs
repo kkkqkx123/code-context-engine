@@ -35,6 +35,8 @@ pub const AMBIGUOUS_SYMBOL: &str = "AMBIGUOUS_SYMBOL";
 pub const TOOL_DISABLED: &str = "TOOL_DISABLED";
 /// A read-only run exhausted its call budget; downstream must fall back.
 pub const BUDGET_EXHAUSTED: &str = "BUDGET_EXHAUSTED";
+/// Local watching was requested for a project whose changes arrive through the gateway.
+pub const WATCH_GATEWAY_SUPPLIED: &str = "WATCH_GATEWAY_SUPPLIED";
 
 #[cfg(test)]
 mod tests {
@@ -56,5 +58,6 @@ mod tests {
         assert_eq!(AMBIGUOUS_SYMBOL, "AMBIGUOUS_SYMBOL");
         assert_eq!(TOOL_DISABLED, "TOOL_DISABLED");
         assert_eq!(BUDGET_EXHAUSTED, "BUDGET_EXHAUSTED");
+        assert_eq!(WATCH_GATEWAY_SUPPLIED, "WATCH_GATEWAY_SUPPLIED");
     }
 }

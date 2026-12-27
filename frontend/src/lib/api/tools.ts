@@ -7,6 +7,7 @@
  */
 
 import { ApiError, call, client } from '#api/client';
+import { t } from '$lib/i18n/locale.svelte';
 import type { components } from './schema';
 
 export type CompressRequest = components['schemas']['CompressRequest'];
@@ -62,13 +63,13 @@ interface InBand<T> {
 function unwrapInBand<T>(response: InBand<T>): T {
 	if (!response.success) {
 		throw new ApiError(
-			response.error || 'Tool request failed',
+			response.error || t('common.toolRequestFailed'),
 			200,
 			'TOOL_ERROR',
 		);
 	}
 	if (response.result == null) {
-		throw new ApiError('Tool returned no result', 200, 'TOOL_ERROR');
+		throw new ApiError(t('common.toolNoResult'), 200, 'TOOL_ERROR');
 	}
 	return response.result;
 }

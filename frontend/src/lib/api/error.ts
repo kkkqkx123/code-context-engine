@@ -7,6 +7,13 @@
  */
 
 import { t } from '$lib/i18n/locale.svelte';
+import { authStore } from '$lib/stores/auth.svelte';
+import {
+	asRecord,
+	nonEmptyString,
+	parseErrorFields,
+	type ErrorFields,
+} from '$lib/utils/error-payload';
 
 /** Default per-request timeout before a request is aborted. */
 export const REQUEST_TIMEOUT_MS = 120_000;
@@ -17,37 +24,6 @@ export interface SymbolCandidate {
 	file_path: string;
 	scoped_name: string;
 	kind: string;
-}
-
-interface ErrorFields {
-	code: string | null;
-	message: string | null;
-	details: unknown;
-	field: string | null;
-	hint: string | null;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-	return typeof value === 'object' && value !== null
-		? (value as Record<string, unknown>)
-		: null;
-}
-
-function nonEmptyString(value: unknown): string | null {
-	return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function errorFields(payload: unknown): ErrorFields {
-	const body = asRecord(payload);
-	const nested = asRecord(body?.error);
-	const source = nested ?? body;
-	return {
-		code: nonEmptyString(source?.code),
-		message: nonEmptyString(source?.message),
-		details: source?.details,
-		field: nonEmptyString(source?.field),
-		hint: nonEmptyString(source?.hint),
-	};
 }
 
 function isSymbolCandidate(value: unknown): value is SymbolCandidate {
@@ -84,7 +60,7 @@ export class ApiError extends Error {
 		super(message);
 		this.name = 'ApiError';
 		this.status = status;
-		const parsed = errorFields(payload);
+		const parsed = parseErrorFields(payload);
 		this.code = code ?? fields?.code ?? parsed.code ?? null;
 		this.payload = payload;
 		this.details = fields?.details ?? parsed.details;
@@ -106,7 +82,8 @@ export function apiErrorFromPayload(
 	status: number,
 	fallbackMessage?: string,
 ): ApiError {
-	const fields = errorFields(payload);
+	if (status === 401) authStore.clearRejectedToken();
+	const fields = parseErrorFields(payload);
 	const message =
 		fields.message ??
 		nonEmptyString(fallbackMessage) ??

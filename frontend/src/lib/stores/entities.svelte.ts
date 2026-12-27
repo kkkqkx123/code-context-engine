@@ -36,6 +36,8 @@ export interface EntityState {
 	classificationRelations: ClassificationRelation[];
 	classificationCategory: string;
 	isLoading: boolean;
+	/** Loading flag for the two-point call path query, independent of details. */
+	callPathLoading: boolean;
 	/** Page-level failure for the entity itself (structured). */
 	error: AppError | null;
 	/** Failure of the call-chain query, kept separate from the entity. */
@@ -58,10 +60,13 @@ class EntityStore {
 	classificationRelations = $state<ClassificationRelation[]>([]);
 	classificationCategory = $state('');
 	isLoading = $state(false);
+	callPathLoading = $state(false);
 	error = $state<AppError | null>(null);
 	callChainError = $state<AppError | null>(null);
 	callPathError = $state<AppError | null>(null);
 	#detailSeq = 0;
+	#chainSeq = 0;
+	#pathSeq = 0;
 
 	async loadFunction(id: string, filter?: RelationFilter) {
 		const seq = ++this.#detailSeq;
@@ -159,6 +164,7 @@ class EntityStore {
 		direction: 'up' | 'down' = 'down',
 		filter?: RelationFilter,
 	) {
+		const seq = ++this.#chainSeq;
 		this.callChainError = null;
 		try {
 			const projId = projectStore.currentProjectId;
@@ -169,8 +175,10 @@ class EntityStore {
 				direction,
 				filter,
 			);
+			if (seq !== this.#chainSeq) return;
 			this.callChain = response.call_chain;
 		} catch (error) {
+			if (seq !== this.#chainSeq) return;
 			this.callChainError = toAppError(
 				error,
 				t('entities.callChainFailed'),
@@ -184,8 +192,8 @@ class EntityStore {
 	 * a previous path is cleared either way.
 	 */
 	async loadCallPath(fromId: string, toId: string, maxDepth = 10) {
-		this.isLoading = true;
-		this.error = null;
+		const seq = ++this.#pathSeq;
+		this.callPathLoading = true;
 		this.callPathError = null;
 		this.callPath = [];
 		this.callPathFound = false;
@@ -200,19 +208,24 @@ class EntityStore {
 				toId,
 				maxDepth,
 			);
+			if (seq !== this.#pathSeq) return null;
 			this.callPathFound = response.path_found;
 			this.callPath = response.path ?? [];
 			this.callPathLength = response.path_length ?? 0;
 			return response;
 		} catch (error) {
+			if (seq !== this.#pathSeq) return null;
 			this.callPathError = toAppError(error, t('entities.callPathFailed'));
 			return null;
 		} finally {
-			this.isLoading = false;
+			if (seq === this.#pathSeq) this.callPathLoading = false;
 		}
 	}
 
 	clear() {
+		this.#detailSeq += 1;
+		this.#chainSeq += 1;
+		this.#pathSeq += 1;
 		this.currentEntity = null;
 		this.calls = null;
 		this.callers = null;
@@ -225,6 +238,8 @@ class EntityStore {
 		this.classificationStats = null;
 		this.classificationRelations = [];
 		this.classificationCategory = '';
+		this.isLoading = false;
+		this.callPathLoading = false;
 		this.error = null;
 		this.callChainError = null;
 		this.callPathError = null;
@@ -241,7 +256,6 @@ class EntityStore {
 			this.isLoading = false;
 			return stats;
 		} catch (error) {
-			console.error('Failed to load classification stats:', error);
 			this.isLoading = false;
 			this.error = toAppError(error, t('entities.statsFailed'));
 			return null;
@@ -264,7 +278,6 @@ class EntityStore {
 			this.isLoading = false;
 			return relations;
 		} catch (error) {
-			console.error('Failed to load classification relations:', error);
 			this.isLoading = false;
 			this.error = toAppError(error, t('entities.relationsFailed'));
 			return null;
