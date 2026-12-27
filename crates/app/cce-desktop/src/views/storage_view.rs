@@ -116,6 +116,7 @@ impl StorageView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;

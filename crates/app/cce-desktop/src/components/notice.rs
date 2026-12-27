@@ -57,6 +57,30 @@ pub fn failure_block(failure: &Failure, locale: Locale, cx: &App) -> Div {
                 .child(failure.detail.clone()),
         );
     }
+    if let Some(code) = &failure.code {
+        block = block.child(div().text_xs().text_color(theme.danger).child(code.clone()));
+    }
+    if let Some(hint) = &failure.hint {
+        block = block.child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(hint.clone()),
+        );
+    }
+    if let Some(field) = &failure.field {
+        block = block.child(div().text_xs().text_color(theme.muted_foreground).child(
+            SharedString::from(format!("{} {field}", t("error.fieldLabel", locale))),
+        ));
+    }
+    if failure.retryable {
+        block = block.child(
+            div()
+                .text_xs()
+                .text_color(theme.warning)
+                .child(SharedString::from(t("error.retryableHint", locale))),
+        );
+    }
     if !failure.candidates.is_empty() {
         block = block.child(candidate_row(failure, locale, cx));
     }

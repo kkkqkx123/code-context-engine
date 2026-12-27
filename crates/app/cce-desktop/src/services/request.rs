@@ -24,15 +24,44 @@ pub struct Failure {
     /// Candidate entities when the server could not resolve an ambiguous
     /// seed. Non-empty makes the failure actionable instead of terminal.
     pub candidates: Vec<SymbolCandidate>,
+    /// Backend error code, kept so the UI can show the stable machine code.
+    pub code: Option<SharedString>,
+    /// Backend remediation hint, when the server offered one.
+    pub hint: Option<SharedString>,
+    /// Offending request field, so a form failure can point at the input.
+    pub field: Option<SharedString>,
+    /// Whether repeating the same call may succeed unchanged.
+    pub retryable: bool,
+}
+
+impl Default for Failure {
+    fn default() -> Self {
+        Self {
+            key: "error.rejected",
+            detail: SharedString::default(),
+            candidates: Vec::new(),
+            code: None,
+            hint: None,
+            field: None,
+            retryable: false,
+        }
+    }
 }
 
 impl Failure {
-    /// Classify a client error into the class a panel renders.
+    /// Classify a client error into the class a panel renders, carrying the
+    /// backend diagnostics the client already extracted.
     pub fn from_error(error: &ClientError) -> Self {
         let key = match error {
             ClientError::Config { .. } => "error.config",
             ClientError::Unavailable { .. } => "error.unavailable",
-            ClientError::Unauthorized { .. } => "error.unauthorized",
+            ClientError::Unauthorized { status, .. } => {
+                if *status == 403 {
+                    "error.forbidden"
+                } else {
+                    "error.unauthorized"
+                }
+            }
             ClientError::Rejected(_) => "error.rejected",
             ClientError::Protocol { .. } => "error.protocol",
         };
@@ -40,6 +69,16 @@ impl Failure {
             key,
             detail: SharedString::from(error.to_string()),
             candidates: error.symbol_candidates(),
+            code: error
+                .code()
+                .map(|code| SharedString::from(code.to_string())),
+            hint: error
+                .hint()
+                .map(|hint| SharedString::from(hint.to_string())),
+            field: error
+                .field()
+                .map(|field| SharedString::from(field.to_string())),
+            retryable: error.is_retryable(),
         }
     }
 
@@ -47,8 +86,7 @@ impl Failure {
     pub fn disconnected() -> Self {
         Self {
             key: "error.notConnected",
-            detail: SharedString::default(),
-            candidates: Vec::new(),
+            ..Default::default()
         }
     }
 }
@@ -207,5 +245,77 @@ mod tests {
             }
             _ => panic!("expected a failure slot"),
         }
+    }
+
+    #[test]
+    fn forbidden_access_is_distinguished_from_unauthorized() {
+        let forbidden = ClientError::Unauthorized {
+            method: ApiMethod::Get,
+            path: "/api/project".to_string(),
+            status: 403,
+            code: None,
+            message: "forbidden".to_string(),
+        };
+        assert_eq!(Failure::from_error(&forbidden).key, "error.forbidden");
+
+        let unauthorized = ClientError::Unauthorized {
+            method: ApiMethod::Get,
+            path: "/api/project".to_string(),
+            status: 401,
+            code: None,
+            message: "invalid token".to_string(),
+        };
+        assert_eq!(Failure::from_error(&unauthorized).key, "error.unauthorized");
+    }
+
+    #[test]
+    fn rejection_carries_code_hint_and_field() {
+        let rejected = ClientError::Rejected(Box::new(cce_client::RejectedFailure {
+            method: ApiMethod::Post,
+            path: "/api/project".to_string(),
+            status: 422,
+            code: Some("INVALID_INPUT".to_string()),
+            message: "bad name".to_string(),
+            details: None,
+            field: Some("name".to_string()),
+            hint: Some("use a unique name".to_string()),
+        }));
+        let failure = Failure::from_error(&rejected);
+        assert_eq!(
+            failure.code.as_ref().map(|code| code.to_string()),
+            Some("INVALID_INPUT".to_string())
+        );
+        assert_eq!(
+            failure.field.as_ref().map(|field| field.to_string()),
+            Some("name".to_string())
+        );
+        assert_eq!(
+            failure.hint.as_ref().map(|hint| hint.to_string()),
+            Some("use a unique name".to_string())
+        );
+    }
+
+    #[test]
+    fn retryable_flag_follows_the_client_classification() {
+        let unavailable = ClientError::Unavailable {
+            method: ApiMethod::Get,
+            path: "/api/health".to_string(),
+            status: Some(503),
+            detail: "backend down".to_string(),
+            code: None,
+        };
+        assert!(Failure::from_error(&unavailable).retryable);
+
+        let rejected = ClientError::Rejected(Box::new(cce_client::RejectedFailure {
+            method: ApiMethod::Get,
+            path: "/api/project".to_string(),
+            status: 404,
+            code: Some("NOT_FOUND".to_string()),
+            message: "no such project".to_string(),
+            details: None,
+            field: None,
+            hint: None,
+        }));
+        assert!(!Failure::from_error(&rejected).retryable);
     }
 }

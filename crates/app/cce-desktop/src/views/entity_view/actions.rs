@@ -84,6 +84,7 @@ impl EntityView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -170,6 +171,7 @@ impl EntityView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -181,6 +183,7 @@ impl EntityView {
                 key: "entity.symbolRequired",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -289,6 +292,7 @@ impl EntityView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -302,6 +306,7 @@ impl EntityView {
                 key: "entity.categoryInvalid",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -325,6 +330,7 @@ impl EntityView {
             key,
             detail: SharedString::default(),
             candidates: Vec::new(),
+            ..Default::default()
         });
         cx.notify();
     }

@@ -22,23 +22,12 @@ pub const CHAIN_DIRECTIONS: [&str; 2] = ["out", "in"];
 /// The filter is an explicit input shared by the calls, callers and chain
 /// queries. By default external targets are excluded and an omitted domain
 /// filter defaults to the `call` domain on the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChainFilter {
     pub exclude_tests: bool,
     pub directory_prefix: Option<String>,
     pub domains: Vec<String>,
     pub include_external: bool,
-}
-
-impl Default for ChainFilter {
-    fn default() -> Self {
-        Self {
-            exclude_tests: false,
-            directory_prefix: None,
-            domains: Vec::new(),
-            include_external: false,
-        }
-    }
 }
 
 impl ChainFilter {

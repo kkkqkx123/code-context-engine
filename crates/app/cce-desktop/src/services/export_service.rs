@@ -63,6 +63,7 @@ impl ExportFailure {
             key: self.key,
             detail: SharedString::from(self.detail.clone()),
             candidates: Vec::new(),
+            ..Default::default()
         }
     }
 }

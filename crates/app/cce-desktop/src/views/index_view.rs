@@ -115,6 +115,7 @@ impl IndexView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -142,6 +143,7 @@ impl IndexView {
                 key: "index.pathRequired",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;

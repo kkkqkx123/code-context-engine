@@ -539,10 +539,15 @@ fn weight_width_clamps_to_the_shared_span() {
 
 #[test]
 fn edge_attenuation_combines_conditional_and_external() {
+    // Neither factor present: the edge keeps full opacity.
     assert!((edge_attenuation("extracted", false, false) - 1.0).abs() < 1e-6);
+    // A conditional guard fades the edge on its own axis.
     assert!((edge_attenuation("extracted", false, true) - 0.45).abs() < 1e-6);
+    // Leaving the project fades the edge regardless of its confidence.
     assert!((edge_attenuation("extracted", true, false) - 0.6).abs() < 1e-6);
-    assert!((edge_attenuation("external", true, false) - 1.0).abs() < 1e-6);
+    assert!((edge_attenuation("inferred", true, false) - 0.6).abs() < 1e-6);
+    // A guarded external edge combines both factors.
+    assert!((edge_attenuation("heuristic", true, true) - 0.27).abs() < 1e-6);
 }
 
 #[test]

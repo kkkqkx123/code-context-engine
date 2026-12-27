@@ -138,6 +138,7 @@ impl GraphView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -159,6 +160,7 @@ impl GraphView {
                 key: "graph.seedRequired",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -168,6 +170,7 @@ impl GraphView {
                 key: "graph.targetRequired",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -177,6 +180,7 @@ impl GraphView {
                 key: "graph.idsRequired",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -186,6 +190,7 @@ impl GraphView {
                 key: "graph.fileRequired",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;

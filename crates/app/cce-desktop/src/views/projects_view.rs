@@ -41,6 +41,8 @@ pub struct ProjectsView {
     /// Deletion is armed before it runs; nothing else in this panel is.
     confirm: Confirm,
     busy: bool,
+    /// Guards against a superseded list load overwriting a newer result.
+    refresh_seq: u64,
 }
 
 impl ProjectsView {
@@ -64,6 +66,7 @@ impl ProjectsView {
             outcome: None,
             confirm: Confirm::none(),
             busy: false,
+            refresh_seq: 0,
         }
     }
 
@@ -79,9 +82,14 @@ impl ProjectsView {
             return;
         };
         self.projects.begin();
+        self.refresh_seq = self.refresh_seq.wrapping_add(1);
+        let seq = self.refresh_seq;
         cx.notify();
         let task = project_service::list(cx, client);
-        request::spawn_into(cx, task, |this, outcome, cx| {
+        request::spawn_into(cx, task, move |this, outcome, cx| {
+            if this.refresh_seq != seq {
+                return;
+            }
             match outcome {
                 Ok(response) => {
                     let entries: Vec<ProjectEntry> = response
@@ -132,7 +140,11 @@ impl ProjectsView {
                     toast::push_key("projects.created", true, cx);
                     this.refresh(cx);
                 }
-                Err(error) => this.projects = Load::settle(Err(error)),
+                Err(error) => {
+                    let failure = request::Failure::from_error(&error);
+                    this.outcome = Some((false, failure.key));
+                    toast::push_key(failure.key, false, cx);
+                }
             }
             cx.notify();
         });
@@ -162,7 +174,11 @@ impl ProjectsView {
                     this.config = Load::idle();
                     this.refresh(cx);
                 }
-                Err(error) => this.projects = Load::settle(Err(error)),
+                Err(error) => {
+                    let failure = request::Failure::from_error(&error);
+                    this.outcome = Some((false, failure.key));
+                    toast::push_key(failure.key, false, cx);
+                }
             }
             cx.notify();
         });
@@ -211,7 +227,11 @@ impl ProjectsView {
                     this.refresh(cx);
                     this.load_config(cx);
                 }
-                Err(error) => this.config = Load::settle(Err(error)),
+                Err(error) => {
+                    let failure = request::Failure::from_error(&error);
+                    this.outcome = Some((false, failure.key));
+                    toast::push_key(failure.key, false, cx);
+                }
             }
             cx.notify();
         });
@@ -244,7 +264,11 @@ impl ProjectsView {
                         response.total_entities
                     );
                 }
-                Err(error) => this.projects = Load::settle(Err(error)),
+                Err(error) => {
+                    let failure = request::Failure::from_error(&error);
+                    this.outcome = Some((false, failure.key));
+                    toast::push_key(failure.key, false, cx);
+                }
             }
             cx.notify();
         });
@@ -292,7 +316,11 @@ impl ProjectsView {
                     this.outcome = Some((true, "projects.reloaded"));
                     toast::push_key("projects.reloaded", true, cx);
                 }
-                Err(error) => this.config = Load::settle(Err(error)),
+                Err(error) => {
+                    let failure = request::Failure::from_error(&error);
+                    this.outcome = Some((false, failure.key));
+                    toast::push_key(failure.key, false, cx);
+                }
             }
             cx.notify();
         });

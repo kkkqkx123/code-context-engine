@@ -33,12 +33,15 @@ struct Answer {
 
 pub struct HealthView {
     answer: Load<Answer>,
+    /// Guards against a superseded probe writing its result over a newer one.
+    load_seq: u64,
 }
 
 impl HealthView {
     pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
             answer: Load::idle(),
+            load_seq: 0,
         }
     }
 
@@ -54,6 +57,8 @@ impl HealthView {
             return;
         };
         self.answer.begin();
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
         cx.notify();
         let unified = ops_service::health(cx, client.clone());
         let qdrant = ops_service::health_qdrant(cx, client.clone());
@@ -67,6 +72,9 @@ impl HealthView {
             let bm25 = bm25.await.ok();
             let admission = admission.await.ok();
             this.update(cx, |this, cx| {
+                if this.load_seq != seq {
+                    return;
+                }
                 this.answer = match health {
                     Ok(health) => Load::Ready(Answer {
                         health,

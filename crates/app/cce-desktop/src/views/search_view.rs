@@ -195,6 +195,7 @@ impl SearchView {
                 key: "error.noProject",
                 detail: SharedString::default(),
                 candidates: Vec::new(),
+                ..Default::default()
             });
             cx.notify();
             return;
@@ -220,6 +221,7 @@ impl SearchView {
                     key: "search.emptyQuery",
                     detail: SharedString::default(),
                     candidates: Vec::new(),
+                    ..Default::default()
                 });
                 cx.notify();
                 return;
@@ -258,6 +260,7 @@ impl SearchView {
                     key: "search.emptyQuery",
                     detail: SharedString::default(),
                     candidates: Vec::new(),
+                    ..Default::default()
                 });
                 cx.notify();
                 return;

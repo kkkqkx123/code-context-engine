@@ -256,6 +256,7 @@ impl ToolsView {
             key,
             detail: SharedString::default(),
             candidates: Vec::new(),
+            ..Default::default()
         });
         cx.notify();
     }
