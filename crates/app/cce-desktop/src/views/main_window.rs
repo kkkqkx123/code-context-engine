@@ -22,14 +22,17 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Task, Window,
+    div, px,
 };
 
 use crate::app::ToggleCommandPalette;
 use crate::dock_layout::{self, LAYOUT_VERSION};
 use crate::i18n::{locale, set_locale, t};
-use crate::metrics::{SIDEBAR_MAX_W, SIDEBAR_MIN_W, clamp_sidebar_width};
+use crate::metrics::{
+    SIDEBAR_DEFAULT_W, SIDEBAR_KEYBOARD_STEP, SIDEBAR_MAX_W, SIDEBAR_MIN_W, clamp_sidebar_width,
+};
 use crate::navigator::Applied;
 use crate::services::connection_service;
 use crate::settings::{Locale, ThemeModeSetting};
@@ -49,11 +52,14 @@ pub struct MainWindow {
     palette_open: bool,
     save_generation: u64,
     _save_task: Option<Task<()>>,
+    /// Focus handle for keyboard sidebar resizing (arrows + Home).
+    sidebar_focus: FocusHandle,
 }
 
 impl MainWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (dock_area, skin) = DockSkin::dock_area("cce-main", Some(LAYOUT_VERSION), window, cx);
+        let sidebar_focus = cx.focus_handle();
         let layout = dock_layout::load_or_default(cx);
 
         let state = AppState::global(cx);
@@ -105,6 +111,7 @@ impl MainWindow {
             palette_open: false,
             save_generation: 0,
             _save_task: None,
+            sidebar_focus,
         };
         this.remember_layout(cx);
         this.select_tab(selected, window, cx);
@@ -231,6 +238,17 @@ impl MainWindow {
         }
     }
 
+    /// Adjust the sidebar width from the keyboard, matching the web handle.
+    fn nudge_sidebar_width(delta: Option<f32>, cx: &mut App) {
+        let current = AppState::global(cx).read(cx).sidebar_width;
+        let width = clamp_sidebar_width(match delta {
+            Some(delta) => current + delta,
+            None => SIDEBAR_DEFAULT_W,
+        });
+        crate::settings::update(cx, |settings| settings.sidebar_width = width);
+        AppState::global(cx).update(cx, |state, cx| state.set_sidebar_width(width, cx));
+    }
+
     fn menu_items(&self, items: &[PanelKind], locale: Locale, cx: &Context<Self>) -> SidebarMenu {
         let entity = cx.entity();
         let selected = self.selected;
@@ -274,7 +292,14 @@ impl MainWindow {
                         .child(
                             SidebarToggleButton::new()
                                 .collapsed(collapsed)
-                                .accessibility_label(t("sidebar.collapse", locale))
+                                .accessibility_label(t(
+                                    if collapsed {
+                                        "sidebar.expand"
+                                    } else {
+                                        "sidebar.collapse"
+                                    },
+                                    locale,
+                                ))
                                 .on_click(move |_, _, cx| {
                                     crate::settings::update(cx, |settings| {
                                         settings.sidebar_collapsed = !collapsed;
@@ -446,6 +471,7 @@ impl MainWindow {
                                 .ghost()
                                 .small()
                                 .label(t("sidebar.expand", locale))
+                                .accessibility_label(t("sidebar.expand", locale))
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     crate::settings::update(cx, |settings| {
                                         settings.sidebar_collapsed = false;
@@ -470,6 +496,7 @@ impl MainWindow {
                                 t("command.open", locale),
                                 t("command.shortcutHint", locale)
                             ))
+                            .accessibility_label(t("command.open", locale))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_command_palette(&ToggleCommandPalette, window, cx);
                             })),
@@ -479,6 +506,10 @@ impl MainWindow {
                             .ghost()
                             .small()
                             .label(theme_label)
+                            .accessibility_label(format!(
+                                "{}: {theme_label}",
+                                t("a11y.theme", locale)
+                            ))
                             .on_click(cx.listener(|_, _, window, cx| {
                                 let next = match crate::settings::global(cx).theme_mode {
                                     ThemeModeSetting::System => ThemeModeSetting::Light,
@@ -496,6 +527,7 @@ impl MainWindow {
                             .ghost()
                             .small()
                             .label(locale_label)
+                            .accessibility_label(t("a11y.toggleLocale", locale))
                             .on_click(cx.listener(|_, _, _, cx| {
                                 let next = match crate::i18n::locale(cx) {
                                     Locale::En => Locale::Zh,
@@ -509,6 +541,7 @@ impl MainWindow {
                             .ghost()
                             .small()
                             .label(t("connection.disconnect", locale))
+                            .accessibility_label(t("connection.disconnect", locale))
                             .on_click(cx.listener(|_, _, _, cx| {
                                 connection_service::disconnect(cx);
                             })),
@@ -563,7 +596,22 @@ impl Render for MainWindow {
                             .fixed()
                             .flex_none()
                             .visible(!collapsed)
-                            .child(self.render_sidebar(cx).into_any_element()),
+                            .child(
+                                div()
+                                    .size_full()
+                                    .track_focus(&self.sidebar_focus)
+                                    .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                                        let delta = match event.keystroke.key.as_str() {
+                                            "left" => -SIDEBAR_KEYBOARD_STEP,
+                                            "right" => SIDEBAR_KEYBOARD_STEP,
+                                            "home" => return Self::nudge_sidebar_width(None, cx),
+                                            _ => return,
+                                        };
+                                        Self::nudge_sidebar_width(Some(delta), cx);
+                                        cx.stop_propagation();
+                                    })
+                                    .child(self.render_sidebar(cx).into_any_element()),
+                            ),
                     )
                     .child(
                         resizable_panel()

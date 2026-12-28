@@ -8,11 +8,9 @@
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    spinner::Spinner,
     v_flex,
 };
-use gpui_kit::{App, Div, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui_kit::{App, Context, Div, ParentElement as _, SharedString, Styled as _, Window, div, px};
 
 use crate::i18n::t;
 use crate::metrics::SECTION_GAP;
@@ -20,17 +18,6 @@ use crate::navigator::Target;
 use crate::services::request::Failure;
 use crate::settings::Locale;
 use crate::state::AppState;
-
-/// In-flight row: spinner plus the action being performed.
-pub fn loading_row(label: impl Into<SharedString>, cx: &App) -> Div {
-    h_flex()
-        .gap_2()
-        .items_center()
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .child(Spinner::new())
-        .child(label.into())
-}
 
 /// Lightweight skeleton rows shown while a panel waits for its first payload.
 ///
@@ -83,6 +70,31 @@ where
         );
     }
     block
+}
+
+/// Panel-scoped retry wrapper for `failure_block_with_retry`.
+///
+/// Captures a weak handle to the panel so the inline retry button re-runs the
+/// panel's own load method without adding a new load state or a trait object.
+pub fn failure_block_with_panel_retry<V, F>(
+    failure: &Failure,
+    locale: Locale,
+    cx: &Context<V>,
+    retry: F,
+) -> Div
+where
+    V: 'static,
+    F: Fn(&mut V, &Window, &mut Context<V>) + 'static,
+{
+    let weak = cx.weak_entity();
+    failure_block_with_retry(
+        failure,
+        locale,
+        Some(move |window: &mut Window, cx: &mut App| {
+            weak.update(cx, |this, cx| retry(this, window, cx)).ok();
+        }),
+        cx,
+    )
 }
 
 /// Failure block: the localised failure class above the transport detail.

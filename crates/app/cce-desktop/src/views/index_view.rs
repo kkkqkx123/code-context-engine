@@ -17,8 +17,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Tone, choice_row, data_grid, empty_state, failure_block, field, field_group,
-    hint, loading_row, page_body, panel_header, stack, stat_line, surface,
+    Cell, Column, Tone, choice_row, data_grid, empty_state, failure_block_with_panel_retry, field,
+    field_group, hint, page_body, panel_header, skeleton_rows, stack, stat_line, surface,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -527,8 +527,11 @@ impl Render for IndexView {
                 cx,
             )
             .into_any_element(),
-            Load::Loading => loading_row(t("index.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.run(cx))
+                    .into_any_element()
+            }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };
 

@@ -19,7 +19,7 @@ use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use crate::i18n::{locale, t};
 
 /// Maximum entries kept; the oldest is dropped first.
-const CAPACITY: usize = 4;
+const CAPACITY: usize = 5;
 
 /// Semantic tone of a queue entry, controlling both its colour and lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

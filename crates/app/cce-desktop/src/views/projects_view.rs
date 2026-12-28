@@ -18,8 +18,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Tone, actions, data_grid, empty_state, failure_block, field, field_group, hint,
-    loading_row, notice, page_body, panel_header, surface, toast,
+    Cell, Column, Tone, actions, data_grid, empty_state, failure_block_with_panel_retry, field,
+    field_group, hint, notice, page_body, panel_header, skeleton_rows, surface, toast,
 };
 use crate::components::{Confirm, confirm_bar};
 use crate::connection::ClientStore;
@@ -398,10 +398,13 @@ impl ProjectsView {
         let locale = locale(cx);
         match &self.config {
             Load::Idle => hint(t("projects.configIdle", locale), cx).into_any_element(),
-            Load::Loading => {
-                loading_row(t("projects.configLoading", locale), cx).into_any_element()
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_config(cx)
+                })
+                .into_any_element()
             }
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
             Load::Ready(response) => {
                 let text = match serde_json::to_string_pretty(&response.config) {
                     Ok(text) => text,
@@ -430,8 +433,11 @@ impl ProjectsView {
                 cx,
             )
             .into_any_element(),
-            Load::Loading => loading_row(t("projects.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.refresh(cx))
+                    .into_any_element()
+            }
             Load::Ready(projects) if projects.is_empty() => empty_state(
                 t("projects.emptyTitle", locale),
                 Some(SharedString::from(t("projects.emptyHint", locale))),

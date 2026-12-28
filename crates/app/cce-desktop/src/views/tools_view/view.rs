@@ -144,8 +144,11 @@ impl Render for ToolsView {
                 cx,
             )
             .into_any_element(),
-            Load::Loading => loading_row(t("tools.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.run(cx))
+                    .into_any_element()
+            }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };
 

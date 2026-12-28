@@ -137,6 +137,7 @@
 		window.addEventListener('keydown', onKeydown);
 		return () => {
 			window.removeEventListener('keydown', onKeydown);
+			displayStore.destroy();
 		};
 	});
 
@@ -308,9 +309,11 @@
 						title={t('layout.toggleTheme')}
 						aria-label={t('layout.toggleTheme')}
 					>
-						{displayStore.theme === 'dark'
-							? t('layout.themeLight')
-							: t('layout.themeDark')}
+						{displayStore.theme === 'system'
+							? t('layout.themeSystem')
+							: displayStore.theme === 'dark'
+								? t('layout.themeDark')
+								: t('layout.themeLight')}
 					</Button>
 					<Button
 						variant="ghost"

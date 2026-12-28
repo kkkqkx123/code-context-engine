@@ -19,9 +19,9 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Confirm, Tone, actions, confirm_bar, data_grid, failure_block, field,
-    field_group, hint, loading_row, notice, page_body, panel_header, stack, stat_line, surface,
-    toast,
+    Cell, Column, Confirm, Tone, actions, confirm_bar, data_grid, failure_block_with_panel_retry,
+    field, field_group, hint, notice, page_body, panel_header, skeleton_rows, stack, stat_line,
+    surface, toast,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -332,8 +332,13 @@ impl StorageView {
         let locale = locale(cx);
         let body = match &self.qdrant {
             Load::Idle => hint(t("storage.qdrantIdle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("storage.qdrantLoading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_qdrant(cx)
+                })
+                .into_any_element()
+            }
             Load::Ready(response) => surface(cx)
                 .child(stat_line(
                     t("storage.qdrantState", locale),
@@ -405,8 +410,13 @@ impl StorageView {
         let locale = locale(cx);
         match &self.status {
             Load::Idle => hint(t("storage.statusIdle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("storage.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_status(cx)
+                })
+                .into_any_element()
+            }
             Load::Ready(response) => {
                 let columns = [
                     Column::fixed(t("storage.colBackend", locale), 120.0),
@@ -461,8 +471,13 @@ impl StorageView {
         let locale = locale(cx);
         match &self.stats {
             Load::Idle => hint(t("storage.statsIdle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("storage.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_stats(cx)
+                })
+                .into_any_element()
+            }
             Load::Ready(response) => surface(cx)
                 .child(stat_line(
                     t("storage.files", locale),

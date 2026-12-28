@@ -37,6 +37,7 @@ pub enum Section {
     StatusBg,
     Shape,
     Nodes,
+    Graph,
     Typography,
 }
 
@@ -72,6 +73,8 @@ struct TokenFile {
     #[serde(default)]
     nodes: Vars,
     #[serde(default)]
+    graph: Vars,
+    #[serde(default)]
     typography: Vars,
     desktop: DesktopVars,
 }
@@ -94,6 +97,7 @@ fn vars(section: Section) -> Option<&'static Vars> {
         Section::StatusBg => &file.status_bg,
         Section::Shape => &file.shape,
         Section::Nodes => &file.nodes,
+        Section::Graph => &file.graph,
         Section::Typography => &file.typography,
     })
 }
@@ -143,6 +147,11 @@ pub fn packed(section: Section, name: &str) -> Option<u32> {
         _ => return None,
     };
     u32::from_str_radix(&expanded, 16).ok()
+}
+
+/// Parse a unitless numeric token such as an opacity factor.
+pub fn factor(section: Section, name: &str) -> Option<f32> {
+    raw(section, name)?.trim().parse::<f32>().ok()
 }
 
 /// Parse a CSS length into logical pixels. `px` values pass through, `rem`
@@ -314,9 +323,42 @@ mod tests {
     }
 
     #[test]
+    fn graph_semantic_tokens_match_web_studio() {
+        assert_eq!(
+            packed(Section::Graph, "--graph-domain-call"),
+            Some(0x25_63eb)
+        );
+        assert_eq!(
+            packed(Section::Graph, "--graph-domain-other"),
+            Some(0xbe_123c)
+        );
+        assert_eq!(
+            factor(Section::Graph, "--graph-confidence-inferred"),
+            Some(0.55)
+        );
+        assert_eq!(
+            factor(Section::Graph, "--graph-confidence-heuristic"),
+            Some(0.6)
+        );
+        assert_eq!(
+            factor(Section::Graph, "--graph-confidence-unknown"),
+            Some(0.75)
+        );
+        assert_eq!(
+            factor(Section::Graph, "--graph-condition-opacity"),
+            Some(0.45)
+        );
+        assert_eq!(
+            desktop_dark_color("--graph-domain-other"),
+            parse_color("#ef8a80")
+        );
+    }
+
+    #[test]
     fn missing_tokens_surface_as_none() {
         assert_eq!(raw(Section::Ops, "--does-not-exist"), None);
         assert_eq!(color(Section::Ops, "--does-not-exist"), None);
         assert_eq!(length_px(Section::Ops, "--does-not-exist"), None);
+        assert_eq!(factor(Section::Graph, "--does-not-exist"), None);
     }
 }

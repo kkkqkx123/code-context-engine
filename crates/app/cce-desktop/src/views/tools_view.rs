@@ -22,8 +22,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Tone, choice_row, data_grid, empty_state, failure_block, field, field_group,
-    hint, loading_row, page_body, panel_header, stack, surface,
+    Cell, Column, Tone, choice_row, data_grid, empty_state, failure_block_with_panel_retry, field,
+    field_group, hint, page_body, panel_header, skeleton_rows, stack, surface,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};

@@ -81,7 +81,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 		labelKey: 'graph.domainCall',
 		description: 'Function / method / constructor invocation',
 		descriptionKey: 'graph.domainCallDesc',
-		color: '#2563eb',
+		color: 'var(--graph-domain-call)',
 	},
 	dependency: {
 		domain: 'dependency',
@@ -89,7 +89,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 		labelKey: 'graph.domainDependency',
 		description: 'Import / include / module dependency',
 		descriptionKey: 'graph.domainDependencyDesc',
-		color: '#737373',
+		color: 'var(--graph-domain-dependency)',
 	},
 	structural: {
 		domain: 'structural',
@@ -97,7 +97,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 		labelKey: 'graph.domainStructural',
 		description: 'Inheritance / implementation / containment',
 		descriptionKey: 'graph.domainStructuralDesc',
-		color: '#8b5cf6',
+		color: 'var(--graph-domain-structural)',
 	},
 	reference: {
 		domain: 'reference',
@@ -105,7 +105,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 		labelKey: 'graph.domainReference',
 		description: 'Type reference / field access',
 		descriptionKey: 'graph.domainReferenceDesc',
-		color: '#0d9488',
+		color: 'var(--graph-domain-reference)',
 	},
 	template: {
 		domain: 'template',
@@ -113,7 +113,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 		labelKey: 'graph.domainTemplate',
 		description: 'Template / markup element relations',
 		descriptionKey: 'graph.domainTemplateDesc',
-		color: '#d97706',
+		color: 'var(--graph-domain-template)',
 	},
 	other: {
 		domain: 'other',
@@ -121,7 +121,7 @@ export const RELATION_DOMAINS: Record<RelationDomain, RelationDomainMeta> = {
 		labelKey: 'graph.domainOther',
 		description: 'Unclassified relations, including plugin-provided ones',
 		descriptionKey: 'graph.domainOtherDesc',
-		color: '#be123c',
+		color: 'var(--graph-domain-other)',
 	},
 };
 
@@ -464,7 +464,8 @@ export interface ConfidenceMeta {
 	labelKey: string;
 	description: string;
 	descriptionKey: string;
-	opacity: number;
+	/** Shared token holding the confidence attenuation for the canvas. */
+	opacityToken: string | null;
 	color: string | null;
 }
 
@@ -475,7 +476,7 @@ export const CONFIDENCE_META: Record<EdgeConfidence, ConfidenceMeta> = {
 		labelKey: 'graph.confExtracted',
 		description: 'Relationship is explicitly stated in the source',
 		descriptionKey: 'graph.confExtractedDesc',
-		opacity: 1,
+		opacityToken: null,
 		color: null,
 	},
 	inferred: {
@@ -484,7 +485,7 @@ export const CONFIDENCE_META: Record<EdgeConfidence, ConfidenceMeta> = {
 		labelKey: 'graph.confInferred',
 		description: 'Relationship is a reasonable deduction',
 		descriptionKey: 'graph.confInferredDesc',
-		opacity: 0.55,
+		opacityToken: '--graph-confidence-inferred',
 		color: null,
 	},
 	heuristic: {
@@ -493,8 +494,8 @@ export const CONFIDENCE_META: Record<EdgeConfidence, ConfidenceMeta> = {
 		labelKey: 'graph.confHeuristic',
 		description: 'Relationship is guessed from naming or path conventions',
 		descriptionKey: 'graph.confHeuristicDesc',
-		opacity: 0.6,
-		color: '#6b7280',
+		opacityToken: '--graph-confidence-heuristic',
+		color: 'var(--graph-edge-label)',
 	},
 	unknown: {
 		confidence: 'unknown',
@@ -502,8 +503,8 @@ export const CONFIDENCE_META: Record<EdgeConfidence, ConfidenceMeta> = {
 		labelKey: 'graph.confUnknown',
 		description: 'Confidence was not reported',
 		descriptionKey: 'graph.confUnknownDesc',
-		opacity: 0.75,
-		color: '#8a8a8a',
+		opacityToken: '--graph-confidence-unknown',
+		color: 'var(--graph-domain-dependency)',
 	},
 };
 

@@ -13,8 +13,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, actions, data_grid, failure_block, field, field_group, hint, loading_row, notice,
-    page_body, panel_header, stack, stat_line, surface, toast,
+    Cell, Column, actions, data_grid, failure_block_with_panel_retry, field, field_group, hint,
+    notice, page_body, panel_header, skeleton_rows, stack, stat_line, surface, toast,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -153,8 +153,11 @@ impl WatchView {
         let locale = locale(cx);
         match &self.status {
             Load::Idle => hint(t("watch.statusIdle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("watch.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.load(cx))
+                    .into_any_element()
+            }
             Load::Ready(response) => {
                 let status = &response.status;
                 let columns = [Column::grow(t("watch.colDir", locale))];

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    actions, failure_block_with_retry, hint, page_body, panel_header, skeleton_rows, stack,
+    actions, failure_block_with_panel_retry, hint, page_body, panel_header, skeleton_rows, stack,
     stat_line, surface,
 };
 use crate::connection::ClientStore;
@@ -102,7 +102,6 @@ impl HealthView {
 
     fn render_answer(&self, answer: &Answer, cx: &Context<Self>) -> AnyElement {
         let locale = locale(cx);
-
         let mut block = surface(cx).child(stat_line(
             t("health.overall", locale),
             if answer.health.healthy {
@@ -113,9 +112,9 @@ impl HealthView {
             cx,
         ));
         for (label, status) in [
-            ("vector", &answer.health.qdrant),
-            ("bm25", &answer.health.bm25),
-            ("embedding", &answer.health.embedding),
+            (t("health.probeVector", locale), &answer.health.qdrant),
+            (t("health.probeBm25", locale), &answer.health.bm25),
+            (t("health.probeEmbedding", locale), &answer.health.embedding),
         ] {
             block = block.child(stat_line(
                 label,
@@ -135,16 +134,16 @@ impl HealthView {
         let mut diagnostics = v_flex().gap_2().w_full();
         if let Some(qdrant) = &answer.qdrant {
             diagnostics = diagnostics.child(diagnostic_card(
-                "qdrant",
+                t("health.diagQdrant", locale),
                 answer.health.qdrant.reachable,
                 vec![
-                    ("circuit".to_string(), qdrant.circuit_breaker.to_string()),
+                    ("health.metricCircuit", qdrant.circuit_breaker.to_string()),
                     (
-                        "points".to_string(),
+                        "health.metricPoints",
                         qdrant.diagnostic.points_count.to_string(),
                     ),
                     (
-                        "collection".to_string(),
+                        "health.metricCollection",
                         qdrant.diagnostic.collection_exists.to_string(),
                     ),
                 ],
@@ -153,25 +152,25 @@ impl HealthView {
         }
         if let Some(embedding) = &answer.embedding {
             diagnostics = diagnostics.child(diagnostic_card(
-                "embedding",
+                t("health.diagEmbedding", locale),
                 answer.health.embedding.reachable,
                 vec![
                     (
-                        "model".to_string(),
+                        "health.metricModel",
                         embedding.model_name.clone().unwrap_or_default(),
                     ),
-                    ("detail".to_string(), embedding.message.clone()),
+                    ("health.metricDetail", embedding.message.clone()),
                 ],
                 cx,
             ));
         }
         if let Some(bm25) = &answer.bm25 {
             diagnostics = diagnostics.child(diagnostic_card(
-                "bm25",
+                t("health.diagBm25", locale),
                 answer.health.bm25.reachable,
                 vec![
-                    ("enabled".to_string(), bm25.enabled.to_string()),
-                    ("connected".to_string(), bm25.connected.to_string()),
+                    ("health.metricEnabled", bm25.enabled.to_string()),
+                    ("health.metricConnected", bm25.connected.to_string()),
                 ],
                 cx,
             ));
@@ -183,16 +182,16 @@ impl HealthView {
                 + admission.global.body_rejections
                 + admission.global.quota_rejections;
             diagnostics = diagnostics.child(diagnostic_card(
-                "admission",
+                t("health.diagAdmission", locale),
                 true,
                 vec![
                     (
-                        "admitted".to_string(),
+                        "health.metricAdmitted",
                         admission.global.admitted.to_string(),
                     ),
-                    ("rejected".to_string(), rejected.to_string()),
+                    ("health.metricRejected", rejected.to_string()),
                     (
-                        "auth rejections".to_string(),
+                        "health.metricAuthRejections",
                         admission.global.auth_rejections.to_string(),
                     ),
                 ],
@@ -209,12 +208,13 @@ impl HealthView {
 /// Abnormal probes take the danger border and dot so a degraded backend stands
 /// out without parsing a flat hint line.
 fn diagnostic_card(
-    name: &'static str,
+    name: &str,
     healthy: bool,
-    metrics: Vec<(String, String)>,
+    metrics: Vec<(&'static str, String)>,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
+    let locale = locale(cx);
     let indicator = if healthy { theme.success } else { theme.danger };
     let mut card = v_flex()
         .gap_1()
@@ -232,7 +232,7 @@ fn diagnostic_card(
                     div()
                         .text_xs()
                         .text_color(theme.foreground)
-                        .child(SharedString::from(name)),
+                        .child(SharedString::from(t(name, locale))),
                 ),
         );
     for (label, value) in metrics {
@@ -240,7 +240,7 @@ fn diagnostic_card(
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(SharedString::from(format!("{label}: {value}"))),
+                .child(SharedString::from(format!("{}: {value}", t(label, locale)))),
         );
     }
     card
@@ -262,16 +262,8 @@ impl Render for HealthView {
             Load::Idle => hint(t("health.idle", locale), cx).into_any_element(),
             Load::Loading => skeleton_rows(3, cx).into_any_element(),
             Load::Failed(failure) => {
-                let weak = cx.weak_entity();
-                failure_block_with_retry(
-                    failure,
-                    locale,
-                    Some(move |_: &mut Window, cx: &mut App| {
-                        weak.update(cx, |this, cx| this.load(cx)).ok();
-                    }),
-                    cx,
-                )
-                .into_any_element()
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.load(cx))
+                    .into_any_element()
             }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };

@@ -40,10 +40,18 @@ export function steppedZoom(current: number, direction: number): number {
  * them without owning the instance and so they stay unit-testable.
  */
 
+/** Background of exported PNGs follows the active theme's surface token. */
+function exportBackground(): string {
+	if (typeof document === 'undefined') return '';
+	return getComputedStyle(document.documentElement)
+		.getPropertyValue('--ops-surface')
+		.trim();
+}
+
 /** Export the full canvas as a PNG download. */
 export function exportGraphPng(cy: Core | null): void {
 	if (!cy) return;
-	const png = cy.png({ full: true, scale: 2, bg: '#ffffff' });
+	const png = cy.png({ full: true, scale: 2, bg: exportBackground() });
 	const link = document.createElement('a');
 	link.href = png;
 	link.download = 'graph.png';
@@ -53,7 +61,7 @@ export function exportGraphPng(cy: Core | null): void {
 /** Export only the live viewport as a PNG download. */
 export function exportGraphViewportPng(cy: Core | null): void {
 	if (!cy) return;
-	const png = cy.png({ full: false, scale: 2, bg: '#ffffff' });
+	const png = cy.png({ full: false, scale: 2, bg: exportBackground() });
 	const link = document.createElement('a');
 	link.href = png;
 	link.download = 'graph-viewport.png';

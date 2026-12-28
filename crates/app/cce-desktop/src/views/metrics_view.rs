@@ -13,8 +13,9 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Confirm, actions, choice_row, confirm_bar, data_grid, empty_state, failure_block,
-    field, field_group, hint, loading_row, notice, page_body, panel_header, stack, surface, toast,
+    Cell, Column, Confirm, actions, choice_row, confirm_bar, data_grid, empty_state,
+    failure_block_with_panel_retry, field, field_group, hint, notice, page_body, panel_header,
+    skeleton_rows, stack, surface, toast,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -342,8 +343,11 @@ impl Render for MetricsView {
                 cx,
             )
             .into_any_element(),
-            Load::Loading => loading_row(t("metrics.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.run(cx))
+                    .into_any_element()
+            }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };
 

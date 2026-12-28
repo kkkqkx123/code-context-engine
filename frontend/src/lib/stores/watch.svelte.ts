@@ -37,6 +37,7 @@ class WatchStore {
 	async startWatch(path: string, extensions?: string[], debounceMs?: number) {
 		this.isLoading = true;
 		this.error = null;
+		const generation = projectStore.generation;
 
 		try {
 			const pid = projectStore.currentProjectId;
@@ -46,43 +47,55 @@ class WatchStore {
 				extensions,
 				debounce_ms: debounceMs,
 			});
+			if (!projectStore.isCurrentGeneration(generation)) return;
 			await this.loadStatus();
 
 			this.isWatching = true;
 		} catch (error) {
+			if (!projectStore.isCurrentGeneration(generation)) return;
 			this.#setError(error);
 		} finally {
-			this.isLoading = false;
+			if (projectStore.isCurrentGeneration(generation)) {
+				this.isLoading = false;
+			}
 		}
 	}
 
 	async stopWatch() {
 		this.isLoading = true;
 		this.error = null;
+		const generation = projectStore.generation;
 
 		try {
 			const pid = projectStore.currentProjectId;
 
 			await watchApi.stopWatch(pid);
+			if (!projectStore.isCurrentGeneration(generation)) return;
 			await this.loadStatus();
 
 			this.isWatching = false;
 		} catch (error) {
+			if (!projectStore.isCurrentGeneration(generation)) return;
 			this.#setError(error);
 		} finally {
-			this.isLoading = false;
+			if (projectStore.isCurrentGeneration(generation)) {
+				this.isLoading = false;
+			}
 		}
 	}
 
 	async loadStatus() {
+		const generation = projectStore.generation;
 		try {
 			const pid = projectStore.currentProjectId;
 
 			const response = await watchApi.getStatus(pid);
+			if (!projectStore.isCurrentGeneration(generation)) return;
 			this.status = response.status;
 			this.isWatching = response.status.active;
 			this.clearError();
 		} catch (error) {
+			if (!projectStore.isCurrentGeneration(generation)) return;
 			this.#setError(error);
 		}
 	}

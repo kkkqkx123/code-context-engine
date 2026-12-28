@@ -267,7 +267,7 @@
 		const instance = cytoscape({
 			container,
 			elements: elements as unknown as ElementDefinition[],
-			style: graphStylesheet as StylesheetStyle[],
+			style: graphStylesheet() as StylesheetStyle[],
 			layout: layoutOptions(effectiveLayoutName(layout)),
 			wheelSensitivity: 0.25,
 			minZoom: GRAPH_MIN_ZOOM,
@@ -292,6 +292,17 @@
 		if (!container) return;
 
 		let mounted = true;
+		// The Cytoscape stylesheet holds resolved colour values, so a theme
+		// switch must rebuild it from the computed CSS custom properties.
+		const themeObserver = new MutationObserver(() => {
+			if (cy) {
+				cy.style().fromJson(graphStylesheet() as StylesheetStyle[]).update();
+			}
+		});
+		themeObserver.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ['data-theme'],
+		});
 		// The renderer touches the DOM at import time, so it is loaded lazily
 		// and only inside the browser lifecycle to keep server rendering
 		// untouched. The bilkent layout extension (~150 KiB with its transitive
@@ -318,6 +329,7 @@
 
 		return () => {
 			mounted = false;
+			themeObserver.disconnect();
 			cy?.destroy();
 			cy = null;
 		};

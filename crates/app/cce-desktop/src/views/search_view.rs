@@ -15,8 +15,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    actions, choice_row, empty_state, failure_block, field, field_group, hint, loading_row,
-    page_body, panel_header, stack,
+    actions, choice_row, empty_state, failure_block_with_panel_retry, field, field_group, hint,
+    page_body, panel_header, skeleton_rows, stack,
 };
 use crate::connection::ClientStore;
 use crate::highlight::{self, Kind};
@@ -733,8 +733,11 @@ impl Render for SearchView {
                 cx,
             )
             .into_any_element(),
-            Load::Loading => loading_row(t("search.searching", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.run(cx))
+                    .into_any_element()
+            }
             Load::Ready(response) if response.items.is_empty() => empty_state(
                 t("search.noResults", locale),
                 Some(SharedString::from(format!(

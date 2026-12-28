@@ -21,6 +21,8 @@ pub const SIDEBAR_DEFAULT_W: f32 = 240.0;
 pub const SIDEBAR_MIN_W: f32 = 176.0;
 /// Maximum sidebar width, matching the web studio drag ceiling.
 pub const SIDEBAR_MAX_W: f32 = 320.0;
+/// Keyboard resize step, matching the web studio sidebar handle.
+pub const SIDEBAR_KEYBOARD_STEP: f32 = 8.0;
 /// Clamp a sidebar width into the draggable range.
 pub fn clamp_sidebar_width(width: f32) -> f32 {
     width.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)

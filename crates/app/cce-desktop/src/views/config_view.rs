@@ -23,8 +23,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Confirm, Tone, actions, confirm_bar, data_grid, failure_block, field, hint,
-    loading_row, notice, page_body, panel_header, stack, stat_line, surface, toast,
+    Cell, Column, Confirm, Tone, actions, confirm_bar, data_grid, failure_block_with_panel_retry,
+    field, hint, notice, page_body, panel_header, skeleton_rows, stack, stat_line, surface, toast,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -167,7 +167,7 @@ impl ConfigView {
     ///
     /// The window handle is captured before the request because setting an
     /// input value needs a window; the callback upgrades it through `Context`.
-    fn load_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_project(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(client) = ClientStore::client(cx) else {
             self.project = Load::Failed(request::Failure::disconnected());
             cx.notify();
@@ -492,7 +492,12 @@ impl ConfigView {
         let mut block =
             surface(cx).child(stat_line(t("config.profileVersion", locale), version, cx));
         if let Load::Failed(failure) = &self.project {
-            block = block.child(failure_block(failure, locale, cx));
+            block = block.child(failure_block_with_panel_retry(
+                failure,
+                locale,
+                cx,
+                |this, window, cx| this.load_project(window, cx),
+            ));
         }
         block
             .child(field(
@@ -655,7 +660,12 @@ impl ConfigView {
                 }
             }
             Load::Failed(failure) => {
-                block = block.child(failure_block(failure, locale, cx));
+                block = block.child(failure_block_with_panel_retry(
+                    failure,
+                    locale,
+                    cx,
+                    |this, _, cx| this.load_llm(cx),
+                ));
             }
             Load::Idle | Load::Loading => {}
         }
@@ -761,7 +771,12 @@ impl ConfigView {
                     cx,
                 )
                 .into_any_element(),
-                Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+                Load::Failed(failure) => {
+                    failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                        this.test_model(cx)
+                    })
+                    .into_any_element()
+                }
                 _ => div().into_any_element(),
             })
             .into_any_element()
@@ -819,8 +834,13 @@ impl Render for ConfigView {
 
         let answer = match &self.info {
             Load::Idle => hint(t("config.idle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("config.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_info(cx)
+                })
+                .into_any_element()
+            }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };
 

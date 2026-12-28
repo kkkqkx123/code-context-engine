@@ -7,7 +7,7 @@
  * `src/app.css`, so this check fails when either side drifts: a variable
  * missing on either side and a value mismatch are all reported.
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -117,6 +117,25 @@ for (const file of collectSvelteFiles(join(frontend, 'src'))) {
 			failures.push(
 				`${file}: "color: var(--accent)" on selector "${selector}" fails WCAG AA ` +
 					'— use a semantic text token, or add :hover/:focus state or a documented allowlist entry',
+			);
+		}
+	}
+}
+
+// Graph utilities feed Cytoscape directly. Literal colours there bypass the
+// shared catalogue and break dark-theme parity with the desktop canvas, so
+// every graph colour must resolve from a CSS custom property at runtime.
+const graphUtilsDir = join(frontend, 'src', 'lib', 'utils');
+if (existsSync(graphUtilsDir)) {
+	for (const entry of readdirSync(graphUtilsDir)) {
+		if (!/^graph-.*\.ts$/.test(entry)) continue;
+		const file = join(graphUtilsDir, entry);
+		const code = readFileSync(file, 'utf8')
+			.replace(/\/\*[\s\S]*?\*\//g, '')
+			.replace(/^\s*\/\/.*$/gm, '');
+		for (const match of code.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
+			failures.push(
+				`${file}: literal colour "${match[0]}" bypasses the shared graph tokens`,
 			);
 		}
 	}

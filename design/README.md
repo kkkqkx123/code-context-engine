@@ -28,6 +28,21 @@
 跨端刻意保留的形态差异：Web 采用直角与密集字阶，桌面采用 4px 圆角与原生可读字阶、系统字体栈；
 两者仍共用 `shape` 与 `typography` 变量块，不引入各自硬编码的视觉常量。
 
+`graph` 变量块存放关系域色与置信度衰减系数，Web 画布由 `graph-stylesheet.ts` 解析共享 CSS 变量，
+桌面画布由 `design_tokens::Section::Graph` 的 `packed`/`factor` 读取同一份数据；新增关系域或调整置信度
+表现时只改 `tokens.json` 与 `app.css`，避免两端域色或透明度漂移。
+
+### 主题与可访问性策略
+
+- 两端默认主题均为 `system`（跟随操作系统外观），按 `system → light → dark → system` 三档循环切换；
+  Web 由 `displayStore` 监听 `prefers-color-scheme`，桌面由 `ThemeModeSetting::System` 跟随窗口外观。
+  暗色画布同时依赖 `desktop.darkPalette` 与 `[data-theme='dark']` 中的 `graph` 覆写。
+- Web 提供 skip-link、系统化 `aria-*`、`focus-visible` 与 `prefers-reduced-motion`；桌面复用 GPUI 原生
+  焦点管理与 reduced-motion 偏好，并在侧栏折叠、状态栏操作、首页快捷入口与 Toast 关闭等控制上提供
+  `accessibility_label`。侧栏宽度支持方向键微调（8px）与 `Home` 复位，与 Web 的拖拽手柄一致。
+- Toast 队列两端容量同为 5 且均提供非颜色符号与关闭按钮标签；生命周期差异为刻意保留：Web 成功/信息 5 秒、
+  警告/错误 10 秒自动消失，桌面仅成功/信息 5 秒自动消失，警告与错误保留至手动关闭，防止长操作结果被漏读。
+
 ## `glossary.json`
 
 `glossary.json` 存放两端共有的核心业务术语中英对照与对应 i18n 键映射，覆盖状态、配置、检索、

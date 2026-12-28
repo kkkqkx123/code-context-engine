@@ -163,10 +163,13 @@ impl Render for EntityView {
 
         let matches_block = match &self.matches {
             Load::Idle => None,
-            Load::Loading => {
-                Some(loading_row(t("entity.searching", locale), cx).into_any_element())
-            }
-            Load::Failed(failure) => Some(failure_block(failure, locale, cx).into_any_element()),
+            Load::Loading => Some(skeleton_rows(3, cx).into_any_element()),
+            Load::Failed(failure) => Some(
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.lookup_symbol(cx)
+                })
+                .into_any_element(),
+            ),
             Load::Ready(_) => self.render_matches(cx),
         };
 
@@ -204,8 +207,11 @@ impl Render for EntityView {
                 cx,
             )
             .into_any_element(),
-            Load::Loading => loading_row(t("entity.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| this.run(cx))
+                    .into_any_element()
+            }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };
 

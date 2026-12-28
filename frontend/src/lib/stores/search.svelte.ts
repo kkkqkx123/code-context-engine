@@ -243,6 +243,8 @@ class SearchStore {
 
 	/** Drop the result set and re-run it under the newly selected project. */
 	markProjectChanged() {
+		// Drop any in-flight response from the previous project immediately.
+		requestSeq += 1;
 		this.results = [];
 		this.total = 0;
 		this.elapsedMs = null;

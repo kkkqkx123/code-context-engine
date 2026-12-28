@@ -17,8 +17,9 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Confirm, Tone, actions, confirm_bar, data_grid, failure_block, field,
-    field_group, hint, loading_row, page_body, panel_header, stack, stat_line, surface, toast,
+    Cell, Column, Confirm, Tone, actions, confirm_bar, data_grid, failure_block_with_panel_retry,
+    field, field_group, hint, page_body, panel_header, skeleton_rows, stack, stat_line, surface,
+    toast,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -226,10 +227,13 @@ impl LogsView {
                 return hint(t("logs.idle", locale), cx).into_any_element();
             }
             Load::Loading => {
-                return loading_row(t("logs.loading", locale), cx).into_any_element();
+                return skeleton_rows(3, cx).into_any_element();
             }
             Load::Failed(failure) => {
-                return failure_block(failure, locale, cx).into_any_element();
+                return failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_entries(cx)
+                })
+                .into_any_element();
             }
         };
         let columns = [
@@ -296,7 +300,10 @@ impl LogsView {
             Load::Ready(value) => value.as_slice(),
             Load::Idle | Load::Loading => &[],
             Load::Failed(failure) => {
-                return failure_block(failure, locale, cx).into_any_element();
+                return failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_files(cx)
+                })
+                .into_any_element();
             }
         };
         let columns = [

@@ -37,14 +37,27 @@ class ProjectStore {
 	#currentProjectId = $state(loadInitial());
 	#changeHandlers: Array<(projectId: number) => void> = [];
 	#inFlight: Promise<void> | null = null;
+	/** Incremented on every scope switch so in-flight responses can be discarded. */
+	#generation = 0;
 
 	get currentProjectId(): number {
 		return this.#currentProjectId;
 	}
 
+	/** Monotonic scope generation, mirroring the desktop client's navigation guard. */
+	get generation(): number {
+		return this.#generation;
+	}
+
+	/** True when `generation` still belongs to the active project scope. */
+	isCurrentGeneration(generation: number): boolean {
+		return generation === this.#generation;
+	}
+
 	set currentProjectId(projectId: number) {
 		if (projectId === this.#currentProjectId) return;
 		this.#currentProjectId = projectId;
+		this.#generation += 1;
 		if (browser) {
 			try {
 				localStorage.setItem(STORAGE_KEY, String(projectId));

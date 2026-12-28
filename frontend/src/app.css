@@ -123,6 +123,33 @@
 	--node-container-bg: #f8fafc;
 	--node-container-border: #334155;
 
+	/* Graph canvas palette — shared with the desktop canvas through the token
+	   catalogue. Cytoscape resolves these at runtime from computed styles, so
+	   dark-theme overrides repaint both the canvas and the legend together. */
+	--graph-node-bg: #fafafa;
+	--graph-node-border: #0a0a0a;
+	--graph-node-label: #0a0a0a;
+	--graph-edge-label: #475569;
+	--graph-edge-label-bg: #ffffff;
+	--graph-external-bg: #f5f5f5;
+	--graph-external-border: #525252;
+	--graph-domain-call: #2563eb;
+	--graph-domain-dependency: #737373;
+	--graph-domain-structural: #8b5cf6;
+	--graph-domain-reference: #0d9488;
+	--graph-domain-template: #d97706;
+	--graph-domain-other: #be123c;
+	--graph-impact-border: #2563eb;
+	--graph-impact-bg: #eff6ff;
+	--graph-transitive-bg: #f8fafc;
+	--graph-selected-border: #0a0a0a;
+	--graph-focus-border: #e63600;
+	--graph-focus-bg: #fef2f0;
+	--graph-confidence-inferred: 0.55;
+	--graph-confidence-heuristic: 0.6;
+	--graph-confidence-unknown: 0.75;
+	--graph-condition-opacity: 0.45;
+
 	/* Typography tokens — single source for font family, scale, tracking, leading */
 	--font-sans:
 		'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI',
@@ -1459,6 +1486,25 @@ kbd {
 	--node-value-border: #f0a44a;
 	--node-container-bg: #1e293b;
 	--node-container-border: #94a3b8;
+	--graph-node-bg: #171717;
+	--graph-node-border: #fafafa;
+	--graph-node-label: #e5e5e5;
+	--graph-edge-label: #b0b0b0;
+	--graph-edge-label-bg: #111111;
+	--graph-external-bg: #262626;
+	--graph-external-border: #b0b0b0;
+	--graph-domain-call: #8aa8ff;
+	--graph-domain-dependency: #b0b0b0;
+	--graph-domain-structural: #a78bfa;
+	--graph-domain-reference: #4cc08a;
+	--graph-domain-template: #f0a44a;
+	--graph-domain-other: #ef8a80;
+	--graph-impact-border: #8aa8ff;
+	--graph-impact-bg: #1a2a4d;
+	--graph-transitive-bg: #1e293b;
+	--graph-selected-border: #fafafa;
+	--graph-focus-border: #ff6a3d;
+	--graph-focus-bg: #3a1a14;
 }
 
 /* Sidebar follows the theme. These rules live in the global stylesheet

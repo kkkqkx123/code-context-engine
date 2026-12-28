@@ -154,6 +154,11 @@ impl HomeView {
                         Button::new(format!("home-shortcut-{}", kind.panel_name()))
                             .ghost()
                             .label(kind.label(locale))
+                            .accessibility_label(format!(
+                                "{} — {}",
+                                kind.label(locale),
+                                t("home.shortcutHint", locale)
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.navigate(Target::Panel { kind }, cx);
                             })),

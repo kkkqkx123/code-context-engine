@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Confirm, actions, confirm_bar, data_grid, empty_state, failure_block, field,
-    field_group, hint, loading_row, notice, page_body, panel_header, stack, stat_line, surface,
-    toast,
+    Cell, Column, Confirm, actions, confirm_bar, data_grid, empty_state,
+    failure_block_with_panel_retry, field, field_group, hint, notice, page_body, panel_header,
+    skeleton_rows, stack, stat_line, surface, toast,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -331,8 +331,13 @@ impl TasksView {
         let locale = locale(cx);
         match &self.dead {
             Load::Idle => hint(t("tasks.deadIdle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("tasks.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_dead(cx)
+                })
+                .into_any_element()
+            }
             Load::Ready(response) if response.files.is_empty() => empty_state(
                 t("tasks.deadEmpty", locale),
                 Some(SharedString::from(t("tasks.deadEmptyHint", locale))),
@@ -421,8 +426,13 @@ impl TasksView {
         let locale = locale(cx);
         match &self.queue {
             Load::Idle => hint(t("tasks.queueIdle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("tasks.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                failure_block_with_panel_retry(failure, locale, cx, |this, _, cx| {
+                    this.load_queue(cx)
+                })
+                .into_any_element()
+            }
             Load::Ready(response) => {
                 let mut block = surface(cx)
                     .child(stat_line(

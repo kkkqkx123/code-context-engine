@@ -21,8 +21,8 @@ use gpui_kit::{
 };
 
 use crate::components::{
-    Cell, Column, Tone, choice_row, data_grid, empty_state, failure_block, field, field_group,
-    hint, loading_row, page_body, panel_header, stack, stale_epoch, surface, toast,
+    Cell, Column, Tone, choice_row, data_grid, empty_state, failure_block_with_panel_retry, field,
+    field_group, hint, page_body, panel_header, skeleton_rows, stack, stale_epoch, surface, toast,
 };
 use crate::connection::ClientStore;
 use crate::graph::model::{LEGEND_MAX_COMMUNITIES, clamp_limit, pins_survive_layout};

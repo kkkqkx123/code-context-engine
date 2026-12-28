@@ -2,6 +2,13 @@
 
 use compograph_render::{ArrowKind, NodeShape};
 
+use crate::{design_tokens, design_tokens::Section};
+
+/// Resolve a graph opacity factor from the shared token catalogue.
+fn graph_factor(name: &str, fallback: f32) -> f32 {
+    design_tokens::factor(Section::Graph, name).unwrap_or(fallback)
+}
+
 pub fn kind_short_name(kind: &str) -> &'static str {
     let kind = kind.to_ascii_lowercase();
     if kind.contains("func") || kind.contains("method") || kind.contains("call") {
@@ -47,17 +54,22 @@ pub fn confidence_discount(confidence: &str) -> f32 {
 
 /// Opacity factor and line width for an edge confidence.
 ///
-/// Extracted relations stay fully opaque at the regular width; inferred ones
-/// fade; anything weaker fades further and narrows. Selection dimming
+/// Extracted relations stay fully opaque at the regular width; weaker evidence
+/// fades by the same shared tokens the web canvas uses. Selection dimming
 /// multiplies on top of the factor.
 pub fn confidence_style(confidence: &str) -> (f32, f32) {
-    if confidence.eq_ignore_ascii_case("extracted") {
-        (1.0, 1.2)
+    let opacity = if confidence.eq_ignore_ascii_case("extracted") {
+        1.0
     } else if confidence.eq_ignore_ascii_case("inferred") {
-        (0.6, 1.0)
+        graph_factor("--graph-confidence-inferred", 0.55)
+    } else if confidence.eq_ignore_ascii_case("heuristic") {
+        graph_factor("--graph-confidence-heuristic", 0.6)
     } else {
-        (0.4, 0.8)
-    }
+        graph_factor("--graph-confidence-unknown", 0.75)
+    };
+    // Width follows the same evidence factor so opacity and thickness never
+    // contradict each other on a single edge.
+    (opacity, 0.8 + 0.4 * opacity)
 }
 
 /// Relation domains in display order, shared with the web canvas.
@@ -123,16 +135,17 @@ pub fn edge_domain(domain: &str, relation: &str) -> &'static str {
     infer_domain_from_relation(relation)
 }
 
-/// Stroke colour of a domain, shared with the web canvas palette.
+/// Stroke colour of a domain, read from the shared graph token palette.
 pub fn domain_tint(domain: &str, relation: &str) -> u32 {
-    match edge_domain(domain, relation) {
-        "call" => 0x2563eb,
-        "dependency" => 0x737373,
-        "structural" => 0x8b5cf6,
-        "reference" => 0x0d9488,
-        "template" => 0xd97706,
-        _ => 0xbe1234,
-    }
+    let name = match edge_domain(domain, relation) {
+        "call" => "--graph-domain-call",
+        "dependency" => "--graph-domain-dependency",
+        "structural" => "--graph-domain-structural",
+        "reference" => "--graph-domain-reference",
+        "template" => "--graph-domain-template",
+        _ => "--graph-domain-other",
+    };
+    design_tokens::packed(Section::Graph, name).unwrap_or(0xbe_123c)
 }
 
 /// Dash pattern of a domain for solid-confidence edges.
@@ -179,7 +192,7 @@ pub fn weight_width(weight: f32) -> f32 {
 pub fn edge_attenuation(_confidence: &str, is_external: bool, has_cfg: bool) -> f32 {
     let mut factor = 1.0;
     if has_cfg {
-        factor *= 0.45;
+        factor *= graph_factor("--graph-condition-opacity", 0.45);
     }
     if is_external {
         factor *= 0.6;

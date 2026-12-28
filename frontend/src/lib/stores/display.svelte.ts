@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 
-export type DisplayTheme = 'light' | 'dark';
+export type DisplayTheme = 'light' | 'dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark';
 
 const THEME_KEY = 'cce.displayTheme';
 const SIDEBAR_WIDTH_KEY = 'cce.sidebarWidth';
@@ -14,11 +15,15 @@ const SIDEBAR_KEYBOARD_STEP = 8;
 export { SIDEBAR_KEYBOARD_STEP };
 
 function readTheme(): DisplayTheme {
-	if (!browser) return 'light';
+	if (!browser) return 'system';
 	try {
-		return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+		const stored = localStorage.getItem(THEME_KEY);
+		if (stored === 'light' || stored === 'dark' || stored === 'system') {
+			return stored;
+		}
+		return 'system';
 	} catch {
-		return 'light';
+		return 'system';
 	}
 }
 
@@ -46,15 +51,45 @@ function readSidebarCollapsed(): boolean {
 }
 
 class DisplayStore {
-	theme = $state<DisplayTheme>('light');
+	theme = $state<DisplayTheme>('system');
+	systemDark = $state(false);
 	sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	sidebarCollapsed = $state(false);
+	#mediaQuery: MediaQueryList | null = null;
+
+	/** Concrete palette applied to the document, resolving `system` via the OS. */
+	get resolvedTheme(): ResolvedTheme {
+		return this.theme === 'system'
+			? this.systemDark
+				? 'dark'
+				: 'light'
+			: this.theme;
+	}
+
+	/** Same three-step cycle as the desktop status bar: System → Light → Dark. */
+	nextTheme(): DisplayTheme {
+		return this.theme === 'system'
+			? 'light'
+			: this.theme === 'light'
+				? 'dark'
+				: 'system';
+	}
 
 	init(): void {
 		this.theme = readTheme();
 		this.sidebarWidth = readSidebarWidth();
 		this.sidebarCollapsed = readSidebarCollapsed();
+		if (browser && typeof window.matchMedia === 'function') {
+			this.#mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+			this.systemDark = this.#mediaQuery.matches;
+			this.#mediaQuery.addEventListener('change', this.#onSystemThemeChange);
+		}
 		this.apply();
+	}
+
+	destroy(): void {
+		this.#mediaQuery?.removeEventListener('change', this.#onSystemThemeChange);
+		this.#mediaQuery = null;
 	}
 
 	setTheme(theme: DisplayTheme): void {
@@ -70,8 +105,13 @@ class DisplayStore {
 	}
 
 	toggleTheme(): void {
-		this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+		this.setTheme(this.nextTheme());
 	}
+
+	#onSystemThemeChange = (event: MediaQueryListEvent): void => {
+		this.systemDark = event.matches;
+		if (this.theme === 'system') this.apply();
+	};
 
 	setSidebarWidth(width: number, persist = true): void {
 		const clamped = Math.min(
@@ -122,7 +162,7 @@ class DisplayStore {
 	apply(): void {
 		if (!browser) return;
 		try {
-			document.documentElement.dataset.theme = this.theme;
+			document.documentElement.dataset.theme = this.resolvedTheme;
 		} catch {
 			// Document may be unavailable during teardown; state stays in memory.
 		}

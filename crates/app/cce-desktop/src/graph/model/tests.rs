@@ -246,14 +246,28 @@ fn confidence_discount_halves_weak_evidence() {
 }
 
 #[test]
-fn confidence_style_fades_with_weaker_evidence() {
+fn confidence_style_follows_shared_graph_tokens() {
     let (strong_opacity, strong_width) = confidence_style("extracted");
-    let (mid_opacity, mid_width) = confidence_style("inferred");
-    let (weak_opacity, weak_width) = confidence_style("heuristic");
-    assert!(strong_opacity > mid_opacity);
-    assert!(mid_opacity > weak_opacity);
-    assert!(strong_width >= mid_width);
-    assert!(mid_width >= weak_width);
+    let (inferred_opacity, inferred_width) = confidence_style("inferred");
+    let (heuristic_opacity, heuristic_width) = confidence_style("heuristic");
+    let (unknown_opacity, unknown_width) = confidence_style("unknown");
+    // Missing confidence stays visible; weaker evidence fades in the same
+    // order as the web canvas' shared opacity tokens.
+    assert!(strong_opacity > unknown_opacity);
+    assert!(unknown_opacity > heuristic_opacity);
+    assert!(heuristic_opacity > inferred_opacity);
+    assert!(strong_width >= unknown_width);
+    assert!(unknown_width >= heuristic_width);
+    assert!(heuristic_width >= inferred_width);
+    assert_eq!(inferred_opacity, 0.55);
+    assert_eq!(heuristic_opacity, 0.6);
+    assert_eq!(unknown_opacity, 0.75);
+}
+
+#[test]
+fn domain_tint_reads_the_shared_palette() {
+    assert_eq!(domain_tint("call", "call.direct"), 0x25_63eb);
+    assert_eq!(domain_tint("other", "plugin.custom"), 0xbe_123c);
 }
 
 #[test]

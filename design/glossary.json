@@ -2,51 +2,214 @@
   "version": 1,
   "source": "frontend/src/lib/i18n/en.json",
   "terms": [
-    { "en": "Online", "zh": "在线" },
-    { "en": "Offline", "zh": "离线" },
-    { "en": "Projects", "zh": "项目" },
-    { "en": "Server", "zh": "服务器" },
-    { "en": "Service Health", "zh": "服务健康" },
-    { "en": "Reachable", "zh": "可达" },
-    { "en": "Loading health status...", "zh": "正在加载健康状态…" },
-    { "en": "Rotate Now", "zh": "立即轮转" },
-    { "en": "Avg", "zh": "平均" },
-    { "en": "Count", "zh": "计数" },
-    { "en": "From", "zh": "起始时间" },
-    { "en": "To", "zh": "结束时间" },
-    { "en": "Minimum score", "zh": "最低分数" },
-    { "en": "Kind", "zh": "类型" },
-    { "en": "Line", "zh": "行号" },
-    { "en": "Active", "zh": "活跃" },
-    { "en": "Configuration", "zh": "配置" },
-    { "en": "Base URL", "zh": "基础地址" },
-    { "en": "Valid", "zh": "有效" },
-    { "en": "Level", "zh": "粒度" },
-    { "en": "Storage", "zh": "存储" },
-    { "en": "System", "zh": "系统" }
+    {
+      "en": "Active",
+      "zh": "活跃"
+    },
+    {
+      "en": "Avg",
+      "zh": "平均"
+    },
+    {
+      "en": "Base URL",
+      "zh": "基础地址"
+    },
+    {
+      "en": "Commands",
+      "zh": "命令"
+    },
+    {
+      "en": "Config",
+      "zh": "配置"
+    },
+    {
+      "en": "Configuration",
+      "zh": "配置"
+    },
+    {
+      "en": "Count",
+      "zh": "计数"
+    },
+    {
+      "en": "Dashboard",
+      "zh": "仪表盘"
+    },
+    {
+      "en": "From",
+      "zh": "起始时间"
+    },
+    {
+      "en": "Graph",
+      "zh": "图谱"
+    },
+    {
+      "en": "Health",
+      "zh": "健康"
+    },
+    {
+      "en": "Healthy",
+      "zh": "健康"
+    },
+    {
+      "en": "Keys",
+      "zh": "密钥"
+    },
+    {
+      "en": "Kind",
+      "zh": "类型"
+    },
+    {
+      "en": "Level",
+      "zh": "粒度"
+    },
+    {
+      "en": "Line",
+      "zh": "行号"
+    },
+    {
+      "en": "Loading health status...",
+      "zh": "正在加载健康状态…"
+    },
+    {
+      "en": "Logs",
+      "zh": "日志"
+    },
+    {
+      "en": "Message",
+      "zh": "消息"
+    },
+    {
+      "en": "Metrics",
+      "zh": "指标"
+    },
+    {
+      "en": "Minimum score",
+      "zh": "最低分数"
+    },
+    {
+      "en": "Model",
+      "zh": "模型"
+    },
+    {
+      "en": "Name",
+      "zh": "名称"
+    },
+    {
+      "en": "Offline",
+      "zh": "离线"
+    },
+    {
+      "en": "Online",
+      "zh": "在线"
+    },
+    {
+      "en": "Overall",
+      "zh": "总体"
+    },
+    {
+      "en": "Projects",
+      "zh": "项目"
+    },
+    {
+      "en": "Reachable",
+      "zh": "可达"
+    },
+    {
+      "en": "Retry",
+      "zh": "重试"
+    },
+    {
+      "en": "Rotate Now",
+      "zh": "立即轮转"
+    },
+    {
+      "en": "Server",
+      "zh": "服务器"
+    },
+    {
+      "en": "Service Health",
+      "zh": "服务健康"
+    },
+    {
+      "en": "Storage",
+      "zh": "存储"
+    },
+    {
+      "en": "System",
+      "zh": "系统"
+    },
+    {
+      "en": "Time",
+      "zh": "时间"
+    },
+    {
+      "en": "To",
+      "zh": "结束时间"
+    },
+    {
+      "en": "Tools",
+      "zh": "工具"
+    },
+    {
+      "en": "Valid",
+      "zh": "有效"
+    },
+    {
+      "en": "Validate",
+      "zh": "校验"
+    },
+    {
+      "en": "Watch",
+      "zh": "监视"
+    },
+    {
+      "en": "Workspace",
+      "zh": "工作区"
+    }
   ],
   "keys": {
-    "home.ok": "Online",
+    "command.open": "Commands",
+    "common.retry": "Retry",
+    "config.colBaseUrl": "Base URL",
+    "config.colKeys": "Keys",
+    "config.colModel": "Model",
+    "config.colName": "Name",
+    "config.title": "Configuration",
+    "config.valid": "Valid",
+    "config.validate": "Validate",
+    "graph.level": "Level",
+    "health.healthy": "Healthy",
+    "health.loading": "Loading health status...",
+    "health.overall": "Overall",
+    "health.reachable": "Reachable",
+    "health.title": "Service Health",
     "home.down": "Offline",
+    "home.ok": "Online",
     "home.projects": "Projects",
     "home.server": "Server",
-    "health.title": "Service Health",
-    "health.reachable": "Reachable",
-    "health.loading": "Loading health status...",
+    "home.title": "Dashboard",
+    "logs.colMessage": "Message",
+    "logs.colTime": "Time",
     "logs.rotate": "Rotate Now",
     "metrics.colAvg": "Avg",
     "metrics.colCount": "Count",
     "metrics.from": "From",
+    "metrics.title": "Metrics",
     "metrics.to": "To",
+    "nav.config": "Config",
+    "nav.graph": "Graph",
+    "nav.health": "Health",
+    "nav.logs": "Logs",
+    "nav.metrics": "Metrics",
+    "nav.storage": "Storage",
+    "nav.system": "System",
+    "nav.tools": "Tools",
+    "nav.watch": "Watch",
+    "nav.workspace": "Workspace",
     "search.minScore": "Minimum score",
+    "storage.title": "Storage",
     "tools.colKind": "Kind",
     "tools.line": "Line",
-    "watch.active": "Active",
-    "config.title": "Configuration",
-    "config.colBaseUrl": "Base URL",
-    "config.valid": "Valid",
-    "graph.level": "Level",
-    "storage.title": "Storage",
-    "nav.system": "System"
+    "watch.active": "Active"
   }
 }
