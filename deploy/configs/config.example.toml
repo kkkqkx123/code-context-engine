@@ -564,9 +564,7 @@ file = ""
 [orchestrator.batch]
 # Number of files to scan before yielding to callback
 scan_batch_size = 100
-# Maximum concurrent file parsing tasks
-parse_concurrency = 10
-# Maximum concurrent file processing tasks
+# Maximum concurrent file processing tasks (default: host core count, capped at 12)
 process_concurrency = 5
 # Number of chunks to accumulate before storing
 store_batch_size = 50
@@ -679,13 +677,17 @@ enabled = true
 
 # --- Chunk / file processing cache (LRU) ---
 [cache.chunk]
-# Maximum number of files to cache chunk results
+# Maximum number of files to cache chunk results (0 disables)
 max_entries = 100
+# Maximum accounted bytes of cached chunk sets (0 = no byte limit)
+max_bytes = 33554432
 
 # --- Query result cache (moka) ---
 [cache.query_result]
 # Maximum number of cached query results
 max_entries = 1000
+# Maximum accounted bytes of cached query results (0 = no byte limit)
+max_bytes = 67108864
 # Time-to-live for result cache in seconds
 ttl_secs = 300
 # Enable query result caching

@@ -64,6 +64,12 @@ struct CachedBase {
     deltas: Vec<Arc<SnapshotDelta>>,
 }
 
+/// Maximum delta chain retained per cached base. Matches the server-side
+/// compaction chain bound: beyond it the entry is dropped and the next
+/// load cold-rebuilds from the store, so a stalled compaction cannot grow
+/// the chain without bound.
+const MAX_CACHED_DELTAS: usize = 10;
+
 /// Process-internal cache of relation base states, keyed by project ID.
 /// Thread-safe; entries are updated atomically on publish.
 #[derive(Debug, Default)]
@@ -145,7 +151,14 @@ impl RelationBaseCache {
     /// is the sole materialization point (see `maybe_compact`).
     pub fn update(&self, project_id: i64, epoch: i64, delta: SnapshotDelta) {
         if let Some(mut cached) = self.projects.get_mut(&project_id) {
-            if cached.epoch == epoch - 1 {
+            if cached.epoch == epoch - 1 && cached.deltas.len() >= MAX_CACHED_DELTAS {
+                tracing::debug!(
+                    project_id,
+                    epoch,
+                    chain_len = cached.deltas.len(),
+                    "Relation base cache delta chain full: dropping entry for cold reload"
+                );
+            } else if cached.epoch == epoch - 1 {
                 cached.deltas.push(Arc::new(delta));
                 cached.epoch = epoch;
                 tracing::debug!(

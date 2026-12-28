@@ -14,6 +14,9 @@ use crate::index::core::{RelationEdgeSet, RelationIndex};
 #[derive(Debug, Clone, Default)]
 pub struct QueryOptimizedIndex {
     callers_by_callee: HashMap<EntityId, Vec<EntityId>>,
+    /// Intentionally unpopulated: cloning every edge here duplicated the
+    /// forward relation map. `get_callees` returns `None` and callers fall
+    /// back to that map, which snapshot views always hold alongside.
     callees_by_caller: HashMap<EntityId, Vec<ResolvedRelation>>,
 }
 
@@ -24,12 +27,10 @@ impl QueryOptimizedIndex {
 
     pub fn from_resolved_map(resolved: &DashMap<EntityId, RelationEdgeSet>) -> Self {
         let mut callers_by_callee: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
-        let mut callees_by_caller: HashMap<EntityId, Vec<ResolvedRelation>> = HashMap::new();
+        let callees_by_caller: HashMap<EntityId, Vec<ResolvedRelation>> = HashMap::new();
         for entry in resolved.iter() {
             let (caller, relations) = entry.pair();
-            let edges = relations.edges.clone();
-            callees_by_caller.insert(*caller, edges.clone());
-            for rel in edges {
+            for rel in &relations.edges {
                 if let Some(callee_id) = rel.callee_id {
                     callers_by_callee
                         .entry(callee_id)
@@ -51,9 +52,8 @@ impl QueryOptimizedIndex {
     /// Build from a compact index without touching `DashMap` locks.
     pub fn from_compact_index(index: &CompactRelationIndex) -> Self {
         let mut callers_by_callee: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
-        let mut callees_by_caller: HashMap<EntityId, Vec<ResolvedRelation>> = HashMap::new();
+        let callees_by_caller: HashMap<EntityId, Vec<ResolvedRelation>> = HashMap::new();
         for (caller, relations) in &index.resolved_relation_index {
-            callees_by_caller.insert(*caller, relations.edges.clone());
             for rel in &relations.edges {
                 if let Some(callee_id) = rel.callee_id {
                     callers_by_callee
@@ -77,6 +77,8 @@ impl QueryOptimizedIndex {
         Self::default()
     }
 
+    /// Always `None` by construction (see the field note): forward edge
+    /// lookup is served by the snapshot's forward relation map.
     pub fn get_callees(&self, caller_id: EntityId) -> Option<&Vec<ResolvedRelation>> {
         self.callees_by_caller.get(&caller_id)
     }
@@ -88,8 +90,11 @@ impl QueryOptimizedIndex {
 
 #[derive(Debug, Clone, Default)]
 pub struct TransitiveFileDeps {
-    transitive_dependents: HashMap<String, HashSet<String>>,
-    transitive_dependencies: HashMap<String, HashSet<String>>,
+    /// Direct (one-hop) dependents per file, sorted.
+    direct_dependents: HashMap<String, Vec<String>>,
+    /// Direct (one-hop) dependencies per file, sorted.
+    direct_dependencies: HashMap<String, Vec<String>>,
+    max_depth: usize,
 }
 
 impl TransitiveFileDeps {
@@ -166,13 +171,7 @@ impl TransitiveFileDeps {
             }
         }
 
-        Self::propagate(&mut transitive_dependents, max_depth);
-        Self::propagate(&mut transitive_dependencies, max_depth);
-
-        Self {
-            transitive_dependents,
-            transitive_dependencies,
-        }
+        Self::direct_maps(transitive_dependents, transitive_dependencies, max_depth)
     }
 
     pub fn from_relation_index(index: &RelationIndex, max_depth: usize) -> Self {
@@ -250,85 +249,81 @@ impl TransitiveFileDeps {
             }
         }
 
-        Self::propagate(&mut transitive_dependents, max_depth);
-        Self::propagate(&mut transitive_dependencies, max_depth);
+        Self::direct_maps(transitive_dependents, transitive_dependencies, max_depth)
+    }
 
+    fn direct_maps(
+        dependents: HashMap<String, HashSet<String>>,
+        dependencies: HashMap<String, HashSet<String>>,
+        max_depth: usize,
+    ) -> Self {
+        fn sorted(map: HashMap<String, HashSet<String>>) -> HashMap<String, Vec<String>> {
+            map.into_iter()
+                .map(|(file, set)| {
+                    let mut neighbors: Vec<String> = set.into_iter().collect();
+                    neighbors.sort();
+                    (file, neighbors)
+                })
+                .collect()
+        }
         Self {
-            transitive_dependents,
-            transitive_dependencies,
+            direct_dependents: sorted(dependents),
+            direct_dependencies: sorted(dependencies),
+            max_depth,
         }
     }
 
-    fn propagate(deps: &mut HashMap<String, HashSet<String>>, max_depth: usize) {
-        // Frontier-based bounded closure. The previous round-based version
-        // cloned every file's saturated set on every round, which is
-        // quadratic in the file count and stalls large projects; it also
-        // converged at a hash-order-dependent depth. Breadth-first expansion
-        // inserts each reachable file exactly once per source and keeps
-        // precisely the nodes within `max_depth` further hops past the
-        // direct dependencies, deterministically.
-        let direct: HashMap<String, Vec<String>> = deps
-            .iter()
-            .map(|(file, set)| {
-                let mut neighbors: Vec<String> = set.iter().cloned().collect();
-                neighbors.sort();
-                (file.clone(), neighbors)
-            })
-            .collect();
-        let files: Vec<String> = direct.keys().cloned().collect();
-        for file in &files {
-            let mut visited: HashSet<String> = HashSet::from([file.clone()]);
-            let mut closure: HashSet<String> = HashSet::new();
-            let mut frontier: Vec<String> = Vec::new();
-            if let Some(neighbors) = direct.get(file) {
-                for node in neighbors {
-                    if visited.insert(node.clone()) {
-                        closure.insert(node.clone());
-                        frontier.push(node.clone());
-                    }
+    /// Breadth-first closure over one direct-adjacency direction.
+    ///
+    /// Depth semantics match the former eager propagation exactly: direct
+    /// neighbors are depth one and `max_depth` further expansions follow,
+    /// so nodes up to `max_depth + 1` hops away are included. Computing
+    /// per query keeps resident memory at the direct graph instead of
+    /// every file's full closure.
+    fn closure(
+        direct: &HashMap<String, Vec<String>>,
+        file_path: &str,
+        max_depth: usize,
+    ) -> Vec<String> {
+        let mut visited: HashSet<String> = HashSet::from([file_path.to_string()]);
+        let mut closure: HashSet<String> = HashSet::new();
+        let mut frontier: Vec<String> = Vec::new();
+        if let Some(neighbors) = direct.get(file_path) {
+            for node in neighbors {
+                if visited.insert(node.clone()) {
+                    closure.insert(node.clone());
+                    frontier.push(node.clone());
                 }
             }
-            for _ in 0..max_depth {
-                if frontier.is_empty() {
-                    break;
-                }
-                let mut next = Vec::new();
-                for node in frontier {
-                    if let Some(neighbors) = direct.get(&node) {
-                        for neighbor in neighbors {
-                            if visited.insert(neighbor.clone()) {
-                                closure.insert(neighbor.clone());
-                                next.push(neighbor.clone());
-                            }
+        }
+        for _ in 0..max_depth {
+            if frontier.is_empty() {
+                break;
+            }
+            let mut next = Vec::new();
+            for node in frontier {
+                if let Some(neighbors) = direct.get(&node) {
+                    for neighbor in neighbors {
+                        if visited.insert(neighbor.clone()) {
+                            closure.insert(neighbor.clone());
+                            next.push(neighbor.clone());
                         }
                     }
                 }
-                frontier = next;
             }
-            deps.insert(file.clone(), closure);
+            frontier = next;
         }
+        let mut result: Vec<String> = closure.into_iter().collect();
+        result.sort();
+        result
     }
 
     pub fn transitive_dependents_of(&self, file_path: &str) -> Vec<String> {
-        self.transitive_dependents
-            .get(file_path)
-            .map(|s| {
-                let mut v: Vec<String> = s.iter().cloned().collect();
-                v.sort();
-                v
-            })
-            .unwrap_or_default()
+        Self::closure(&self.direct_dependents, file_path, self.max_depth)
     }
 
     pub fn transitive_dependencies_of(&self, file_path: &str) -> Vec<String> {
-        self.transitive_dependencies
-            .get(file_path)
-            .map(|s| {
-                let mut v: Vec<String> = s.iter().cloned().collect();
-                v.sort();
-                v
-            })
-            .unwrap_or_default()
+        Self::closure(&self.direct_dependencies, file_path, self.max_depth)
     }
 
     pub fn empty() -> Self {

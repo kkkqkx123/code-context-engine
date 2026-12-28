@@ -137,10 +137,13 @@ impl RelationShardDescriptor {
         relation_count: usize,
         dependency_count: usize,
     ) -> u64 {
-        (file_count as u64) * 256
-            + (entity_count as u64) * 512
-            + (relation_count as u64) * 640
-            + (dependency_count as u64) * 128
+        // Heap-level coefficients: an assembled shard holds full entity
+        // and edge values in hash indexes, so each persisted row costs
+        // several times its serialized size resident.
+        (file_count as u64) * 1024
+            + (entity_count as u64) * 2048
+            + (relation_count as u64) * 1024
+            + (dependency_count as u64) * 256
     }
 }
 

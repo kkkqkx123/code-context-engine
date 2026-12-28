@@ -78,12 +78,8 @@ fn default_scan_batch_size() -> usize {
     100
 }
 
-fn default_parse_concurrency() -> usize {
-    10
-}
-
 fn default_process_concurrency() -> usize {
-    BatchConfig::default_file_concurrency()
+    BatchConfig::default_file_concurrency().min(BatchConfig::PROCESS_CONCURRENCY_CAP)
 }
 
 fn default_store_batch_size() -> usize {
@@ -182,19 +178,15 @@ pub struct BatchConfig {
     /// this value to speed up recovery. Size it by memory budget instead.
     #[serde(default = "default_scan_batch_size")]
     pub scan_batch_size: usize,
-    /// Maximum concurrent file parsing tasks
-    /// Controls CPU and memory usage during parsing.
-    /// Benchmarked sweet spot on comparable hardware is 8-12 workers;
-    /// beyond that gains flatten. Values far outside this range deserve
-    /// a second look (too low leaves CPU idle, too high only adds
-    /// scheduling overhead).
-    #[serde(default = "default_parse_concurrency")]
-    pub parse_concurrency: usize,
     /// Maximum concurrent file processing tasks
     /// Includes entity grouping and NL conversion.
     /// CPU-bound parse/chunk work scales with the host's logical CPUs and
     /// merely flattens past them, so the default tracks the machine via
-    /// [`BatchConfig::default_file_concurrency`] instead of a fixed constant.
+    /// [`BatchConfig::default_file_concurrency`] but is capped at
+    /// [`BatchConfig::PROCESS_CONCURRENCY_CAP`]: in-flight memory grows
+    /// with this value times the per-file expansion, so an uncapped
+    /// core-count default turns a wide host into a wide memory peak.
+    /// Benchmarked throughput flattens beyond roughly 8-12 workers.
     #[serde(default = "default_process_concurrency")]
     pub process_concurrency: usize,
     /// Number of chunks to accumulate before storing
@@ -313,8 +305,8 @@ impl Default for BatchConfig {
     fn default() -> Self {
         Self {
             scan_batch_size: 100,
-            parse_concurrency: 10,
-            process_concurrency: Self::default_file_concurrency(),
+            process_concurrency: Self::default_file_concurrency()
+                .min(Self::PROCESS_CONCURRENCY_CAP),
             store_batch_size: 50,
             embedding_batch_size: 32,
             embedding_batch_delay_ms: 0,
@@ -334,6 +326,12 @@ impl Default for BatchConfig {
 }
 
 impl BatchConfig {
+    /// Ceiling for the default (uncapped-by-configuration) file-processing
+    /// concurrency. Explicit configuration may exceed it; the default derived
+    /// from the host's core count may not, because peak in-flight memory is
+    /// proportional to this value on wide hosts.
+    pub const PROCESS_CONCURRENCY_CAP: usize = 12;
+
     /// Default file-processing concurrency derived from the host's logical
     /// CPU count. CPU-bound parse/chunk work scales with cores and merely
     /// flattens past them, so the default tracks the machine instead of a
@@ -354,12 +352,6 @@ impl Validate for BatchConfig {
         if self.scan_batch_size == 0 {
             errors.push(ConfigValidationError::invalid_field(
                 "scan_batch_size",
-                "must be greater than 0",
-            ));
-        }
-        if self.parse_concurrency == 0 {
-            errors.push(ConfigValidationError::invalid_field(
-                "parse_concurrency",
                 "must be greater than 0",
             ));
         }
@@ -401,7 +393,6 @@ impl BatchConfig {
     pub fn small_project() -> Self {
         Self {
             scan_batch_size: 50,
-            parse_concurrency: 5,
             process_concurrency: 3,
             store_batch_size: 25,
             embedding_batch_size: 32,
@@ -414,7 +405,6 @@ impl BatchConfig {
     pub fn large_project() -> Self {
         Self {
             scan_batch_size: 200,
-            parse_concurrency: 20,
             process_concurrency: 10,
             store_batch_size: 100,
             embedding_batch_size: 64,
@@ -427,7 +417,6 @@ impl BatchConfig {
     pub fn low_memory() -> Self {
         Self {
             scan_batch_size: 20,
-            parse_concurrency: 3,
             process_concurrency: 2,
             store_batch_size: 10,
             embedding_batch_size: 16,
@@ -447,7 +436,8 @@ impl BatchConfig {
     /// Balanced preset with a bounded concurrency ceiling.
     pub fn balanced_project() -> Self {
         Self {
-            process_concurrency: Self::default_file_concurrency().min(12),
+            process_concurrency: Self::default_file_concurrency()
+                .min(Self::PROCESS_CONCURRENCY_CAP),
             ..Self::default()
         }
     }
@@ -456,7 +446,6 @@ impl BatchConfig {
     pub fn high_throughput_project() -> Self {
         Self {
             scan_batch_size: 200,
-            parse_concurrency: 20,
             process_concurrency: Self::default_file_concurrency().min(24),
             store_batch_size: 100,
             embedding_batch_size: 64,
@@ -887,7 +876,10 @@ mod tests {
     fn test_default_orchestrator_config() {
         let config = OrchestratorConfig::default();
         assert_eq!(config.batch.scan_batch_size, 100);
-        assert_eq!(config.batch.parse_concurrency, 10);
+        assert!(
+            config.batch.process_concurrency <= BatchConfig::PROCESS_CONCURRENCY_CAP,
+            "default process concurrency must stay under the cap on wide hosts"
+        );
         assert_eq!(config.batch.embedding_microbatch_concurrency, 4);
         assert_eq!(
             BatchConfig::low_memory().embedding_microbatch_concurrency,
@@ -905,7 +897,7 @@ mod tests {
         assert!(large.scan_batch_size > 100);
 
         let low_mem = BatchConfig::low_memory();
-        assert!(low_mem.parse_concurrency < 5);
+        assert!(low_mem.process_concurrency < 5);
     }
 
     #[test]

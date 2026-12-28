@@ -27,7 +27,8 @@ pub struct IndexOptions {
     pub exclude_dirs: Vec<String>,
     /// Maximum concurrent file processing
     ///
-    /// Defaults to the host's logical CPU count; CPU-bound parse/chunk work
+    /// Defaults to the host's logical CPU count capped by
+    /// [`BatchConfig::PROCESS_CONCURRENCY_CAP`]; CPU-bound parse/chunk work
     /// scales with cores and merely flattens past them.
     pub max_concurrency: usize,
     /// Store in vector database
@@ -61,7 +62,8 @@ impl Default for IndexOptions {
             root_dir: PathBuf::from("."),
             extensions: config.extensions,
             exclude_dirs: config.exclude_dirs,
-            max_concurrency: BatchConfig::default_file_concurrency(),
+            max_concurrency: BatchConfig::default_file_concurrency()
+                .min(BatchConfig::PROCESS_CONCURRENCY_CAP),
             store_vectors: config.store_vectors,
             store_bm25: config.store_bm25,
             store_summaries: config.store_summaries,

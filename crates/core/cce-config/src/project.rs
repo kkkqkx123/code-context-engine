@@ -315,7 +315,6 @@ pub struct ProjectIndexerPatch {
 #[serde(default)]
 pub struct ProjectBatchPatch {
     pub scan_batch_size: Option<usize>,
-    pub parse_concurrency: Option<usize>,
     pub process_concurrency: Option<usize>,
     pub store_batch_size: Option<usize>,
     pub embedding_batch_size: Option<usize>,
@@ -843,9 +842,6 @@ impl Validate for ProjectBatchPatch {
         let mut errors = Vec::new();
         if let Some(value) = self.scan_batch_size {
             require_positive("scan_batch_size", value, &mut errors);
-        }
-        if let Some(value) = self.parse_concurrency {
-            require_positive("parse_concurrency", value, &mut errors);
         }
         if let Some(value) = self.process_concurrency {
             require_positive("process_concurrency", value, &mut errors);

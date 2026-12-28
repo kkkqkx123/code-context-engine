@@ -240,16 +240,47 @@ impl CacheKey {
 pub struct CacheConfig {
     /// Maximum number of result cache entries
     pub max_results: u64,
+    /// Maximum accounted bytes of cached results (0 = no byte limit)
+    pub max_bytes: u64,
     /// Time-to-live for result cache in seconds
     pub result_ttl_secs: u64,
     /// Enable caching
     pub enabled: bool,
 }
 
+/// Estimated resident bytes of one cached query result: owned text of
+/// every item plus a per-item allowance for collections.
+fn estimate_query_result_bytes(result: &QueryResult) -> u64 {
+    let mut bytes: u64 = 512;
+    for item in &result.items {
+        bytes += 384
+            + item.id.len() as u64
+            + item.kind.len() as u64
+            + item.name.len() as u64
+            + item.file_path.len() as u64
+            + item.content.len() as u64
+            + item
+                .sources
+                .iter()
+                .map(|s| s.len() as u64 + 16)
+                .sum::<u64>()
+            + item
+                .metadata
+                .iter()
+                .map(|(k, v)| (k.len() + v.len()) as u64 + 32)
+                .sum::<u64>();
+    }
+    for query in &result.failed_sub_queries {
+        bytes += query.len() as u64 + 32;
+    }
+    bytes
+}
+
 impl Default for CacheConfig {
     fn default() -> Self {
         Self {
             max_results: 1000,
+            max_bytes: 64 * 1024 * 1024,
             result_ttl_secs: 300, // 5 minutes
             enabled: true,
         }
@@ -263,6 +294,7 @@ impl From<&cce_config::modules::GlobalCacheConfig> for CacheConfig {
     fn from(global: &cce_config::modules::GlobalCacheConfig) -> Self {
         Self {
             max_results: global.query_result.max_entries,
+            max_bytes: global.query_result.max_bytes,
             result_ttl_secs: global.query_result.ttl_secs,
             enabled: global.enabled && global.query_result.enabled,
         }
@@ -317,10 +349,29 @@ pub struct QueryCache {
 impl QueryCache {
     /// Create a new query cache
     pub fn new(config: CacheConfig) -> Self {
-        let result_cache = Cache::builder()
-            .max_capacity(config.max_results)
-            .time_to_live(Duration::from_secs(config.result_ttl_secs))
-            .build();
+        // Byte budget dominates when set: each entry weighs at least
+        // `max_bytes / max_results`, so the total weight cap enforces the
+        // entry cap and the byte cap simultaneously (the larger side wins).
+        let result_cache = if config.max_bytes > 0 {
+            let entry_floor: u64 = if config.max_results > 0 {
+                (config.max_bytes / config.max_results).max(1)
+            } else {
+                1
+            };
+            Cache::builder()
+                .weigher(move |_key: &CacheKey, value: &QueryResult| {
+                    u32::try_from(estimate_query_result_bytes(value).max(entry_floor))
+                        .unwrap_or(u32::MAX)
+                })
+                .max_capacity(config.max_bytes)
+                .time_to_live(Duration::from_secs(config.result_ttl_secs))
+                .build()
+        } else {
+            Cache::builder()
+                .max_capacity(config.max_results)
+                .time_to_live(Duration::from_secs(config.result_ttl_secs))
+                .build()
+        };
 
         Self {
             result_cache,

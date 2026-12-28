@@ -72,9 +72,27 @@ impl<T: Clone> SizedCache<T> {
     }
 
     fn put(&mut self, key: String, value: T, bytes: u64) {
-        while self.bytes.saturating_add(bytes) > self.max_bytes && !self.entries.is_empty() {
-            if let Some((_, (_, evicted_bytes))) = self.entries.pop_lru() {
-                self.bytes = self.bytes.saturating_sub(evicted_bytes);
+        // A single entry larger than the whole budget is never retained:
+        // caching it would break the bound by construction.
+        if bytes > self.max_bytes {
+            return;
+        }
+        if let Some((_, old_bytes)) = self.entries.peek(&key) {
+            self.bytes = self.bytes.saturating_sub(*old_bytes);
+        } else {
+            // Evict on entry-capacity pressure too: the underlying LRU
+            // would otherwise drop its least-recent entry silently and
+            // the byte accounting would overstate resident bytes.
+            while !self.entries.is_empty()
+                && (self.entries.len() >= self.entries.cap().get()
+                    || self.bytes.saturating_add(bytes) > self.max_bytes)
+            {
+                match self.entries.pop_lru() {
+                    Some((_, (_, evicted_bytes))) => {
+                        self.bytes = self.bytes.saturating_sub(evicted_bytes);
+                    }
+                    None => break,
+                }
             }
         }
         self.bytes = self.bytes.saturating_add(bytes);

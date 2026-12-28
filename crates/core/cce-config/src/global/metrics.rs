@@ -263,7 +263,7 @@ tokio_workers_total = { enabled = false }
     #[test]
     fn test_metrics_memory_config_defaults() {
         let config = crate::AppConfig::default();
-        assert!(!config.metrics.memory.eviction_enabled);
+        assert!(config.metrics.memory.eviction_enabled);
         assert_eq!(config.metrics.memory.retention_seconds, 3600);
         assert_eq!(config.metrics.aggregation.batch_size, 100);
         assert!(config.metrics.aggregation.aggregate_counters);

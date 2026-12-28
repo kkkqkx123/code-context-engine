@@ -7,8 +7,6 @@ use cce_parser::document::PipelineRouter;
 use cce_parser::grouper::PreprocessingPipeline;
 use cce_parser::parser::ParseCoordinator;
 use cce_plugin::PluginRegistry;
-use lru::LruCache;
-use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
 
@@ -72,8 +70,6 @@ impl FileProcessor {
 
     /// Create with custom configuration
     pub fn with_config(config: &AstToNlConfig) -> Self {
-        let cache_size = NonZeroUsize::new(Self::DEFAULT_CACHE_SIZE)
-            .expect("DEFAULT_CACHE_SIZE must be non-zero");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
             coordinator_pool: Arc::new(Mutex::new(Vec::new())),
@@ -81,7 +77,10 @@ impl FileProcessor {
             converter: Arc::new(AstToNlConverter::with_config(config)),
             chunker: Arc::new(GroupChunker::new(config.chunking.clone())),
             doc_pipeline: Arc::new(PipelineRouter::new()),
-            chunk_cache: Arc::new(RwLock::new(LruCache::new(cache_size))),
+            chunk_cache: Arc::new(RwLock::new(ChunkCacheState::new(
+                Self::DEFAULT_CACHE_SIZE,
+                Self::DEFAULT_CACHE_BYTES,
+            ))),
             chunking_config: config.chunking.clone(),
             document_chunking_config: config.document_chunking.clone(),
             ast_to_nl_config: config.clone(),
@@ -101,8 +100,6 @@ impl FileProcessor {
     /// Create with custom pre-processor configuration
     pub fn with_pre_processor_config(pre_config: NestProcessorConfig) -> Self {
         let config = AstToNlConfig::default();
-        let cache_size = NonZeroUsize::new(Self::DEFAULT_CACHE_SIZE)
-            .expect("DEFAULT_CACHE_SIZE must be non-zero");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
             coordinator_pool: Arc::new(Mutex::new(Vec::new())),
@@ -110,7 +107,10 @@ impl FileProcessor {
             converter: Arc::new(AstToNlConverter::with_config(&config)),
             chunker: Arc::new(GroupChunker::new(config.chunking.clone())),
             doc_pipeline: Arc::new(PipelineRouter::new()),
-            chunk_cache: Arc::new(RwLock::new(LruCache::new(cache_size))),
+            chunk_cache: Arc::new(RwLock::new(ChunkCacheState::new(
+                Self::DEFAULT_CACHE_SIZE,
+                Self::DEFAULT_CACHE_BYTES,
+            ))),
             pipeline_fingerprint: cce_utils::hash::hash_serializable(&config),
             chunking_config: config.chunking.clone(),
             document_chunking_config: config.document_chunking.clone(),
@@ -129,8 +129,6 @@ impl FileProcessor {
 
     /// Create with custom pre-processor and AST to NL configuration
     pub fn with_configs(pre_config: NestProcessorConfig, ast_to_nl_config: &AstToNlConfig) -> Self {
-        let cache_size = NonZeroUsize::new(Self::DEFAULT_CACHE_SIZE)
-            .expect("DEFAULT_CACHE_SIZE must be non-zero");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
             coordinator_pool: Arc::new(Mutex::new(Vec::new())),
@@ -138,7 +136,10 @@ impl FileProcessor {
             converter: Arc::new(AstToNlConverter::with_config(ast_to_nl_config)),
             chunker: Arc::new(GroupChunker::new(ast_to_nl_config.chunking.clone())),
             doc_pipeline: Arc::new(PipelineRouter::new()),
-            chunk_cache: Arc::new(RwLock::new(LruCache::new(cache_size))),
+            chunk_cache: Arc::new(RwLock::new(ChunkCacheState::new(
+                Self::DEFAULT_CACHE_SIZE,
+                Self::DEFAULT_CACHE_BYTES,
+            ))),
             chunking_config: ast_to_nl_config.chunking.clone(),
             document_chunking_config: ast_to_nl_config.document_chunking.clone(),
             ast_to_nl_config: ast_to_nl_config.clone(),
@@ -155,11 +156,9 @@ impl FileProcessor {
         }
     }
 
-    /// Create with custom cache size
+    /// Create with custom cache entry size (0 disables the chunk cache)
     pub fn with_cache_size(cache_size: usize) -> Self {
         let config = AstToNlConfig::default();
-        let cache_size =
-            NonZeroUsize::new(cache_size.max(1)).expect("cache_size must be non-zero after max(1)");
         Self {
             coordinator: Arc::new(Mutex::new(ParseCoordinator::new())),
             coordinator_pool: Arc::new(Mutex::new(Vec::new())),
@@ -167,7 +166,10 @@ impl FileProcessor {
             converter: Arc::new(AstToNlConverter::with_config(&config)),
             chunker: Arc::new(GroupChunker::new(config.chunking.clone())),
             doc_pipeline: Arc::new(PipelineRouter::new()),
-            chunk_cache: Arc::new(RwLock::new(LruCache::new(cache_size))),
+            chunk_cache: Arc::new(RwLock::new(ChunkCacheState::new(
+                cache_size,
+                Self::DEFAULT_CACHE_BYTES,
+            ))),
             pipeline_fingerprint: cce_utils::hash::hash_serializable(&config),
             chunking_config: config.chunking.clone(),
             document_chunking_config: config.document_chunking.clone(),
@@ -238,14 +240,22 @@ impl FileProcessor {
         self
     }
 
-    /// Set the chunk cache capacity.
+    /// Set the chunk cache entry capacity (0 disables the cache).
     ///
-    /// Overrides the default 100-entry LRU limit.  A value of 0 is treated
-    /// as 1 (minimum viable cache).
+    /// Overrides the default 100-entry limit; the byte budget stays at
+    /// the default unless [`Self::with_chunk_cache_limits`] is used.
     pub fn with_chunk_cache_size(mut self, cache_size: usize) -> Self {
-        let nz =
-            NonZeroUsize::new(cache_size.max(1)).expect("cache_size must be non-zero after max(1)");
-        self.chunk_cache = Arc::new(RwLock::new(LruCache::new(nz)));
+        self.chunk_cache = Arc::new(RwLock::new(ChunkCacheState::new(
+            cache_size,
+            Self::DEFAULT_CACHE_BYTES,
+        )));
+        self
+    }
+
+    /// Set both chunk cache bounds: entry count (0 disables) and
+    /// accounted bytes (0 = no byte limit beyond the entry limit).
+    pub fn with_chunk_cache_limits(mut self, max_entries: usize, max_bytes: usize) -> Self {
+        self.chunk_cache = Arc::new(RwLock::new(ChunkCacheState::new(max_entries, max_bytes)));
         self
     }
 

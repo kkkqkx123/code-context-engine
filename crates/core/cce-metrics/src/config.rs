@@ -106,7 +106,7 @@ pub struct MetricAggregationOverride {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetricsMemoryConfig {
-    /// Enable eviction of inactive metrics (default false).
+    /// Enable eviction of inactive metrics (default true).
     #[serde(default = "default_eviction_enabled")]
     pub eviction_enabled: bool,
     /// Time without access before a metric becomes evictable (seconds).
@@ -128,7 +128,7 @@ impl Default for MetricsMemoryConfig {
 }
 
 fn default_eviction_enabled() -> bool {
-    false
+    true
 }
 
 fn default_metric_retention() -> u64 {
@@ -216,9 +216,9 @@ mod tests {
     }
 
     #[test]
-    fn test_memory_config_defaults_are_conservative() {
+    fn test_memory_config_defaults_are_bounded() {
         let config = MetricsMemoryConfig::default();
-        assert!(!config.eviction_enabled);
+        assert!(config.eviction_enabled);
         assert_eq!(config.retention_seconds, 3600);
         assert_eq!(config.cleanup_interval_secs, 300);
     }

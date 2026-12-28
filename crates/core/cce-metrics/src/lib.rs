@@ -655,10 +655,10 @@ mod tests {
     }
 
     #[test]
-    fn test_eviction_disabled_by_default() {
+    fn test_eviction_enabled_by_default_keeps_fresh_metrics() {
         let registry = MetricsRegistry::new();
         registry.counter("test", &[]).increment();
-        assert!(!registry.memory_config().eviction_enabled);
+        assert!(registry.memory_config().eviction_enabled);
         assert_eq!(registry.cleanup_inactive_metrics(), 0);
         assert_eq!(registry.registry_size(), 1);
     }

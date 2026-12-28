@@ -83,6 +83,51 @@ pub fn trim_allocator_pages() -> bool {
     }
 }
 
+/// Outcome of one conditional allocator-reclamation check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllocatorTrimAction {
+    /// RSS below both thresholds (or unsampled): nothing was reclaimed.
+    None,
+    /// RSS reached the conditional trim threshold and a trim was issued.
+    Trimmed {
+        /// Sampled resident set in KiB at the check.
+        rss_kb: u64,
+    },
+    /// RSS reached the governor ceiling: a trim was issued and the caller
+    /// should additionally apply backpressure (for example, reduced
+    /// concurrency for subsequent work). Takes precedence over `Trimmed`.
+    Governor {
+        /// Sampled resident set in KiB at the check.
+        rss_kb: u64,
+    },
+}
+
+/// Sample RSS once and reclaim allocator pages when a threshold is met.
+///
+/// At most one trim is issued per call. A threshold of 0 disables that
+/// tier. This is the single implementation of the batch-gap policy shared
+/// by the full-index pipeline, its finalize stages, and hot updates:
+/// reclamation and accounting only, never data eviction.
+pub fn trim_allocator_if_rss_above(
+    rss_ceiling_kb: u64,
+    arena_trim_rss_threshold_kb: u64,
+) -> AllocatorTrimAction {
+    let Some(rss) = rss_kb() else {
+        return AllocatorTrimAction::None;
+    };
+    if rss_ceiling_kb > 0 && rss >= rss_ceiling_kb {
+        trim_allocator_pages();
+        AllocatorTrimAction::Governor { rss_kb: rss }
+    } else if arena_trim_rss_threshold_kb > 0
+        && rss >= arena_trim_rss_threshold_kb
+        && trim_allocator_pages()
+    {
+        AllocatorTrimAction::Trimmed { rss_kb: rss }
+    } else {
+        AllocatorTrimAction::None
+    }
+}
+
 /// Free bytes available to unprivileged callers on the filesystem holding
 /// `path`, via `statvfs`. Used by benchmark pre-flight checks to fail fast
 /// instead of running out of scratch space mid-run. Returns an error when

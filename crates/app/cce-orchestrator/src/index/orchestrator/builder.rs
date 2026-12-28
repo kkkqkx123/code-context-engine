@@ -283,6 +283,17 @@ impl IndexOrchestrator {
         self
     }
 
+    /// Set both chunk cache bounds for the file processor.
+    /// Entry count 0 disables the cache; byte budget 0 means no byte
+    /// limit beyond the entry limit.
+    pub fn with_chunk_cache_limits(mut self, max_entries: usize, max_bytes: usize) -> Self {
+        self.file_processor = self
+            .file_processor
+            .clone()
+            .with_chunk_cache_limits(max_entries, max_bytes);
+        self
+    }
+
     /// Set summary generator configuration
     pub fn with_summary_config(mut self, config: SummaryConfig) -> Self {
         self.summary_config = Some(config.clone());

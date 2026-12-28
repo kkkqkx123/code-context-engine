@@ -42,6 +42,11 @@ pub struct FileProcessor {
     /// this processor increments it, giving recovery tests a durable proof of
     /// whether a file was re-parsed or reused from its checkpoint envelope.
     parse_counter: Option<Arc<AtomicUsize>>,
+    /// RSS ceiling arming allocator reclamation between parallel waves;
+    /// reaching it also asks for the shared trim helper's governor action.
+    rss_ceiling_kb: u64,
+    /// RSS threshold arming conditional allocator reclamation between waves.
+    arena_trim_rss_threshold_kb: u64,
 }
 
 impl FileProcessor {
@@ -57,12 +62,23 @@ impl FileProcessor {
     /// parsed entities from colliding with unchanged ones cloned into the
     /// candidate epoch.
     pub fn with_entity_id_seed(entity_id_seed: u64) -> Self {
+        let batch_defaults = cce_config::BatchConfig::default();
         Self {
             parser: ParseCoordinator::with_entity_id_seed(entity_id_seed),
             entity_id_seed,
             license_header: cce_config::LicenseHeaderConfig::default(),
             parse_counter: None,
+            rss_ceiling_kb: batch_defaults.rss_ceiling_kb,
+            arena_trim_rss_threshold_kb: batch_defaults.arena_trim_rss_threshold_kb,
         }
+    }
+
+    /// Override the RSS reclamation thresholds applied between waves
+    /// (0 disables the corresponding tier, mirroring batch config).
+    pub fn with_rss_thresholds(mut self, rss_ceiling_kb: u64, arena_trim_kb: u64) -> Self {
+        self.rss_ceiling_kb = rss_ceiling_kb;
+        self.arena_trim_rss_threshold_kb = arena_trim_kb;
+        self
     }
 
     /// Apply the project's license header filtering configuration to the
@@ -143,7 +159,9 @@ impl FileProcessor {
             return outcomes;
         }
         let base = self.entity_id_seed;
-        let parallelism = cce_config::BatchConfig::default_file_concurrency().max(1);
+        let parallelism = cce_config::BatchConfig::default_file_concurrency()
+            .min(cce_config::BatchConfig::PROCESS_CONCURRENCY_CAP)
+            .max(1);
         // Overflow seeds start past every interval so a fallback re-parse
         // can never collide with the batch's own intervals.
         let mut overflow_next =
@@ -265,6 +283,12 @@ impl FileProcessor {
                     Err(error) => outcomes.push(Err(error)),
                 }
             }
+            // Wave-gap reclamation, mirroring the full-index batch gap:
+            // parse transients stay in arena retention only until here.
+            let _ = cce_utils::trim_allocator_if_rss_above(
+                self.rss_ceiling_kb,
+                self.arena_trim_rss_threshold_kb,
+            );
         }
         outcomes
     }

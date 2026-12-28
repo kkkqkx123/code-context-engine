@@ -254,11 +254,14 @@ impl super::CodeContextEngine {
                     &config.license_header,
                 )
                 // Apply chunk cache capacity from the unified cache config
-                .with_chunk_cache_size(if config.cache.enabled {
-                    config.cache.chunk.max_entries
-                } else {
-                    0
-                })
+                .with_chunk_cache_limits(
+                    if config.cache.enabled {
+                        config.cache.chunk.max_entries
+                    } else {
+                        0
+                    },
+                    config.cache.chunk.max_bytes,
+                )
                 // Apply project-specific summary config
                 .with_summary_config(config.summary.clone())
                 .with_project_fingerprint(project_group_id.clone())

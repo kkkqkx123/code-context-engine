@@ -127,9 +127,6 @@ impl Mergeable for BatchConfig {
         if let Some(value) = patch.scan_batch_size {
             self.scan_batch_size = value;
         }
-        if let Some(value) = patch.parse_concurrency {
-            self.parse_concurrency = value;
-        }
         if let Some(value) = patch.process_concurrency {
             self.process_concurrency = value;
         }

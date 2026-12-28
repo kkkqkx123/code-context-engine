@@ -114,6 +114,14 @@ impl Validate for SqliteConfig {
                 "1048576",
             ));
         }
+        if self.max_project_clients > 256 {
+            return Err(ConfigValidationError::out_of_range(
+                "max_project_clients",
+                self.max_project_clients.to_string(),
+                "0",
+                "256",
+            ));
+        }
         Ok(())
     }
 }

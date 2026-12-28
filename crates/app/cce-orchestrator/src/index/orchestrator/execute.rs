@@ -335,6 +335,12 @@ impl IndexOrchestrator {
         ctx.stages.relation_ms = relation_started.elapsed().as_millis() as u64;
         ctx.stages.rss_after_relation_kb = cce_utils::rss_kb().unwrap_or(0);
         ctx.stages.rss_file_after_relation_kb = cce_utils::rss_file_kb().unwrap_or(0);
+        // Reclaim between the relation finalize and the export stage so
+        // build transients do not compound with export buffers.
+        let _ = cce_utils::trim_allocator_if_rss_above(
+            self.batch_config.rss_ceiling_kb,
+            self.batch_config.arena_trim_rss_threshold_kb,
+        );
 
         // Export NL documents after the relation index is finalized so
         // relation enhancement is active. Only runs when every batch succeeded
@@ -363,6 +369,12 @@ impl IndexOrchestrator {
         self.finalize_manifest(&mut ctx).await?;
         ctx.stages.manifest_ms = manifest_started.elapsed().as_millis() as u64;
         self.state_tracker.end_deferred_persistence().await;
+        // Final reclamation before the closing water marks so a long-run
+        // server does not idle on build-stage arena retention.
+        let _ = cce_utils::trim_allocator_if_rss_above(
+            self.batch_config.rss_ceiling_kb,
+            self.batch_config.arena_trim_rss_threshold_kb,
+        );
         ctx.stages.rss_final_kb = cce_utils::rss_kb().unwrap_or(0);
         ctx.stages.rss_file_final_kb = cce_utils::rss_file_kb().unwrap_or(0);
 

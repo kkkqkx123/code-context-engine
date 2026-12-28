@@ -56,17 +56,20 @@ struct RouteCache {
 
 impl RouteCache {
     fn new(capacity: usize) -> Self {
-        let capacity = NonZeroUsize::new(capacity).expect("route cache capacity is validated");
+        // The configured budget is the total across all sub-caches, so each
+        // of the nine route tables receives an equal share (at least one).
+        let per_table =
+            NonZeroUsize::new((capacity / 9).max(1)).expect("route cache capacity is validated");
         Self {
-            entity_by_id: LruCache::new(capacity),
-            entity_by_symbol: LruCache::new(capacity),
-            entity_by_stable_id: LruCache::new(capacity),
-            name_shards: LruCache::new(capacity),
-            file_shards: LruCache::new(capacity),
-            caller_shards: LruCache::new(capacity),
-            classification_shards: LruCache::new(capacity),
-            dependencies: LruCache::new(capacity),
-            dependents: LruCache::new(capacity),
+            entity_by_id: LruCache::new(per_table),
+            entity_by_symbol: LruCache::new(per_table),
+            entity_by_stable_id: LruCache::new(per_table),
+            name_shards: LruCache::new(per_table),
+            file_shards: LruCache::new(per_table),
+            caller_shards: LruCache::new(per_table),
+            classification_shards: LruCache::new(per_table),
+            dependencies: LruCache::new(per_table),
+            dependents: LruCache::new(per_table),
             files: None,
             classification_counts: None,
             max_entity_id: None,

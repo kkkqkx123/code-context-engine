@@ -1026,26 +1026,27 @@ impl IndexOrchestrator {
             }
             ctx.stages.checkpoint_ms += checkpoint_started.elapsed().as_millis() as u64;
 
-            // Batch-gap reclamation: sample RSS once and perform at most one
-            // allocator trim. The governor ceiling takes precedence because
-            // it also throttles concurrency for subsequent batches; the
-            // conditional trim handles lower-pressure arena retention.
-            let rss_now = cce_utils::rss_kb();
-            if let Some(rss) = rss_now {
-                if self.batch_config.rss_ceiling_kb > 0 && rss >= self.batch_config.rss_ceiling_kb {
-                    cce_utils::trim_allocator_pages();
+            // Batch-gap reclamation: the shared helper samples RSS once
+            // and performs at most one trim. The governor ceiling takes
+            // precedence because it also throttles concurrency for
+            // subsequent batches; the conditional trim handles
+            // lower-pressure arena retention.
+            match cce_utils::trim_allocator_if_rss_above(
+                self.batch_config.rss_ceiling_kb,
+                self.batch_config.arena_trim_rss_threshold_kb,
+            ) {
+                cce_utils::AllocatorTrimAction::Governor { rss_kb } => {
                     tracing::warn!(
-                        rss_kb = rss,
+                        rss_kb,
                         ceiling_kb = self.batch_config.rss_ceiling_kb,
                         "RSS above governor ceiling at batch gap; reclaimed and continuing"
                     );
                     ctx.stages.rss_governor_actions += 1;
-                } else if self.batch_config.arena_trim_rss_threshold_kb > 0
-                    && rss >= self.batch_config.arena_trim_rss_threshold_kb
-                    && cce_utils::trim_allocator_pages()
-                {
+                }
+                cce_utils::AllocatorTrimAction::Trimmed { .. } => {
                     ctx.stages.arena_trim_count += 1;
                 }
+                cce_utils::AllocatorTrimAction::None => {}
             }
 
             ctx.stages.rss_peak_batch_kb = ctx

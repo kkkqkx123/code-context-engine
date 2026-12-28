@@ -29,9 +29,116 @@ use cce_types::{ContentRoute, LanguageInfo, OutputMode, ParsedFile};
 
 use super::super::error::OrchestratorError;
 
-pub(crate) type ChunkCache = Arc<RwLock<LruCache<String, (Vec<ChunkedResult>, usize)>>>;
+pub(crate) type ChunkCache = Arc<RwLock<ChunkCacheState>>;
 
 use lru::LruCache;
+
+/// Estimated resident bytes of one cached chunk set: owned text and
+/// identifiers plus a per-chunk allowance for metadata and collections
+/// that are not individually metered.
+fn estimate_chunked_bytes(chunks: &[ChunkedResult]) -> usize {
+    chunks
+        .iter()
+        .map(|chunk| {
+            512 + chunk.text.len()
+                + chunk.chunk_id.len()
+                + chunk.source_group_id.len()
+                + chunk.bm25_title.as_deref().map_or(0, str::len)
+                + chunk
+                    .bm25_keywords
+                    .iter()
+                    .map(|keyword| keyword.len() + 24)
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+/// File chunk cache bounded by both entry count and estimated bytes.
+///
+/// The second tuple element of each entry is its accounted byte cost.
+/// `max_entries == 0` disables the cache (no reads hit, writes dropped);
+/// `max_bytes == 0` means no byte limit beyond the entry limit. A single
+/// entry larger than the byte budget is never retained.
+#[derive(Debug)]
+pub(crate) struct ChunkCacheState {
+    entries: LruCache<String, (Vec<ChunkedResult>, usize)>,
+    bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl ChunkCacheState {
+    pub(crate) fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: LruCache::new(
+                std::num::NonZeroUsize::new(max_entries.max(1))
+                    .expect("entry cap is clamped to at least one"),
+            ),
+            bytes: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    /// Whether the cache retains nothing.
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.max_entries > 0
+    }
+
+    pub(crate) fn peek(&self, key: &str) -> Option<&(Vec<ChunkedResult>, usize)> {
+        if self.is_enabled() {
+            self.entries.peek(key)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn put(&mut self, key: String, value: (Vec<ChunkedResult>, usize)) {
+        if !self.is_enabled() {
+            return;
+        }
+        let cost = estimate_chunked_bytes(&value.0);
+        if self.max_bytes > 0 && cost > self.max_bytes {
+            return;
+        }
+        if let Some((_, old_cost)) = self.entries.peek(&key) {
+            self.bytes = self.bytes.saturating_sub(*old_cost);
+        }
+        while self.entries.len() >= self.max_entries
+            || (self.max_bytes > 0 && self.bytes.saturating_add(cost) > self.max_bytes)
+        {
+            match self.entries.pop_lru() {
+                Some((_, (_, evicted_cost))) => {
+                    self.bytes = self.bytes.saturating_sub(evicted_cost);
+                }
+                None => break,
+            }
+        }
+        self.bytes = self.bytes.saturating_add(cost);
+        self.entries.put(key, (value.0, cost));
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn cap(&self) -> usize {
+        self.max_entries
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub(crate) fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
 use std::hash::{Hash, Hasher};
 
 use std::sync::{Arc, Mutex};
@@ -130,8 +237,12 @@ pub struct CompleteFileProcessResult {
 pub struct ChunkCacheStats {
     /// Current number of entries in cache
     pub entries: usize,
-    /// Maximum capacity of cache
+    /// Maximum entry capacity of cache (0 = disabled)
     pub capacity: usize,
+    /// Accounted resident bytes of cached chunk sets
+    pub bytes: usize,
+    /// Maximum accounted bytes (0 = no byte limit)
+    pub max_bytes: usize,
 }
 
 /// File processor for handling different file types
@@ -223,8 +334,11 @@ impl Clone for FileProcessor {
 }
 
 impl FileProcessor {
-    /// Default cache size
+    /// Default cache size (entries)
     pub(crate) const DEFAULT_CACHE_SIZE: usize = 100;
+
+    /// Default chunk cache byte budget (accounted estimated bytes)
+    pub(crate) const DEFAULT_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
     /// Run `parse` with a pooled coordinator, returning it to the pool.
     ///
@@ -713,7 +827,9 @@ impl FileProcessor {
         let cache = self.chunk_cache.read().await;
         ChunkCacheStats {
             entries: cache.len(),
-            capacity: cache.cap().get(),
+            capacity: cache.cap(),
+            bytes: cache.bytes(),
+            max_bytes: cache.max_bytes(),
         }
     }
 }

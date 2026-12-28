@@ -194,7 +194,9 @@ impl AppConfig {
         config.database.sqlite.mmap_size = 0;
         config.database.sqlite.max_project_clients = 2;
         config.database.bm25.index_manager.writer_memory_budget = 10_000_000;
+        config.cache.chunk.max_bytes = 4 * 1024 * 1024;
         config.cache.query_result.max_entries = 200;
+        config.cache.query_result.max_bytes = 8 * 1024 * 1024;
         config.cache.query_embedding.max_entries = 128;
         config.cache.engine.max_projects = 4;
         config.metrics.memory.eviction_enabled = true;
@@ -735,6 +737,9 @@ impl Validate for AppConfig {
             errors.push(e);
         }
         if let Err(e) = self.license_header.validate_structured() {
+            errors.push(e);
+        }
+        if let Err(e) = self.cache.validate_structured() {
             errors.push(e);
         }
 
