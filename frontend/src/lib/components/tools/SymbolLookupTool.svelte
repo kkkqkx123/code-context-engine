@@ -9,7 +9,7 @@
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
 	import { toolsApi } from '$lib/api/tools';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import type { GetSymbolsResult, FileSymbolResult } from '$lib/api/tools';
+	import type { GetSymbolsResponse, FileSymbolResult } from '$lib/api/tools';
 
 	interface Props {
 		filePath?: string;
@@ -19,7 +19,7 @@
 	let { filePath = $bindable(''), language = $bindable('typescript') }: Props =
 		$props();
 
-	let result: GetSymbolsResult | null = $state(null);
+	let result: GetSymbolsResponse | null = $state(null);
 	let loading = $state(false);
 	let error = $state<AppError | null>(null);
 

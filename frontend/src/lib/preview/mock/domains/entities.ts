@@ -55,8 +55,6 @@ function functionInfo(id: string): FunctionInfo | null {
 		id: node.id,
 		name: node.label,
 		signature: signatureFor(node),
-		parameters: [],
-		return_type: node.kind === 'function' ? '()' : null,
 		file_path: node.source_file,
 		start_line: start,
 		end_line: start + 18,
@@ -75,6 +73,7 @@ function callChainNode(
 		file_path: node.source_file,
 		depth,
 		relation_type: relationType,
+		is_external: false,
 	};
 }
 
@@ -94,12 +93,10 @@ function functionCalls(id: string): FunctionCallsResponse {
 		});
 	}
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		function_id: id,
 		function_name: node?.label ?? '',
 		callees,
-		total_callees: callees.length,
 	};
 }
 
@@ -119,37 +116,35 @@ function functionCallers(id: string): FunctionCallersResponse {
 		});
 	}
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		function_id: id,
 		function_name: node?.label ?? '',
 		callers,
-		total_callers: callers.length,
 	};
 }
 
 function callChainResponse(
 	id: string,
-	direction: string,
+	direction: 'in' | 'out',
 	maxDepth: number | undefined,
 ): CallChainResponse {
 	const node = nodeById.get(id);
 	const chain: CallChainNode[] = [];
+	const depthLimit = maxDepth !== undefined && maxDepth > 0 ? maxDepth : 10;
 	if (node) {
 		chain.push(callChainNode(node, 0, 'root'));
 		const seen = new Set([id]);
 		let frontier = [id];
-		const depthLimit = maxDepth !== undefined && maxDepth > 0 ? maxDepth : 10;
 		for (let depth = 1; depth <= depthLimit; depth += 1) {
 			const next: string[] = [];
 			for (const current of frontier) {
 				const edges = callEdges().filter((edge) =>
-					direction === 'up'
+					direction === 'in'
 						? edge.target === current
 						: edge.source === current,
 				);
 				for (const edge of edges) {
-					const nextId = direction === 'up' ? edge.source : edge.target;
+					const nextId = direction === 'in' ? edge.source : edge.target;
 					if (seen.has(nextId)) continue;
 					seen.add(nextId);
 					const nextNode = nodeById.get(nextId);
@@ -158,7 +153,7 @@ function callChainResponse(
 							callChainNode(
 								nextNode,
 								depth,
-								direction === 'up' ? 'caller' : 'callee',
+								direction === 'in' ? 'caller' : 'callee',
 							),
 						);
 						next.push(nextId);
@@ -170,11 +165,11 @@ function callChainResponse(
 		}
 	}
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		function_id: id,
 		function_name: node?.label ?? '',
 		direction,
+		max_depth: depthLimit,
 		call_chain: chain,
 	};
 }
@@ -187,7 +182,6 @@ function callPathResponse(
 	const start = resolveNodeId(startSeed);
 	const end = resolveNodeId(endSeed);
 	const base = {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		start_function_id: startSeed,
 		end_function_id: endSeed,
@@ -260,7 +254,6 @@ function inheritanceResponse(id: string): ClassInheritanceResponse {
 			depth: 1,
 		}));
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		class_id: id,
 		class_name: node?.label ?? '',
@@ -291,7 +284,6 @@ function implementationsResponse(id: string): ClassImplementationsResponse {
 			depth: 1,
 		}));
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		class_id: id,
 		class_name: node?.label ?? '',
@@ -316,14 +308,13 @@ export const handleEntityRequest: DomainHandler = (method, parts, request) => {
 		return info
 			? ({ success: true, function: info } as FunctionDetailResponse)
 			: ({
-					success: false,
 					function: null,
 				} as unknown as FunctionDetailResponse);
 	}
 	if (resource === 'call-chain' && parts.length === 5) {
 		return callChainResponse(
 			parts[4],
-			queryString(query, 'direction') ?? 'down',
+			queryString(query, 'direction') === 'in' ? 'in' : 'out',
 			queryNumber(query, 'max_depth'),
 		);
 	}

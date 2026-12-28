@@ -7,7 +7,7 @@
 import { call, client } from '#api/client';
 import type { components } from './schema';
 
-export type QueryType = 'vector' | 'bm25' | 'hybrid' | 'summary';
+export type QueryType = components['schemas']['SearchChannel'];
 
 export type SearchRequest = components['schemas']['SearchRequest'];
 export type SubQuery = components['schemas']['SubQueryRequest'];
@@ -32,5 +32,5 @@ export const searchApi = {
 		call(client.POST('/api/search/aggregated', { body: request })),
 
 	entitySearch: (request: EntitySearchRequest): Promise<EntitySearchResponse> =>
-		call(client.POST('/api/entities/search', { body: request })),
+		call(client.POST('/api/search/entities', { body: request })),
 };

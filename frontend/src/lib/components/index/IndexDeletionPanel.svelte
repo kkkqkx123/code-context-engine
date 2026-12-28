@@ -181,10 +181,7 @@
 	{/if}
 	{#if deleteFileResult}
 		<div class="result-row">
-			<Badge
-				label={deleteFileResult.success ? 'Deleted' : 'Failed'}
-				variant={deleteFileResult.success ? 'success' : 'danger'}
-			/>
+			<Badge label="Deleted" variant="success" />
 			<span class="font-mono">
 				{deleteFileResult.vectors_deleted} vectors · {deleteFileResult.bm25_documents_deleted}
 				BM25 docs · {deleteFileResult.relations_deleted} relations · {deleteFileResult.elapsed_ms}

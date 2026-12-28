@@ -8,14 +8,18 @@
 	import ToolField from '$lib/components/tools/ToolField.svelte';
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
 	import ToolActions from '$lib/components/tools/ToolActions.svelte';
-	import { toolsApi, type BatchFoldResponse } from '$lib/api/tools';
+	import {
+		toolsApi,
+		type BatchFoldResponse,
+		type FoldMode,
+	} from '$lib/api/tools';
 
 	interface DraftItem {
 		text: string;
 		language: string;
 		fileName: string;
 		maxTokens: number | null;
-		mode: string;
+		mode: FoldMode | '';
 	}
 
 	let items = $state<DraftItem[]>([
@@ -23,7 +27,7 @@
 	]);
 	let globalLanguage = $state('');
 	let globalMaxTokens = $state<number | null>(null);
-	let globalMode = $state('');
+	let globalMode = $state<FoldMode | ''>('');
 	let result = $state<BatchFoldResponse | null>(null);
 	let loading = $state(false);
 	let error = $state<AppError | null>(null);
@@ -47,7 +51,7 @@
 				language: item.language.trim() || undefined,
 				file_name: item.fileName.trim() || undefined,
 				max_tokens: item.maxTokens ?? undefined,
-				mode: item.mode.trim() || undefined,
+				mode: item.mode === '' ? undefined : item.mode,
 			}))
 			.filter((item) => item.text.trim());
 		if (payload.length === 0) return;
@@ -59,7 +63,7 @@
 				items: payload,
 				language: globalLanguage.trim() || undefined,
 				max_tokens: globalMaxTokens ?? undefined,
-				mode: globalMode.trim() || undefined,
+				mode: globalMode === '' ? undefined : globalMode,
 			});
 		} catch (e) {
 			error = toAppError(e, t('tools.foldBatchFailed'));

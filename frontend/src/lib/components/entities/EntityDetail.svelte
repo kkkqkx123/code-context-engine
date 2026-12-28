@@ -75,7 +75,8 @@
 						<button
 							type="button"
 							class="selectable-row"
-							onclick={() => handleNavigate(caller.function_id)}
+							onclick={() =>
+								caller.function_id && handleNavigate(caller.function_id)}
 						>
 							<span class="item-name">{caller.function_name}</span>
 							<span class="item-location"
@@ -110,7 +111,8 @@
 						<button
 							type="button"
 							class="selectable-row"
-							onclick={() => handleNavigate(call.function_id)}
+							onclick={() =>
+								call.function_id && handleNavigate(call.function_id)}
 						>
 							<span class="item-name">{call.function_name}</span>
 							<span class="item-location"

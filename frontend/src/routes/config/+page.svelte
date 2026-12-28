@@ -33,7 +33,8 @@
 		indexApi,
 		type ProjectConfigUpdateResponse,
 	} from '$lib/api';
-	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectChangeEffect } from '$lib/utils/project-change.svelte';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import {
 		createAppError,
@@ -316,9 +317,7 @@
 			const response = await indexApi.clearIndex(
 				Number(projectStore.currentProjectId),
 			);
-			reindexMessage =
-				response.message ??
-				t('config.clearFinished', { success: response.success });
+			reindexMessage = response.message;
 		} catch (e) {
 			reindexError = toAppError(e, t('config.clearFailed'));
 		} finally {
@@ -474,13 +473,11 @@
 	});
 
 	// Both project panes track one project; reload them after a switch.
-	$effect(() =>
-		onProjectChange(() => {
-			if (basicLoaded) void loadProjectBasics();
-			if (runtimeLoaded) void loadProjectRuntime();
-			if (llmLoaded) void loadLlmOverview();
-		}),
-	);
+	projectChangeEffect(() => {
+		if (basicLoaded) void loadProjectBasics();
+		if (runtimeLoaded) void loadProjectRuntime();
+		if (llmLoaded) void loadLlmOverview();
+	});
 </script>
 
 <svelte:head>

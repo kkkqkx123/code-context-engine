@@ -9,6 +9,7 @@
 	import ToolActions from '$lib/components/tools/ToolActions.svelte';
 	import ToolField from '$lib/components/tools/ToolField.svelte';
 	import { toolsApi } from '$lib/api/tools';
+	import { projectStore } from '$lib/stores/project.svelte';
 	import type { CompressResult } from '$lib/api/tools';
 
 	let filePath = $state('');
@@ -29,7 +30,7 @@
 			result = await toolsApi.compress({
 				file_path: filePath,
 				include_entities: includeEntities || undefined,
-				include_groups: includeGroups || undefined,
+				project_id: projectStore.currentProjectId,
 			});
 		} catch (err) {
 			error = toAppError(err, t('tools.compressFailed'));

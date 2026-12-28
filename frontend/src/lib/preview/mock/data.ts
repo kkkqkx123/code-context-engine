@@ -33,8 +33,8 @@ import type {
 	ProjectLlmOverviewResponse,
 } from '../../api/config';
 import type {
-	CompressApiResponse,
-	DiagnoseApiResponse,
+	CompressResult,
+	DiagnoseResult,
 	FoldResponse,
 	GetSymbolsResponse,
 } from '../../api/tools';
@@ -61,7 +61,7 @@ export function mockDelay(ms: number = 100): Promise<void> {
 
 export const mockProjects: Project[] = [
 	{
-		id: '1',
+		project_id: 1,
 		name: 'code-context-engine',
 		root_path: '/home/user/projects/code-context-engine',
 		extensions: ['rs', 'toml', 'md'],
@@ -71,7 +71,7 @@ export const mockProjects: Project[] = [
 		last_indexed: '2024-03-20T14:25:00Z',
 	},
 	{
-		id: '2',
+		project_id: 2,
 		name: 'frontend-app',
 		root_path: '/home/user/projects/frontend-app',
 		extensions: ['ts', 'tsx', 'svelte'],
@@ -81,7 +81,7 @@ export const mockProjects: Project[] = [
 		last_indexed: '2024-03-19T16:00:00Z',
 	},
 	{
-		id: '3',
+		project_id: 3,
 		name: 'api-service',
 		root_path: '/home/user/projects/api-service',
 		extensions: ['py', 'yaml', 'json'],
@@ -103,7 +103,6 @@ const emptyIndexStats: IndexStatsResponse['statistics'] = {
 /** Index statistics differ per project so switching projects is visible. */
 export const mockIndexStatsByProject: Record<number, IndexStatsResponse> = {
 	1: {
-		success: true,
 		statistics: {
 			total_entities: 12847,
 			total_relations: 3421,
@@ -114,7 +113,6 @@ export const mockIndexStatsByProject: Record<number, IndexStatsResponse> = {
 		elapsed_ms: 15230,
 	},
 	2: {
-		success: true,
 		statistics: {
 			total_entities: 2048,
 			total_relations: 761,
@@ -125,14 +123,12 @@ export const mockIndexStatsByProject: Record<number, IndexStatsResponse> = {
 		elapsed_ms: 3210,
 	},
 	3: {
-		success: true,
 		statistics: emptyIndexStats,
 		elapsed_ms: 1,
 	},
 };
 
 export const mockEmptyIndexStats: IndexStatsResponse = {
-	success: true,
 	statistics: emptyIndexStats,
 	elapsed_ms: 0,
 };
@@ -206,11 +202,10 @@ export const mockRetryQueueDeadByProject: Record<
 
 /** Semantic (single-query) results: vector/BM25 hits with code chunks. */
 export const mockSearchResults: SearchResponse = {
-	success: true,
 	total: 5,
 	items: [
 		{
-			entity_ids: [101],
+			entities: [{ name: `Entity 101`, stable_id: `mock-101` }],
 			score: 0.92,
 			file_path: 'crates/cce-parser/src/grouper.rs',
 			code_chunk: `pub fn group_entities(entities: Vec<Entity>) -> Vec<EntityGroup> {\n    let mut groups = Vec::new();\n    // Group by file and proximity\n    for entity in entities {\n        // ... grouping logic\n    }\n    groups\n}`,
@@ -220,7 +215,7 @@ export const mockSearchResults: SearchResponse = {
 			sources: ['vector'],
 		},
 		{
-			entity_ids: [201],
+			entities: [{ name: `Entity 201`, stable_id: `mock-201` }],
 			score: 0.87,
 			file_path: 'crates/cce-parser/src/ast_to_nl.rs',
 			code_chunk: `pub fn ast_to_natural_language(node: &Node, source: &[u8]) -> String {\n    let mut result = String::new();\n    // Convert AST nodes to NL descriptions\n    traverse_node(node, source, &mut result);\n    result\n}`,
@@ -230,7 +225,7 @@ export const mockSearchResults: SearchResponse = {
 			sources: ['vector'],
 		},
 		{
-			entity_ids: [301],
+			entities: [{ name: `Entity 301`, stable_id: `mock-301` }],
 			score: 0.81,
 			file_path: 'crates/cce-infrastructure/src/storage/mod.rs',
 			code_chunk: `pub struct StorageManager {\n    qdrant: QdrantClient,\n    bm25: Bm25Index,\n    sqlite: SqlitePool,\n    cache: CacheStore,\n}`,
@@ -240,7 +235,7 @@ export const mockSearchResults: SearchResponse = {
 			sources: ['bm25'],
 		},
 		{
-			entity_ids: [401],
+			entities: [{ name: `Entity 401`, stable_id: `mock-401` }],
 			score: 0.76,
 			file_path: 'crates/cce-orchestrator/src/lib.rs',
 			code_chunk: `pub async fn run_index(config: IndexConfig) -> Result<IndexResult> {\n    let scanner = Scanner::new(&config.root_path);\n    let files = scanner.scan().await?;\n    // ... indexing pipeline\n    Ok(IndexResult { files_indexed: files.len() })\n}`,
@@ -250,7 +245,7 @@ export const mockSearchResults: SearchResponse = {
 			sources: ['vector', 'bm25'],
 		},
 		{
-			entity_ids: [501],
+			entities: [{ name: `Entity 501`, stable_id: `mock-501` }],
 			score: 0.69,
 			file_path: 'crates/cce-server/src/routes/mod.rs',
 			code_chunk: `pub fn create_router() -> Router {\n    Router::new()\n        .route("/api/health", get(health_check))\n        .route("/api/search", post(search_handler))\n        .route("/api/index", post(index_handler))\n}`,
@@ -262,8 +257,7 @@ export const mockSearchResults: SearchResponse = {
 	],
 	elapsed_ms: 45,
 	sources_used: ['vector', 'bm25'],
-	relation_epoch: 1,
-	relation_stale: false,
+	relation: { relation_epoch: 1, relation_stale: false },
 };
 
 /**
@@ -272,12 +266,10 @@ export const mockSearchResults: SearchResponse = {
  * from a plain semantic search.
  */
 export const mockAggregatedSearchResults: SearchResponse = {
-	success: true,
 	total: 8,
 	items: [
 		{
-			entity_ids: [601],
-			entity_names: ['SearchAggregator'],
+			entities: [{ name: `Entity 601`, stable_id: `mock-601` }],
 			score: 0.95,
 			file_path: 'crates/app/cce-orchestrator/src/query/aggregate.rs',
 			code_chunk: `pub async fn aggregate(sub_queries: Vec<SubQuery>, limit: usize) -> SearchResponse {\n    let mut merged = RustMap::new();\n    for sub in sub_queries {\n        fuse(&mut merged, sub.recall().await?);\n    }\n    top_k(merged, limit)\n}`,
@@ -286,11 +278,9 @@ export const mockAggregatedSearchResults: SearchResponse = {
 			entity_type: 'function',
 			sources: ['vector', 'bm25'],
 			contributing_sub_queries: 2,
-			stable_symbol_ids: ['601'],
 		},
 		{
-			entity_ids: [602],
-			entity_names: ['hybrid_fusion'],
+			entities: [{ name: `Entity 602`, stable_id: `mock-602` }],
 			score: 0.9,
 			file_path: 'crates/app/cce-orchestrator/src/query/fusion.rs',
 			code_chunk: `fn hybrid_fusion(vector_hits: &[Hit], bm25_hits: &[Hit]) -> Vec<FusedHit> {\n    // Reciprocal-rank style normalization then weighted merge\n    normalize(vector_hits.iter().chain(bm25_hits), 1.0)\n}`,
@@ -299,11 +289,9 @@ export const mockAggregatedSearchResults: SearchResponse = {
 			entity_type: 'function',
 			sources: ['vector', 'bm25'],
 			contributing_sub_queries: 2,
-			stable_symbol_ids: ['602'],
 		},
 		{
-			entity_ids: [603],
-			entity_names: ['sub_query_plan'],
+			entities: [{ name: `Entity 603`, stable_id: `mock-603` }],
 			score: 0.84,
 			file_path: 'crates/app/cce-orchestrator/src/query/plan.rs',
 			code_chunk: `pub fn plan_sub_queries(question: &str) -> Vec<SubQuery> {\n    vec![\n        SubQuery::new(question, QueryType::Bm25, 1.0),\n        SubQuery::new(question, QueryType::Vector, 1.0),\n    ]\n}`,
@@ -312,11 +300,9 @@ export const mockAggregatedSearchResults: SearchResponse = {
 			entity_type: 'function',
 			sources: ['bm25'],
 			contributing_sub_queries: 1,
-			stable_symbol_ids: ['603'],
 		},
 		{
-			entity_ids: [604],
-			entity_names: ['fused_score'],
+			entities: [{ name: `Entity 604`, stable_id: `mock-604` }],
 			score: 0.79,
 			file_path: 'crates/app/cce-orchestrator/src/query/score.rs',
 			code_chunk: `pub fn fused_score(evidence: &[f32]) -> f32 {\n    evidence.iter().copied().fold(0.0, f32::max).clamp(0.0, 1.0)\n}`,
@@ -325,11 +311,9 @@ export const mockAggregatedSearchResults: SearchResponse = {
 			entity_type: 'function',
 			sources: ['vector'],
 			contributing_sub_queries: 1,
-			stable_symbol_ids: ['604'],
 		},
 		{
-			entity_ids: [605],
-			entity_names: ['rerank_candidates'],
+			entities: [{ name: `Entity 605`, stable_id: `mock-605` }],
 			score: 0.73,
 			file_path: 'crates/app/cce-orchestrator/src/query/rerank.rs',
 			code_chunk: `pub async fn rerank_candidates(candidates: Vec<FusedHit>) -> Vec<FusedHit> {\n    // Cap candidates before the rerank model call\n    candidates.into_iter().take(50).collect()\n}`,
@@ -338,7 +322,6 @@ export const mockAggregatedSearchResults: SearchResponse = {
 			entity_type: 'function',
 			sources: ['vector', 'bm25'],
 			contributing_sub_queries: 2,
-			stable_symbol_ids: ['605'],
 		},
 	],
 	elapsed_ms: 78,
@@ -348,14 +331,13 @@ export const mockAggregatedSearchResults: SearchResponse = {
 	succeeded_sub_queries: 2,
 	planned_sub_queries: 2,
 	from_cache: false,
-	relation_epoch: 1,
-	relation_stale: false,
+	relation: { relation_epoch: 1, relation_stale: false },
 };
 
 /** Entity search hits: entity rows, not code chunks. */
 export const mockEntitySearchResults: EntitySearchResultItem[] = [
 	{
-		id: 101,
+		stable_id: 'mock-101',
 		project_id: 1,
 		file_id: 12,
 		file_path: 'crates/cce-parser/src/grouper.rs',
@@ -364,11 +346,11 @@ export const mockEntitySearchResults: EntitySearchResultItem[] = [
 		signature:
 			'pub fn group_entities(entities: Vec<Entity>) -> Vec<EntityGroup>',
 		rank: 0.98,
-		span_start_row: 45,
-		span_end_row: 68,
+		start_line: 45,
+		end_line: 68,
 	},
 	{
-		id: 102,
+		stable_id: 'mock-102',
 		project_id: 1,
 		file_id: 13,
 		file_path: 'crates/cce-parser/src/chunker.rs',
@@ -377,11 +359,11 @@ export const mockEntitySearchResults: EntitySearchResultItem[] = [
 		signature:
 			'pub fn process_chunk(text: &str, config: &ChunkConfig) -> Chunk',
 		rank: 0.91,
-		span_start_row: 20,
-		span_end_row: 44,
+		start_line: 20,
+		end_line: 44,
 	},
 	{
-		id: 110,
+		stable_id: 'mock-110',
 		project_id: 1,
 		file_id: 12,
 		file_path: 'crates/cce-parser/src/grouper.rs',
@@ -389,11 +371,11 @@ export const mockEntitySearchResults: EntitySearchResultItem[] = [
 		kind: 'class',
 		signature: 'pub struct Grouper',
 		rank: 0.84,
-		span_start_row: 120,
-		span_end_row: 168,
+		start_line: 120,
+		end_line: 168,
 	},
 	{
-		id: 111,
+		stable_id: 'mock-111',
 		project_id: 1,
 		file_id: 13,
 		file_path: 'crates/cce-parser/src/chunker.rs',
@@ -401,8 +383,8 @@ export const mockEntitySearchResults: EntitySearchResultItem[] = [
 		kind: 'interface',
 		signature: 'pub trait ChunkStrategy',
 		rank: 0.77,
-		span_start_row: 5,
-		span_end_row: 18,
+		start_line: 5,
+		end_line: 18,
 	},
 ];
 
@@ -790,7 +772,6 @@ export const mockGraphEdges: GraphEdge[] = rawGraphEdges.map((edge) => ({
 
 /** Full export — drives the default "project overview" seed. */
 export const mockGraphExport: GraphSubgraphResponse = {
-	success: true,
 	relation_epoch: 1,
 	nodes: mockGraphNodes,
 	edges: mockGraphEdges,
@@ -817,75 +798,70 @@ export const mockClassificationRelations: ClassificationRelation[] = [
 	{
 		classification: 'stdlib',
 		relation_type: 'call.direct',
-		caller_id: 101,
 		caller_name: 'group_entities',
 		caller_stable_id: '101',
 		caller_file_path: 'crates/cce-parser/src/grouper.rs',
-		callee_id: null,
+		callee_stable_id: null,
 		callee_name: 'Vec::push',
 		external_target: 'alloc::vec::Vec',
 		is_external: true,
-		call_row: 48,
+		call_line: 48,
 		call_frequency: 3,
 		overload_signature: null,
 	},
 	{
 		classification: 'external',
 		relation_type: 'call.method',
-		caller_id: 106,
 		caller_name: 'batch_parse',
 		caller_stable_id: '106',
 		caller_file_path: 'crates/cce-parser/src/batch.rs',
-		callee_id: null,
+		callee_stable_id: null,
 		callee_name: 'StorageManager::store',
 		external_target: 'cce-storage',
 		is_external: true,
-		call_row: 72,
+		call_line: 72,
 		call_frequency: 1,
 		overload_signature: null,
 	},
 	{
 		classification: 'local',
 		relation_type: 'call.direct',
-		caller_id: 105,
 		caller_name: 'parse_file',
 		caller_stable_id: '105',
 		caller_file_path: 'crates/cce-parser/src/lib.rs',
-		callee_id: 101,
+		callee_stable_id: 'mock-101',
 		callee_name: 'group_entities',
 		external_target: null,
 		is_external: false,
-		call_row: 38,
+		call_line: 38,
 		call_frequency: 2,
 		overload_signature: null,
 	},
 	{
 		classification: 'dev',
 		relation_type: 'call.direct',
-		caller_id: 301,
 		caller_name: 'load_config',
 		caller_stable_id: '301',
 		caller_file_path: 'crates/cce-config/src/lib.rs',
-		callee_id: 302,
+		callee_stable_id: 'mock-302',
 		callee_name: 'validate_config',
 		external_target: 'cce-config',
 		is_external: false,
-		call_row: 19,
+		call_line: 19,
 		call_frequency: 1,
 		overload_signature: null,
 	},
 	{
 		classification: 'unknown',
 		relation_type: 'call.direct',
-		caller_id: 112,
 		caller_name: 'ParagraphChunker::chunk',
 		caller_stable_id: '112',
 		caller_file_path: 'crates/cce-parser/src/chunker.rs',
-		callee_id: null,
+		callee_stable_id: null,
 		callee_name: 'dynamic_dispatch',
 		external_target: null,
 		is_external: false,
-		call_row: 58,
+		call_line: 58,
 		call_frequency: 1,
 		overload_signature: null,
 	},
@@ -894,7 +870,6 @@ export const mockClassificationRelations: ClassificationRelation[] = [
 // ─── Storage Mock Data ─────────────────────────────────────────────
 
 export const mockStorageStatus: StorageStatusResponse = {
-	success: true,
 	status: {
 		vector_storage: {
 			backend: 'local',
@@ -1033,7 +1008,6 @@ export const mockConfigValidation: ConfigValidateResponse = {
 
 /** Masked project LLM overview; probing provider `local` fails on purpose. */
 export const mockLlmOverview: ProjectLlmOverviewResponse = {
-	success: true,
 	project_id: 1,
 	config_version: 7,
 	llm_enabled: true,
@@ -1293,7 +1267,7 @@ export const mockDeadLettersByProject: Record<number, DeadLetterFileEntry[]> = {
 
 export const mockParseEntities: ParseResult['entities'] = [
 	{
-		id: 1,
+		ordinal: 1,
 		name: 'group_entities',
 		kind: 'function',
 		signature:
@@ -1303,7 +1277,7 @@ export const mockParseEntities: ParseResult['entities'] = [
 		doc_comment: 'Groups related entities into logical clusters.',
 	},
 	{
-		id: 2,
+		ordinal: 2,
 		name: 'calculate_proximity',
 		kind: 'function',
 		signature: 'fn calculate_proximity(a: &Entity, b: &Entity) -> f32',
@@ -1312,7 +1286,7 @@ export const mockParseEntities: ParseResult['entities'] = [
 		doc_comment: null,
 	},
 	{
-		id: 3,
+		ordinal: 3,
 		name: 'EntityGroup',
 		kind: 'struct',
 		signature: 'pub struct EntityGroup',
@@ -1321,7 +1295,7 @@ export const mockParseEntities: ParseResult['entities'] = [
 		doc_comment: 'A cluster of related entities.',
 	},
 	{
-		id: 4,
+		ordinal: 4,
 		name: 'Grouper',
 		kind: 'class',
 		signature: 'pub struct Grouper',
@@ -1332,49 +1306,42 @@ export const mockParseEntities: ParseResult['entities'] = [
 ];
 
 export const mockParseRelations: ParseResult['relations'] = [
-	{ caller_id: 1, callee_id: 2, line: 52, relation_type: 'call.direct' },
-	{ caller_id: 1, callee_id: 3, line: 60, relation_type: 'type_reference' },
-	{ caller_id: 4, callee_id: 1, line: 130, relation_type: 'contains' },
+	{ caller_ordinal: 1, callee_ordinal: 2, line: 52, relation_type: 'call.direct' },
+	{ caller_ordinal: 1, callee_ordinal: 3, line: 60, relation_type: 'type_reference' },
+	{ caller_ordinal: 4, callee_ordinal: 1, line: 130, relation_type: 'contains' },
 ];
 
 // ─── Tools Mock Data ───────────────────────────────────────────────
 
-export const mockCompressResult: CompressApiResponse = {
-	success: true,
-	result: {
-		file_path: 'crates/cce-parser/src/grouper.rs',
-		language: 'rust',
-		file_hash: 'abc123def456',
-		from_cache: false,
-		semantic_text:
-			'Module for grouping related code entities into logical clusters. Implements proximity-based and semantic similarity grouping algorithms.',
-	},
+export const mockCompressResult: CompressResult = {
+	file_path: 'crates/cce-parser/src/grouper.rs',
+	language: 'rust',
+	file_hash: 'abc123def456',
+	from_cache: false,
+	semantic_text:
+		'Module for grouping related code entities into logical clusters. Implements proximity-based and semantic similarity grouping algorithms.',
 };
 
-export const mockDiagnoseResult: DiagnoseApiResponse = {
-	success: true,
-	result: {
-		language: 'rust',
-		is_valid: false,
-		diagnostics: [
-			{
-				kind: 'TooLongFunction',
-				message: 'Function `group_entities` is too long (23 lines)',
-				position: { row: 45, column: 0 },
-				precision: 'Medium',
-			},
-			{
-				kind: 'MissingDocs',
-				message: 'Doc comment could be more detailed',
-				position: { row: 44, column: 0 },
-				precision: 'Low',
-			},
-		],
-	},
+export const mockDiagnoseResult: DiagnoseResult = {
+	language: 'rust',
+	is_valid: false,
+	diagnostics: [
+		{
+			kind: 'TooLongFunction',
+			message: 'Function `group_entities` is too long (23 lines)',
+			position: { row: 45, column: 0 },
+			precision: 'Medium',
+		},
+		{
+			kind: 'MissingDocs',
+			message: 'Doc comment could be more detailed',
+			position: { row: 44, column: 0 },
+			precision: 'Low',
+		},
+	],
 };
 
 export const mockFoldResult: FoldResponse = {
-	success: true,
 	folded_text:
 		'// File: fold.rs\n// Language: Rust\n\n// Definitions:\n1 | struct User\n12 | [normalize_name, format_user] fn normalize_name(), fn format_user()',
 	language: 'Rust',
@@ -1386,12 +1353,10 @@ export const mockFoldResult: FoldResponse = {
 };
 
 export const mockSymbolsResult: GetSymbolsResponse = {
-	success: true,
-	result: {
-		results: [
+	results: [
 			{
-				path: 'crates/cce-parser/src/grouper.rs',
 				success: true,
+				path: 'crates/cce-parser/src/grouper.rs',
 				symbol_count: 3,
 				symbols: [
 					{ name: 'group_entities', kind: 'function', line: 45, end_line: 68 },
@@ -1405,15 +1370,13 @@ export const mockSymbolsResult: GetSymbolsResponse = {
 				],
 			},
 		],
-		success_count: 1,
-		fail_count: 0,
-	},
+	success_count: 1,
+	fail_count: 0,
 };
 
 // ─── Summary Mock Data ─────────────────────────────────────────────
 
 export const mockSummaryResult: SummaryResponse = {
-	success: true,
 	total_files: 3,
 	success_count: 3,
 	failed_count: 0,
@@ -1423,6 +1386,7 @@ export const mockSummaryResult: SummaryResponse = {
 			language: 'rust',
 			summary:
 				'Entity grouping module that clusters related code entities using proximity and semantic similarity.',
+			success: true,
 			main_entities: ['group_entities', 'EntityGroup', 'calculate_proximity'],
 			imports: ['crate::types::Entity', 'crate::similarity::cosine_similarity'],
 			exports: ['group_entities', 'EntityGroup'],
@@ -1430,13 +1394,13 @@ export const mockSummaryResult: SummaryResponse = {
 			line_count: 120,
 			tags: ['grouping', 'core'],
 			importance_level: 'high',
-			success: true,
 		},
 		{
 			file_path: 'crates/cce-parser/src/chunker.rs',
 			language: 'rust',
 			summary:
 				'Code chunking module that splits source files into processable chunks.',
+			success: true,
 			main_entities: ['process_chunk', 'Chunk', 'ChunkConfig'],
 			imports: ['tree_sitter::Tree'],
 			exports: ['process_chunk', 'Chunk'],
@@ -1444,13 +1408,13 @@ export const mockSummaryResult: SummaryResponse = {
 			line_count: 95,
 			tags: ['chunking'],
 			importance_level: 'medium',
-			success: true,
 		},
 		{
 			file_path: 'crates/cce-parser/src/ast_to_nl.rs',
 			language: 'rust',
 			summary:
 				'AST to natural language conversion module for generating human-readable code descriptions.',
+			success: true,
 			main_entities: ['ast_to_natural_language', 'TraverseVisitor'],
 			imports: ['tree_sitter::Node'],
 			exports: ['ast_to_natural_language'],
@@ -1458,7 +1422,6 @@ export const mockSummaryResult: SummaryResponse = {
 			line_count: 78,
 			tags: ['nl'],
 			importance_level: 'medium',
-			success: true,
 		},
 	],
 	elapsed_ms: 2340,
@@ -1473,7 +1436,6 @@ export const mockQdrantProcessStatus: QdrantProcessStatusResponse = {
 };
 
 export const mockQdrantActionResponse: QdrantActionResponse = {
-	success: true,
 	message: 'Qdrant process restarted successfully',
 	status: { type: 'Running' },
 };

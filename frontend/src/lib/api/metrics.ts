@@ -20,8 +20,10 @@ export type CleanupMetricsResponse =
 
 export const metricsApi = {
 	// Get metrics in JSON format
-	getJsonMetrics: (): Promise<MetricsData> =>
-		call(client.GET('/api/metrics/json')),
+	getJsonMetrics: async (): Promise<MetricsData> => {
+		const data = await call(client.GET('/api/metrics/json'));
+		return data ?? {};
+	},
 
 	// Get metrics in Prometheus format.
 	// Non-JSON exception: the endpoint answers with Prometheus text exposition,
@@ -45,14 +47,14 @@ export const metricsApi = {
 	},
 
 	// Get metrics history
-	getHistory: (params: {
+	getHistory: async (params: {
 		from: string;
 		to: string;
 		metric?: string;
 		project_id?: number;
 		operation_type?: string;
-	}): Promise<AggregatedMetric[]> =>
-		call(
+	}): Promise<AggregatedMetric[]> => {
+		const page = await call(
 			client.GET('/api/metrics/history', {
 				params: {
 					query: {
@@ -64,7 +66,9 @@ export const metricsApi = {
 					},
 				},
 			}),
-		),
+		);
+		return page?.items ?? [];
+	},
 
 	// Cleanup metrics
 	cleanup: (params: {

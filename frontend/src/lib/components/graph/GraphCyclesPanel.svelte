@@ -104,7 +104,7 @@
 						})}
 				{#if query.data.truncated}
 					{t('graph.truncated', {
-						total: query.data.returned_cycles ?? query.data.cycles.length,
+						total: query.data.total ?? query.data.cycles.length,
 					})}
 				{/if}
 			</p>

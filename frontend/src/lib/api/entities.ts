@@ -7,7 +7,6 @@
 import { call, client } from '#api/client';
 import type { components } from './schema';
 
-export type ParameterInfo = components['schemas']['ParameterInfo'];
 export type FunctionInfo = components['schemas']['FunctionInfo'];
 export type FunctionDetailResponse =
 	components['schemas']['FunctionDetailResponse'];
@@ -25,6 +24,8 @@ export type ClassImplementationsResponse =
 	components['schemas']['ClassImplementationsResponse'];
 export type ClassificationStatsResponse =
 	components['schemas']['ClassificationStatsResponse'];
+export type ClassificationRelationsResponse =
+	components['schemas']['ClassificationRelationsResponse'];
 export type ClassificationRelation =
 	components['schemas']['ClassificationRelation'];
 
@@ -36,8 +37,22 @@ export interface RelationFilter {
 	excludeTests?: boolean;
 	directoryPrefix?: string;
 	excludedFiles?: string[];
-	domains?: string;
+	domains?: string[];
 	includeExternal?: boolean;
+}
+
+/** Build the shared relation-listing query object. */
+function relationQuery(filter?: RelationFilter) {
+	return {
+		max_depth: filter?.maxDepth,
+		offset: filter?.offset,
+		limit: filter?.limit,
+		exclude_tests: filter?.excludeTests,
+		directory_prefix: filter?.directoryPrefix,
+		excluded_files: filter?.excludedFiles,
+		domains: filter?.domains,
+		include_external: filter?.includeExternal,
+	};
 }
 
 export const entityApi = {
@@ -62,16 +77,7 @@ export const entityApi = {
 			client.GET('/api/project/{project_id}/function/{id}/calls', {
 				params: {
 					path: { project_id: projectId, id },
-					query: {
-						max_depth: filter?.maxDepth,
-						offset: filter?.offset,
-						limit: filter?.limit,
-						exclude_tests: filter?.excludeTests,
-						directory_prefix: filter?.directoryPrefix,
-						excluded_files: filter?.excludedFiles?.join(','),
-						domains: filter?.domains,
-						include_external: filter?.includeExternal,
-					},
+					query: relationQuery(filter),
 				},
 			}),
 		),
@@ -86,16 +92,7 @@ export const entityApi = {
 			client.GET('/api/project/{project_id}/function/{id}/callers', {
 				params: {
 					path: { project_id: projectId, id },
-					query: {
-						max_depth: filter?.maxDepth,
-						offset: filter?.offset,
-						limit: filter?.limit,
-						exclude_tests: filter?.excludeTests,
-						directory_prefix: filter?.directoryPrefix,
-						excluded_files: filter?.excludedFiles?.join(','),
-						domains: filter?.domains,
-						include_external: filter?.includeExternal,
-					},
+					query: relationQuery(filter),
 				},
 			}),
 		),
@@ -104,24 +101,14 @@ export const entityApi = {
 	getCallChain: (
 		projectId: number,
 		id: string,
-		direction: 'up' | 'down' = 'down',
+		direction: 'in' | 'out' = 'out',
 		filter?: RelationFilter,
 	): Promise<CallChainResponse> =>
 		call(
 			client.GET('/api/project/{project_id}/call-chain/{id}', {
 				params: {
 					path: { project_id: projectId, id },
-					query: {
-						direction,
-						max_depth: filter?.maxDepth,
-						offset: filter?.offset,
-						limit: filter?.limit,
-						exclude_tests: filter?.excludeTests,
-						directory_prefix: filter?.directoryPrefix,
-						excluded_files: filter?.excludedFiles?.join(','),
-						domains: filter?.domains,
-						include_external: filter?.includeExternal,
-					},
+					query: { direction, ...relationQuery(filter) },
 				},
 			}),
 		),
@@ -179,7 +166,7 @@ export const entityApi = {
 		projectId: number,
 		classification: string,
 		limit?: number,
-	): Promise<ClassificationRelation[]> =>
+	): Promise<ClassificationRelationsResponse> =>
 		call(
 			client.GET(
 				'/api/project/{project_id}/relations/classification/{classification}',

@@ -7,18 +7,22 @@
 	 * project, like every other query surface.
 	 */
 	import { onMount } from 'svelte';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import ListShell from '$lib/components/ui/ListShell.svelte';
 	import SymbolCandidatePanel from '$lib/components/ui/SymbolCandidatePanel.svelte';
 	import { searchApi, type EntitySearchResultItem } from '$lib/api/search';
 	import { entityStore } from '$lib/stores/entities.svelte';
-	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectChangeEffect } from '$lib/utils/project-change.svelte';
+	import {
+		readParam,
+		readSearchParams,
+		replaceSearchParams,
+	} from '$lib/utils/url-state';
 	import {
 		createAppError,
 		ERROR_CODES,
@@ -41,8 +45,7 @@
 	const LIMIT_OPTIONS = [20, 50, 100];
 
 	function urlParam(key: string): string {
-		if (typeof window === 'undefined') return '';
-		return new SvelteURLSearchParams(window.location.search).get(key) ?? '';
+		return readParam(key) ?? '';
 	}
 
 	function initialLimit(): number {
@@ -71,16 +74,15 @@
 	let candidates = $derived(searchError?.candidates ?? []);
 
 	function syncUrl() {
-		if (typeof window === 'undefined') return;
-		const url = new URL(window.location.href);
+		const params = readSearchParams();
 		const trimmed = query.trim();
-		if (trimmed) url.searchParams.set('q', trimmed);
-		else url.searchParams.delete('q');
-		if (kindFilter) url.searchParams.set('kind', kindFilter);
-		else url.searchParams.delete('kind');
-		url.searchParams.set('limit', String(limit));
-		url.searchParams.set('view', 'entities');
-		window.history.replaceState(null, '', url);
+		if (trimmed) params.set('q', trimmed);
+		else params.delete('q');
+		if (kindFilter) params.set('kind', kindFilter);
+		else params.delete('kind');
+		params.set('limit', String(limit));
+		params.set('view', 'entities');
+		replaceSearchParams(params);
 	}
 
 	async function runSearch() {
@@ -100,11 +102,11 @@
 			const response = await searchApi.entitySearch({
 				query: trimmed,
 				project_id: projectStore.currentProjectId,
-				kind_filter: kindFilter || undefined,
+				kinds: kindFilter ? [kindFilter] : undefined,
 				limit,
 			});
 			results = response.items;
-			total = response.total;
+			total = response.total ?? 0;
 			elapsedMs = response.elapsed_ms;
 			searched = true;
 			syncUrl();
@@ -120,16 +122,14 @@
 	});
 
 	// Listed entities belong to the project they were searched under.
-	$effect(() =>
-		onProjectChange(() => {
-			results = [];
-			searched = false;
-			searchError = null;
-			validationError = null;
-			entityStore.clear();
-			if (query.trim()) void runSearch();
-		}),
-	);
+	projectChangeEffect(() => {
+		results = [];
+		searched = false;
+		searchError = null;
+		validationError = null;
+		entityStore.clear();
+		if (query.trim()) void runSearch();
+	});
 
 	async function runClassificationStats() {
 		classificationBusy = true;
@@ -150,6 +150,11 @@
 		} finally {
 			classificationBusy = false;
 		}
+	}
+
+	/** Detail-page id: stable symbol id when present, else the file anchor. */
+	function entityIdOf(entity: EntitySearchResultItem): string {
+		return entity.stable_id ?? String(entity.file_id);
 	}
 
 	function kindBadgeVariant(
@@ -262,15 +267,15 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each results as entity (entity.id)}
+						{#each results as entity (entityIdOf(entity))}
 							<tr>
 								<td>
 									<a
 										class="entity-link"
-										href={resolve(`/entities/${entity.id}`)}
+										href={resolve(`/entities/${entityIdOf(entity)}`)}
 										onclick={(e) => {
 											e.preventDefault();
-											goto(resolve(`/entities/${entity.id}`));
+											goto(resolve(`/entities/${entityIdOf(entity)}`));
 										}}
 									>
 										{entity.name}
@@ -287,10 +292,10 @@
 								</td>
 								<td class="cell-mono">#{entity.file_id}</td>
 								<td class="cell-mono">
-									{#if entity.span_start_row !== null && entity.span_start_row !== undefined}
-										{entity.span_start_row}{entity.span_end_row !== null &&
-										entity.span_end_row !== undefined
-											? `-${entity.span_end_row}`
+									{#if entity.start_line !== null && entity.start_line !== undefined}
+										{entity.start_line}{entity.end_line !== null &&
+										entity.end_line !== undefined
+											? `-${entity.end_line}`
 											: ''}
 									{:else}
 										-
@@ -320,14 +325,14 @@
 							</tr>
 						</thead>
 						<tbody>
-							{#each entityStore.classificationRelations as relation (relation.caller_id + ':' + relation.callee_name + ':' + relation.call_row)}
+							{#each entityStore.classificationRelations as relation (relation.caller_stable_id + ':' + relation.callee_name + ':' + relation.call_line)}
 								<tr>
 									<td class="cell-mono">{relation.caller_name}</td>
 									<td class="cell-mono">{relation.callee_name}</td>
 									<td class="cell-mono">{relation.relation_type}</td>
 									<td class="cell-mono">{relation.external_target ?? '—'}</td>
 									<td class="cell-signature">
-										{relation.caller_file_path}:{relation.call_row + 1}
+										{relation.caller_file_path}:{relation.call_line}
 									</td>
 								</tr>
 							{/each}

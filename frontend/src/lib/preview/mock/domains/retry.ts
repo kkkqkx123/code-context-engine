@@ -42,7 +42,6 @@ export function retryDeadLetters(
 			: files.filter((file) => requested.has(file.file_path));
 	if (targets.length === 0) {
 		return {
-			success: true,
 			affected: 0,
 			message: 'No dead-lettered files to retry',
 		};
@@ -52,7 +51,6 @@ export function retryDeadLetters(
 		(file) => !removed.has(file.file_path),
 	);
 	return {
-		success: true,
 		affected: removed.size,
 		message: `Retried ${removed.size} dead-lettered file(s)`,
 	};
@@ -69,7 +67,6 @@ export function acknowledgeDeadLetter(
 	const target = files.find((file) => file.file_path === filePath);
 	if (!target) {
 		return {
-			success: true,
 			affected: 0,
 			message: `No dead letters recorded for ${filePath || 'the requested file'}`,
 		};
@@ -85,7 +82,6 @@ export function acknowledgeDeadLetter(
 			? files.filter((file) => file.file_path !== filePath)
 			: files;
 	return {
-		success: true,
 		affected: remaining.length,
 		message:
 			remaining.length === 0

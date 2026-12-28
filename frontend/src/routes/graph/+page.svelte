@@ -34,7 +34,8 @@
 	import GraphToolbar from '$lib/components/graph/GraphToolbar.svelte';
 	import { graphStore, activeDomains } from '$lib/stores/graph.svelte';
 	import { StaleQuery } from '$lib/stores/stale-query.svelte';
-	import { onProjectChange } from '$lib/stores/project.svelte';
+	import { projectChangeEffect } from '$lib/utils/project-change.svelte';
+	import { readSearchParams, replaceSearchParams } from '$lib/utils/url-state';
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { GraphDirection, GraphModuleResponse } from '$lib/api/graph';
 	import type { SymbolCandidate } from '$lib/api/client';
@@ -119,7 +120,7 @@
 				impactFile: '',
 			};
 		}
-		const params = new SvelteURLSearchParams(window.location.search);
+		const params = readSearchParams();
 		const requested = params.get('mode');
 		const mode: SeedMode | null = (SEED_MODES as readonly string[]).includes(
 			requested ?? '',
@@ -222,12 +223,10 @@
 
 	// The canvas only ever holds one project's nodes: clear the previous working
 	// set and re-run the current seed against the newly selected project.
-	$effect(() =>
-		onProjectChange((projectId) => {
-			graphStore.reset(projectId);
-			void runSeed();
-		}),
-	);
+	projectChangeEffect((projectId) => {
+		graphStore.reset(projectId);
+		void runSeed();
+	});
 
 	function serverFilter() {
 		return buildServerFilter(serverRelationTypes, serverIncludeExternal);
@@ -250,17 +249,13 @@
 			params.set('limit', String(clampOverviewLimit(overviewLimit)));
 		}
 		if (impactFile.trim()) params.set('file', impactFile.trim());
-		window.history.replaceState(
-			null,
-			'',
-			`${window.location.pathname}?${params}`,
-		);
+		replaceSearchParams(params);
 	}
 
 	async function runSeed() {
 		const id = seedId.trim();
 		const filter = serverFilter();
-		let loaded = true;
+		let loaded: boolean;
 		if (seedMode === 'focus') {
 			if (!id) return;
 			selectedId = id;

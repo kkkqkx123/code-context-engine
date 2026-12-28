@@ -6,7 +6,8 @@
 	import InlineError from '$lib/components/ui/InlineError.svelte';
 	import IndexDeletionPanel from '$lib/components/index/IndexDeletionPanel.svelte';
 	import { indexApi, type IndexStatsResponse } from '$lib/api/index';
-	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectChangeEffect } from '$lib/utils/project-change.svelte';
 	import { onMount } from 'svelte';
 
 	let stats = $state<IndexStatsResponse['statistics'] | null>(null);
@@ -34,7 +35,7 @@
 	});
 
 	// Statistics are project-scoped; never keep the previous project's counts.
-	$effect(() => onProjectChange(() => void loadStats()));
+	projectChangeEffect(() => void loadStats());
 </script>
 
 <div class="maintenance">

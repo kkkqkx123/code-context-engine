@@ -41,12 +41,12 @@
 			title={projectStore.currentProject?.root_path ?? ''}
 			onchange={handleChange}
 		>
-			{#each projectStore.projects as project (project.id)}
+			{#each projectStore.projects as project (project.project_id)}
 				<option
-					value={Number(project.id)}
-					selected={Number(project.id) === projectStore.currentProjectId}
+					value={Number(project.project_id)}
+					selected={Number(project.project_id) === projectStore.currentProjectId}
 				>
-					{project.name || `#${project.id}`}
+					{project.name || `#${project.project_id}`}
 				</option>
 			{/each}
 		</select>

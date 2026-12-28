@@ -51,12 +51,12 @@ describe('request-layer passthrough', () => {
 		assert.ok(text.includes('MAX_SUBGRAPH_IDS'));
 	});
 
-	it('single compress forwards entity and group toggles', () => {
+	it('single compress forwards entity toggle and project scope', () => {
 		const api = read('src/lib/api/tools.ts');
 		assert.ok(api.includes('/api/tools/compress'));
 		const ui = read('src/lib/components/tools/CompressionTool.svelte');
 		assert.ok(ui.includes('include_entities'));
-		assert.ok(ui.includes('include_groups'));
+		assert.ok(ui.includes('project_id: projectStore.currentProjectId'));
 	});
 
 	it('batch fold forwards per-item tokens and mode plus globals', () => {

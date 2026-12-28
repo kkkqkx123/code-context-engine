@@ -54,7 +54,10 @@ class IndexStore {
 		}
 	}
 
-	async startIncrementalIndex(data: IncrementalIndexRequest) {
+	async startIncrementalIndex(
+		projectId: number,
+		data: IncrementalIndexRequest,
+	) {
 		this.isIndexing = true;
 		this.progress = 0;
 		this.phase = 'scan';
@@ -62,7 +65,7 @@ class IndexStore {
 		this.lastError = null;
 
 		try {
-			await indexApi.incrementalIndex(data);
+			await indexApi.incrementalIndex(projectId, data);
 			this.isIndexing = false;
 			this.progress = 100;
 			this.phase = null;

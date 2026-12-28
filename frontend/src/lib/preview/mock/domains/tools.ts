@@ -13,12 +13,12 @@ import {
 import type {
 	BatchCompressResponse,
 	BatchFoldResponse,
-	CompressApiResponse,
-	DiagnoseApiResponse,
-	FindReferencesResult,
+	CompressResult,
+	DiagnoseResult,
+	FindReferencesResponse,
 	FoldResponse,
 	GetSymbolsResponse,
-	GotoDefinitionResult,
+	GotoDefinitionResponse,
 	KeywordSearchResult,
 } from '../../../api/tools';
 import type { ParseResult } from '../../../api/index';
@@ -90,7 +90,10 @@ function batchCompress(body: unknown): BatchCompressResponse {
 		if (!compressibleExtensions.has(extensionOf(path))) {
 			response.failures.push({
 				path,
-				error: `Unsupported file extension for compression: '${extensionOf(path) || '(none)'}'`,
+				error: {
+					code: 'UNSUPPORTED_EXTENSION',
+					message: `Unsupported file extension for compression: '${extensionOf(path) || '(none)'}'`,
+				},
 			});
 			return;
 		}
@@ -99,8 +102,11 @@ function batchCompress(body: unknown): BatchCompressResponse {
 		if (index % 2 === 1) {
 			response.failures.push({
 				path,
-				error:
-					'Simulated failure (mock): parser reported syntax errors for this file',
+				error: {
+					code: 'PARSE_FAILED',
+					message:
+						'Simulated failure (mock): parser reported syntax errors for this file',
+				},
 			});
 			return;
 		}
@@ -167,7 +173,7 @@ function foldBatch(body: unknown): BatchFoldResponse {
 	};
 }
 
-function findReferences(body: unknown): FindReferencesResult {
+function findReferences(body: unknown): FindReferencesResponse {
 	const record = asRecord(body);
 	const path = asString(record.path) ?? '';
 	const line = asNumber(record.line) ?? 1;
@@ -188,7 +194,7 @@ function findReferences(body: unknown): FindReferencesResult {
 					end_line: line,
 					end_column: column + 8,
 					caller_entity: {
-						entity_id: 101,
+						stable_id: 'mock-101',
 						name: symbol || 'group_entities',
 						kind: 'function',
 					},
@@ -200,7 +206,7 @@ function findReferences(body: unknown): FindReferencesResult {
 					end_line: line + 4,
 					end_column: 12,
 					caller_entity: {
-						entity_id: 105,
+						stable_id: 'mock-105',
 						name: 'parse_file',
 						kind: 'function',
 					},
@@ -229,7 +235,7 @@ function findReferences(body: unknown): FindReferencesResult {
 	};
 }
 
-function gotoDefinition(body: unknown): GotoDefinitionResult {
+function gotoDefinition(body: unknown): GotoDefinitionResponse {
 	const record = asRecord(body);
 	const path = asString(record.path) ?? '';
 	const line = asNumber(record.line) ?? 1;
@@ -251,7 +257,7 @@ function gotoDefinition(body: unknown): GotoDefinitionResult {
 					path,
 					line,
 					end_line: line + 6,
-					entity_id: 101,
+					stable_id: 'mock-101',
 				},
 			},
 		],
@@ -299,7 +305,6 @@ function keywordSearch(body: unknown): KeywordSearchResult {
 function parseFile(body: unknown): ParseResult {
 	const path = asString(asRecord(body).file_path) ?? '';
 	return {
-		success: true,
 		file_path: path,
 		language: languageOf(path),
 		encoding: 'utf-8',
@@ -323,13 +328,13 @@ export const handleToolRequest: DomainHandler = (method, parts, request) => {
 
 	const tool = parts[2];
 	if (tool === 'compress' && parts.length === 3) {
-		return clone(mockData.mockCompressResult) as CompressApiResponse;
+		return clone(mockData.mockCompressResult) as CompressResult;
 	}
 	if (tool === 'compress' && parts[3] === 'batch') {
 		return batchCompress(body);
 	}
 	if (tool === 'diagnose') {
-		return clone(mockData.mockDiagnoseResult) as DiagnoseApiResponse;
+		return clone(mockData.mockDiagnoseResult) as DiagnoseResult;
 	}
 	if (tool === 'fold' && parts.length === 3) {
 		return clone(mockData.mockFoldResult) as FoldResponse;

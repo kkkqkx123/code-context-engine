@@ -8,6 +8,7 @@
 	import ToolField from '$lib/components/tools/ToolField.svelte';
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
 	import { toolsApi, type BatchCompressResponse } from '$lib/api/tools';
+	import { projectStore } from '$lib/stores/project.svelte';
 
 	let pathsText = $state('');
 	let includeEntities = $state(true);
@@ -30,7 +31,7 @@
 			result = await toolsApi.batchCompress({
 				file_paths: paths,
 				include_entities: includeEntities,
-				include_groups: includeGroups,
+				project_id: projectStore.currentProjectId,
 				max_concurrency: maxConcurrency,
 			});
 		} catch (e) {

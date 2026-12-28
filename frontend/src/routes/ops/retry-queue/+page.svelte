@@ -8,7 +8,6 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
 	import ListShell from '$lib/components/ui/ListShell.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import KpiCard from '$lib/components/ui/KpiCard.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
 	import InlineError from '$lib/components/ui/InlineError.svelte';
@@ -123,12 +122,12 @@
 				<option value="all" selected={selectedProjectId === null}
 					>{t('ops.allProjects')}</option
 				>
-				{#each projectStore.projects as project (project.id)}
+				{#each projectStore.projects as project (project.project_id)}
 					<option
-						value={Number(project.id)}
-						selected={selectedProjectId === Number(project.id)}
+						value={Number(project.project_id)}
+						selected={selectedProjectId === Number(project.project_id)}
 					>
-						{project.name || `#${project.id}`}
+						{project.name || `#${project.project_id}`}
 					</option>
 				{/each}
 			</select>

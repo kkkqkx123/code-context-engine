@@ -23,12 +23,12 @@ import {
 } from '../api/search';
 import { projectStore, onProjectChange } from './project.svelte';
 import { SvelteURLSearchParams } from 'svelte/reactivity';
+import { readSearchParams, replaceSearchParams } from '$lib/utils/url-state';
 
 export const QUERY_TYPES: readonly QueryType[] = [
 	'vector',
 	'bm25',
 	'hybrid',
-	'summary',
 ];
 
 /** Query types a sub-query may use (backend validates: vector, bm25, hybrid) */
@@ -274,8 +274,11 @@ class SearchStore {
 		const limit = page * this.pagination.pageSize;
 
 		try {
+			// Local binding so TypeScript narrows the aggregated branch away and
+			// the channel request receives the query type without the pseudo mode.
+			const mode = this.mode;
 			const response =
-				this.mode === AGGREGATED_TYPE
+				mode === AGGREGATED_TYPE
 					? await buildAggregatedRequest(
 							projectId,
 							query,
@@ -286,7 +289,7 @@ class SearchStore {
 					: await searchApi.search({
 							project_id: projectId,
 							query,
-							query_type: this.mode,
+							query_type: mode,
 							limit,
 							...filterFields,
 						} satisfies SearchRequest);
@@ -294,12 +297,12 @@ class SearchStore {
 			if (seq !== requestSeq) return;
 
 			this.results = response.items;
-			this.total = response.total;
+			this.total = response.total ?? 0;
 			this.elapsedMs = response.elapsed_ms;
 			this.sourcesUsed = response.sources_used ?? [];
 			this.failedSubQueries = response.failed_sub_queries ?? [];
-			this.relationEpoch = response.relation_epoch ?? null;
-			this.relationStale = response.relation_stale ?? false;
+			this.relationEpoch = response.relation?.relation_epoch ?? null;
+			this.relationStale = response.relation?.relation_stale ?? false;
 			this.isSearching = false;
 			this.error = null;
 			this.stale = false;
@@ -356,16 +359,12 @@ class SearchStore {
 			params.set('expand', this.filters.expand ? 'on' : 'off');
 		// Workbench params belonging to the other views live in the same query
 		// string; a semantic search must not drop them.
-		const existing = new SvelteURLSearchParams(window.location.search);
+		const existing = readSearchParams();
 		for (const key of ['view', 'kind', 'limit']) {
 			const value = existing.get(key);
 			if (value) params.set(key, value);
 		}
-		window.history.replaceState(
-			null,
-			'',
-			`${window.location.pathname}?${params}`,
-		);
+		replaceSearchParams(params);
 	}
 }
 
@@ -377,7 +376,7 @@ onProjectChange(() => {
 });
 
 async function buildAggregatedRequest(
-	projectId: number | null,
+	projectId: number,
 	query: string,
 	state: SearchStore,
 	limit: number,

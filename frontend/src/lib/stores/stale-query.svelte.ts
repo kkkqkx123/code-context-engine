@@ -12,7 +12,7 @@
 import type { GraphActionResult } from '$lib/stores/graph.svelte';
 import { toAppError, type AppError } from '$lib/utils/errors';
 
-export class StaleQuery<T extends { relation_epoch: number }> {
+export class StaleQuery<T extends { relation_epoch?: number | null }> {
 	data = $state<T | null>(null);
 	loading = $state(false);
 	error = $state<AppError | null>(null);
@@ -46,7 +46,7 @@ export class StaleQuery<T extends { relation_epoch: number }> {
 			if (seq !== this.#seq) return false;
 			if (result.ok) {
 				this.data = result.value;
-				this.epoch = result.value.relation_epoch;
+				this.epoch = result.value.relation_epoch ?? 0;
 			} else {
 				this.error = result.error;
 			}

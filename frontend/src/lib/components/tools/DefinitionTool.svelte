@@ -7,7 +7,7 @@
 	import ToolShell from '$lib/components/tools/ToolShell.svelte';
 	import ToolField from '$lib/components/tools/ToolField.svelte';
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
-	import { toolsApi, type GotoDefinitionResult } from '$lib/api/tools';
+	import { toolsApi, type GotoDefinitionResponse } from '$lib/api/tools';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -16,7 +16,7 @@
 	let line = $state(1);
 	let column = $state(1);
 	let includeBody = $state(true);
-	let result = $state<GotoDefinitionResult | null>(null);
+	let result = $state<GotoDefinitionResponse | null>(null);
 	let loading = $state(false);
 	let error = $state<AppError | null>(null);
 
@@ -86,10 +86,10 @@
 						{def.location.path}:{def.location.line}
 						<a
 							class="def-link"
-							href={resolve(`/entities/${def.location.entity_id}`)}
+							href={resolve(`/entities/${def.location.stable_id}`)}
 							onclick={(e) => {
 								e.preventDefault();
-								goto(resolve(`/entities/${def.location.entity_id}`));
+								goto(resolve(`/entities/${def.location.stable_id}`));
 							}}>open entity</a
 						>
 					</p>

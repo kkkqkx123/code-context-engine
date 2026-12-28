@@ -237,7 +237,7 @@ class GraphStore {
 			this.#replaceGraph(
 				response.nodes,
 				response.edges,
-				response.relation_epoch,
+				response.relation_epoch ?? 0,
 				entityId,
 			);
 			this.loading = false;
@@ -283,7 +283,7 @@ class GraphStore {
 			const added = this.#mergeGraph(
 				response.nodes,
 				response.edges,
-				response.relation_epoch,
+				response.relation_epoch ?? 0,
 				entityId,
 			);
 			this.loading = false;
@@ -314,7 +314,7 @@ class GraphStore {
 			this.#replaceGraph(
 				response.nodes,
 				response.edges,
-				response.relation_epoch,
+				response.relation_epoch ?? 0,
 				null,
 			);
 			this.loading = false;
@@ -358,7 +358,7 @@ class GraphStore {
 				this.#replaceGraph(
 					response.nodes ?? [],
 					response.edges ?? [],
-					response.relation_epoch,
+					response.relation_epoch ?? 0,
 					start,
 				);
 			} else {
@@ -398,7 +398,7 @@ class GraphStore {
 			this.#replaceGraph(
 				response.nodes,
 				response.edges,
-				response.relation_epoch,
+				response.relation_epoch ?? 0,
 				null,
 			);
 			this.loading = false;
@@ -433,7 +433,7 @@ class GraphStore {
 			this.meta = {
 				...this.meta,
 				communities,
-				communitiesEpoch: response.relation_epoch,
+				communitiesEpoch: response.relation_epoch ?? 0,
 			};
 			return { ok: true, value: response };
 		} catch (error) {
@@ -456,11 +456,7 @@ class GraphStore {
 		if (this.meta.communitiesEpoch >= this.meta.epoch) {
 			return {
 				ok: true,
-				value: {
-					components: [],
-					relation_epoch: this.meta.epoch,
-					success: true,
-				},
+				value: { components: [] },
 			};
 		}
 		return this.loadComponents(projectId, filter);

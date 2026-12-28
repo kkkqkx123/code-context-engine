@@ -28,14 +28,18 @@
 	}
 
 	const hasScore = $derived(typeof result.score === 'number');
-	const entityId = $derived(result.entity_ids?.[0] ?? null);
+	const entityId = $derived(result.entities?.[0]?.stable_id ?? null);
 	const entityNames = $derived(
-		result.entity_names?.slice(0, 3).join(', ') ?? '',
+		result.entities
+			?.map((entity) => entity.name)
+			.filter((name): name is string => Boolean(name))
+			.slice(0, 3)
+			.join(', ') ?? '',
 	);
 	const extraEntities = $derived(
-		(result.entity_ids?.length ?? 0) > 1
+		(result.entities?.length ?? 0) > 1
 			? t('search.extraEntities', {
-					count: (result.entity_ids?.length ?? 0) - 1,
+					count: (result.entities?.length ?? 0) - 1,
 				})
 			: null,
 	);
@@ -48,7 +52,7 @@
 	let pathCopied = $state(false);
 
 	function handleNavigate() {
-		if (entityId !== null) onNavigate(String(entityId));
+		if (entityId) onNavigate(entityId);
 	}
 
 	async function copyCode() {
@@ -133,7 +137,7 @@
 				<Button variant="ghost" size="xs" onclick={copyCode}>
 					{copied ? t('search.copied') : t('search.copyCode')}
 				</Button>
-				{#if entityId !== null}
+				{#if entityId}
 					<Button variant="secondary" size="xs" onclick={handleNavigate}>
 						{t('search.openEntity')}
 					</Button>

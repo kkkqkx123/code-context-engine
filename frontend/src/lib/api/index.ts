@@ -21,7 +21,8 @@ export type DeleteFileResponse = components['schemas']['DeleteFileResponse'];
 export type DeleteEntityResponse =
 	components['schemas']['DeleteEntityResponse'];
 export type BatchDeleteRequest = components['schemas']['BatchDeleteRequest'];
-export type BatchDeleteResponse = components['schemas']['BatchDeleteResponse'];
+export type BatchDeleteResponse =
+	components['schemas']['BatchDeleteResponse'];
 export type CreateProjectRequest =
 	components['schemas']['CreateProjectRequest'];
 export type UpdateProjectRequest =
@@ -31,8 +32,7 @@ export type ProjectDetailResponse =
 	components['schemas']['ProjectDetailResponse'];
 export type ProjectDeleteResponse =
 	components['schemas']['ProjectDeleteResponse'];
-export type ProjectIndexResponse =
-	components['schemas']['ProjectIndexResponse'];
+export type ProjectIndexResponse = components['schemas']['IndexResponse'];
 export type ProjectConfigReloadResponse =
 	components['schemas']['ProjectConfigReloadResponse'];
 export type ProjectConfigUpdateRequest =
@@ -43,29 +43,40 @@ export type ProjectConfigGetResponse =
 	components['schemas']['ProjectConfigGetResponse'];
 
 export const indexApi = {
-	// Incremental indexing
+	// Incremental indexing (project-scoped)
 	incrementalIndex: (
+		projectId: number,
 		data: IncrementalIndexRequest,
 	): Promise<IncrementalIndexResponse> =>
-		call(client.POST('/api/index/incremental', { body: data })),
+		call(
+			client.POST('/api/project/{project_id}/index/incremental', {
+				params: { path: { project_id: projectId } },
+				body: data,
+			}),
+		),
 
 	// Single file parse (language is auto-detected by the backend)
 	parseFile: (filePath: string): Promise<ParseResult> =>
-		call(client.POST('/api/parse', { body: { file_path: filePath } })),
+		call(
+			client.POST('/api/tools/parse', {
+				body: { file_path: filePath },
+			}),
+		),
 
 	// Get index statistics
 	getStats: (projectId: number): Promise<IndexStatsResponse> =>
 		call(
-			client.GET('/api/index/stats', {
-				params: { query: { project_id: projectId } },
+			client.GET('/api/project/{project_id}/index/stats', {
+				params: { path: { project_id: projectId } },
 			}),
 		),
 
-	// Clear index
+	// Clear all index backends of the project
 	clearIndex: (projectId: number): Promise<ClearIndexResponse> =>
 		call(
-			client.DELETE('/api/index', {
-				body: { project_id: projectId },
+			client.DELETE('/api/project/{project_id}/index', {
+				params: { path: { project_id: projectId } },
+				body: {},
 			}),
 		),
 
@@ -75,11 +86,8 @@ export const indexApi = {
 		projectId: number,
 	): Promise<DeleteFileResponse> =>
 		call(
-			client.DELETE('/api/index/file/{path}', {
-				params: {
-					path: { path: filePath },
-					query: { project_id: projectId },
-				},
+			client.DELETE('/api/project/{project_id}/index/file/{path}', {
+				params: { path: { project_id: projectId, path: filePath } },
 			}),
 		),
 
@@ -89,11 +97,8 @@ export const indexApi = {
 		projectId: number,
 	): Promise<DeleteEntityResponse> =>
 		call(
-			client.DELETE('/api/index/entity/{id}', {
-				params: {
-					path: { id: entityId },
-					query: { project_id: projectId },
-				},
+			client.DELETE('/api/project/{project_id}/index/entity/{id}', {
+				params: { path: { project_id: projectId, id: entityId } },
 			}),
 		),
 
@@ -103,8 +108,8 @@ export const indexApi = {
 		data: BatchDeleteRequest,
 	): Promise<BatchDeleteResponse> =>
 		call(
-			client.DELETE('/api/index/batch', {
-				params: { query: { project_id: projectId } },
+			client.DELETE('/api/project/{project_id}/index/batch', {
+				params: { path: { project_id: projectId } },
 				body: data,
 			}),
 		),

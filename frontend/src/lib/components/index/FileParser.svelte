@@ -113,7 +113,7 @@
 						{t('index.noEntities')}
 					</p>
 				{:else}
-					{#each parseResult.entities as entity (entity.id || entity.name)}
+					{#each parseResult.entities as entity (entity.ordinal)}
 						<div class="entity-item surface">
 							<div class="entity-header">
 								<span class="entity-type mono-label"

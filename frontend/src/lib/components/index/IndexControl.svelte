@@ -30,12 +30,12 @@
 		if (!project) return;
 
 		if (incremental) {
-			await indexStore.startIncrementalIndex({
-				project_id: Number(project.id),
-				force_reindex: forceReindex,
-			});
+			await indexStore.startIncrementalIndex(
+				Number(project.project_id),
+				{ force_reindex: forceReindex },
+			);
 		} else {
-			await indexStore.startProjectIndex(project.id);
+			await indexStore.startProjectIndex(String(project.project_id));
 		}
 	}
 </script>

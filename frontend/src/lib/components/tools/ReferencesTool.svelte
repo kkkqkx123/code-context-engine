@@ -6,7 +6,7 @@
 	import ToolShell from '$lib/components/tools/ToolShell.svelte';
 	import ToolField from '$lib/components/tools/ToolField.svelte';
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
-	import { toolsApi, type FindReferencesResult } from '$lib/api/tools';
+	import { toolsApi, type FindReferencesResponse } from '$lib/api/tools';
 	import { projectStore } from '$lib/stores/project.svelte';
 
 	let filePath = $state('');
@@ -16,7 +16,7 @@
 	let contextLines = $state<number | null>(null);
 	let includeSnippet: boolean | null = $state(null);
 	let includeEntityInfo: boolean | null = $state(null);
-	let result = $state<FindReferencesResult | null>(null);
+	let result = $state<FindReferencesResponse | null>(null);
 	let loading = $state(false);
 	let error = $state<AppError | null>(null);
 

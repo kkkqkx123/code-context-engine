@@ -35,7 +35,9 @@ export const session = {
 };
 
 export function findProject(projectId: number): Project | undefined {
-	return session.projects.find((project) => Number(project.id) === projectId);
+	return session.projects.find(
+		(project) => project.project_id === projectId,
+	);
 }
 
 export function projectProfile(projectId: number): Record<string, unknown> {
@@ -73,7 +75,6 @@ export function indexStats(projectId: number | undefined): IndexStatsResponse {
 
 export function resetIndexStats(projectId: number): void {
 	session.indexStats[projectId] = {
-		success: true,
 		statistics: {
 			total_entities: 0,
 			total_relations: 0,

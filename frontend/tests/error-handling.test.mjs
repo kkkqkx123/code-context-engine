@@ -38,7 +38,7 @@ test('all API modules unwrap through call or shared error parsing', () => {
 	assert.match(metrics, /withAuthHeader/);
 	assert.match(metrics, /apiErrorFromResponse/);
 	const tools = read('src/lib/api/tools.ts');
-	assert.match(tools, /'TOOL_ERROR'/);
+	assert.match(tools, /call\(client\.POST/);
 	assert.doesNotMatch(tools, /new ApiError\([^)]*,\s*0\)/);
 	const errorSource = read('src/lib/api/error.ts');
 	assert.match(errorSource, /name === 'TimeoutError'/);

@@ -16,7 +16,7 @@
 		"check:style": "node scripts/check-style-consistency.mjs",
 		"check:breakpoints": "node scripts/check-breakpoints.mjs",
 		"check:tokens": "node scripts/check-design-tokens.mjs",
-		"test": "node --test tests/*.test.mjs",
+		"test": "node --experimental-strip-types --test tests/*.test.mjs",
 		"baseline": "node scripts/check-large-files.mjs",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",

@@ -65,7 +65,7 @@ class ProjectStore {
 	get currentProject(): Project | null {
 		return (
 			this.projects.find(
-				(project) => Number(project.id) === this.currentProjectId,
+				(project) => Number(project.project_id) === this.currentProjectId,
 			) ?? null
 		);
 	}
@@ -90,10 +90,12 @@ class ProjectStore {
 
 				const selected = this.currentProjectId;
 				const selectionExists = response.projects.some(
-					(project) => Number(project.id) === selected,
+					(project) => Number(project.project_id) === selected,
 				);
 				if (!selectionExists && response.projects.length > 0) {
-					this.currentProjectId = Number(response.projects[0].id);
+					this.currentProjectId = Number(
+						response.projects[0].project_id,
+					);
 				}
 			} catch (error) {
 				this.error = toAppError(error, t('project.loadFailed'));

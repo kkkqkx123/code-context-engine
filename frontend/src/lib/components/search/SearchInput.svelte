@@ -9,12 +9,12 @@
 
 	let { onSearch = () => {} }: Props = $props();
 
-	let query = $state('');
-
+	// Bound directly to the store's reactive field so the field is the single
+	// source of truth: externally driven queries (a resolved symbol candidate, a
+	// shared URL) show up here, and typing updates the store without a private
+	// copy that could fall out of step.
 	function submit() {
-		const trimmed = query.trim();
-		if (!trimmed) return;
-		searchStore.setQuery(trimmed);
+		if (!searchStore.query.trim()) return;
 		onSearch();
 	}
 
@@ -28,10 +28,15 @@
 		type="text"
 		class="search-hero"
 		placeholder={t('search.placeholder')}
-		bind:value={query}
+		bind:value={searchStore.query}
 		onkeydown={handleKeydown}
 	/>
-	<Button variant="primary" size="lg" onclick={submit} disabled={!query.trim()}>
+	<Button
+		variant="primary"
+		size="lg"
+		onclick={submit}
+		disabled={!searchStore.query.trim()}
+	>
 		{t('search.search')}
 	</Button>
 </div>

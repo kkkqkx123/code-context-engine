@@ -87,7 +87,6 @@ function applyLlmUpdate(
 	}));
 	session.llmVersion += 1;
 	return {
-		success: true,
 		project_id: projectId,
 		config_version: session.llmVersion,
 		ephemeral: true,
@@ -107,7 +106,6 @@ function probeModel(service: string, modelKey: string): LlmTestResponse {
 	if (!providerId) {
 		return {
 			...base,
-			success: false,
 			latency_ms: 2,
 			message: `Unknown ${service || 'model'} key '${modelKey}'`,
 		};
@@ -118,7 +116,6 @@ function probeModel(service: string, modelKey: string): LlmTestResponse {
 	if (!provider?.has_api_keys) {
 		return {
 			...base,
-			success: false,
 			latency_ms: 5,
 			message: `Provider '${providerId}' has no API key configured`,
 		};
@@ -128,7 +125,6 @@ function probeModel(service: string, modelKey: string): LlmTestResponse {
 	);
 	return {
 		...base,
-		success: true,
 		latency_ms: service === 'embedding' ? 18 : 64,
 		message: 'Probe succeeded (mock)',
 		dimension: embedding?.vector_dimension ?? null,
@@ -139,7 +135,7 @@ function createProject(body: unknown): ProjectDetailResponse {
 	const record = asRecord(body);
 	const nextId =
 		session.projects.reduce(
-			(max, project) => Math.max(max, Number(project.id)),
+			(max, project) => Math.max(max, project.project_id),
 			0,
 		) + 1;
 	const rootPath =
@@ -149,7 +145,7 @@ function createProject(body: unknown): ProjectDetailResponse {
 		rootPath.split('/').filter(Boolean).pop() ??
 		`project-${nextId}`;
 	const project: Project = {
-		id: String(nextId),
+		project_id: nextId,
 		name,
 		root_path: rootPath,
 		extensions: asStringArray(record.extensions),
@@ -170,7 +166,6 @@ function updateProject(
 	const existing = findProject(projectId);
 	if (!existing) {
 		return {
-			success: false,
 			project: null,
 		} as unknown as ProjectDetailResponse;
 	}
@@ -193,7 +188,7 @@ function updateProject(
 				: existing.respect_gitignore,
 	};
 	session.projects = session.projects.map((project) =>
-		project.id === existing.id ? updated : project,
+		project.project_id === existing.project_id ? updated : project,
 	);
 	return { success: true, project: updated } as ProjectDetailResponse;
 }
@@ -212,7 +207,6 @@ function startWatch(projectId: number, body: unknown): unknown {
 		data_epoch: session.watch.data_epoch ?? null,
 	};
 	return {
-		success: true,
 		project_id: projectId,
 		path,
 		extensions,
@@ -229,7 +223,6 @@ function stopWatch(projectId: number): unknown {
 		started_at: null,
 	};
 	return {
-		success: true,
 		project_id: projectId,
 		message: `Stopped watching project #${projectId}`,
 	};
@@ -242,7 +235,6 @@ export const handleProjectRequest: DomainHandler = (method, parts, request) => {
 	if (method === 'GET') {
 		if (parts.length === 2) {
 			return {
-				success: true,
 				projects: clone(session.projects),
 				total: session.projects.length,
 			};
@@ -256,7 +248,6 @@ export const handleProjectRequest: DomainHandler = (method, parts, request) => {
 			return project
 				? ({ success: true, project: clone(project) } as ProjectDetailResponse)
 				: ({
-						success: false,
 						project: null,
 					} as unknown as ProjectDetailResponse);
 		}
@@ -264,13 +255,11 @@ export const handleProjectRequest: DomainHandler = (method, parts, request) => {
 		const sub = parts[4];
 		if (resource === 'watch' && sub === 'status') {
 			return {
-				success: true,
 				status: clone(session.watch) as WatchStatus,
 			} as WatchStatusResponse;
 		}
 		if (resource === 'config' && parts.length === 4) {
 			return {
-				success: true,
 				project_id: projectId,
 				config_version: profileVersion(projectId),
 				config: clone(projectProfile(projectId)),
@@ -291,20 +280,20 @@ export const handleProjectRequest: DomainHandler = (method, parts, request) => {
 		const resource = parts[3];
 		if (resource === 'index') {
 			const stats = indexStats(projectId).statistics;
-			const project = findProject(projectId);
 			return {
-				success: true,
 				project_id: projectId,
-				project_name: project?.name ?? `project-${projectId}`,
+				message: 'Indexing finished (mock)',
 				elapsed_ms: 8_400,
-				indexed_files: stats.total_files,
+				files_scanned: stats.total_files,
+				files_indexed: stats.total_files,
+				failed_files: 0,
 				total_entities: stats.total_entities,
+				total_relations: 0,
 				total_vectors: stats.total_vectors,
-			} as ProjectIndexResponse;
+			} satisfies ProjectIndexResponse;
 		}
 		if (resource === 'reload') {
 			return {
-				success: true,
 				project_id: projectId,
 				config_version: profileVersion(projectId),
 				message: `Project #${projectId} configuration reloaded from disk`,
@@ -345,7 +334,6 @@ export const handleProjectRequest: DomainHandler = (method, parts, request) => {
 			const nextVersion = profileVersion(projectId) + 1;
 			session.profileVersions.set(projectId, nextVersion);
 			return {
-				success: true,
 				hot_reload_applied: true,
 				message: `Project #${projectId} configuration saved`,
 				config_version: nextVersion,
@@ -366,10 +354,9 @@ export const handleProjectRequest: DomainHandler = (method, parts, request) => {
 	if (method === 'DELETE' && parts.length === 3) {
 		const projectId = Number(parts[2]);
 		session.projects = session.projects.filter(
-			(project) => Number(project.id) !== projectId,
+			(project) => project.project_id !== projectId,
 		);
 		return {
-			success: true,
 			project_id: projectId,
 			message: `Project #${projectId} deleted`,
 		};

@@ -32,8 +32,8 @@ export type GraphDirection = 'in' | 'out' | 'both';
 
 /** Server-side graph filter shared by traversal endpoints. */
 export interface GraphFilter {
-	domains?: string;
-	relationTypes?: string;
+	domains?: string[];
+	relationTypes?: string[];
 	includeExternal?: boolean;
 	offset?: number;
 	limit?: number;
@@ -71,11 +71,22 @@ export interface CyclesOptions {
 	limit?: number;
 }
 
+/** Typed structural relation kinds accepted by the structural endpoint. */
+export type StructuralKind =
+	| 'trait_bound'
+	| 'child_elements'
+	| 'parent_element'
+	| 'event_handlers'
+	| 'handler_elements'
+	| 'parameter_bindings'
+	| 'template_references'
+	| 'template_ref_owners';
+
 /** Structural relation query options. */
 export interface StructuralOptions {
 	entityId: string;
-	kind: string;
-	direction?: string;
+	kind: StructuralKind;
+	direction?: GraphDirection;
 	limit?: number;
 }
 
@@ -148,7 +159,7 @@ export const graphApi = {
 				params: {
 					path: { project_id: projectId },
 					query: {
-						ids: limited.join(','),
+						ids: limited,
 						offset: options?.offset,
 						limit: options?.limit,
 						domains: options?.domains,

@@ -6,17 +6,10 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-
-	interface ChainNode {
-		function_id: string;
-		function_name: string;
-		file_path: string;
-		call_line?: number | null;
-		relation_type?: string;
-	}
+	import type { CallChainNode } from '$lib/api/search';
 
 	interface Props {
-		nodes: ChainNode[];
+		nodes: CallChainNode[];
 		onNavigate?: (id: string) => void;
 	}
 
@@ -39,19 +32,20 @@
 </script>
 
 <div class="call-chain-list">
-	{#each nodes as node, i (node.function_id)}
+	{#each nodes as node, i (node.function_id ?? i)}
 		<div
 			class="chain-item"
 			role="button"
 			tabindex="0"
-			onclick={() => navigate(node.function_id)}
-			onkeydown={(e) => handleKeydown(e, node.function_id)}
+			onclick={() => node.function_id && navigate(node.function_id)}
+			onkeydown={(e) =>
+				node.function_id && handleKeydown(e, node.function_id)}
 		>
 			<span class="chain-number">{i + 1}</span>
 			<div class="chain-content">
 				<h4 class="chain-name">{node.function_name}</h4>
 				<p class="chain-location">
-					{node.file_path}{#if node.call_line}:{node.call_line}{/if}
+					{node.file_path ?? ''}{#if node.call_line}:{node.call_line}{/if}
 				</p>
 			</div>
 			<Badge variant={node.relation_type === 'caller' ? 'default' : 'active'}>

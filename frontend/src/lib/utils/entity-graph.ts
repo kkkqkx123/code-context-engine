@@ -32,9 +32,10 @@ const INHERITANCE_RELATION = 'inheritance';
 const IMPLEMENTATION_RELATION = 'implementation';
 
 function callLocation(node: CallChainNode): string {
+	const path = node.file_path ?? '';
 	return node.call_line === null || node.call_line === undefined
-		? node.file_path
-		: `${node.file_path}:${node.call_line}`;
+		? path
+		: `${path}:${node.call_line}`;
 }
 
 /**
@@ -52,7 +53,7 @@ export function callChainToElements(nodes: CallChainNode[]): GraphElement[] {
 			id: node.function_id,
 			label: node.function_name,
 			kind: 'function',
-			source_file: node.file_path,
+			source_file: node.file_path ?? '',
 			source_location: callLocation(node),
 		});
 	}

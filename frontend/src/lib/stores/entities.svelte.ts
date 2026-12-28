@@ -161,7 +161,7 @@ class EntityStore {
 
 	async loadCallChain(
 		id: string,
-		direction: 'up' | 'down' = 'down',
+		direction: 'in' | 'out' = 'out',
 		filter?: RelationFilter,
 	) {
 		const seq = ++this.#chainSeq;
@@ -269,14 +269,14 @@ class EntityStore {
 		this.classificationCategory = classification;
 		try {
 			const projId = projectStore.currentProjectId;
-			const relations = await entityApi.getRelationsByClassification(
+			const response = await entityApi.getRelationsByClassification(
 				projId,
 				classification,
 				limit,
 			);
-			this.classificationRelations = relations;
+			this.classificationRelations = response.relations;
 			this.isLoading = false;
-			return relations;
+			return this.classificationRelations;
 		} catch (error) {
 			this.isLoading = false;
 			this.error = toAppError(error, t('entities.relationsFailed'));

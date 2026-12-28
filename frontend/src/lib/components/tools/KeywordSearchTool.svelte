@@ -28,8 +28,9 @@
 		const trimmedEpoch = epochText.trim();
 		const epoch = trimmedEpoch === '' ? null : Number(trimmedEpoch);
 		if (epoch !== null && (!Number.isInteger(epoch) || epoch < 0)) {
-			error =
-				'Epoch must be a non-negative integer or empty for the current generation';
+			error = toAppError(
+				new Error('Epoch must be a non-negative integer or empty'),
+			);
 			loading = false;
 			return;
 		}
@@ -38,7 +39,7 @@
 				project_id: projectStore.currentProjectId,
 				query: q,
 				term_operator: termOperator,
-				top_n: topN,
+				limit: topN,
 				offset,
 				epoch,
 			});

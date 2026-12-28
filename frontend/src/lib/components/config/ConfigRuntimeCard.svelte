@@ -107,12 +107,7 @@
 
 		{#if runtimeResult}
 			<div class="reload-result">
-				<Badge
-					label={runtimeResult.success
-						? t('config.success')
-						: t('config.failed')}
-					variant={runtimeResult.success ? 'active' : 'inactive'}
-				/>
+				<Badge label={t('config.success')} variant="active" />
 				<Badge
 					label={runtimeResult.hot_reload_applied
 						? t('config.hotReload')

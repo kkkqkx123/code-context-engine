@@ -26,6 +26,7 @@ import type {
 	GraphPathResponse,
 	GraphStructuralResponse,
 	GraphSubgraphResponse,
+	StructuralKind,
 } from '../../../api/graph';
 
 function egoResponse(
@@ -35,7 +36,7 @@ function egoResponse(
 ): GraphSubgraphResponse {
 	const start = resolveNodeId(seed);
 	if (!start) {
-		return { success: true, relation_epoch: GRAPH_EPOCH, nodes: [], edges: [] };
+		return { relation_epoch: GRAPH_EPOCH, nodes: [], edges: [] };
 	}
 	const visited = new Set([start]);
 	let frontier = [start];
@@ -57,7 +58,7 @@ function egoResponse(
 		if (next.length === 0) break;
 		frontier = next;
 	}
-	return { success: true, relation_epoch: GRAPH_EPOCH, ...induced(visited) };
+	return { relation_epoch: GRAPH_EPOCH, ...induced(visited) };
 }
 
 function subgraphResponse(ids: string[]): GraphSubgraphResponse {
@@ -66,7 +67,7 @@ function subgraphResponse(ids: string[]): GraphSubgraphResponse {
 		const nodeId = resolveNodeId(id);
 		if (nodeId) resolved.add(nodeId);
 	}
-	return { success: true, relation_epoch: GRAPH_EPOCH, ...induced(resolved) };
+	return { relation_epoch: GRAPH_EPOCH, ...induced(resolved) };
 }
 
 function exportResponse(limit: number | undefined): GraphSubgraphResponse {
@@ -76,7 +77,6 @@ function exportResponse(limit: number | undefined): GraphSubgraphResponse {
 			: [...graphNodes];
 	const nodeIds = new Set(nodes.map((node) => node.id));
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		nodes,
 		edges: graphEdges.filter(
@@ -89,7 +89,6 @@ function pathResponse(startSeed: string, endSeed: string): GraphPathResponse {
 	const start = resolveNodeId(startSeed);
 	const end = resolveNodeId(endSeed);
 	const empty: GraphPathResponse = {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		path_found: false,
 	};
@@ -140,7 +139,6 @@ function pathResponse(startSeed: string, endSeed: string): GraphPathResponse {
 		if (edge) pathEdges.push(edge);
 	}
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		path_found: pathSet.size > 0,
 		nodes,
@@ -175,7 +173,6 @@ function componentsResponse(): GraphComponentsResponse {
 		components.push(component);
 	}
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		components,
 		total_components: components.length,
@@ -210,7 +207,6 @@ function impactResponse(file: string): GraphImpactResponse {
 	const fileNodes = graphNodes.filter((node) => node.source_file === file);
 	if (fileNodes.length === 0 || !file.trim()) {
 		return {
-			success: true,
 			relation_epoch: GRAPH_EPOCH,
 			changed_file: file,
 			direct_dependents: [],
@@ -221,7 +217,6 @@ function impactResponse(file: string): GraphImpactResponse {
 	const inside = new Set(fileNodes.map((node) => node.id));
 	const { direct, indirect } = dependentsOf(inside);
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		changed_file: file,
 		direct_dependents: direct,
@@ -235,7 +230,6 @@ function entityImpactResponse(seed: string): GraphEntityImpactResponse {
 	const id = resolveNodeId(seed);
 	if (!id) {
 		return {
-			success: true,
 			relation_epoch: GRAPH_EPOCH,
 			changed_entity: seed,
 			direct_dependents: [],
@@ -245,7 +239,6 @@ function entityImpactResponse(seed: string): GraphEntityImpactResponse {
 	}
 	const { direct, indirect } = dependentsOf(new Set([id]));
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		changed_entity: id,
 		direct_dependents: direct,
@@ -271,14 +264,14 @@ function structuralResponse(
 	direction: string,
 	limit: number | undefined,
 ): GraphStructuralResponse {
+	const structuralKind = kind as StructuralKind;
 	const id = resolveNodeId(seed);
 	const resolvedDirection = direction === 'in' ? 'in' : 'out';
 	if (!id) {
 		return {
-			success: true,
 			relation_epoch: GRAPH_EPOCH,
 			direction: resolvedDirection,
-			kind,
+			kind: structuralKind,
 			relations: [],
 			total_relations: 0,
 			truncated: false,
@@ -304,10 +297,9 @@ function structuralResponse(
 	const capped =
 		limit !== undefined && limit > 0 ? relations.slice(0, limit) : relations;
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		direction: resolvedDirection,
-		kind,
+		kind: structuralKind,
 		relations: capped,
 		total_relations: relations.length,
 		truncated: capped.length < relations.length,
@@ -335,7 +327,6 @@ function moduleResponse(file: string): GraphModuleResponse {
 		}
 	}
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		file,
 		exports: [...inside],
@@ -358,11 +349,9 @@ function cyclesResponse(level: string): GraphCyclesResponse {
 				]
 			: [{ members: ['301', '302'] }];
 	return {
-		success: true,
 		relation_epoch: GRAPH_EPOCH,
 		level: resolved,
 		cycles,
-		returned_cycles: cycles.length,
 		truncated: false,
 	};
 }

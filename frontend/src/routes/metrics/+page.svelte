@@ -15,7 +15,8 @@
 	import FieldCheck from '$lib/components/ui/FieldCheck.svelte';
 	import { onMount } from 'svelte';
 	import { metricsApi, type AggregatedMetric } from '$lib/api/metrics';
-	import { projectStore, onProjectChange } from '$lib/stores/project.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectChangeEffect } from '$lib/utils/project-change.svelte';
 
 	// ─── History query state ──────────────────────────────────────
 	function toLocalInput(date: Date): string {
@@ -51,11 +52,9 @@
 	}
 
 	// History scoped to the current project must be re-read after a switch.
-	$effect(() =>
-		onProjectChange(() => {
-			if (scopeProject && historyLoaded) void loadHistory();
-		}),
-	);
+	projectChangeEffect(() => {
+		if (scopeProject && historyLoaded) void loadHistory();
+	});
 
 	function formatNumber(value: number | null | undefined): string {
 		if (value === null || value === undefined) return '-';

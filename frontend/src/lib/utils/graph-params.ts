@@ -40,7 +40,10 @@ export function buildServerFilter(
 	const filter: GraphFilter = {};
 	const trimmed = relationTypes.trim();
 	if (trimmed) {
-		filter.relationTypes = trimmed;
+		filter.relationTypes = trimmed
+			.split(',')
+			.map((item) => item.trim())
+			.filter(Boolean);
 	}
 	if (includeExternal !== 'default') {
 		filter.includeExternal = includeExternal === 'on';

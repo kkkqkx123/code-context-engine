@@ -10,7 +10,7 @@
 	import ToolFormRow from '$lib/components/tools/ToolFormRow.svelte';
 	import ToolActions from '$lib/components/tools/ToolActions.svelte';
 	import { toolsApi } from '$lib/api/tools';
-	import type { FoldResponse } from '$lib/api/tools';
+	import type { FoldMode, FoldResponse } from '$lib/api/tools';
 
 	interface Props {
 		language?: string;
@@ -21,7 +21,7 @@
 	let text = $state('');
 	let fileName = $state('');
 	let maxTokens = $state(2000);
-	let mode = $state('detailed');
+	let mode = $state<FoldMode | null>('detailed');
 	let result: FoldResponse | null = $state(null);
 	let loading = $state(false);
 	let error = $state<AppError | null>(null);

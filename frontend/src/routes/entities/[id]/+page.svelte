@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { entityStore } from '$lib/stores/entities.svelte';
-	import { onProjectChange } from '$lib/stores/project.svelte';
+	import { projectChangeEffect } from '$lib/utils/project-change.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import LoadingState from '$lib/components/ui/LoadingState.svelte';
 	import ErrorBanner from '$lib/components/ui/ErrorBanner.svelte';
@@ -60,7 +60,9 @@
 			limit: state.limit ?? undefined,
 			excludeTests: state.excludeTests || undefined,
 			directoryPrefix: state.directoryPrefix.trim() || undefined,
-			domains: state.domains.trim() || undefined,
+			domains: state.domains.trim()
+				? state.domains.split(',').map((s) => s.trim()).filter(Boolean)
+				: undefined,
 			includeExternal:
 				state.includeExternal === 'default'
 					? undefined
@@ -113,12 +115,10 @@
 
 	// Entity ids resolve inside one project; after a switch nothing from the
 	// previous project may stay on screen, so clear first and reload.
-	$effect(() =>
-		onProjectChange(() => {
-			entityStore.clear();
-			void loadEntity();
-		}),
-	);
+	projectChangeEffect(() => {
+		entityStore.clear();
+		void loadEntity();
+	});
 
 	function handleNavigate(id: string) {
 		goto(resolve(`/entities/${id}`));
@@ -129,7 +129,7 @@
 		goto(resolve(`/graph?entity=${encodeURIComponent(id)}`));
 	}
 
-	function loadCallChain(direction: 'up' | 'down') {
+	function loadCallChain(direction: 'in' | 'out') {
 		if (entityId) {
 			entityStore.loadCallChain(entityId, direction, relationFilter());
 		}
@@ -274,8 +274,8 @@
 				]}
 				onSelect={(id) => {
 					currentTab = id;
-					if (id === 'call-graph') loadCallChain('down');
-					if (id === 'call-chain') loadCallChain('down');
+					if (id === 'call-graph') loadCallChain('out');
+					if (id === 'call-chain') loadCallChain('out');
 				}}
 			/>
 

@@ -387,12 +387,7 @@
 		{/if}
 		{#if testResult}
 			<div class="reload-result">
-				<Badge
-					label={testResult.success
-						? t('config.probeOk')
-						: t('config.probeFailed')}
-					variant={testResult.success ? 'success' : 'danger'}
-				/>
+				<Badge label={t('config.probeOk')} variant="success" />
 				<span class="reload-message">
 					{t('config.probeDetail', {
 						service: testResult.service,
@@ -419,10 +414,7 @@
 		{/if}
 		{#if saveResult}
 			<div class="reload-result">
-				<Badge
-					label={saveResult.success ? t('config.success') : t('config.failed')}
-					variant={saveResult.success ? 'active' : 'inactive'}
-				/>
+				<Badge label={t('config.success')} variant="active" />
 				<Badge
 					label={saveResult.hot_reload_applied
 						? t('config.hotReload')

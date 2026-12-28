@@ -144,7 +144,10 @@
 			};
 
 			if (editingProject) {
-				await projectApi.updateProject(editingProject.id, data);
+				await projectApi.updateProject(
+					String(editingProject.project_id),
+					data,
+				);
 			} else {
 				await projectApi.createProject(data);
 			}
@@ -174,7 +177,7 @@
 		pageError = null;
 
 		try {
-			await projectApi.deleteProject(project.id);
+			await projectApi.deleteProject(String(project.project_id));
 			deleteTarget = null;
 			await projectStore.loadProjects();
 		} catch (e) {
@@ -189,7 +192,9 @@
 		pageError = null;
 
 		try {
-			const response = await projectApi.reloadProject(project.id);
+			const response = await projectApi.reloadProject(
+				String(project.project_id),
+			);
 			toastStore.success(response.message);
 			await projectStore.loadProjects();
 		} catch (e) {
@@ -200,7 +205,7 @@
 	}
 
 	function selectProject(project: Project) {
-		projectStore.currentProjectId = Number(project.id);
+		projectStore.currentProjectId = Number(project.project_id);
 		resetForm();
 	}
 
@@ -358,12 +363,12 @@
 							<EmptyState padded message={t('project.noProjects')} />
 						{:else}
 							<div class="scroll-list">
-								{#each projectStore.projects as project (project.id)}
+								{#each projectStore.projects as project (project.project_id)}
 									<button
 										type="button"
 										class="selectable-row"
-										class:selected={currentProject?.id === project.id}
-										aria-pressed={currentProject?.id === project.id}
+										class:selected={currentProject?.project_id === project.project_id}
+										aria-pressed={currentProject?.project_id === project.project_id}
 										onclick={() => selectProject(project)}
 									>
 										<div class="project-info">

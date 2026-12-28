@@ -2,9 +2,13 @@
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import PageShell from '$lib/components/ui/PageShell.svelte';
 	import Toolbar from '$lib/components/ui/Toolbar.svelte';
-	import { onMount } from 'svelte';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import { page } from '$app/state';
 	import { searchStore, AGGREGATED_TYPE } from '$lib/stores/search.svelte';
+	import {
+		readParam,
+		readSearchParams,
+		replaceSearchParams,
+	} from '$lib/utils/url-state';
 	import SearchInput from '$lib/components/search/SearchInput.svelte';
 	import ResultCard from '$lib/components/search/ResultCard.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -25,8 +29,7 @@
 	type QueryView = 'semantic' | 'entities' | 'keyword';
 
 	function viewFromUrl(): QueryView {
-		if (typeof window === 'undefined') return 'semantic';
-		const value = new SvelteURLSearchParams(window.location.search).get('view');
+		const value = readParam('view');
 		return value === 'entities' || value === 'keyword' ? value : 'semantic';
 	}
 
@@ -34,19 +37,25 @@
 	let filterPanelVisible = $state(false);
 	let compact = $state(false);
 
-	onMount(() => {
-		// A shared/reloaded URL carries the query in `q`; replay it once so
-		// results are visible without retyping (see stores/search.svelte.ts).
-		if (view === 'semantic' && searchStore.query.trim()) {
-			void searchStore.executeSearch(1);
-		}
+	// The address bar is the source of truth for the shared query and view. The
+	// store writes its own query string with `history.replaceState`, which does
+	// not move SvelteKit's `page`, so this effect only reacts to real navigation
+	// (deep links, back/forward) and never loops on the store's bookkeeping.
+	let lastSyncedQuery = '';
+	$effect(() => {
+		if (view !== 'semantic') return;
+		const urlQuery = page.url.searchParams.get('q') ?? '';
+		if (!urlQuery || urlQuery === lastSyncedQuery) return;
+		lastSyncedQuery = urlQuery;
+		if (urlQuery !== searchStore.query) searchStore.setQuery(urlQuery);
+		void searchStore.executeSearch(1);
 	});
 
 	function setView(next: QueryView) {
 		view = next;
-		const url = new URL(window.location.href);
-		url.searchParams.set('view', next);
-		window.history.replaceState(null, '', url);
+		const params = readSearchParams();
+		params.set('view', next);
+		replaceSearchParams(params);
 		if (
 			next === 'semantic' &&
 			searchStore.query.trim() &&
@@ -123,8 +132,8 @@
 			selectedIndex = Math.max(0, selectedIndex - 1);
 		} else if (event.key === 'Enter' && selectedIndex >= 0) {
 			event.preventDefault();
-			const id = paginatedResults[selectedIndex]?.entity_ids?.[0];
-			if (id !== undefined) handleNavigate(String(id));
+			const id = paginatedResults[selectedIndex]?.entities?.[0]?.stable_id;
+			if (id) handleNavigate(id);
 		}
 	}
 </script>
@@ -261,7 +270,7 @@
 				{/if}
 
 				<div class="list-stack" class:list-stack--compact={compact}>
-					{#each paginatedResults as result, i ((result.entity_ids ?? []).join(',') + '-' + i)}
+					{#each paginatedResults as result, i ((result.entities ?? []).map((e) => e.stable_id ?? '').join(',') + '-' + i)}
 						<ResultCard
 							{result}
 							onNavigate={handleNavigate}

@@ -34,7 +34,6 @@ function qdrantAction(action: string | undefined): QdrantActionResponse {
 	if (action === 'stop') {
 		session.qdrantStatus = { type: 'Stopped' } as QdrantProcessStatus;
 		return {
-			success: true,
 			message: 'Qdrant process stopped',
 			status: session.qdrantStatus,
 		};
@@ -47,7 +46,6 @@ function qdrantAction(action: string | undefined): QdrantActionResponse {
 				? 'restarted'
 				: 'updated';
 	return {
-		success: true,
 		message: `Qdrant process ${label} successfully`,
 		status: session.qdrantStatus,
 	};
@@ -121,7 +119,6 @@ export const handleSystemRequest: DomainHandler = (method, parts, request) => {
 		if (parts[1] === 'config' && parts[2] === 'reload') {
 			const projectId = queryNumber(query, 'project_id');
 			return {
-				success: true,
 				message:
 					projectId === undefined
 						? 'Global configuration reloaded'

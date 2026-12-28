@@ -89,14 +89,12 @@
 </script>
 
 {#if open}
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		class="palette-backdrop"
 		role="presentation"
 		onclick={onClose}
 		onkeydown={handleKeydown}
 	>
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			class="palette"
 			role="dialog"
@@ -109,6 +107,7 @@
 			<div class="palette-input-row">
 				<Icon name="info" />
 				<input
+					class="text-input"
 					bind:this={inputEl}
 					bind:value={query}
 					type="text"
@@ -175,20 +174,12 @@
 	.palette-input-row input {
 		flex: 1;
 		min-width: 0;
+		padding: 0;
 		background: transparent;
 		border: none;
-		outline: none;
 		color: var(--ops-text);
 		font-family: var(--font-sans);
 		font-size: var(--text-body);
-	}
-
-	.palette-input-row kbd {
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		color: var(--gray-500);
-		border: var(--border-muted);
-		padding: var(--space-3xs) var(--space-xs);
 	}
 
 	.palette-list {
@@ -222,7 +213,7 @@
 	}
 
 	.palette-label {
-		font-weight: 600;
+		font-weight: 700;
 	}
 
 	.palette-href {

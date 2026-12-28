@@ -12,7 +12,6 @@ const read = (rel) => readFileSync(join(root, 'src/routes', rel), 'utf8');
 const KEY_PAGES = [
 	['dashboard', '+page.svelte', /PageHeader/],
 	['projects', 'projects/+page.svelte', /project/i],
-	['index', 'index/+page.svelte', /index/i],
 	['search', 'search/+page.svelte', /searchStore|searchApi/],
 	['entity detail', 'entities/[id]/+page.svelte', /entityStore/],
 	['graph', 'graph/+page.svelte', /graphStore/],
