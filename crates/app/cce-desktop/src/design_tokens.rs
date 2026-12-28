@@ -7,8 +7,9 @@
 //!
 //! Sections mirror the `:root` groups of `frontend/src/app.css`. Every token
 //! key is a globally unique CSS custom property, so lookups take the property
-//! name only. `desktop` holds values with no web counterpart (system font
-//! stack, pressed colour).
+//! name only. `desktop` holds values with no `:root` counterpart (system font
+//! stack, pressed colour, and light/dark palette overrides that mirror the web
+//! stylesheet's theme blocks).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -46,6 +47,8 @@ struct DesktopVars {
     accent_active: String,
     #[serde(default)]
     accent_active_dark: String,
+    #[serde(default)]
+    light_palette: Vars,
     #[serde(default)]
     dark_palette: Vars,
 }
@@ -181,9 +184,20 @@ pub fn desktop_accent_active_dark() -> Option<Hsla> {
     })
 }
 
+/// Light-theme override for a token, keyed by its CSS custom property name.
+///
+/// Mirrors the web stylesheet's light chrome remap so both clients render the
+/// same light navigation shell. Missing keys surface as `None` and the caller
+/// keeps the shared `:root` value.
+pub fn desktop_light_color(name: &str) -> Option<Hsla> {
+    file()
+        .and_then(|file| file.desktop.light_palette.get(name))
+        .and_then(|text| parse_color(text))
+}
+
 /// Dark-theme override for a token, keyed by its CSS custom property name.
 ///
-/// The dark palette lives in the desktop metadata block so the web stylesheet
+/// The theme overrides live in the desktop metadata block so the web stylesheet
 /// check keeps comparing only the shared `:root` tokens. Missing keys surface
 /// as `None` and the caller keeps the light value.
 pub fn desktop_dark_color(name: &str) -> Option<Hsla> {
@@ -254,11 +268,49 @@ mod tests {
     }
 
     #[test]
+    fn light_palette_matches_web_chrome() {
+        assert_eq!(desktop_light_color("--chrome-bg"), parse_color("#ffffff"));
+        assert_eq!(desktop_light_color("--chrome-fg"), parse_color("#171717"));
+        assert_eq!(
+            desktop_light_color("--chrome-input-border"),
+            parse_color("#d4d4d4")
+        );
+        assert_eq!(desktop_light_color("--does-not-exist"), None);
+    }
+
+    #[test]
     fn dark_palette_resolves_semantic_colours() {
         assert_eq!(desktop_dark_color("--ops-surface"), parse_color("#171717"));
         assert_eq!(desktop_dark_color("--ops-text"), parse_color("#e5e5e5"));
         assert_eq!(desktop_dark_color("--danger"), parse_color("#ef8a80"));
         assert_eq!(desktop_dark_color("--does-not-exist"), None);
+    }
+
+    #[test]
+    fn dark_palette_covers_gray_scale_and_node_domains() {
+        for name in [
+            "--gray-50",
+            "--gray-100",
+            "--gray-200",
+            "--gray-300",
+            "--gray-400",
+            "--gray-500",
+            "--gray-600",
+            "--gray-700",
+            "--gray-800",
+            "--gray-900",
+            "--chrome-muted",
+            "--node-type-border",
+            "--node-callable-border",
+            "--node-contract-border",
+            "--node-value-border",
+            "--node-container-border",
+        ] {
+            assert!(
+                desktop_dark_color(name).is_some(),
+                "dark palette is missing {name}"
+            );
+        }
     }
 
     #[test]

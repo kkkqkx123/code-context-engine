@@ -1,8 +1,9 @@
-//! Shared feedback blocks: in-flight, failure and hint rows.
+//! Shared feedback blocks: in-flight, skeleton, failure and hint rows.
 //!
-//! Panels render exactly one of these three states around their result area,
-//! so a failed call never looks like an empty result and a running call never
-//! looks idle.
+//! Panels render one of these states around their result area, so a failed call
+//! never looks like an empty result and a running call never looks idle. The
+//! skeleton reuses the existing four-state load model and the theme's skeleton
+//! token; failures can carry a statically typed inline retry action.
 
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
@@ -11,7 +12,7 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
-use gpui_kit::{App, Div, ParentElement as _, SharedString, Styled as _, div, px};
+use gpui_kit::{App, Div, ParentElement as _, SharedString, Styled as _, Window, div, px};
 
 use crate::i18n::t;
 use crate::metrics::SECTION_GAP;
@@ -29,6 +30,59 @@ pub fn loading_row(label: impl Into<SharedString>, cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
         .child(Spinner::new())
         .child(label.into())
+}
+
+/// Lightweight skeleton rows shown while a panel waits for its first payload.
+///
+/// Bars keep the same density as the result grid without introducing a fifth
+/// load state or a new dependency.
+pub fn skeleton_rows(lines: usize, cx: &App) -> Div {
+    let theme = cx.theme();
+    let mut column = v_flex().gap_2().w_full().p_3();
+    for index in 0..lines.clamp(1, 6) {
+        let width = match index % 3 {
+            0 => px(360.),
+            1 => px(260.),
+            _ => px(180.),
+        };
+        column = column.child(
+            div()
+                .h(px(12.))
+                .w(width)
+                .max_w_full()
+                .rounded(px(crate::metrics::CARD_RADIUS))
+                .bg(theme.skeleton),
+        );
+    }
+    column
+}
+
+/// Failure block with an inline retry action for retryable errors.
+///
+/// The callback is statically dispatched so callers keep full type access to
+/// their own entity while the shared block stays independent of any panel.
+pub fn failure_block_with_retry<F>(
+    failure: &Failure,
+    locale: Locale,
+    retry: Option<F>,
+    cx: &App,
+) -> Div
+where
+    F: Fn(&mut Window, &mut App) + 'static,
+{
+    let mut block = failure_block(failure, locale, cx);
+    if failure.retryable
+        && let Some(retry) = retry
+    {
+        block = block.child(
+            Button::new("failure-retry")
+                .small()
+                .primary()
+                .label(SharedString::from(t("error.retry", locale)))
+                .on_click(move |_, window, cx| retry(window, cx)),
+        );
+    }
+    block
 }
 
 /// Failure block: the localised failure class above the transport detail.

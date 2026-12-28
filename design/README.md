@@ -17,9 +17,23 @@
 
 其中 `chrome`、`ops`、`accent`、`gray`、`status`、`statusBg`、`spacing`、
 `borders`、`motion`、`shape`、`breakpoints`、`nodes`、`typography` 各块与 `frontend/src/app.css` 的
-`:root` 分组同步；`desktop` 块存放桌面端专属值（系统字体栈与按下态颜色，Web 侧无对应物）。
+`:root` 分组同步；`desktop` 块存放桌面端专属值（系统字体栈、按下态颜色与主题覆写，Web 侧无对应物）。
 `borders` 同时承载左侧状态轨道宽度（横幅、区块强调、导航标记）与深色壳细线，`controls` 承载控件高度阶梯，
 `motion` 承载过渡时长与缓动。
+
+`desktop.lightPalette` 与 `frontend/src/app.css` 的 `[data-theme='light']` chrome 覆写逐项一致，
+保证两端浅色导航壳同为白底深字；`desktop.darkPalette` 与 `[data-theme='dark']` 的灰阶、状态色与节点色
+逐项一致，保证两端暗色使用同一套反转阶梯。修改任一覆写时须同步另一端，避免主题解释再次分叉。
+
+跨端刻意保留的形态差异：Web 采用直角与密集字阶，桌面采用 4px 圆角与原生可读字阶、系统字体栈；
+两者仍共用 `shape` 与 `typography` 变量块，不引入各自硬编码的视觉常量。
+
+## `glossary.json`
+
+`glossary.json` 存放两端共有的核心业务术语中英对照与对应 i18n 键映射，覆盖状态、配置、检索、
+监视等概念。`frontend/scripts/check-glossary.mjs` 校验 Web 与桌面端的中英文文案是否与术语表一致，
+已纳入 `npm run check`（也可单独运行 `npm run check:glossary`）。新增跨端共用术语时须同步更新
+术语表与四份 i18n 文件。
 
 如需修改设计 token，请同时更新 `frontend/src/app.css` 与本文件，并运行：
 

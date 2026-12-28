@@ -5,16 +5,18 @@ use cce_api::models::{
     QdrantHealthResponse,
 };
 use gpui_kit::component::{
-    Sizable as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window,
+    AnyElement, App, Context, Div, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Window, div, px,
 };
 
 use crate::components::{
-    actions, failure_block, hint, loading_row, page_body, panel_header, stack, stat_line, surface,
+    actions, failure_block_with_retry, hint, page_body, panel_header, skeleton_rows, stack,
+    stat_line, surface,
 };
 use crate::connection::ClientStore;
 use crate::i18n::{locale, t};
@@ -132,53 +134,116 @@ impl HealthView {
 
         let mut diagnostics = v_flex().gap_2().w_full();
         if let Some(qdrant) = &answer.qdrant {
-            diagnostics = diagnostics.child(hint(
-                SharedString::from(format!(
-                    "qdrant · circuit={} · points={} · collection={}",
-                    qdrant.circuit_breaker,
-                    qdrant.diagnostic.points_count,
-                    qdrant.diagnostic.collection_exists
-                )),
+            diagnostics = diagnostics.child(diagnostic_card(
+                "qdrant",
+                answer.health.qdrant.reachable,
+                vec![
+                    ("circuit".to_string(), qdrant.circuit_breaker.to_string()),
+                    (
+                        "points".to_string(),
+                        qdrant.diagnostic.points_count.to_string(),
+                    ),
+                    (
+                        "collection".to_string(),
+                        qdrant.diagnostic.collection_exists.to_string(),
+                    ),
+                ],
                 cx,
             ));
         }
         if let Some(embedding) = &answer.embedding {
-            diagnostics = diagnostics.child(hint(
-                SharedString::from(format!(
-                    "embedding · model={} · {}",
-                    embedding.model_name.clone().unwrap_or_default(),
-                    embedding.message
-                )),
+            diagnostics = diagnostics.child(diagnostic_card(
+                "embedding",
+                answer.health.embedding.reachable,
+                vec![
+                    (
+                        "model".to_string(),
+                        embedding.model_name.clone().unwrap_or_default(),
+                    ),
+                    ("detail".to_string(), embedding.message.clone()),
+                ],
                 cx,
             ));
         }
         if let Some(bm25) = &answer.bm25 {
-            diagnostics = diagnostics.child(hint(
-                SharedString::from(format!(
-                    "bm25 · enabled={} · connected={}",
-                    bm25.enabled, bm25.connected
-                )),
+            diagnostics = diagnostics.child(diagnostic_card(
+                "bm25",
+                answer.health.bm25.reachable,
+                vec![
+                    ("enabled".to_string(), bm25.enabled.to_string()),
+                    ("connected".to_string(), bm25.connected.to_string()),
+                ],
                 cx,
             ));
         }
         if let Some(admission) = &answer.admission {
-            diagnostics = diagnostics.child(hint(
-                SharedString::from(format!(
-                    "admission · {} admitted · {} rejected (auth {})",
-                    admission.global.admitted,
-                    admission.global.auth_rejections
-                        + admission.global.scope_rejections
-                        + admission.global.rate_rejections
-                        + admission.global.body_rejections
-                        + admission.global.quota_rejections,
-                    admission.global.auth_rejections
-                )),
+            let rejected = admission.global.auth_rejections
+                + admission.global.scope_rejections
+                + admission.global.rate_rejections
+                + admission.global.body_rejections
+                + admission.global.quota_rejections;
+            diagnostics = diagnostics.child(diagnostic_card(
+                "admission",
+                true,
+                vec![
+                    (
+                        "admitted".to_string(),
+                        admission.global.admitted.to_string(),
+                    ),
+                    ("rejected".to_string(), rejected.to_string()),
+                    (
+                        "auth rejections".to_string(),
+                        admission.global.auth_rejections.to_string(),
+                    ),
+                ],
                 cx,
             ));
         }
 
         block.child(diagnostics).into_any_element()
     }
+}
+
+/// Structured diagnostic block with a status dot, name and key metrics.
+///
+/// Abnormal probes take the danger border and dot so a degraded backend stands
+/// out without parsing a flat hint line.
+fn diagnostic_card(
+    name: &'static str,
+    healthy: bool,
+    metrics: Vec<(String, String)>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let indicator = if healthy { theme.success } else { theme.danger };
+    let mut card = v_flex()
+        .gap_1()
+        .p_2()
+        .rounded(px(crate::metrics::CARD_RADIUS))
+        .border_1()
+        .border_color(if healthy { theme.border } else { theme.danger })
+        .bg(theme.secondary)
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(indicator))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.foreground)
+                        .child(SharedString::from(name)),
+                ),
+        );
+    for (label, value) in metrics {
+        card = card.child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(format!("{label}: {value}"))),
+        );
+    }
+    card
 }
 
 impl Render for HealthView {
@@ -195,8 +260,19 @@ impl Render for HealthView {
 
         let body = match &self.answer {
             Load::Idle => hint(t("health.idle", locale), cx).into_any_element(),
-            Load::Loading => loading_row(t("health.loading", locale), cx).into_any_element(),
-            Load::Failed(failure) => failure_block(failure, locale, cx).into_any_element(),
+            Load::Loading => skeleton_rows(3, cx).into_any_element(),
+            Load::Failed(failure) => {
+                let weak = cx.weak_entity();
+                failure_block_with_retry(
+                    failure,
+                    locale,
+                    Some(move |_: &mut Window, cx: &mut App| {
+                        weak.update(cx, |this, cx| this.load(cx)).ok();
+                    }),
+                    cx,
+                )
+                .into_any_element()
+            }
             Load::Ready(answer) => self.render_answer(answer, cx),
         };
 

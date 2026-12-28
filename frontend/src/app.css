@@ -1449,14 +1449,25 @@ kbd {
 	--warning-bg: #3d2a14;
 	--danger-bg: #3d1d1b;
 	--accent-bg: #3a1a14;
+	--node-type-bg: #2e1065;
+	--node-type-border: #a78bfa;
+	--node-callable-bg: #1e3a8a;
+	--node-callable-border: #60a5fa;
+	--node-contract-bg: #123c34;
+	--node-contract-border: #4cc08a;
+	--node-value-bg: #3d2a14;
+	--node-value-border: #f0a44a;
+	--node-container-bg: #1e293b;
+	--node-container-border: #94a3b8;
 }
 
 /* Sidebar follows the theme. These rules live in the global stylesheet
    (component styles cannot hold hex values, and Svelte discards html-rooted
    selectors as unused). The html ancestor plus the .sidebar scope lift
    specificity above the scoped sidebar rules regardless of load order, so
-   light text can never leak into the light sidebar. The chrome remap stays
-   web-only; tokens.json keeps the desktop dark-chrome contract untouched. */
+   light text can never leak into the light sidebar. These chrome values match
+   desktop.lightPalette in design/tokens.json so both clients share one
+   light-chrome contract; the dark chrome values stay in desktop.darkPalette. */
 [data-theme='light'] {
 	--chrome-bg: #ffffff;
 	--chrome-fg: #171717;

@@ -10,11 +10,10 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
-    v_flex,
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window,
+    Styled as _, Window, px,
 };
 
 use crate::components::{hint, page_body, panel_header, stack, stat_line, surface};
@@ -89,13 +88,24 @@ impl HomeView {
             crate::state::ConnectionStatus::Connecting => t("home.connecting", locale).to_string(),
             crate::state::ConnectionStatus::Disconnected => t("home.down", locale).to_string(),
         };
-        surface(cx)
-            .child(stat_line(
-                t("home.projects", locale),
-                project_count.to_string(),
-                cx,
-            ))
-            .child(stat_line(t("home.server", locale), status, cx))
+        let active = state
+            .active_project()
+            .map(|project| project.label().to_string())
+            .unwrap_or_else(|| "\u{2014}".to_string());
+        let kpis = [
+            (t("home.projects", locale), project_count.to_string()),
+            (t("home.server", locale), status),
+            (t("home.activeProject", locale), active),
+            (
+                t("home.recentQueries", locale),
+                self.history.len().to_string(),
+            ),
+        ];
+        let mut row = h_flex().gap_2().w_full().flex_wrap();
+        for (label, value) in kpis {
+            row = row.child(surface(cx).w(px(240.)).child(stat_line(label, value, cx)));
+        }
+        row
     }
 
     fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -135,15 +145,20 @@ impl HomeView {
 
     fn render_shortcuts(&self, cx: &Context<Self>) -> impl IntoElement {
         let locale = locale(cx);
-        let mut grid = v_flex().gap_2().w_full();
+        let mut grid = h_flex().gap_2().w_full().flex_wrap();
         for kind in SHORTCUTS {
             grid = grid.child(
-                Button::new(format!("home-shortcut-{}", kind.panel_name()))
-                    .ghost()
-                    .label(kind.label(locale))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate(Target::Panel { kind }, cx);
-                    })),
+                surface(cx)
+                    .w(px(240.))
+                    .child(
+                        Button::new(format!("home-shortcut-{}", kind.panel_name()))
+                            .ghost()
+                            .label(kind.label(locale))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.navigate(Target::Panel { kind }, cx);
+                            })),
+                    )
+                    .child(hint(kind.panel_name(), cx)),
             );
         }
         surface(cx)

@@ -523,7 +523,11 @@ impl GraphView {
                     this.canvas
                         .update(cx, |canvas, cx| canvas.set_layout(kind, cx));
                     if had_pins && !pins_survive_layout(kind) {
-                        toast::push(t("graph.canvas.pinnedCleared", locale), false, cx);
+                        toast::push_tone(
+                            t("graph.canvas.pinnedCleared", locale),
+                            crate::components::toast::ToastTone::Info,
+                            cx,
+                        );
                     }
                 }));
             button = if active {

@@ -323,7 +323,11 @@ impl GraphView {
             compograph_render::ExportScope::FullGraph
         };
         let Some(bytes) = self.canvas.read(cx).export_png(scope) else {
-            toast::push(t("graph.canvas.exportEmpty", locale(cx)), false, cx);
+            toast::push_tone(
+                t("graph.canvas.exportEmpty", locale(cx)),
+                crate::components::toast::ToastTone::Warning,
+                cx,
+            );
             return;
         };
         let name = format!("cce-graph-{}.png", time::file_stamp(time::unix_seconds()));

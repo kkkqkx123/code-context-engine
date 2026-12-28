@@ -22,10 +22,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
 };
 
+use crate::app::ToggleCommandPalette;
 use crate::dock_layout::{self, LAYOUT_VERSION};
 use crate::i18n::{locale, set_locale, t};
 use crate::metrics::{SIDEBAR_MAX_W, SIDEBAR_MIN_W, clamp_sidebar_width};
@@ -315,6 +316,21 @@ impl MainWindow {
             )
     }
 
+    /// Toggle the command palette from the status bar or the global shortcut.
+    fn toggle_command_palette(
+        &mut self,
+        _: &ToggleCommandPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = !self.palette_open;
+        if self.palette_open {
+            self.palette
+                .update(cx, |palette, cx| palette.focus(window, cx));
+        }
+        cx.notify();
+    }
+
     /// Command palette over the workspace.
     ///
     /// Entries are derived from `PanelKind::ALL`, so adding a panel to the
@@ -449,14 +465,13 @@ impl MainWindow {
                         Button::new("status-commands")
                             .ghost()
                             .small()
-                            .label(t("command.open", locale))
+                            .label(format!(
+                                "{}  {}",
+                                t("command.open", locale),
+                                t("command.shortcutHint", locale)
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.palette_open = !this.palette_open;
-                                if this.palette_open {
-                                    this.palette
-                                        .update(cx, |palette, cx| palette.focus(window, cx));
-                                }
-                                cx.notify();
+                                this.toggle_command_palette(&ToggleCommandPalette, window, cx);
                             })),
                     )
                     .child(
@@ -522,6 +537,7 @@ impl Render for MainWindow {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .on_action(cx.listener(Self::toggle_command_palette))
             .child(
                 h_resizable("cce-main-layout")
                     .with_state(&self.resize_state)

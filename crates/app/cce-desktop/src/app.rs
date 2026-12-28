@@ -22,7 +22,8 @@ pub mod actions {
             ThemeLight,
             ThemeDark,
             ThemeSystem,
-            ToggleLocale
+            ToggleLocale,
+            ToggleCommandPalette
         ]
     );
 }
@@ -85,6 +86,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-d", ThemeDark, None),
         KeyBinding::new("secondary-shift-s", ThemeSystem, None),
         KeyBinding::new("secondary-l", ToggleLocale, None),
+        KeyBinding::new("secondary-k", ToggleCommandPalette, None),
     ]);
     cx.on_action(|_: &ThemeLight, cx| {
         crate::settings::update(cx, |settings| {
@@ -119,15 +121,26 @@ fn apply_saved_theme(cx: &mut App) {
     crate::theme::set_mode(mode, None, cx);
 }
 
-/// Map the persisted preference onto a concrete theme mode. `System` resolves
-/// to light to match the web studio default; `Light` and `Dark` pin their
-/// appearance explicitly. Both appearances read from the shared token
-/// catalogue, so no palette is hard-coded here.
-pub fn to_theme_mode(mode: crate::settings::ThemeModeSetting, _cx: &App) -> ThemeMode {
+/// Map the persisted preference onto a concrete theme mode. `System` follows
+/// the platform appearance of the active window and falls back to light before
+/// a window exists; `Light` and `Dark` pin their appearance explicitly. Both
+/// appearances read from the shared token catalogue, so no palette is
+/// hard-coded here.
+pub fn to_theme_mode(
+    mode: crate::settings::ThemeModeSetting,
+    window: Option<&gpui_kit::Window>,
+    cx: &mut App,
+) -> ThemeMode {
     match mode {
-        crate::settings::ThemeModeSetting::System | crate::settings::ThemeModeSetting::Light => {
-            ThemeMode::Light
-        }
+        crate::settings::ThemeModeSetting::System => window
+            .map(|window| ThemeMode::from(window.appearance()))
+            .or_else(|| {
+                cx.active_window()
+                    .and_then(|handle| handle.update(cx, |_, window, _| window.appearance()).ok())
+                    .map(ThemeMode::from)
+            })
+            .unwrap_or(ThemeMode::Light),
+        crate::settings::ThemeModeSetting::Light => ThemeMode::Light,
         crate::settings::ThemeModeSetting::Dark => ThemeMode::Dark,
     }
 }
@@ -162,6 +175,15 @@ pub(crate) fn open_main_window(cx: &mut App) {
     };
 
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
+        window
+            .observe_window_appearance(|window, cx| {
+                if settings::global(cx).theme_mode == settings::ThemeModeSetting::System {
+                    crate::theme::set_mode(settings::ThemeModeSetting::System, Some(window), cx);
+                }
+            })
+            .detach();
+        let mode = settings::global(cx).theme_mode;
+        crate::theme::set_mode(mode, Some(window), cx);
         cx.new(|cx| Shell::new(window, cx))
     })
     .expect("failed to open main window");

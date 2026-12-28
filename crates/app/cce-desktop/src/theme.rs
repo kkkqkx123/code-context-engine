@@ -2,10 +2,10 @@
 //!
 //! The web studio is the visual reference: black call-to-action buttons, an
 //! orange-red brand accent reserved for emphasis, selection and focus, grey
-//! raised surfaces on white cards, and a dark chrome rail. Colours come from
-//! `design/tokens.json`, the same catalogue the web stylesheet is checked
-//! against; `apply` rewrites the semantic colour tokens once per theme switch
-//! so every gpui-kit component inherits the same palette.
+//! raised surfaces on white cards, and a chrome rail that follows the active
+//! theme. Colours come from `design/tokens.json`, the same catalogue the web
+//! stylesheet is checked against; `apply` rewrites the semantic colour tokens
+//! once per theme switch so every gpui-kit component inherits the same palette.
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, SharedString, Window};
@@ -51,18 +51,17 @@ struct Palette {
 }
 
 impl Palette {
-    /// Resolve every semantic colour from the shared catalogue. In dark mode
-    /// a token is read from the desktop dark palette first and falls back to
-    /// the light value, so a partially populated dark palette can never blank
-    /// a surface.
+    /// Resolve every semantic colour from the shared catalogue. Each appearance
+    /// reads its desktop override first and falls back to the shared `:root`
+    /// value, so a partially populated override can never blank a surface.
     fn load(dark: bool) -> Option<Self> {
         let color = |section: Section, name: &str| {
-            if dark {
+            let override_color = if dark {
                 design_tokens::desktop_dark_color(name)
-                    .or_else(|| design_tokens::color(section, name))
             } else {
-                design_tokens::color(section, name)
-            }
+                design_tokens::desktop_light_color(name)
+            };
+            override_color.or_else(|| design_tokens::color(section, name))
         };
         Some(Self {
             background: color(Section::Ops, "--ops-surface")?,
@@ -110,12 +109,13 @@ impl Palette {
 /// callers must go through this single entry point instead of pairing the two
 /// calls themselves.
 pub fn set_mode(mode: ThemeModeSetting, window: Option<&mut Window>, cx: &mut App) {
-    Theme::change(to_theme_mode(mode, cx), window, cx);
+    let appearance = to_theme_mode(mode, window.as_deref(), cx);
+    Theme::change(appearance, window, cx);
     apply(cx);
 }
 
-fn to_theme_mode(mode: ThemeModeSetting, cx: &App) -> ThemeMode {
-    crate::app::to_theme_mode(mode, cx)
+fn to_theme_mode(mode: ThemeModeSetting, window: Option<&Window>, cx: &mut App) -> ThemeMode {
+    crate::app::to_theme_mode(mode, window, cx)
 }
 
 /// Apply the brand palette to the active theme. Tokens that fail to resolve
@@ -239,7 +239,13 @@ pub fn apply(cx: &mut App) {
         theme.colors.sidebar_foreground = palette.chrome_fg;
         theme.colors.sidebar_accent = palette.chrome_raised;
         theme.colors.sidebar_accent_foreground = palette.chrome_fg;
-        theme.colors.sidebar_border = palette.chrome_line;
+        // The light sidebar uses the strong black edge of the web studio so it
+        // separates from the white content surface; dark keeps the subtle line.
+        theme.colors.sidebar_border = if dark {
+            palette.chrome_line
+        } else {
+            palette.cta
+        };
         theme.colors.sidebar_primary = palette.accent;
         theme.colors.sidebar_primary_foreground = white;
 
@@ -302,5 +308,44 @@ mod tests {
         assert_ne!(light.background, dark.background);
         assert_ne!(light.text, dark.text);
         assert_ne!(light.cta_active, dark.cta_active);
+    }
+
+    #[test]
+    fn light_chrome_follows_the_web_studio() {
+        let light = Palette::load(false).expect("light palette loads");
+        assert_eq!(
+            light.chrome_bg,
+            design_tokens::color(Section::Ops, "--ops-surface").expect("surface token resolves")
+        );
+        assert_eq!(
+            light.chrome_fg,
+            design_tokens::color(Section::Gray, "--gray-900").expect("ink token resolves")
+        );
+        assert_eq!(
+            light.chrome_line,
+            design_tokens::color(Section::Gray, "--gray-300").expect("line token resolves")
+        );
+    }
+
+    #[test]
+    fn dark_palette_resolves_all_node_domains() {
+        let dark = Palette::load(true).expect("dark palette loads");
+        for name in [
+            "--node-contract-border",
+            "--node-contract-bg",
+            "--node-value-border",
+            "--node-value-bg",
+            "--node-container-border",
+            "--node-container-bg",
+        ] {
+            assert!(
+                design_tokens::desktop_dark_color(name).is_some(),
+                "dark palette is missing {name}"
+            );
+        }
+        assert_ne!(
+            dark.node_type,
+            Palette::load(false).expect("light palette loads").node_type
+        );
     }
 }
