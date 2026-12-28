@@ -35,9 +35,7 @@ export const session = {
 };
 
 export function findProject(projectId: number): Project | undefined {
-	return session.projects.find(
-		(project) => project.project_id === projectId,
-	);
+	return session.projects.find((project) => project.project_id === projectId);
 }
 
 export function projectProfile(projectId: number): Record<string, unknown> {

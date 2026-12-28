@@ -74,9 +74,9 @@
 	{:else if failed}
 		<div class="lazy-fallback">
 			<InlineError message={errorMessage ?? t('common.panelLoadFailed')} />
-			<Button variant="secondary" size="xs" onclick={load}
-				>{t('common.retry')}</Button
-			>
+			<Button variant="secondary" size="xs" onclick={load}>
+				{t('common.retry')}
+			</Button>
 		</div>
 	{:else}
 		<div class="lazy-sentinel" bind:this={sentinel}></div>

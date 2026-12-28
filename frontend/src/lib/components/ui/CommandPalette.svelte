@@ -134,7 +134,9 @@
 					</li>
 				{/each}
 				{#if candidates.length === 0}
-					<li class="palette-empty" role="presentation">{t('command.noResults')}</li>
+					<li class="palette-empty" role="presentation">
+						{t('command.noResults')}
+					</li>
 				{/if}
 			</ul>
 		</div>

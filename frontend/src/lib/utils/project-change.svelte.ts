@@ -8,6 +8,8 @@
  */
 import { onProjectChange } from '$lib/stores/project.svelte';
 
-export function projectChangeEffect(handler: (projectId: number) => void): void {
+export function projectChangeEffect(
+	handler: (projectId: number) => void,
+): void {
 	$effect(() => onProjectChange(handler));
 }

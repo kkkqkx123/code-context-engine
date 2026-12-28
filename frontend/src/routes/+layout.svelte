@@ -166,8 +166,10 @@
 					e.preventDefault();
 					goto(resolve('/'));
 					closeMobile();
-				}}>CCE<span>Console</span></a
+				}}
 			>
+				CCE<span>Console</span>
+			</a>
 			<button
 				type="button"
 				class="collapse-btn"
@@ -184,9 +186,9 @@
 				state={serverOk ? 'ok' : 'bad'}
 				title={serverOk ? t('layout.serverOnline') : t('layout.serverOffline')}
 			/>
-			<span class="status-text mono-label"
-				>{serverOk ? t('layout.serverOnline') : t('layout.serverOffline')}</span
-			>
+			<span class="status-text mono-label">
+				{serverOk ? t('layout.serverOnline') : t('layout.serverOffline')}
+			</span>
 		</div>
 		<ProjectSelector />
 
@@ -222,9 +224,10 @@
 		<div class="sidebar-footer">
 			<span class="version">v0.1.0</span>
 			{#if !networkStore.isOnline}
-				<span class="offline"
-					><Icon name="warning" /> {t('layout.offline')}</span
-				>
+				<span class="offline">
+					<Icon name="warning" />
+					{t('layout.offline')}
+				</span>
 			{/if}
 		</div>
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

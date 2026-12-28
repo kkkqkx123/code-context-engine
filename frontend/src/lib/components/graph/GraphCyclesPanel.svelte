@@ -113,9 +113,9 @@
 					<li class="cycle-item">
 						<div class="cycle-head">
 							<span class="community-index">#{index}</span>
-							<span class="community-size"
-								>{t('graph.members', { count: cycle.members.length })}</span
-							>
+							<span class="community-size">
+								{t('graph.members', { count: cycle.members.length })}
+							</span>
 							{#if cyclesLevel === 'entity'}
 								<Button
 									variant="ghost"

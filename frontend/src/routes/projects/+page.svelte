@@ -144,10 +144,7 @@
 			};
 
 			if (editingProject) {
-				await projectApi.updateProject(
-					String(editingProject.project_id),
-					data,
-				);
+				await projectApi.updateProject(String(editingProject.project_id), data);
 			} else {
 				await projectApi.createProject(data);
 			}
@@ -252,199 +249,196 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('project.title')} subtitle={t('project.subtitle')} />
+	<PageHeader title={t('project.title')} subtitle={t('project.subtitle')} />
 
-		{#if projectStore.error}
-			<ErrorBanner
-				message={projectStore.error.message}
-				code={projectStore.error.code}
-				hint={projectStore.error.hint}
-				onRetry={projectStore.error.retryable
-					? () => void projectStore.loadProjects()
-					: undefined}
-			/>
-		{/if}
+	{#if projectStore.error}
+		<ErrorBanner
+			message={projectStore.error.message}
+			code={projectStore.error.code}
+			hint={projectStore.error.hint}
+			onRetry={projectStore.error.retryable
+				? () => void projectStore.loadProjects()
+				: undefined}
+		/>
+	{/if}
 
-		{#if pageError}
-			<ErrorBanner
-				message={pageError.message}
-				code={pageError.code}
-				hint={pageError.hint}
-			/>
-		{/if}
+	{#if pageError}
+		<ErrorBanner
+			message={pageError.message}
+			code={pageError.code}
+			hint={pageError.hint}
+		/>
+	{/if}
 
-		<div class="workbench">
-			<div class="list-column">
-				<Card
-					title={t('project.listTitle')}
-					subtitle={t('project.count', { count: projectStore.projects.length })}
-				>
-					{#if showForm}
-						<form
-							onsubmit={(e) => {
-								e.preventDefault();
-								handleSubmit();
-							}}
-						>
-							<div class="project-form-grid">
-								<Input
-									label={t('project.nameLabel')}
-									type="text"
-									bind:value={formName}
-									required={true}
-									placeholder="my-project"
-									error={fieldErrorFor(formError, 'name')}
-								/>
-								<Input
-									label={t('project.pathLabel')}
-									type="text"
-									bind:value={formPath}
-									required={true}
-									placeholder="/path/to/project"
-									error={fieldErrorFor(formError, 'root_path', 'path')}
-								/>
-								<Input
-									label={t('project.extsLabel')}
-									type="text"
-									bind:value={formExtensions}
-									placeholder="rs, ts, js, py"
-									error={fieldErrorFor(formError, 'extensions')}
-								/>
-								<Input
-									label={t('project.excludeDirsLabel')}
-									type="text"
-									bind:value={formExcludeDirs}
-									placeholder="node_modules, target, .git"
-									error={fieldErrorFor(formError, 'exclude_dirs')}
-								/>
-								<Input
-									label={t('project.ignoreLabel')}
-									type="text"
-									bind:value={formIgnorePatterns}
-									placeholder="*.log, *.tmp"
-									error={fieldErrorFor(formError, 'ignore_patterns')}
-								/>
-								<FieldCheck
-									label={t('project.gitignore')}
-									bind:checked={formRespectGitignore}
-								/>
-							</div>
-
-							{#if formError && !formErrorMapped}
-								<InlineError
-									message={formError.message}
-									code={formError.code}
-									hint={formError.hint}
-								/>
-							{/if}
-
-							<div class="tool-actions">
-								<Button type="submit" disabled={loading}>
-									{editingProject
-										? t('project.update')
-										: t('project.createBtn')}
-								</Button>
-								<Button
-									variant="secondary"
-									onclick={resetForm}
-									disabled={loading}
-								>
-									{t('common.cancel')}
-								</Button>
-							</div>
-						</form>
-					{:else}
-						<div class="header-actions">
-							<Button onclick={openCreateForm}>{t('project.newProject')}</Button
-							>
-						</div>
-
-						{#if projectStore.projects.length === 0 && !projectStore.error}
-							<EmptyState padded message={t('project.noProjects')} />
-						{:else}
-							<div class="scroll-list">
-								{#each projectStore.projects as project (project.project_id)}
-									<button
-										type="button"
-										class="selectable-row"
-										class:selected={currentProject?.project_id === project.project_id}
-										aria-pressed={currentProject?.project_id === project.project_id}
-										onclick={() => selectProject(project)}
-									>
-										<div class="project-info">
-											<strong>{project.name}</strong>
-											<span class="project-path">{project.root_path}</span>
-										</div>
-										{#if project.last_indexed}
-											<span class="project-indexed">{project.last_indexed}</span
-											>
-										{/if}
-									</button>
-								{/each}
-							</div>
-						{/if}
-					{/if}
-				</Card>
-
-				{#if currentProject && !showForm}
-					<Card title={currentProject.name} subtitle={t('project.lifecycle')}>
-						<DescriptionList items={detailItems} label={t('project.details')} />
-
-						<div class="tool-form-row">
-							<Button
-								variant="secondary"
-								onclick={() => handleReload(currentProject!)}
-								disabled={loading}
-							>
-								{t('project.reload')}
-							</Button>
-							<Button
-								variant="secondary"
-								onclick={() => openEditForm(currentProject!)}
-								disabled={loading}
-							>
-								{t('project.edit')}
-							</Button>
-							<Button
-								variant="danger"
-								onclick={() => askDelete(currentProject!)}
-								disabled={loading}
-							>
-								{t('project.delete')}
-							</Button>
-						</div>
-					</Card>
-				{/if}
-			</div>
-
-			<div class="index-column">
-				{#if currentProject}
-					<LazyPanel
-						loader={() => import('$lib/components/index/IndexControl.svelte')}
-						loadingMessage={t('project.loadingIndex')}
-					/>
-					<LazyPanel
-						loader={() => import('$lib/components/index/FileParser.svelte')}
-						loadingMessage={t('project.loadingParser')}
-					/>
-					<LazyPanel
-						loader={() =>
-							import('$lib/components/index/IndexMaintenance.svelte')}
-						loadingMessage={t('project.loadingMaintenance')}
-					/>
-				{:else}
-					<Card
-						title={t('project.selectTitle')}
-						subtitle={t('project.selectSubtitle')}
-						density="compact"
+	<div class="workbench">
+		<div class="list-column">
+			<Card
+				title={t('project.listTitle')}
+				subtitle={t('project.count', { count: projectStore.projects.length })}
+			>
+				{#if showForm}
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSubmit();
+						}}
 					>
-						<p class="empty-hint">
-							{t('project.selectHint')}
-						</p>
-					</Card>
+						<div class="project-form-grid">
+							<Input
+								label={t('project.nameLabel')}
+								type="text"
+								bind:value={formName}
+								required={true}
+								placeholder="my-project"
+								error={fieldErrorFor(formError, 'name')}
+							/>
+							<Input
+								label={t('project.pathLabel')}
+								type="text"
+								bind:value={formPath}
+								required={true}
+								placeholder="/path/to/project"
+								error={fieldErrorFor(formError, 'root_path', 'path')}
+							/>
+							<Input
+								label={t('project.extsLabel')}
+								type="text"
+								bind:value={formExtensions}
+								placeholder="rs, ts, js, py"
+								error={fieldErrorFor(formError, 'extensions')}
+							/>
+							<Input
+								label={t('project.excludeDirsLabel')}
+								type="text"
+								bind:value={formExcludeDirs}
+								placeholder="node_modules, target, .git"
+								error={fieldErrorFor(formError, 'exclude_dirs')}
+							/>
+							<Input
+								label={t('project.ignoreLabel')}
+								type="text"
+								bind:value={formIgnorePatterns}
+								placeholder="*.log, *.tmp"
+								error={fieldErrorFor(formError, 'ignore_patterns')}
+							/>
+							<FieldCheck
+								label={t('project.gitignore')}
+								bind:checked={formRespectGitignore}
+							/>
+						</div>
+
+						{#if formError && !formErrorMapped}
+							<InlineError
+								message={formError.message}
+								code={formError.code}
+								hint={formError.hint}
+							/>
+						{/if}
+
+						<div class="tool-actions">
+							<Button type="submit" disabled={loading}>
+								{editingProject ? t('project.update') : t('project.createBtn')}
+							</Button>
+							<Button
+								variant="secondary"
+								onclick={resetForm}
+								disabled={loading}
+							>
+								{t('common.cancel')}
+							</Button>
+						</div>
+					</form>
+				{:else}
+					<div class="header-actions">
+						<Button onclick={openCreateForm}>{t('project.newProject')}</Button>
+					</div>
+
+					{#if projectStore.projects.length === 0 && !projectStore.error}
+						<EmptyState padded message={t('project.noProjects')} />
+					{:else}
+						<div class="scroll-list">
+							{#each projectStore.projects as project (project.project_id)}
+								<button
+									type="button"
+									class="selectable-row"
+									class:selected={currentProject?.project_id ===
+										project.project_id}
+									aria-pressed={currentProject?.project_id ===
+										project.project_id}
+									onclick={() => selectProject(project)}
+								>
+									<div class="project-info">
+										<strong>{project.name}</strong>
+										<span class="project-path">{project.root_path}</span>
+									</div>
+									{#if project.last_indexed}
+										<span class="project-indexed">{project.last_indexed}</span>
+									{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
 				{/if}
-			</div>
+			</Card>
+
+			{#if currentProject && !showForm}
+				<Card title={currentProject.name} subtitle={t('project.lifecycle')}>
+					<DescriptionList items={detailItems} label={t('project.details')} />
+
+					<div class="tool-form-row">
+						<Button
+							variant="secondary"
+							onclick={() => handleReload(currentProject!)}
+							disabled={loading}
+						>
+							{t('project.reload')}
+						</Button>
+						<Button
+							variant="secondary"
+							onclick={() => openEditForm(currentProject!)}
+							disabled={loading}
+						>
+							{t('project.edit')}
+						</Button>
+						<Button
+							variant="danger"
+							onclick={() => askDelete(currentProject!)}
+							disabled={loading}
+						>
+							{t('project.delete')}
+						</Button>
+					</div>
+				</Card>
+			{/if}
 		</div>
+
+		<div class="index-column">
+			{#if currentProject}
+				<LazyPanel
+					loader={() => import('$lib/components/index/IndexControl.svelte')}
+					loadingMessage={t('project.loadingIndex')}
+				/>
+				<LazyPanel
+					loader={() => import('$lib/components/index/FileParser.svelte')}
+					loadingMessage={t('project.loadingParser')}
+				/>
+				<LazyPanel
+					loader={() => import('$lib/components/index/IndexMaintenance.svelte')}
+					loadingMessage={t('project.loadingMaintenance')}
+				/>
+			{:else}
+				<Card
+					title={t('project.selectTitle')}
+					subtitle={t('project.selectSubtitle')}
+					density="compact"
+				>
+					<p class="empty-hint">
+						{t('project.selectHint')}
+					</p>
+				</Card>
+			{/if}
+		</div>
+	</div>
 </PageShell>
 
 {#if deleteTarget}

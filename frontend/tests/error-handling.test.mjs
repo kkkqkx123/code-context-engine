@@ -115,6 +115,11 @@ test('transport layer no longer depends on the auth store and injects 401 handli
 	assert.match(hooks, /authStore\.clearRejectedToken\(\)/);
 });
 
+test('preview client preserves the real openapi client type surface', () => {
+	const preview = read('src/lib/api/client.preview.ts');
+	assert.match(preview, /as unknown as typeof realClient/);
+});
+
 test('status 0 is excluded from status-based retry classification', () => {
 	const source = read('src/lib/utils/error-codes.ts');
 	// The status retry check must not treat status 0 as retryable on its own.

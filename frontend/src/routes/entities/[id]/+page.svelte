@@ -61,7 +61,10 @@
 			excludeTests: state.excludeTests || undefined,
 			directoryPrefix: state.directoryPrefix.trim() || undefined,
 			domains: state.domains.trim()
-				? state.domains.split(',').map((s) => s.trim()).filter(Boolean)
+				? state.domains
+						.split(',')
+						.map((s) => s.trim())
+						.filter(Boolean)
 				: undefined,
 			includeExternal:
 				state.includeExternal === 'default'
@@ -154,267 +157,10 @@
 </svelte:head>
 
 <PageShell>
-		{#if entityStore.isLoading && !entityStore.currentEntity}
-			<LoadingState message={t('entities.loading')} />
-		{:else if entityStore.currentEntity}
-			{#if entityStore.error}
-				<ErrorBanner
-					message={entityStore.error.message}
-					code={entityStore.error.code}
-					hint={entityStore.error.hint}
-					onRetry={entityStore.error.retryable
-						? () => void loadEntity()
-						: undefined}
-				/>
-				{#if entityStore.error.candidates.length > 0}
-					<SymbolCandidatePanel
-						candidates={entityStore.error.candidates}
-						onPick={(candidate) =>
-							goto(resolve(`/entities/${candidate.stable_id}`))}
-					/>
-				{/if}
-			{/if}
-			<PageHeader
-				title={t('entities.title')}
-				subtitle={t('entities.subtitle', {
-					name: entityStore.currentEntity.name,
-				})}
-			/>
-
-			<!-- Relation traversal filter: every control maps onto RelationFilter -->
-			<div class="relation-filter" aria-label={t('entities.relationFilter')}>
-				<label class="graph-inline-field">
-					<span class="graph-inline-label">{t('entities.maxDepth')}</span>
-					<input
-						class="text-input text-input--narrow"
-						type="number"
-						min="1"
-						max="50"
-						value={filterMaxDepth ?? ''}
-						oninput={(e) => {
-							const n = Number((e.target as HTMLInputElement).value);
-							filterMaxDepth = Number.isInteger(n) && n > 0 ? n : null;
-						}}
-						aria-label={t('entities.maxDepthLabel')}
-					/>
-				</label>
-				<label class="graph-inline-field">
-					<span class="graph-inline-label">{t('entities.limit')}</span>
-					<input
-						class="text-input text-input--narrow"
-						type="number"
-						min="1"
-						max="1000"
-						value={filterLimit ?? ''}
-						oninput={(e) => {
-							const n = Number((e.target as HTMLInputElement).value);
-							filterLimit = Number.isInteger(n) && n > 0 ? n : null;
-						}}
-						aria-label={t('entities.limitLabel')}
-					/>
-				</label>
-				<label class="graph-inline-field">
-					<span class="graph-inline-label">{t('entities.directoryPrefix')}</span
-					>
-					<input
-						class="text-input text-input--inline"
-						type="text"
-						bind:value={filterDirectoryPrefix}
-						placeholder={t('entities.directoryPlaceholder')}
-						aria-label={t('entities.directoryPrefix')}
-					/>
-				</label>
-				<label class="graph-inline-field">
-					<span class="graph-inline-label">{t('entities.domains')}</span>
-					<input
-						class="text-input text-input--inline"
-						type="text"
-						bind:value={filterDomains}
-						placeholder={t('entities.domainsPlaceholder')}
-						aria-label={t('entities.domainsLabel')}
-					/>
-				</label>
-				<Toggle
-					checked={filterExcludeTests}
-					label={t('entities.excludeTests')}
-					onchange={(e) => (filterExcludeTests = e.checked)}
-				/>
-				<label class="graph-inline-field">
-					<span class="graph-inline-label">{t('entities.external')}</span>
-					<select
-						class="text-input text-input--narrow"
-						bind:value={filterIncludeExternal}
-						aria-label={t('entities.externalLabel')}
-					>
-						<option value="default">{t('entities.default')}</option>
-						<option value="on">{t('entities.include')}</option>
-						<option value="off">{t('entities.exclude')}</option>
-					</select>
-				</label>
-				<Button variant="primary" size="xs" onclick={applyFilters}>
-					{t('entities.apply')}
-				</Button>
-				{#if filterDirty}
-					<span class="apply-hint">
-						{t('entities.applyHint')}
-					</span>
-				{/if}
-			</div>
-
-			<Tabs
-				variant="segmented"
-				label={t('entities.viewsLabel')}
-				active={currentTab}
-				tabs={[
-					{ id: 'details', label: t('entities.details') },
-					{ id: 'call-graph', label: t('entities.callGraph') },
-					{ id: 'inheritance', label: t('entities.inheritance') },
-					{ id: 'call-chain', label: t('entities.callChain') },
-					{ id: 'call-path', label: t('entities.callPath') },
-				]}
-				onSelect={(id) => {
-					currentTab = id;
-					if (id === 'call-graph') loadCallChain('out');
-					if (id === 'call-chain') loadCallChain('out');
-				}}
-			/>
-
-			<!-- Tab Content -->
-			{#if currentTab === 'details'}
-				<LazyPanel
-					loader={() => import('$lib/components/entities/EntityDetail.svelte')}
-					componentProps={{
-						func: entityStore.currentEntity,
-						calls: entityStore.calls?.callees ?? [],
-						callers: entityStore.callers?.callers ?? [],
-						onNavigate: handleNavigate,
-					}}
-					loadingMessage={t('entities.loadingDetails')}
-				/>
-			{:else if currentTab === 'call-graph'}
-				<Card
-					title={t('entities.callGraph')}
-					subtitle={t('entities.graphSubtitle')}
-				>
-					<div class="graph-actions">
-						<Button
-							variant="secondary"
-							size="xs"
-							onclick={() => openInGraph(String(entityId))}
-						>
-							{t('entities.openInGraph')}
-						</Button>
-					</div>
-					<LazyPanel
-						loader={() => import('$lib/components/entities/CallGraph.svelte')}
-						componentProps={{
-							nodes: entityStore.callChain,
-							focusId: String(entityId),
-							onNavigate: handleNavigate,
-						}}
-						loadingMessage={t('entities.loadingGraph')}
-					/>
-				</Card>
-			{:else if currentTab === 'inheritance'}
-				<Card
-					title={t('entities.inheritance')}
-					subtitle={t('entities.inheritanceSubtitle')}
-				>
-					<LazyPanel
-						loader={() =>
-							import('$lib/components/entities/InheritanceTree.svelte')}
-						componentProps={{
-							inheritance: entityStore.inheritance,
-							implementations: entityStore.implementations,
-							focusId: String(entityId),
-							fallbackName: entityStore.currentEntity?.name ?? null,
-							onNavigate: handleNavigate,
-						}}
-						loadingMessage={t('entities.loadingTree')}
-					/>
-				</Card>
-			{:else if currentTab === 'call-chain'}
-				<Card
-					title={t('entities.callChain')}
-					subtitle={t('entities.chainSubtitle')}
-				>
-					{#if entityStore.callChainError}
-						<InlineError
-							message={entityStore.callChainError.message}
-							code={entityStore.callChainError.code}
-							hint={entityStore.callChainError.hint}
-						/>
-					{/if}
-					{#if entityStore.callChain.length > 0}
-						<CallChainList nodes={entityStore.callChain} />
-					{:else}
-						<p class="empty-hint">{t('entities.noChain')}</p>
-					{/if}
-				</Card>
-			{:else if currentTab === 'call-path'}
-				<Card
-					title={t('entities.twoPoint')}
-					subtitle={t('entities.twoPointSubtitle')}
-				>
-					<div class="path-form">
-						<input
-							class="text-input text-input--inline"
-							type="text"
-							placeholder={t('entities.fromPlaceholder')}
-							bind:value={pathFrom}
-							aria-label={t('entities.fromLabel')}
-						/>
-						<span class="path-arrow" aria-hidden="true"
-							><Icon name="arrow-right" /></span
-						>
-						<input
-							class="text-input text-input--inline"
-							type="text"
-							placeholder={t('entities.toPlaceholder')}
-							bind:value={pathTo}
-							aria-label={t('entities.toLabel')}
-						/>
-						<input
-							class="text-input text-input--narrow"
-							type="number"
-							min="1"
-							max="100"
-							bind:value={pathDepth}
-							aria-label={t('entities.depthLabel')}
-						/>
-						<Button
-							variant="primary"
-							size="xs"
-							onclick={runCallPath}
-							disabled={entityStore.callPathLoading}
-						>
-							{entityStore.callPathLoading
-								? t('entities.searching')
-								: t('entities.findPath')}
-						</Button>
-					</div>
-
-					{#if entityStore.callPathError}
-						<InlineError
-							message={entityStore.callPathError.message}
-							code={entityStore.callPathError.code}
-							hint={entityStore.callPathError.hint}
-						/>
-					{/if}
-
-					{#if entityStore.callPath.length > 0}
-						<CallChainList nodes={entityStore.callPath} />
-						<p class="path-meta mono-label">
-							{t('entities.hops', { count: entityStore.callPathLength })}
-						</p>
-					{:else if !entityStore.callPathFound && !entityStore.callPathLoading}
-						<p class="empty-hint">
-							{t('entities.noPath')}
-						</p>
-					{/if}
-				</Card>
-			{/if}
-		{:else if entityStore.error}
+	{#if entityStore.isLoading && !entityStore.currentEntity}
+		<LoadingState message={t('entities.loading')} />
+	{:else if entityStore.currentEntity}
+		{#if entityStore.error}
 			<ErrorBanner
 				message={entityStore.error.message}
 				code={entityStore.error.code}
@@ -430,13 +176,269 @@
 						goto(resolve(`/entities/${candidate.stable_id}`))}
 				/>
 			{/if}
-		{:else}
-			<EmptyState
-				message={t('entities.notFound')}
-				hint={t('entities.notFoundHint', { id: entityId })}
+		{/if}
+		<PageHeader
+			title={t('entities.title')}
+			subtitle={t('entities.subtitle', {
+				name: entityStore.currentEntity.name,
+			})}
+		/>
+
+		<!-- Relation traversal filter: every control maps onto RelationFilter -->
+		<div class="relation-filter" aria-label={t('entities.relationFilter')}>
+			<label class="graph-inline-field">
+				<span class="graph-inline-label">{t('entities.maxDepth')}</span>
+				<input
+					class="text-input text-input--narrow"
+					type="number"
+					min="1"
+					max="50"
+					value={filterMaxDepth ?? ''}
+					oninput={(e) => {
+						const n = Number((e.target as HTMLInputElement).value);
+						filterMaxDepth = Number.isInteger(n) && n > 0 ? n : null;
+					}}
+					aria-label={t('entities.maxDepthLabel')}
+				/>
+			</label>
+			<label class="graph-inline-field">
+				<span class="graph-inline-label">{t('entities.limit')}</span>
+				<input
+					class="text-input text-input--narrow"
+					type="number"
+					min="1"
+					max="1000"
+					value={filterLimit ?? ''}
+					oninput={(e) => {
+						const n = Number((e.target as HTMLInputElement).value);
+						filterLimit = Number.isInteger(n) && n > 0 ? n : null;
+					}}
+					aria-label={t('entities.limitLabel')}
+				/>
+			</label>
+			<label class="graph-inline-field">
+				<span class="graph-inline-label">{t('entities.directoryPrefix')}</span>
+				<input
+					class="text-input text-input--inline"
+					type="text"
+					bind:value={filterDirectoryPrefix}
+					placeholder={t('entities.directoryPlaceholder')}
+					aria-label={t('entities.directoryPrefix')}
+				/>
+			</label>
+			<label class="graph-inline-field">
+				<span class="graph-inline-label">{t('entities.domains')}</span>
+				<input
+					class="text-input text-input--inline"
+					type="text"
+					bind:value={filterDomains}
+					placeholder={t('entities.domainsPlaceholder')}
+					aria-label={t('entities.domainsLabel')}
+				/>
+			</label>
+			<Toggle
+				checked={filterExcludeTests}
+				label={t('entities.excludeTests')}
+				onchange={(e) => (filterExcludeTests = e.checked)}
+			/>
+			<label class="graph-inline-field">
+				<span class="graph-inline-label">{t('entities.external')}</span>
+				<select
+					class="text-input text-input--narrow"
+					bind:value={filterIncludeExternal}
+					aria-label={t('entities.externalLabel')}
+				>
+					<option value="default">{t('entities.default')}</option>
+					<option value="on">{t('entities.include')}</option>
+					<option value="off">{t('entities.exclude')}</option>
+				</select>
+			</label>
+			<Button variant="primary" size="xs" onclick={applyFilters}>
+				{t('entities.apply')}
+			</Button>
+			{#if filterDirty}
+				<span class="apply-hint">
+					{t('entities.applyHint')}
+				</span>
+			{/if}
+		</div>
+
+		<Tabs
+			variant="segmented"
+			label={t('entities.viewsLabel')}
+			active={currentTab}
+			tabs={[
+				{ id: 'details', label: t('entities.details') },
+				{ id: 'call-graph', label: t('entities.callGraph') },
+				{ id: 'inheritance', label: t('entities.inheritance') },
+				{ id: 'call-chain', label: t('entities.callChain') },
+				{ id: 'call-path', label: t('entities.callPath') },
+			]}
+			onSelect={(id) => {
+				currentTab = id;
+				if (id === 'call-graph') loadCallChain('out');
+				if (id === 'call-chain') loadCallChain('out');
+			}}
+		/>
+
+		<!-- Tab Content -->
+		{#if currentTab === 'details'}
+			<LazyPanel
+				loader={() => import('$lib/components/entities/EntityDetail.svelte')}
+				componentProps={{
+					func: entityStore.currentEntity,
+					calls: entityStore.calls?.callees ?? [],
+					callers: entityStore.callers?.callers ?? [],
+					onNavigate: handleNavigate,
+				}}
+				loadingMessage={t('entities.loadingDetails')}
+			/>
+		{:else if currentTab === 'call-graph'}
+			<Card
+				title={t('entities.callGraph')}
+				subtitle={t('entities.graphSubtitle')}
+			>
+				<div class="graph-actions">
+					<Button
+						variant="secondary"
+						size="xs"
+						onclick={() => openInGraph(String(entityId))}
+					>
+						{t('entities.openInGraph')}
+					</Button>
+				</div>
+				<LazyPanel
+					loader={() => import('$lib/components/entities/CallGraph.svelte')}
+					componentProps={{
+						nodes: entityStore.callChain,
+						focusId: String(entityId),
+						onNavigate: handleNavigate,
+					}}
+					loadingMessage={t('entities.loadingGraph')}
+				/>
+			</Card>
+		{:else if currentTab === 'inheritance'}
+			<Card
+				title={t('entities.inheritance')}
+				subtitle={t('entities.inheritanceSubtitle')}
+			>
+				<LazyPanel
+					loader={() =>
+						import('$lib/components/entities/InheritanceTree.svelte')}
+					componentProps={{
+						inheritance: entityStore.inheritance,
+						implementations: entityStore.implementations,
+						focusId: String(entityId),
+						fallbackName: entityStore.currentEntity?.name ?? null,
+						onNavigate: handleNavigate,
+					}}
+					loadingMessage={t('entities.loadingTree')}
+				/>
+			</Card>
+		{:else if currentTab === 'call-chain'}
+			<Card
+				title={t('entities.callChain')}
+				subtitle={t('entities.chainSubtitle')}
+			>
+				{#if entityStore.callChainError}
+					<InlineError
+						message={entityStore.callChainError.message}
+						code={entityStore.callChainError.code}
+						hint={entityStore.callChainError.hint}
+					/>
+				{/if}
+				{#if entityStore.callChain.length > 0}
+					<CallChainList nodes={entityStore.callChain} />
+				{:else}
+					<p class="empty-hint">{t('entities.noChain')}</p>
+				{/if}
+			</Card>
+		{:else if currentTab === 'call-path'}
+			<Card
+				title={t('entities.twoPoint')}
+				subtitle={t('entities.twoPointSubtitle')}
+			>
+				<div class="path-form">
+					<input
+						class="text-input text-input--inline"
+						type="text"
+						placeholder={t('entities.fromPlaceholder')}
+						bind:value={pathFrom}
+						aria-label={t('entities.fromLabel')}
+					/>
+					<span class="path-arrow" aria-hidden="true">
+						<Icon name="arrow-right" />
+					</span>
+					<input
+						class="text-input text-input--inline"
+						type="text"
+						placeholder={t('entities.toPlaceholder')}
+						bind:value={pathTo}
+						aria-label={t('entities.toLabel')}
+					/>
+					<input
+						class="text-input text-input--narrow"
+						type="number"
+						min="1"
+						max="100"
+						bind:value={pathDepth}
+						aria-label={t('entities.depthLabel')}
+					/>
+					<Button
+						variant="primary"
+						size="xs"
+						onclick={runCallPath}
+						disabled={entityStore.callPathLoading}
+					>
+						{entityStore.callPathLoading
+							? t('entities.searching')
+							: t('entities.findPath')}
+					</Button>
+				</div>
+
+				{#if entityStore.callPathError}
+					<InlineError
+						message={entityStore.callPathError.message}
+						code={entityStore.callPathError.code}
+						hint={entityStore.callPathError.hint}
+					/>
+				{/if}
+
+				{#if entityStore.callPath.length > 0}
+					<CallChainList nodes={entityStore.callPath} />
+					<p class="path-meta mono-label">
+						{t('entities.hops', { count: entityStore.callPathLength })}
+					</p>
+				{:else if !entityStore.callPathFound && !entityStore.callPathLoading}
+					<p class="empty-hint">
+						{t('entities.noPath')}
+					</p>
+				{/if}
+			</Card>
+		{/if}
+	{:else if entityStore.error}
+		<ErrorBanner
+			message={entityStore.error.message}
+			code={entityStore.error.code}
+			hint={entityStore.error.hint}
+			onRetry={entityStore.error.retryable
+				? () => void loadEntity()
+				: undefined}
+		/>
+		{#if entityStore.error.candidates.length > 0}
+			<SymbolCandidatePanel
+				candidates={entityStore.error.candidates}
+				onPick={(candidate) =>
+					goto(resolve(`/entities/${candidate.stable_id}`))}
 			/>
 		{/if}
-	</PageShell>
+	{:else}
+		<EmptyState
+			message={t('entities.notFound')}
+			hint={t('entities.notFoundHint', { id: entityId })}
+		/>
+	{/if}
+</PageShell>
 
 <style>
 	.apply-hint {

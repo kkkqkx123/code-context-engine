@@ -136,183 +136,183 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader
-			title={t('metrics.title')}
-			subtitle={t('metrics.subtitle')}
-			scope="global"
-		/>
+	<PageHeader
+		title={t('metrics.title')}
+		subtitle={t('metrics.subtitle')}
+		scope="global"
+	/>
 
-		<Card title={t('metrics.history')} subtitle={t('metrics.historySubtitle')}>
-			<div class="tool-form-row">
-				<label class="form-field">
-					<span class="form-label">{t('metrics.from')}</span>
-					<input
-						class="text-input"
-						type="datetime-local"
-						bind:value={historyFrom}
-					/>
-				</label>
-				<label class="form-field">
-					<span class="form-label">{t('metrics.to')}</span>
-					<input
-						class="text-input"
-						type="datetime-local"
-						bind:value={historyTo}
-					/>
-				</label>
-				<label class="form-field">
-					<span class="form-label">{t('metrics.name')}</span>
-					<input
-						class="text-input"
-						type="text"
-						bind:value={metricFilter}
-						placeholder={t('metrics.namePlaceholder')}
-					/>
-				</label>
-				<FieldCheck
-					label={t('metrics.projectOnly')}
-					bind:checked={scopeProject}
+	<Card title={t('metrics.history')} subtitle={t('metrics.historySubtitle')}>
+		<div class="tool-form-row">
+			<label class="form-field">
+				<span class="form-label">{t('metrics.from')}</span>
+				<input
+					class="text-input"
+					type="datetime-local"
+					bind:value={historyFrom}
 				/>
-				<Button
-					variant="secondary"
-					onclick={loadHistory}
-					disabled={historyLoading}
-				>
-					{historyLoading ? t('common.loading') : t('metrics.query')}
-				</Button>
-			</div>
+			</label>
+			<label class="form-field">
+				<span class="form-label">{t('metrics.to')}</span>
+				<input
+					class="text-input"
+					type="datetime-local"
+					bind:value={historyTo}
+				/>
+			</label>
+			<label class="form-field">
+				<span class="form-label">{t('metrics.name')}</span>
+				<input
+					class="text-input"
+					type="text"
+					bind:value={metricFilter}
+					placeholder={t('metrics.namePlaceholder')}
+				/>
+			</label>
+			<FieldCheck
+				label={t('metrics.projectOnly')}
+				bind:checked={scopeProject}
+			/>
+			<Button
+				variant="secondary"
+				onclick={loadHistory}
+				disabled={historyLoading}
+			>
+				{historyLoading ? t('common.loading') : t('metrics.query')}
+			</Button>
+		</div>
 
-			{#if historyError}
-				<InlineError
-					message={historyError.message}
-					code={historyError.code}
-					hint={historyError.hint}
-				/>
-			{:else}
-				<ListShell
-					loading={historyLoading}
-					loadingMessage={t('metrics.loadingHistory')}
-					empty={historyRows.length === 0}
-					emptyMessage={t('metrics.noRecords')}
-				>
-					{#snippet header()}
-						{#if historyRows.length > 0}
-							<span class="list-count"
-								>{t('metrics.aggregatedRows', {
-									count: historyRows.length,
-								})}</span
-							>
-						{/if}
-					{/snippet}
-					<div class="table-wrap">
-						<table class="table">
-							<thead>
+		{#if historyError}
+			<InlineError
+				message={historyError.message}
+				code={historyError.code}
+				hint={historyError.hint}
+			/>
+		{:else}
+			<ListShell
+				loading={historyLoading}
+				loadingMessage={t('metrics.loadingHistory')}
+				empty={historyRows.length === 0}
+				emptyMessage={t('metrics.noRecords')}
+			>
+				{#snippet header()}
+					{#if historyRows.length > 0}
+						<span class="list-count">
+							{t('metrics.aggregatedRows', {
+								count: historyRows.length,
+							})}
+						</span>
+					{/if}
+				{/snippet}
+				<div class="table-wrap">
+					<table class="table">
+						<thead>
+							<tr>
+								<th>{t('metrics.colMetric')}</th>
+								<th>{t('metrics.colType')}</th>
+								<th>{t('metrics.colOp')}</th>
+								<th>{t('metrics.colCount')}</th>
+								<th>{t('metrics.colAvg')}</th>
+								<th>{t('metrics.colMedian')}</th>
+								<th>{t('metrics.colP90')}</th>
+								<th>{t('metrics.colP99')}</th>
+								<th>{t('metrics.colMax')}</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each historyRows as row (row.metric_name + row.timestamp + row.operation_type)}
 								<tr>
-									<th>{t('metrics.colMetric')}</th>
-									<th>{t('metrics.colType')}</th>
-									<th>{t('metrics.colOp')}</th>
-									<th>{t('metrics.colCount')}</th>
-									<th>{t('metrics.colAvg')}</th>
-									<th>{t('metrics.colMedian')}</th>
-									<th>{t('metrics.colP90')}</th>
-									<th>{t('metrics.colP99')}</th>
-									<th>{t('metrics.colMax')}</th>
+									<td class="font-mono">{row.metric_name}</td>
+									<td>
+										<Badge
+											label={row.metric_type}
+											variant={typeBadgeVariant(row.metric_type)}
+										/>
+									</td>
+									<td class="font-mono">{row.operation_type ?? '-'}</td>
+									<td>{row.count}</td>
+									<td>{formatNumber(row.avg)}</td>
+									<td>{formatNumber(row.median)}</td>
+									<td>{formatNumber(row.p90)}</td>
+									<td>{formatNumber(row.p99)}</td>
+									<td>{formatNumber(row.max)}</td>
 								</tr>
-							</thead>
-							<tbody>
-								{#each historyRows as row (row.metric_name + row.timestamp + row.operation_type)}
-									<tr>
-										<td class="font-mono">{row.metric_name}</td>
-										<td
-											><Badge
-												label={row.metric_type}
-												variant={typeBadgeVariant(row.metric_type)}
-											/></td
-										>
-										<td class="font-mono">{row.operation_type ?? '-'}</td>
-										<td>{row.count}</td>
-										<td>{formatNumber(row.avg)}</td>
-										<td>{formatNumber(row.median)}</td>
-										<td>{formatNumber(row.p90)}</td>
-										<td>{formatNumber(row.p99)}</td>
-										<td>{formatNumber(row.max)}</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
-				</ListShell>
-			{/if}
-		</Card>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			</ListShell>
+		{/if}
+	</Card>
 
-		<Card
-			title={t('metrics.prometheus')}
-			subtitle={t('metrics.prometheusSubtitle')}
-		>
-			<div class="tool-form-row">
-				<Button
-					variant="secondary"
-					onclick={loadPrometheus}
-					disabled={prometheusLoading}
-				>
-					{prometheusLoading ? t('common.loading') : t('metrics.loadMetrics')}
+	<Card
+		title={t('metrics.prometheus')}
+		subtitle={t('metrics.prometheusSubtitle')}
+	>
+		<div class="tool-form-row">
+			<Button
+				variant="secondary"
+				onclick={loadPrometheus}
+				disabled={prometheusLoading}
+			>
+				{prometheusLoading ? t('common.loading') : t('metrics.loadMetrics')}
+			</Button>
+			{#if prometheusText}
+				<Button variant="secondary" onclick={copyPrometheus}>
+					{t('metrics.copy')}
 				</Button>
-				{#if prometheusText}
-					<Button variant="secondary" onclick={copyPrometheus}
-						>{t('metrics.copy')}</Button
-					>
-				{/if}
-			</div>
-			{#if prometheusError}
-				<InlineError
-					message={prometheusError.message}
-					code={prometheusError.code}
-					hint={prometheusError.hint}
-				/>
-			{:else if prometheusText}
-				<pre class="prom-output">{prometheusText}</pre>
-			{:else}
-				<LoadingState message={t('metrics.loadPayload')} />
 			{/if}
-		</Card>
+		</div>
+		{#if prometheusError}
+			<InlineError
+				message={prometheusError.message}
+				code={prometheusError.code}
+				hint={prometheusError.hint}
+			/>
+		{:else if prometheusText}
+			<pre class="prom-output">{prometheusText}</pre>
+		{:else}
+			<LoadingState message={t('metrics.loadPayload')} />
+		{/if}
+	</Card>
 
-		<Card
-			title={t('metrics.retention')}
-			subtitle={t('metrics.retentionSubtitle')}
-		>
-			<p class="reload-description">
-				{t('metrics.retentionWarning')}
-			</p>
-			<div class="tool-form-row">
-				<FieldCheck label={t('metrics.deleteAll')} bind:checked={cleanupAll} />
-				<label class="form-field">
-					<span class="form-label">{t('metrics.deleteBefore')}</span>
-					<input
-						class="text-input"
-						type="datetime-local"
-						bind:value={cleanupBefore}
-						disabled={cleanupAll}
-					/>
-				</label>
-				<Button
-					variant="danger"
-					onclick={() => (cleanupConfirmOpen = true)}
-					disabled={cleanupBusy || (!cleanupAll && !cleanupBefore)}
-				>
-					{cleanupBusy ? t('metrics.cleaning') : t('metrics.cleanUp')}
-				</Button>
-			</div>
-			{#if cleanupMessage}
-				<Notice variant="info" message={cleanupMessage} />
-			{/if}
-			{#if cleanupError}
-				<InlineError
-					message={cleanupError.message}
-					code={cleanupError.code}
-					hint={cleanupError.hint}
+	<Card
+		title={t('metrics.retention')}
+		subtitle={t('metrics.retentionSubtitle')}
+	>
+		<p class="reload-description">
+			{t('metrics.retentionWarning')}
+		</p>
+		<div class="tool-form-row">
+			<FieldCheck label={t('metrics.deleteAll')} bind:checked={cleanupAll} />
+			<label class="form-field">
+				<span class="form-label">{t('metrics.deleteBefore')}</span>
+				<input
+					class="text-input"
+					type="datetime-local"
+					bind:value={cleanupBefore}
+					disabled={cleanupAll}
 				/>
-			{/if}
-		</Card>
+			</label>
+			<Button
+				variant="danger"
+				onclick={() => (cleanupConfirmOpen = true)}
+				disabled={cleanupBusy || (!cleanupAll && !cleanupBefore)}
+			>
+				{cleanupBusy ? t('metrics.cleaning') : t('metrics.cleanUp')}
+			</Button>
+		</div>
+		{#if cleanupMessage}
+			<Notice variant="info" message={cleanupMessage} />
+		{/if}
+		{#if cleanupError}
+			<InlineError
+				message={cleanupError.message}
+				code={cleanupError.code}
+				hint={cleanupError.hint}
+			/>
+		{/if}
+	</Card>
 </PageShell>
 
 {#if cleanupConfirmOpen}
@@ -326,9 +326,9 @@
 				: t('metrics.confirmBefore', { before: cleanupBefore })}
 		</p>
 		{#snippet actions()}
-			<Button variant="secondary" onclick={() => (cleanupConfirmOpen = false)}
-				>{t('common.cancel')}</Button
-			>
+			<Button variant="secondary" onclick={() => (cleanupConfirmOpen = false)}>
+				{t('common.cancel')}
+			</Button>
 			<Button variant="danger" onclick={runCleanup} disabled={cleanupBusy}>
 				{cleanupBusy ? t('metrics.cleaning') : t('metrics.confirmCleanup')}
 			</Button>

@@ -209,9 +209,9 @@
 			bind:value={keyword}
 			aria-label={t('logs.keywordFilter')}
 		/>
-		<Button variant="secondary" size="xs" onclick={clear}
-			>{t('logs.clear')}</Button
-		>
+		<Button variant="secondary" size="xs" onclick={clear}>
+			{t('logs.clear')}
+		</Button>
 		<Button variant="secondary" size="xs" onclick={() => (paused = !paused)}>
 			{paused ? t('logs.resume') : t('logs.pause')}
 		</Button>

@@ -44,7 +44,8 @@
 			{#each projectStore.projects as project (project.project_id)}
 				<option
 					value={Number(project.project_id)}
-					selected={Number(project.project_id) === projectStore.currentProjectId}
+					selected={Number(project.project_id) ===
+						projectStore.currentProjectId}
 				>
 					{project.name || `#${project.project_id}`}
 				</option>

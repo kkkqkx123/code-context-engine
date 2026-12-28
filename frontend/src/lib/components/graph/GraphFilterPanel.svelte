@@ -68,11 +68,11 @@
 		/>
 		{#if search.trim().length >= 2}
 			<div class="search-meta">
-				<span class="search-count"
-					>{searchMatchCount === 1
+				<span class="search-count">
+					{searchMatchCount === 1
 						? t('graph.matchOne', { count: searchMatchCount })
-						: t('graph.matchMany', { count: searchMatchCount })}</span
-				>
+						: t('graph.matchMany', { count: searchMatchCount })}
+				</span>
 				<Button
 					variant="ghost"
 					size="xs"
@@ -127,9 +127,9 @@
 							)}"
 						></span>
 						<span class="domain-name">{t(meta.labelKey)}</span>
-						<span class="domain-state"
-							>{enabled ? t('search.on') : t('search.off')}</span
-						>
+						<span class="domain-state">
+							{enabled ? t('search.on') : t('search.off')}
+						</span>
 					</SelectChip>
 				</li>
 			{/each}

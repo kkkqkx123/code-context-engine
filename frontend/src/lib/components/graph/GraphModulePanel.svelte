@@ -118,9 +118,9 @@
 						{#each data.imports as edge, index (index)}
 							<li class="module-edge-item">
 								<span class="font-mono">{edge.target}</span>
-								<span class="relation-meta"
-									>{edge.relation} · {edge.domain}</span
-								>
+								<span class="relation-meta">
+									{edge.relation} · {edge.domain}
+								</span>
 							</li>
 						{/each}
 					</ul>

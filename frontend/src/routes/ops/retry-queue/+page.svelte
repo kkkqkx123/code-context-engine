@@ -79,118 +79,118 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader
-			title={t('ops.retryTitle')}
-			subtitle={t('ops.retrySubtitle')}
-			scope="global"
+	<PageHeader
+		title={t('ops.retryTitle')}
+		subtitle={t('ops.retrySubtitle')}
+		scope="global"
+	>
+		<Button variant="secondary" onclick={load} disabled={loading}>
+			{t('ops.refresh')}
+		</Button>
+	</PageHeader>
+
+	{#if error}
+		<ErrorBanner
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+			onRetry={error.retryable ? () => void load() : undefined}
+		/>
+	{/if}
+
+	{#if actionError}
+		<InlineError
+			message={actionError.message}
+			code={actionError.code}
+			hint={actionError.hint}
+		/>
+	{/if}
+
+	<div class="graph-inline-field">
+		<label class="graph-inline-label" for="retry-project-scope">
+			{t('ops.projectScope')}
+		</label>
+		<select
+			id="retry-project-scope"
+			class="select"
+			onchange={(e) => {
+				const value = (e.currentTarget as HTMLSelectElement).value;
+				selectedProjectId = value === 'all' ? null : Number(value);
+				load();
+			}}
 		>
-			<Button variant="secondary" onclick={load} disabled={loading}
-				>{t('ops.refresh')}</Button
-			>
-		</PageHeader>
-
-		{#if error}
-			<ErrorBanner
-				message={error.message}
-				code={error.code}
-				hint={error.hint}
-				onRetry={error.retryable ? () => void load() : undefined}
-			/>
-		{/if}
-
-		{#if actionError}
-			<InlineError
-				message={actionError.message}
-				code={actionError.code}
-				hint={actionError.hint}
-			/>
-		{/if}
-
-		<div class="graph-inline-field">
-			<label class="graph-inline-label" for="retry-project-scope"
-				>{t('ops.projectScope')}</label
-			>
-			<select
-				id="retry-project-scope"
-				class="select"
-				onchange={(e) => {
-					const value = (e.currentTarget as HTMLSelectElement).value;
-					selectedProjectId = value === 'all' ? null : Number(value);
-					load();
-				}}
-			>
-				<option value="all" selected={selectedProjectId === null}
-					>{t('ops.allProjects')}</option
+			<option value="all" selected={selectedProjectId === null}>
+				{t('ops.allProjects')}
+			</option>
+			{#each projectStore.projects as project (project.project_id)}
+				<option
+					value={Number(project.project_id)}
+					selected={selectedProjectId === Number(project.project_id)}
 				>
-				{#each projectStore.projects as project (project.project_id)}
-					<option
-						value={Number(project.project_id)}
-						selected={selectedProjectId === Number(project.project_id)}
-					>
-						{project.name || `#${project.project_id}`}
-					</option>
-				{/each}
-			</select>
+					{project.name || `#${project.project_id}`}
+				</option>
+			{/each}
+		</select>
+	</div>
+
+	{#if status}
+		<div class="kpi-grid">
+			<KpiCard
+				label={t('ops.pendingReplay')}
+				value={String(status.pending_count)}
+			/>
+			<KpiCard label={t('ops.deadQueries')}>
+				<span class="kpi-value">{status.dead_count}</span>
+				<Badge {...deadBadge(status.dead_count)} />
+			</KpiCard>
 		</div>
+	{/if}
 
-		{#if status}
-			<div class="kpi-grid">
-				<KpiCard
-					label={t('ops.pendingReplay')}
-					value={String(status.pending_count)}
-				/>
-				<KpiCard label={t('ops.deadQueries')}>
-					<span class="kpi-value">{status.dead_count}</span>
-					<Badge {...deadBadge(status.dead_count)} />
-				</KpiCard>
-			</div>
-		{/if}
-
-		<Card title={t('ops.deadLettered')}>
-			<ListShell
-				empty={deadEntries.length === 0}
-				emptyMessage={t('ops.noDeadQueries')}
-			>
-				{#snippet toolbar()}
-					{#if deadEntries.length > 0}
-						<Toolbar>
-							{#snippet actions()}
-								<Button
-									variant="danger"
-									disabled={busy}
-									onclick={() => (clearConfirmOpen = true)}
-								>
-									{t('ops.clearDead')}
-								</Button>
-							{/snippet}
-						</Toolbar>
-					{/if}
-				{/snippet}
-				{#snippet header()}
-					<p class="panel-hint">
-						{t('ops.deadHint')}
-					</p>
-				{/snippet}
-				<div class="table-wrap">
-					<table class="table">
-						<thead>
+	<Card title={t('ops.deadLettered')}>
+		<ListShell
+			empty={deadEntries.length === 0}
+			emptyMessage={t('ops.noDeadQueries')}
+		>
+			{#snippet toolbar()}
+				{#if deadEntries.length > 0}
+					<Toolbar>
+						{#snippet actions()}
+							<Button
+								variant="danger"
+								disabled={busy}
+								onclick={() => (clearConfirmOpen = true)}
+							>
+								{t('ops.clearDead')}
+							</Button>
+						{/snippet}
+					</Toolbar>
+				{/if}
+			{/snippet}
+			{#snippet header()}
+				<p class="panel-hint">
+					{t('ops.deadHint')}
+				</p>
+			{/snippet}
+			<div class="table-wrap">
+				<table class="table">
+					<thead>
+						<tr>
+							<th>{t('ops.colQuery')}</th>
+							<th>{t('ops.colRetries')}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each deadEntries as entry, i (i)}
 							<tr>
-								<th>{t('ops.colQuery')}</th>
-								<th>{t('ops.colRetries')}</th>
+								<td class="query">{entry.query}</td>
+								<td>{entry.retry_count}</td>
 							</tr>
-						</thead>
-						<tbody>
-							{#each deadEntries as entry, i (i)}
-								<tr>
-									<td class="query">{entry.query}</td>
-									<td>{entry.retry_count}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-			</ListShell>
-		</Card>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</ListShell>
+	</Card>
 </PageShell>
 
 {#if clearConfirmOpen}
@@ -202,12 +202,12 @@
 			{t('ops.clearDeadBody', { count: deadEntries.length })}
 		</p>
 		{#snippet actions()}
-			<Button variant="secondary" onclick={() => (clearConfirmOpen = false)}
-				>{t('ops.cancel')}</Button
-			>
-			<Button variant="danger" disabled={busy} onclick={clearDead}
-				>{t('ops.clear')}</Button
-			>
+			<Button variant="secondary" onclick={() => (clearConfirmOpen = false)}>
+				{t('ops.cancel')}
+			</Button>
+			<Button variant="danger" disabled={busy} onclick={clearDead}>
+				{t('ops.clear')}
+			</Button>
 		{/snippet}
 	</Modal>
 {/if}

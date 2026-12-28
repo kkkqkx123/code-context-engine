@@ -1,9 +1,5 @@
 <script lang="ts">
-	import {
-		createAppError,
-		toAppError,
-		type AppError,
-	} from '$lib/utils/errors';
+	import { createAppError, toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import { indexApi, type ParseResult } from '$lib/api/index';
 	import Card from '../ui/Card.svelte';
@@ -20,10 +16,7 @@
 
 	async function handleParse() {
 		if (!filePath) {
-			error = createAppError(
-				'INVALID_INPUT',
-				t('index.filePathRequired'),
-			);
+			error = createAppError('INVALID_INPUT', t('index.filePathRequired'));
 			return;
 		}
 
@@ -80,11 +73,7 @@
 	</div>
 
 	{#if error}
-		<InlineError
-			message={error.message}
-			code={error.code}
-			hint={error.hint}
-		/>
+		<InlineError message={error.message} code={error.code} hint={error.hint} />
 	{/if}
 
 	{#if parseResult}
@@ -93,11 +82,11 @@
 				<h3>{t('index.parseResults')}</h3>
 				<div class="tool-form-row">
 					<Badge variant="active">{parseResult.language}</Badge>
-					<span class="entity-count mono-label"
-						>{t('index.entitiesFound', {
+					<span class="entity-count mono-label">
+						{t('index.entitiesFound', {
 							count: parseResult.entities.length,
-						})}</span
-					>
+						})}
+					</span>
 				</div>
 			</div>
 
@@ -116,12 +105,12 @@
 					{#each parseResult.entities as entity (entity.ordinal)}
 						<div class="entity-item surface">
 							<div class="entity-header">
-								<span class="entity-type mono-label"
-									>{entity.kind || t('index.unknown')}</span
-								>
-								<span class="entity-name"
-									>{entity.name || t('index.unnamed')}</span
-								>
+								<span class="entity-type mono-label">
+									{entity.kind || t('index.unknown')}
+								</span>
+								<span class="entity-name">
+									{entity.name || t('index.unnamed')}
+								</span>
 							</div>
 							{#if entity.signature}
 								<p class="entity-description">

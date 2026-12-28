@@ -34,9 +34,9 @@
 				{#if healthStore.qdrant.diagnostic?.version}
 					<div class="desc-row">
 						<span class="desc-term">{t('health.version')}</span>
-						<span class="desc-value"
-							>{healthStore.qdrant.diagnostic.version}</span
-						>
+						<span class="desc-value">
+							{healthStore.qdrant.diagnostic.version}
+						</span>
 					</div>
 				{/if}
 				{#if healthStore.qdrant.diagnostic?.collection_exists !== undefined}
@@ -55,16 +55,16 @@
 				{#if healthStore.qdrant.diagnostic?.points_count !== undefined}
 					<div class="desc-row">
 						<span class="desc-term">{t('health.points')}</span>
-						<span class="desc-value"
-							>{healthStore.qdrant.diagnostic.points_count.toLocaleString()}</span
-						>
+						<span class="desc-value">
+							{healthStore.qdrant.diagnostic.points_count.toLocaleString()}
+						</span>
 					</div>
 				{/if}
 				<div class="desc-row">
 					<span class="desc-term">{t('health.circuitBreaker')}</span>
-					<span class="desc-value"
-						>{healthStore.qdrant.circuit_breaker ?? 'unknown'}</span
-					>
+					<span class="desc-value">
+						{healthStore.qdrant.circuit_breaker ?? 'unknown'}
+					</span>
 				</div>
 				{#if healthStore.qdrant.diagnostic?.error}
 					<InlineError message={healthStore.qdrant.diagnostic.error} />
@@ -133,9 +133,9 @@
 				{#if healthStore.bm25.index_path}
 					<div class="desc-row">
 						<span class="desc-term">{t('health.indexPath')}</span>
-						<span class="desc-value font-mono"
-							>{healthStore.bm25.index_path}</span
-						>
+						<span class="desc-value font-mono">
+							{healthStore.bm25.index_path}
+						</span>
 					</div>
 				{/if}
 			</div>

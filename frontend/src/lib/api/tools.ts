@@ -50,9 +50,7 @@ export const toolsApi = {
 		call(client.POST('/api/tools/compress', { body: data })),
 
 	// Batch compress
-	batchCompress: (
-		data: BatchCompressRequest,
-	): Promise<BatchCompressResponse> =>
+	batchCompress: (data: BatchCompressRequest): Promise<BatchCompressResponse> =>
 		call(client.POST('/api/tools/compress/batch', { body: data })),
 
 	// Diagnose code
@@ -72,9 +70,7 @@ export const toolsApi = {
 		call(client.POST('/api/tools/symbols', { body: data })),
 
 	// Find symbol references (project-scoped, position-based)
-	findReferences: (
-		data: FindRefsRequest,
-	): Promise<FindReferencesResponse> =>
+	findReferences: (data: FindRefsRequest): Promise<FindReferencesResponse> =>
 		call(client.POST('/api/tools/references', { body: data })),
 
 	// Go to definition (project-scoped, position-based)

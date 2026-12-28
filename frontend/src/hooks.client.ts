@@ -15,10 +15,15 @@ setUnauthorizedHandler(() => {
 	authStore.clearRejectedToken();
 });
 
-export const handleError = ({ error, status }: { error: unknown; status: number }) => {
+export const handleError = ({
+	error,
+	status,
+}: {
+	error: unknown;
+	status: number;
+}) => {
 	console.error('[cce] unhandled client error', error);
 	return {
-		message:
-			status === 404 ? t('error.notFound') : t('error.unexpectedClient'),
+		message: status === 404 ? t('error.notFound') : t('error.unexpectedClient'),
 	};
 };

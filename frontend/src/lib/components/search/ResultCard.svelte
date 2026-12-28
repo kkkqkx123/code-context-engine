@@ -86,11 +86,9 @@
 	<div class="result-header">
 		<div class="result-file">
 			<span class="file-path">{result.file_path}</span>
-			<span class="line-numbers"
-				>:{result.start_line}{result.end_line
-					? `-${result.end_line}`
-					: ''}</span
-			>
+			<span class="line-numbers">
+				:{result.start_line}{result.end_line ? `-${result.end_line}` : ''}
+			</span>
 		</div>
 		<div class="result-badges">
 			{#if hasScore}

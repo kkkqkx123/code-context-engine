@@ -25,28 +25,28 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('health.title')} subtitle={t('health.subtitle')}>
-			<Button
-				variant="secondary"
-				onclick={() => healthStore.loadAll()}
-				disabled={healthStore.isLoading}
-			>
-				{t('health.refresh')}
-			</Button>
-		</PageHeader>
+	<PageHeader title={t('health.title')} subtitle={t('health.subtitle')}>
+		<Button
+			variant="secondary"
+			onclick={() => healthStore.loadAll()}
+			disabled={healthStore.isLoading}
+		>
+			{t('health.refresh')}
+		</Button>
+	</PageHeader>
 
-		{#if healthStore.error}
-			<ErrorBanner
-				message={healthStore.error.message}
-				code={healthStore.error.code}
-				hint={healthStore.error.hint}
-				onRetry={healthStore.error.retryable
-					? () => healthStore.loadAll()
-					: undefined}
-			/>
-		{/if}
+	{#if healthStore.error}
+		<ErrorBanner
+			message={healthStore.error.message}
+			code={healthStore.error.code}
+			hint={healthStore.error.hint}
+			onRetry={healthStore.error.retryable
+				? () => healthStore.loadAll()
+				: undefined}
+		/>
+	{/if}
 
-		<UnifiedStatusCard />
-		<ServiceDiagnostics />
-		<RetryQueueCard />
+	<UnifiedStatusCard />
+	<ServiceDiagnostics />
+	<RetryQueueCard />
 </PageShell>

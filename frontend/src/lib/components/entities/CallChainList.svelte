@@ -38,8 +38,7 @@
 			role="button"
 			tabindex="0"
 			onclick={() => node.function_id && navigate(node.function_id)}
-			onkeydown={(e) =>
-				node.function_id && handleKeydown(e, node.function_id)}
+			onkeydown={(e) => node.function_id && handleKeydown(e, node.function_id)}
 		>
 			<span class="chain-number">{i + 1}</span>
 			<div class="chain-content">

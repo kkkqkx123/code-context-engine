@@ -30,10 +30,9 @@
 		if (!project) return;
 
 		if (incremental) {
-			await indexStore.startIncrementalIndex(
-				Number(project.project_id),
-				{ force_reindex: forceReindex },
-			);
+			await indexStore.startIncrementalIndex(Number(project.project_id), {
+				force_reindex: forceReindex,
+			});
 		} else {
 			await indexStore.startProjectIndex(String(project.project_id));
 		}
@@ -45,8 +44,9 @@
 		<div class="progress-section surface">
 			<div class="progress-header">
 				<h3>{t('index.inProgress')}</h3>
-				<Badge variant="info">{indexStore.phase || t('index.processing')}</Badge
-				>
+				<Badge variant="info">
+					{indexStore.phase || t('index.processing')}
+				</Badge>
 			</div>
 
 			<ProgressBar progress={indexStore.progress} showLabel={true} />
@@ -77,8 +77,9 @@
 					<span
 						class="target-path"
 						title={projectStore.currentProject.root_path}
-						>{projectStore.currentProject.root_path}</span
 					>
+						{projectStore.currentProject.root_path}
+					</span>
 				</div>
 
 				<form
@@ -94,9 +95,9 @@
 								label={t('index.incremental')}
 								onchange={(e) => (incremental = e.checked)}
 							/>
-							<span class="toggle-description"
-								>{t('index.incrementalDesc')}</span
-							>
+							<span class="toggle-description">
+								{t('index.incrementalDesc')}
+							</span>
 						</div>
 
 						{#if incremental}
@@ -116,9 +117,9 @@
 					</p>
 
 					<div class="form-actions">
-						<Button type="submit" variant="primary"
-							>{t('index.startIndexing')}</Button
-						>
+						<Button type="submit" variant="primary">
+							{t('index.startIndexing')}
+						</Button>
 						<Button type="button" variant="secondary" onclick={resetForm}>
 							{t('index.reset')}
 						</Button>
@@ -137,9 +138,9 @@
 
 	{#if indexStore.lastError}
 		<div class="error-info">
-			<span class="error-count"
-				>{t('index.errors', { count: indexStore.errorCount })}</span
-			>
+			<span class="error-count">
+				{t('index.errors', { count: indexStore.errorCount })}
+			</span>
 			<InlineError
 				message={indexStore.lastError.message}
 				code={indexStore.lastError.code}

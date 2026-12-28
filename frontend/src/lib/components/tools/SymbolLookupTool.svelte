@@ -95,12 +95,12 @@
 							<tr>
 								<td class="sym-name">{sym.name}</td>
 								<td><Badge label={sym.kind} variant="default" /></td>
-								<td class="font-mono"
-									>{t('tools.lines', {
+								<td class="font-mono">
+									{t('tools.lines', {
 										start: sym.line,
 										end: sym.end_line,
-									})}</td
-								>
+									})}
+								</td>
 							</tr>
 						{/each}
 					</tbody>

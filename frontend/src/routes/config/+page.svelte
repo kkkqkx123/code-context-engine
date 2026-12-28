@@ -379,10 +379,7 @@
 		try {
 			parsed = JSON.parse(runtimeText);
 		} catch {
-			runtimeError = createAppError(
-				'INVALID_INPUT',
-				t('config.jsonInvalid'),
-			);
+			runtimeError = createAppError('INVALID_INPUT', t('config.jsonInvalid'));
 			return;
 		}
 
@@ -485,120 +482,120 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('config.title')} subtitle={t('config.subtitle')} />
+	<PageHeader title={t('config.title')} subtitle={t('config.subtitle')} />
 
-		{#if error}
-			<ErrorBanner
-				message={error.message}
-				code={error.code}
-				hint={error.hint}
-				onRetry={error.retryable ? () => void loadInfo() : undefined}
-				onDismiss={() => (error = null)}
-			/>
-		{/if}
+	{#if error}
+		<ErrorBanner
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+			onRetry={error.retryable ? () => void loadInfo() : undefined}
+			onDismiss={() => (error = null)}
+		/>
+	{/if}
 
-		<Tabs
-			variant="underline"
-			label={t('config.scope')}
-			active={activeScope}
-			tabs={[
-				{ id: 'global', label: t('config.global') },
-				{
-					id: 'project',
-					label: t('config.project', {
-						id: projectStore.currentProjectId ?? '',
-					}),
-				},
-			]}
-			onSelect={(id) => {
-				activeScope = id as typeof activeScope;
-				if (id === 'project') ensureProjectLoaded();
-			}}
+	<Tabs
+		variant="underline"
+		label={t('config.scope')}
+		active={activeScope}
+		tabs={[
+			{ id: 'global', label: t('config.global') },
+			{
+				id: 'project',
+				label: t('config.project', {
+					id: projectStore.currentProjectId ?? '',
+				}),
+			},
+		]}
+		onSelect={(id) => {
+			activeScope = id as typeof activeScope;
+			if (id === 'project') ensureProjectLoaded();
+		}}
+	/>
+
+	{#if activeScope === 'global'}
+		<ConfigTokenCard
+			bind:tokenDraft
+			{tokenSaving}
+			{tokenMessage}
+			onSave={saveAccessToken}
+			onClear={clearAccessToken}
 		/>
 
-		{#if activeScope === 'global'}
-			<ConfigTokenCard
-				bind:tokenDraft
-				{tokenSaving}
-				{tokenMessage}
-				onSave={saveAccessToken}
-				onClear={clearAccessToken}
-			/>
+		<ConfigGlobalCard {configInfo} {loading} onRefresh={loadInfo} />
 
-			<ConfigGlobalCard {configInfo} {loading} onRefresh={loadInfo} />
+		<ConfigValidationCard
+			{validateResult}
+			{validating}
+			onValidate={loadValidate}
+		/>
+	{/if}
 
-			<ConfigValidationCard
-				{validateResult}
-				{validating}
-				onValidate={loadValidate}
-			/>
-		{/if}
+	{#if activeScope === 'project'}
+		<ConfigProjectBasicsCard
+			{rootPath}
+			bind:basicName
+			bind:basicExtensions
+			bind:basicExcludeDirs
+			bind:basicIgnorePatterns
+			bind:basicRespectGitignore
+			{basicLoaded}
+			{basicLoading}
+			{basicSaving}
+			{basicError}
+			{basicResult}
+			onSave={saveProjectBasics}
+		/>
 
-		{#if activeScope === 'project'}
-			<ConfigProjectBasicsCard
-				{rootPath}
-				bind:basicName
-				bind:basicExtensions
-				bind:basicExcludeDirs
-				bind:basicIgnorePatterns
-				bind:basicRespectGitignore
-				{basicLoaded}
-				{basicLoading}
-				{basicSaving}
-				{basicError}
-				{basicResult}
-				onSave={saveProjectBasics}
-			/>
+		<ConfigLlmCard
+			overview={llmOverview}
+			loaded={llmLoaded}
+			loading={llmLoading}
+			saving={llmSaving}
+			loadError={llmLoadError}
+			saveError={llmSaveError}
+			saveResult={llmSaveResult}
+			bind:defaultChat={llmDefaultChat}
+			bind:defaultRerank={llmDefaultRerank}
+			bind:rerankEnabled={llmRerankEnabled}
+			bind:rerankMaxCandidates={llmRerankMaxCandidates}
+			bind:chatTemperature={llmChatTemperature}
+			bind:chatMaxTokens={llmChatMaxTokens}
+			bind:chatTopP={llmChatTopP}
+			bind:chatMaxInputTokens={llmChatMaxInputTokens}
+			testing={llmTesting}
+			testResult={llmTestResult}
+			testError={llmTestError}
+			{reindexBusy}
+			{reindexMessage}
+			{reindexError}
+			projectId={projectStore.currentProjectId}
+			onReload={() => void loadLlmOverview()}
+			onSave={() => void saveLlmConfig()}
+			onTest={(service, modelKey) => void testLlmModel(service, modelKey)}
+			onClearVectors={() => void clearProjectVectors()}
+			onReindex={() => void reindexProject()}
+		/>
 
-			<ConfigLlmCard
-				overview={llmOverview}
-				loaded={llmLoaded}
-				loading={llmLoading}
-				saving={llmSaving}
-				loadError={llmLoadError}
-				saveError={llmSaveError}
-				saveResult={llmSaveResult}
-				bind:defaultChat={llmDefaultChat}
-				bind:defaultRerank={llmDefaultRerank}
-				bind:rerankEnabled={llmRerankEnabled}
-				bind:rerankMaxCandidates={llmRerankMaxCandidates}
-				bind:chatTemperature={llmChatTemperature}
-				bind:chatMaxTokens={llmChatMaxTokens}
-				bind:chatTopP={llmChatTopP}
-				bind:chatMaxInputTokens={llmChatMaxInputTokens}
-				testing={llmTesting}
-				testResult={llmTestResult}
-				testError={llmTestError}
-				{reindexBusy}
-				{reindexMessage}
-				{reindexError}
-				projectId={projectStore.currentProjectId}
-				onReload={() => void loadLlmOverview()}
-				onSave={() => void saveLlmConfig()}
-				onTest={(service, modelKey) => void testLlmModel(service, modelKey)}
-				onClearVectors={() => void clearProjectVectors()}
-				onReindex={() => void reindexProject()}
-			/>
-
-			<ConfigRuntimeCard
-				bind:runtimeText
-				{runtimeLoaded}
-				{runtimeLoading}
-				{runtimeSaving}
-				{runtimeError}
-				{runtimeResult}
-				{runtimeVersion}
-				{reloadMessage}
-				{reloading}
-				{validateResult}
-				{validating}
-				projectId={projectStore.currentProjectId}
-				onValidate={loadValidate}
-				onReloadFromFile={handleReloadFromFile}
-				onSave={saveProjectRuntime}
-			/>
-		{/if}
-	</PageShell>
+		<ConfigRuntimeCard
+			bind:runtimeText
+			{runtimeLoaded}
+			{runtimeLoading}
+			{runtimeSaving}
+			{runtimeError}
+			{runtimeResult}
+			{runtimeVersion}
+			{reloadMessage}
+			{reloading}
+			{validateResult}
+			{validating}
+			projectId={projectStore.currentProjectId}
+			onValidate={loadValidate}
+			onReloadFromFile={handleReloadFromFile}
+			onSave={saveProjectRuntime}
+		/>
+	{/if}
+</PageShell>
 
 <style>
 </style>

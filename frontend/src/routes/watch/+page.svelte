@@ -16,11 +16,19 @@
 	let extensions = $state('ts,js,tsx,jsx,rs,py,go');
 	let debounceMs = $state(1000);
 
-	const knownModes = ['stopped', 'file_watch', 'periodic_scan', 'paused', 'error'];
+	const knownModes = [
+		'stopped',
+		'file_watch',
+		'periodic_scan',
+		'paused',
+		'error',
+	];
 
 	function modeLabel(mode: string | undefined): string {
 		const value = mode && knownModes.includes(mode) ? mode : 'unknown';
-		return value === 'unknown' ? t('watch.modeUnknown') : t(`watch.mode.${value}`);
+		return value === 'unknown'
+			? t('watch.modeUnknown')
+			: t(`watch.mode.${value}`);
 	}
 
 	onMount(() => {
@@ -46,177 +54,177 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('watch.title')} subtitle={t('watch.subtitle')} />
+	<PageHeader title={t('watch.title')} subtitle={t('watch.subtitle')} />
 
-		{#if watchStore.error}
-			<ErrorBanner
-				message={watchStore.error.message}
-				code={watchStore.error.code}
-				hint={watchStore.error.hint}
-				onRetry={watchStore.error.retryable
-					? () => watchStore.loadStatus()
-					: undefined}
-				onDismiss={() => watchStore.clearError()}
-			/>
-		{/if}
+	{#if watchStore.error}
+		<ErrorBanner
+			message={watchStore.error.message}
+			code={watchStore.error.code}
+			hint={watchStore.error.hint}
+			onRetry={watchStore.error.retryable
+				? () => watchStore.loadStatus()
+				: undefined}
+			onDismiss={() => watchStore.clearError()}
+		/>
+	{/if}
 
-		{#if watchStore.error?.code === ERROR_CODES.WATCH_GATEWAY_SUPPLIED}
-			<div class="gateway-hint surface">
-				<span>{t('watch.gatewayHint')}</span>
+	{#if watchStore.error?.code === ERROR_CODES.WATCH_GATEWAY_SUPPLIED}
+		<div class="gateway-hint surface">
+			<span>{t('watch.gatewayHint')}</span>
+		</div>
+	{/if}
+
+	<!-- Watch Control Panel -->
+	<Card title={t('watch.control')} subtitle={t('watch.controlSubtitle')}>
+		<div class="control-grid">
+			<div class="control-group">
+				<label class="form-label" for="watch-path">{t('watch.dirPath')}</label>
+				<Input
+					id="watch-path"
+					type="text"
+					bind:value={watchPath}
+					placeholder={t('watch.dirPlaceholder')}
+					disabled={watchStore.isWatching}
+				/>
 			</div>
-		{/if}
 
-		<!-- Watch Control Panel -->
-		<Card title={t('watch.control')} subtitle={t('watch.controlSubtitle')}>
-			<div class="control-grid">
-				<div class="control-group">
-					<label class="form-label" for="watch-path">{t('watch.dirPath')}</label
+			<div class="control-group">
+				<label class="form-label" for="file-extensions">
+					{t('watch.fileExts')}
+				</label>
+				<Input
+					id="file-extensions"
+					type="text"
+					bind:value={extensions}
+					placeholder={t('watch.extsPlaceholder')}
+					disabled={watchStore.isWatching}
+				/>
+			</div>
+
+			<div class="control-group">
+				<label class="form-label" for="debounce-interval">
+					{t('watch.debounce')}
+				</label>
+				<input
+					id="debounce-interval"
+					type="number"
+					bind:value={debounceMs}
+					min="100"
+					max="5000"
+					step="100"
+					class="text-input"
+					disabled={watchStore.isWatching}
+				/>
+			</div>
+
+			<div class="control-group control-actions">
+				{#if watchStore.isWatching}
+					<Button
+						variant="secondary"
+						onclick={handleStopWatch}
+						disabled={watchStore.isLoading}
 					>
-					<Input
-						id="watch-path"
-						type="text"
-						bind:value={watchPath}
-						placeholder={t('watch.dirPlaceholder')}
-						disabled={watchStore.isWatching}
+						{#if watchStore.isLoading}{t('watch.stopping')}{:else}{t(
+								'watch.stop',
+							)}{/if}
+					</Button>
+				{:else}
+					<Button
+						onclick={handleStartWatch}
+						disabled={!watchPath || watchStore.isLoading}
+					>
+						{#if watchStore.isLoading}{t('watch.starting')}{:else}{t(
+								'watch.start',
+							)}{/if}
+					</Button>
+				{/if}
+			</div>
+		</div>
+
+		{#if watchStore.status}
+			<div class="status-bar">
+				<div class="status-indicator">
+					<StatusDot
+						state={watchStore.isWatching ? 'ok' : 'idle'}
+						pulse={watchStore.isWatching}
+						title={t('watch.fileWatch')}
+					/>
+					<Badge
+						label={watchStore.isWatching
+							? t('watch.active')
+							: t('watch.inactive')}
+						variant={watchStore.isWatching ? 'success' : 'inactive'}
+					/>
+					<Badge
+						label={modeLabel(watchStore.status.mode)}
+						variant={watchStore.status.mode === 'periodic_scan' ||
+						watchStore.status.mode === 'error'
+							? 'warning'
+							: 'info'}
 					/>
 				</div>
-
-				<div class="control-group">
-					<label class="form-label" for="file-extensions"
-						>{t('watch.fileExts')}</label
-					>
-					<Input
-						id="file-extensions"
-						type="text"
-						bind:value={extensions}
-						placeholder={t('watch.extsPlaceholder')}
-						disabled={watchStore.isWatching}
-					/>
-				</div>
-
-				<div class="control-group">
-					<label class="form-label" for="debounce-interval"
-						>{t('watch.debounce')}</label
-					>
-					<input
-						id="debounce-interval"
-						type="number"
-						bind:value={debounceMs}
-						min="100"
-						max="5000"
-						step="100"
-						class="text-input"
-						disabled={watchStore.isWatching}
-					/>
-				</div>
-
-				<div class="control-group control-actions">
-					{#if watchStore.isWatching}
-						<Button
-							variant="secondary"
-							onclick={handleStopWatch}
-							disabled={watchStore.isLoading}
-						>
-							{#if watchStore.isLoading}{t('watch.stopping')}{:else}{t(
-									'watch.stop',
-								)}{/if}
-						</Button>
-					{:else}
-						<Button
-							onclick={handleStartWatch}
-							disabled={!watchPath || watchStore.isLoading}
-						>
-							{#if watchStore.isLoading}{t('watch.starting')}{:else}{t(
-									'watch.start',
-								)}{/if}
-						</Button>
+				<div class="status-info">
+					<span class="info-item">
+						{t('watch.events', {
+							count: watchStore.status.events_processed,
+						})}
+					</span>
+					{#if watchStore.status.watched_dirs && watchStore.status.watched_dirs.length > 0}
+						<span class="info-item">
+							{t('watch.watching', {
+								count: watchStore.status.watched_dirs.length,
+							})}
+						</span>
+					{/if}
+					{#if watchStore.status.started_at}
+						<span class="info-item">
+							Started: {t('watch.started', {
+								time: new Date(watchStore.status.started_at).toLocaleString(
+									localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
+								),
+							})}
+						</span>
+					{/if}
+					{#if watchStore.status.relation_epoch !== undefined && watchStore.status.relation_epoch !== null}
+						<span class="info-item">
+							{t('watch.relationEpoch', {
+								epoch: watchStore.status.relation_epoch,
+							})}
+						</span>
+					{/if}
+					{#if watchStore.status.data_epoch !== undefined && watchStore.status.data_epoch !== null}
+						<span class="info-item">
+							{t('watch.dataEpoch', {
+								epoch: watchStore.status.data_epoch,
+							})}
+						</span>
 					{/if}
 				</div>
 			</div>
+		{/if}
+	</Card>
 
-			{#if watchStore.status}
-				<div class="status-bar">
-					<div class="status-indicator">
-						<StatusDot
-							state={watchStore.isWatching ? 'ok' : 'idle'}
-							pulse={watchStore.isWatching}
-							title={t('watch.fileWatch')}
-						/>
-						<Badge
-							label={watchStore.isWatching
-								? t('watch.active')
-								: t('watch.inactive')}
-							variant={watchStore.isWatching ? 'success' : 'inactive'}
-						/>
-						<Badge
-							label={modeLabel(watchStore.status.mode)}
-							variant={watchStore.status.mode === 'periodic_scan' || watchStore.status.mode === 'error'
-								? 'warning'
-								: 'info'}
-						/>
-					</div>
-					<div class="status-info">
-						<span class="info-item"
-							>{t('watch.events', {
-								count: watchStore.status.events_processed,
-							})}</span
-						>
-						{#if watchStore.status.watched_dirs && watchStore.status.watched_dirs.length > 0}
-							<span class="info-item"
-								>{t('watch.watching', {
-									count: watchStore.status.watched_dirs.length,
-								})}</span
-							>
-						{/if}
-						{#if watchStore.status.started_at}
-							<span class="info-item"
-								>Started: {t('watch.started', {
-									time: new Date(watchStore.status.started_at).toLocaleString(
-										localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-									),
-								})}</span
-							>
-						{/if}
-						{#if watchStore.status.relation_epoch !== undefined && watchStore.status.relation_epoch !== null}
-							<span class="info-item"
-								>{t('watch.relationEpoch', {
-									epoch: watchStore.status.relation_epoch,
-								})}</span
-							>
-						{/if}
-						{#if watchStore.status.data_epoch !== undefined && watchStore.status.data_epoch !== null}
-							<span class="info-item"
-								>{t('watch.dataEpoch', {
-									epoch: watchStore.status.data_epoch,
-								})}</span
-							>
-						{/if}
-					</div>
-				</div>
+	<!-- Live Event Feed -->
+	<Card title={t('watch.feed')} subtitle={t('watch.feedSubtitle')}>
+		<div class="poll-progress">
+			<span class="info-item">
+				{t('watch.eventsProcessed', {
+					count: watchStore.status?.events_processed ?? 0,
+				})}
+			</span>
+			{#if watchStore.status?.relation_epoch !== undefined && watchStore.status?.relation_epoch !== null}
+				<span class="info-item">
+					{t('watch.relationEpoch', {
+						epoch: watchStore.status.relation_epoch,
+					})}
+				</span>
 			{/if}
-		</Card>
-
-		<!-- Live Event Feed -->
-		<Card title={t('watch.feed')} subtitle={t('watch.feedSubtitle')}>
-			<div class="poll-progress">
-				<span class="info-item"
-					>{t('watch.eventsProcessed', {
-						count: watchStore.status?.events_processed ?? 0,
-					})}</span
-				>
-				{#if watchStore.status?.relation_epoch !== undefined && watchStore.status?.relation_epoch !== null}
-					<span class="info-item"
-						>{t('watch.relationEpoch', {
-							epoch: watchStore.status.relation_epoch,
-						})}</span
-					>
-				{/if}
-			</div>
-			<p class="empty-hint">
-				{t('watch.pollHint')}
-			</p>
-		</Card>
-	</PageShell>
+		</div>
+		<p class="empty-hint">
+			{t('watch.pollHint')}
+		</p>
+	</Card>
+</PageShell>
 
 <style>
 	.gateway-hint {

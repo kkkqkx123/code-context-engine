@@ -123,6 +123,11 @@ async function dispatch(
 	return { data };
 }
 
+/**
+ * Expose the same typed surface as the real openapi-fetch client so API
+ * modules keep their generated request/response types under the preview
+ * tsconfig. Calls are still dispatched through the mock-aware runtime above.
+ */
 export const client = {
 	GET: (path: string, opts?: CallOptions): Promise<ClientResult> =>
 		dispatch('GET', path, opts),
@@ -132,4 +137,4 @@ export const client = {
 		dispatch('PUT', path, opts),
 	DELETE: (path: string, opts?: CallOptions): Promise<ClientResult> =>
 		dispatch('DELETE', path, opts),
-};
+} as unknown as typeof realClient;

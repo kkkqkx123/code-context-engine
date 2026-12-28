@@ -1,9 +1,5 @@
 <script lang="ts">
-	import {
-		createAppError,
-		toAppError,
-		type AppError,
-	} from '$lib/utils/errors';
+	import { createAppError, toAppError, type AppError } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/locale.svelte';
 	import PageHeader from '$lib/components/ui/PageHeader.svelte';
 	import PageShell from '$lib/components/ui/PageShell.svelte';
@@ -63,10 +59,7 @@
 				request.file_paths = filePaths;
 			} else {
 				if (!directoryPath) {
-					error = createAppError(
-						'INVALID_INPUT',
-						t('summary.enterDirectory'),
-					);
+					error = createAppError('INVALID_INPUT', t('summary.enterDirectory'));
 					loading = false;
 					return;
 				}
@@ -101,230 +94,226 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader
-			title={t('summary.title')}
-			subtitle={t('summary.subtitle')}
-			scope="global"
+	<PageHeader
+		title={t('summary.title')}
+		subtitle={t('summary.subtitle')}
+		scope="global"
+	/>
+
+	{#if error}
+		<ErrorBanner
+			message={error.message}
+			code={error.code}
+			hint={error.hint}
+			onRetry={error.retryable ? () => void handleGenerate() : undefined}
+			onDismiss={() => (error = null)}
+		/>
+	{/if}
+
+	<!-- Input Card -->
+	<Card title={t('summary.input')} subtitle={t('summary.inputSubtitle')}>
+		<Tabs
+			variant="underline"
+			label={t('summary.modes')}
+			active={activeTab}
+			tabs={[
+				{ id: 'single', label: t('summary.single') },
+				{ id: 'batch', label: t('summary.batch') },
+				{ id: 'directory', label: t('summary.directory') },
+			]}
+			onSelect={(id) => (activeTab = id as typeof activeTab)}
 		/>
 
-		{#if error}
-			<ErrorBanner
-				message={error.message}
-				code={error.code}
-				hint={error.hint}
-				onRetry={error.retryable ? () => void handleGenerate() : undefined}
-				onDismiss={() => (error = null)}
-			/>
+		<!-- Single File Mode -->
+		{#if activeTab === 'single'}
+			<div class="input-group">
+				<label class="form-label" for="file-path">
+					{t('summary.filePath')}
+				</label>
+				<Input
+					id="file-path"
+					type="text"
+					bind:value={filePath}
+					placeholder="/path/to/file.rs"
+				/>
+			</div>
 		{/if}
 
-		<!-- Input Card -->
-		<Card title={t('summary.input')} subtitle={t('summary.inputSubtitle')}>
-			<Tabs
-				variant="underline"
-				label={t('summary.modes')}
-				active={activeTab}
-				tabs={[
-					{ id: 'single', label: t('summary.single') },
-					{ id: 'batch', label: t('summary.batch') },
-					{ id: 'directory', label: t('summary.directory') },
-				]}
-				onSelect={(id) => (activeTab = id as typeof activeTab)}
+		<!-- Batch Mode -->
+		{#if activeTab === 'batch'}
+			<div class="input-group">
+				<label class="form-label" for="file-paths">
+					{t('summary.filePaths')}
+				</label>
+				<textarea
+					id="file-paths"
+					class="text-input"
+					bind:value={filePathsText}
+					placeholder="/path/to/file1.rs\n/path/to/file2.ts"
+					rows="6"></textarea>
+				<span class="field-hint">
+					{t('summary.filesEntered', { count: filePaths.length })}
+				</span>
+			</div>
+		{/if}
+
+		<!-- Directory Mode -->
+		{#if activeTab === 'directory'}
+			<div class="input-group">
+				<label class="form-label" for="dir-path">{t('summary.dirPath')}</label>
+				<Input
+					id="dir-path"
+					type="text"
+					bind:value={directoryPath}
+					placeholder="/path/to/project"
+				/>
+			</div>
+			<div class="form-grid">
+				<div class="input-group">
+					<label class="form-label" for="dir-ext">
+						{t('summary.extensions')}
+					</label>
+					<Input
+						id="dir-ext"
+						type="text"
+						bind:value={directoryExtensions}
+						placeholder="rs,py,ts,js,go"
+					/>
+				</div>
+				<div class="input-group">
+					<label class="form-label" for="dir-exclude">
+						{t('summary.excludeDirs')}
+					</label>
+					<Input
+						id="dir-exclude"
+						type="text"
+						bind:value={directoryExcludeDirs}
+						placeholder="node_modules,target,.git"
+					/>
+				</div>
+			</div>
+			<div class="input-group checkbox-group">
+				<Toggle
+					checked={respectGitignore}
+					label={t('summary.gitignore')}
+					onchange={(e) => (respectGitignore = e.checked)}
+				/>
+			</div>
+		{/if}
+
+		<div class="generate-actions">
+			<Button onclick={handleGenerate} disabled={loading}>
+				{#if loading}{t('summary.generating')}{:else}{t(
+						'summary.generate',
+					)}{/if}
+			</Button>
+		</div>
+	</Card>
+
+	<!-- Results -->
+	{#if result}
+		<div class="kpi-grid">
+			<KpiCard
+				label={t('summary.success')}
+				value={String(result.success_count)}
 			/>
-
-			<!-- Single File Mode -->
-			{#if activeTab === 'single'}
-				<div class="input-group">
-					<label class="form-label" for="file-path"
-						>{t('summary.filePath')}</label
-					>
-					<Input
-						id="file-path"
-						type="text"
-						bind:value={filePath}
-						placeholder="/path/to/file.rs"
-					/>
-				</div>
+			<KpiCard
+				label={t('summary.failed')}
+				value={String(result.failed_count)}
+			/>
+			<KpiCard label={t('summary.time')} value={formatMs(result.elapsed_ms)} />
+		</div>
+		<Card
+			title={t('summary.summaries')}
+			subtitle={t('summary.summariesSubtitle', {
+				success: result.success_count,
+				total: result.total_files,
+			})}
+		>
+			{#if (result.warnings ?? []).length > 0}
+				{#each result.warnings ?? [] as warn (warn)}
+					<Notice variant="warning" message={warn} />
+				{/each}
 			{/if}
 
-			<!-- Batch Mode -->
-			{#if activeTab === 'batch'}
-				<div class="input-group">
-					<label class="form-label" for="file-paths"
-						>{t('summary.filePaths')}</label
-					>
-					<textarea
-						id="file-paths"
-						class="text-input"
-						bind:value={filePathsText}
-						placeholder="/path/to/file1.rs\n/path/to/file2.ts"
-						rows="6"></textarea>
-					<span class="field-hint"
-						>{t('summary.filesEntered', { count: filePaths.length })}</span
-					>
-				</div>
-			{/if}
-
-			<!-- Directory Mode -->
-			{#if activeTab === 'directory'}
-				<div class="input-group">
-					<label class="form-label" for="dir-path">{t('summary.dirPath')}</label
-					>
-					<Input
-						id="dir-path"
-						type="text"
-						bind:value={directoryPath}
-						placeholder="/path/to/project"
-					/>
-				</div>
-				<div class="form-grid">
-					<div class="input-group">
-						<label class="form-label" for="dir-ext"
-							>{t('summary.extensions')}</label
-						>
-						<Input
-							id="dir-ext"
-							type="text"
-							bind:value={directoryExtensions}
-							placeholder="rs,py,ts,js,go"
-						/>
-					</div>
-					<div class="input-group">
-						<label class="form-label" for="dir-exclude"
-							>{t('summary.excludeDirs')}</label
-						>
-						<Input
-							id="dir-exclude"
-							type="text"
-							bind:value={directoryExcludeDirs}
-							placeholder="node_modules,target,.git"
-						/>
-					</div>
-				</div>
-				<div class="input-group checkbox-group">
-					<Toggle
-						checked={respectGitignore}
-						label={t('summary.gitignore')}
-						onchange={(e) => (respectGitignore = e.checked)}
-					/>
-				</div>
-			{/if}
-
-			<div class="generate-actions">
-				<Button onclick={handleGenerate} disabled={loading}>
-					{#if loading}{t('summary.generating')}{:else}{t(
-							'summary.generate',
-						)}{/if}
-				</Button>
-			</div>
-		</Card>
-
-		<!-- Results -->
-		{#if result}
-			<div class="kpi-grid">
-				<KpiCard
-					label={t('summary.success')}
-					value={String(result.success_count)}
-				/>
-				<KpiCard
-					label={t('summary.failed')}
-					value={String(result.failed_count)}
-				/>
-				<KpiCard
-					label={t('summary.time')}
-					value={formatMs(result.elapsed_ms)}
-				/>
-			</div>
-			<Card
-				title={t('summary.summaries')}
-				subtitle={t('summary.summariesSubtitle', {
-					success: result.success_count,
-					total: result.total_files,
-				})}
-			>
-				{#if (result.warnings ?? []).length > 0}
-					{#each result.warnings ?? [] as warn (warn)}
-						<Notice variant="warning" message={warn} />
-					{/each}
-				{/if}
-
-				{#if result.summaries.length > 0}
-					<div class="list-stack">
-						{#each result.summaries as item (item.file_path)}
-							<details class="summary-item">
-								<summary class="summary-header">
-									<span class="summary-file">{item.file_path}</span>
-									<Badge label={item.language} variant="info" />
-									{#if !item.success}
-										<Badge label={t('summary.itemFailed')} variant="danger" />
-									{/if}
-								</summary>
-								<div class="summary-body">
-									{#if !item.success && item.error}
-										<InlineError
-											message={t('summary.errorPrefix', {
-												message: item.error ?? '',
+			{#if result.summaries.length > 0}
+				<div class="list-stack">
+					{#each result.summaries as item (item.file_path)}
+						<details class="summary-item">
+							<summary class="summary-header">
+								<span class="summary-file">{item.file_path}</span>
+								<Badge label={item.language} variant="info" />
+								{#if !item.success}
+									<Badge label={t('summary.itemFailed')} variant="danger" />
+								{/if}
+							</summary>
+							<div class="summary-body">
+								{#if !item.success && item.error}
+									<InlineError
+										message={t('summary.errorPrefix', {
+											message: item.error ?? '',
+										})}
+									/>
+								{:else}
+									<p class="summary-text">{item.summary}</p>
+									<div class="summary-meta">
+										<span>
+											{t('summary.entities', {
+												count: item.entity_count,
 											})}
-										/>
-									{:else}
-										<p class="summary-text">{item.summary}</p>
-										<div class="summary-meta">
-											<span
-												>{t('summary.entities', {
-													count: item.entity_count,
-												})}</span
-											>
-											<span
-												>{t('summary.lines', { count: item.line_count })}</span
-											>
-											{#if item.tags.length > 0}
-												<span
-													>{t('summary.tags', {
-														tags: item.tags.join(', '),
-													})}</span
-												>
-											{/if}
-											<span
-												>{t('summary.importance', {
-													level: item.importance_level,
-												})}</span
-											>
+										</span>
+										<span>
+											{t('summary.lines', { count: item.line_count })}
+										</span>
+										{#if item.tags.length > 0}
+											<span>
+												{t('summary.tags', {
+													tags: item.tags.join(', '),
+												})}
+											</span>
+										{/if}
+										<span>
+											{t('summary.importance', {
+												level: item.importance_level,
+											})}
+										</span>
+									</div>
+									{#if item.main_entities.length > 0}
+										<div class="summary-entities">
+											<h4 class="mono-label">{t('summary.entitiesTitle')}</h4>
+											<ul>
+												{#each item.main_entities as entity (entity)}
+													<li>{entity}</li>
+												{/each}
+											</ul>
 										</div>
-										{#if item.main_entities.length > 0}
-											<div class="summary-entities">
-												<h4 class="mono-label">{t('summary.entitiesTitle')}</h4>
-												<ul>
-													{#each item.main_entities as entity (entity)}
-														<li>{entity}</li>
-													{/each}
-												</ul>
-											</div>
-										{/if}
-										{#if item.imports.length > 0}
-											<div class="summary-entities">
-												<h4 class="mono-label">{t('summary.importsTitle')}</h4>
-												<ul>
-													{#each item.imports.slice(0, 20) as imp (imp)}
-														<li>{imp}</li>
-													{/each}
-													{#if item.imports.length > 20}
-														<li class="more">
-															{t('summary.moreImports', {
-																count: item.imports.length - 20,
-															})}
-														</li>
-													{/if}
-												</ul>
-											</div>
-										{/if}
 									{/if}
-								</div>
-							</details>
-						{/each}
-					</div>
-				{/if}
-			</Card>
-		{/if}
-	</PageShell>
+									{#if item.imports.length > 0}
+										<div class="summary-entities">
+											<h4 class="mono-label">{t('summary.importsTitle')}</h4>
+											<ul>
+												{#each item.imports.slice(0, 20) as imp (imp)}
+													<li>{imp}</li>
+												{/each}
+												{#if item.imports.length > 20}
+													<li class="more">
+														{t('summary.moreImports', {
+															count: item.imports.length - 20,
+														})}
+													</li>
+												{/if}
+											</ul>
+										</div>
+									{/if}
+								{/if}
+							</div>
+						</details>
+					{/each}
+				</div>
+			{/if}
+		</Card>
+	{/if}
+</PageShell>
 
 <style>
 	.input-group {

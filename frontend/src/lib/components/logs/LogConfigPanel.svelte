@@ -98,11 +98,7 @@
 
 <Card title={t('logs.updateLogging')} subtitle={t('logs.updateSubtitle')}>
 	{#if error}
-		<InlineError
-			message={error.message}
-			code={error.code}
-			hint={error.hint}
-		/>
+		<InlineError message={error.message} code={error.code} hint={error.hint} />
 	{/if}
 	{#if message}
 		<div class="success-note">

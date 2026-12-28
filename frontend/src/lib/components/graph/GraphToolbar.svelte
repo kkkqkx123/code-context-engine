@@ -91,9 +91,9 @@
 	</div>
 
 	<div class="toolbar-group">
-		<label class="tool-label mono-label" for="graph-layout"
-			>{t('graph.layoutLabel')}</label
-		>
+		<label class="tool-label mono-label" for="graph-layout">
+			{t('graph.layoutLabel')}
+		</label>
 		<select
 			id="graph-layout"
 			class="select"
@@ -136,12 +136,14 @@
 		{#if loading}
 			<span class="stat loading mono-label">{t('graph.loadingStats')}</span>
 		{:else}
-			<span class="stat mono-label"
-				><strong>{nodeCount}</strong> {t('graph.nodes')}</span
-			>
-			<span class="stat mono-label"
-				><strong>{edgeCount}</strong> {t('graph.edges')}</span
-			>
+			<span class="stat mono-label">
+				<strong>{nodeCount}</strong>
+				{t('graph.nodes')}
+			</span>
+			<span class="stat mono-label">
+				<strong>{edgeCount}</strong>
+				{t('graph.edges')}
+			</span>
 		{/if}
 	</div>
 </div>

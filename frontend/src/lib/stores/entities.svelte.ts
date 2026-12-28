@@ -76,12 +76,13 @@ class EntityStore {
 		try {
 			const projId = projectStore.currentProjectId;
 
-			const [funcResult, callsResult, callersResult] =
-				await Promise.allSettled([
+			const [funcResult, callsResult, callersResult] = await Promise.allSettled(
+				[
 					entityApi.getFunction(projId, id),
 					entityApi.getCalls(projId, id, filter),
 					entityApi.getCallers(projId, id, filter),
-				]);
+				],
+			);
 			if (seq !== this.#detailSeq) return;
 
 			if (funcResult.status === 'rejected') {
@@ -94,7 +95,8 @@ class EntityStore {
 			}
 
 			this.currentEntity = funcResult.value.function;
-			this.calls = callsResult.status === 'fulfilled' ? callsResult.value : null;
+			this.calls =
+				callsResult.status === 'fulfilled' ? callsResult.value : null;
 			this.callers =
 				callersResult.status === 'fulfilled' ? callersResult.value : null;
 			const sideFailure =
@@ -179,10 +181,7 @@ class EntityStore {
 			this.callChain = response.call_chain;
 		} catch (error) {
 			if (seq !== this.#chainSeq) return;
-			this.callChainError = toAppError(
-				error,
-				t('entities.callChainFailed'),
-			);
+			this.callChainError = toAppError(error, t('entities.callChainFailed'));
 		}
 	}
 

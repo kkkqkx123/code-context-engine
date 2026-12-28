@@ -139,8 +139,9 @@
 <div class="filter-panel">
 	<p class="filter-title mono-label">{t('search.filtersTitle')}</p>
 	<div class="filter-section">
-		<span class="form-label" id="query-mode-label">{t('search.queryMode')}</span
-		>
+		<span class="form-label" id="query-mode-label">
+			{t('search.queryMode')}
+		</span>
 		<div class="mode-tabs" role="group" aria-labelledby="query-mode-label">
 			{#each [...QUERY_TYPES, AGGREGATED_TYPE] as mode (mode)}
 				<Button
@@ -222,9 +223,9 @@
 	{/if}
 
 	<div class="filter-section">
-		<label class="form-label" for="directory-input"
-			>{t('search.directoryPrefix')}</label
-		>
+		<label class="form-label" for="directory-input">
+			{t('search.directoryPrefix')}
+		</label>
 		<input
 			class="text-input"
 			id="directory-input"
@@ -236,9 +237,9 @@
 	</div>
 
 	<div class="filter-section">
-		<label class="form-label" for="min-score-range"
-			>{t('search.minScore')}</label
-		>
+		<label class="form-label" for="min-score-range">
+			{t('search.minScore')}
+		</label>
 		<div class="range-row">
 			<input
 				id="min-score-range"
@@ -263,9 +264,9 @@
 	</div>
 
 	<div class="filter-section">
-		<label class="form-label" for="exclude-types-input"
-			>{t('search.excludeContentTypes')}</label
-		>
+		<label class="form-label" for="exclude-types-input">
+			{t('search.excludeContentTypes')}
+		</label>
 		<input
 			class="text-input"
 			id="exclude-types-input"
@@ -278,9 +279,9 @@
 
 	<div class="form-grid">
 		<div class="filter-section">
-			<label class="form-label" for="exclude-cats-input"
-				>{t('search.excludeCategories')}</label
-			>
+			<label class="form-label" for="exclude-cats-input">
+				{t('search.excludeCategories')}
+			</label>
 			<input
 				class="text-input"
 				id="exclude-cats-input"
@@ -291,9 +292,9 @@
 			/>
 		</div>
 		<div class="filter-section">
-			<label class="form-label" for="include-cats-input"
-				>{t('search.includeCategories')}</label
-			>
+			<label class="form-label" for="include-cats-input">
+				{t('search.includeCategories')}
+			</label>
 			<input
 				class="text-input"
 				id="include-cats-input"
@@ -306,9 +307,9 @@
 	</div>
 
 	<div class="filter-section">
-		<label class="form-label" for="exclude-glob-input"
-			>{t('search.excludeGlobs')}</label
-		>
+		<label class="form-label" for="exclude-glob-input">
+			{t('search.excludeGlobs')}
+		</label>
 		<input
 			class="text-input"
 			id="exclude-glob-input"
@@ -320,9 +321,9 @@
 	</div>
 
 	<div class="filter-section">
-		<label class="form-label" for="include-glob-input"
-			>{t('search.includeGlobs')}</label
-		>
+		<label class="form-label" for="include-glob-input">
+			{t('search.includeGlobs')}
+		</label>
 		<input
 			class="text-input"
 			id="include-glob-input"
@@ -348,9 +349,9 @@
 			</select>
 		</div>
 		<div class="filter-section">
-			<label class="form-label" for="rerank-max-input"
-				>{t('search.rerankMax')}</label
-			>
+			<label class="form-label" for="rerank-max-input">
+				{t('search.rerankMax')}
+			</label>
 			<input
 				class="text-input"
 				id="rerank-max-input"
@@ -365,9 +366,9 @@
 
 	<div class="form-grid">
 		<div class="filter-section">
-			<label class="form-label" for="intent-select"
-				>{t('search.queryIntent')}</label
-			>
+			<label class="form-label" for="intent-select">
+				{t('search.queryIntent')}
+			</label>
 			<select
 				class="text-input"
 				id="intent-select"

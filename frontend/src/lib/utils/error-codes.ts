@@ -30,8 +30,7 @@ export const ERROR_CODES = {
 	LIMIT_EXCEEDED: 'LIMIT_EXCEEDED',
 } as const;
 
-export type KnownErrorCode =
-	(typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+export type KnownErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 
 /** Backend error codes remain open-ended strings outside the known catalogue. */
 export type ErrorCode = KnownErrorCode | (string & {});

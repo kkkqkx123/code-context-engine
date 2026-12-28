@@ -93,9 +93,7 @@ class ProjectStore {
 					(project) => Number(project.project_id) === selected,
 				);
 				if (!selectionExists && response.projects.length > 0) {
-					this.currentProjectId = Number(
-						response.projects[0].project_id,
-					);
+					this.currentProjectId = Number(response.projects[0].project_id);
 				}
 			} catch (error) {
 				this.error = toAppError(error, t('project.loadFailed'));

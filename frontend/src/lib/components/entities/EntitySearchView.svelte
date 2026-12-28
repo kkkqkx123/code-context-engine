@@ -246,13 +246,13 @@
 		>
 			{#snippet header()}
 				{#if results.length > 0}
-					<span class="list-count"
-						>{t('entities.matchCount', {
+					<span class="list-count">
+						{t('entities.matchCount', {
 							count: results.length,
 							total,
 							elapsed: elapsedMs,
-						})}</span
-					>
+						})}
+					</span>
 				{/if}
 			{/snippet}
 			<div class="table-wrap">
@@ -349,9 +349,9 @@
 	subtitle={t('entities.classificationSubtitle')}
 >
 	<div class="tool-form-row">
-		<label class="form-label" for="classification-limit"
-			>{t('entities.detailLimit')}</label
-		>
+		<label class="form-label" for="classification-limit">
+			{t('entities.detailLimit')}
+		</label>
 		<select
 			id="classification-limit"
 			class="select"

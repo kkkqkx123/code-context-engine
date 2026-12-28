@@ -90,8 +90,10 @@
 							onclick={(e) => {
 								e.preventDefault();
 								goto(resolve(`/entities/${def.location.stable_id}`));
-							}}>open entity</a
+							}}
 						>
+							open entity
+						</a>
 					</p>
 					{#if def.code}
 						<pre class="def-code">{def.code}</pre>

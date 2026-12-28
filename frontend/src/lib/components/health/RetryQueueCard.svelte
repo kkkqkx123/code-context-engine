@@ -75,9 +75,9 @@
 			{t('health.clearBody')}
 		</p>
 		{#snippet actions()}
-			<Button variant="secondary" onclick={() => (clearConfirmOpen = false)}
-				>{t('health.cancel')}</Button
-			>
+			<Button variant="secondary" onclick={() => (clearConfirmOpen = false)}>
+				{t('health.cancel')}
+			</Button>
 			<Button
 				variant="danger"
 				onclick={() => runAction(() => healthStore.clearRetryQueue())}

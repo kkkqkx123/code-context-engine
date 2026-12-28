@@ -83,7 +83,11 @@ export const navDomains: NavDomain[] = [
 			{
 				title: 'nav.data',
 				items: [
-					{ href: '/projects', label: 'nav.projectWorkbench', icon: 'projects' },
+					{
+						href: '/projects',
+						label: 'nav.projectWorkbench',
+						icon: 'projects',
+					},
 					{ href: '/watch', label: 'nav.watch', icon: 'watch' },
 				],
 			},
@@ -101,7 +105,11 @@ export const navDomains: NavDomain[] = [
 				items: [
 					{ href: '/storage', label: 'nav.storage', icon: 'storage' },
 					{ href: '/health', label: 'nav.health', icon: 'health' },
-					{ href: '/ops/dead-letters', label: 'nav.deadLetters', icon: 'queue' },
+					{
+						href: '/ops/dead-letters',
+						label: 'nav.deadLetters',
+						icon: 'queue',
+					},
 					{ href: '/ops/retry-queue', label: 'nav.retryQueue', icon: 'queue' },
 					{ href: '/metrics', label: 'nav.metrics', icon: 'metrics' },
 					{ href: '/tools', label: 'nav.tools', icon: 'tools' },
@@ -113,12 +121,18 @@ export const navDomains: NavDomain[] = [
 ];
 
 /** Flat view retained for breadcrumb resolution and the command palette. */
-export const navGroups: NavGroup[] = navDomains.flatMap((domain) => domain.groups);
+export const navGroups: NavGroup[] = navDomains.flatMap(
+	(domain) => domain.groups,
+);
 
 /** Every navigable page, in the order shown in the sidebar. */
 export const navItems: NavItem[] = navGroups.flatMap((group) => group.items);
 
-export function resolveCrumb(pathname: string, fallbackGroup: string, fallbackLabel: string): {
+export function resolveCrumb(
+	pathname: string,
+	fallbackGroup: string,
+	fallbackLabel: string,
+): {
 	group: string;
 	label: string;
 } {

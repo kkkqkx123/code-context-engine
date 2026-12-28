@@ -148,18 +148,14 @@
 		</label>
 	</div>
 	{#if error}
-		<InlineError
-			message={error.message}
-			code={error.code}
-			hint={error.hint}
-		/>
+		<InlineError message={error.message} code={error.code} hint={error.hint} />
 	{/if}
 	<Toolbar>
 		<span class="list-count">{t('logs.total', { total })}</span>
 		{#snippet actions()}
-			<Button variant="secondary" onclick={exportCsv}
-				>{t('logs.exportCsv')}</Button
-			>
+			<Button variant="secondary" onclick={exportCsv}>
+				{t('logs.exportCsv')}
+			</Button>
 			<Button onclick={() => search()} disabled={loading}>
 				{loading ? t('logs.searching') : t('logs.search')}
 			</Button>

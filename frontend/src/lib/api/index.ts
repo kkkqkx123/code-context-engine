@@ -21,8 +21,7 @@ export type DeleteFileResponse = components['schemas']['DeleteFileResponse'];
 export type DeleteEntityResponse =
 	components['schemas']['DeleteEntityResponse'];
 export type BatchDeleteRequest = components['schemas']['BatchDeleteRequest'];
-export type BatchDeleteResponse =
-	components['schemas']['BatchDeleteResponse'];
+export type BatchDeleteResponse = components['schemas']['BatchDeleteResponse'];
 export type CreateProjectRequest =
 	components['schemas']['CreateProjectRequest'];
 export type UpdateProjectRequest =

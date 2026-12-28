@@ -100,9 +100,9 @@
 							>
 								<span class="item-icon"><Icon name="arrow-up" /></span>
 								<span class="item-name">{baseClass.class_name}</span>
-								<span class="item-location"
-									>{baseClass.file_path.split('/').pop()}</span
-								>
+								<span class="item-location">
+									{baseClass.file_path.split('/').pop()}
+								</span>
 							</div>
 						{/each}
 					</div>
@@ -123,9 +123,9 @@
 							>
 								<span class="item-icon"><Icon name="arrow-down" /></span>
 								<span class="item-name">{derivedClass.class_name}</span>
-								<span class="item-location"
-									>{derivedClass.file_path.split('/').pop()}</span
-								>
+								<span class="item-location">
+									{derivedClass.file_path.split('/').pop()}
+								</span>
 							</div>
 						{/each}
 					</div>
@@ -146,9 +146,9 @@
 							>
 								<span class="item-icon"><Icon name="diamond" /></span>
 								<span class="item-name">{iface.interface_name}</span>
-								<span class="item-location"
-									>{iface.file_path.split('/').pop()}</span
-								>
+								<span class="item-location">
+									{iface.file_path.split('/').pop()}
+								</span>
 							</div>
 						{/each}
 					</div>
@@ -169,9 +169,9 @@
 							>
 								<span class="item-icon"><Icon name="diamond" /></span>
 								<span class="item-name">{impl.class_name}</span>
-								<span class="item-location"
-									>{impl.file_path.split('/').pop()}</span
-								>
+								<span class="item-location">
+									{impl.file_path.split('/').pop()}
+								</span>
 							</div>
 						{/each}
 					</div>

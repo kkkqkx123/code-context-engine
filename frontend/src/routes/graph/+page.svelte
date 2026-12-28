@@ -261,13 +261,7 @@
 			selectedId = id;
 			syncSeedUrl();
 			loaded = (
-				await graphStore.loadEgo(
-					id,
-					egoDepth,
-					egoDirection,
-					undefined,
-					filter,
-				)
+				await graphStore.loadEgo(id, egoDepth, egoDirection, undefined, filter)
 			).ok;
 		} else if (seedMode === 'path') {
 			const start = pathStart.trim();
@@ -501,262 +495,266 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('graph.title')} subtitle={t('graph.subtitle')} />
+	<PageHeader title={t('graph.title')} subtitle={t('graph.subtitle')} />
 
-		{#if GraphSeedBar}
-			<GraphSeedBar
-				bind:seedMode
-				bind:seedId
-				bind:pathStart
-				bind:pathEnd
-				bind:pathDepth
-				bind:subgraphIds
-				bind:overviewLimit
-				bind:egoDepth
-				bind:egoDirection
-				bind:impactFile
-				bind:impactMode
-				bind:impactEntity
-				bind:impactScope
-				bind:impactDepth
-				bind:serverRelationTypes
-				bind:serverIncludeExternal
-				loading={store.loading}
-				{impactBusy}
-				moduleLoading={moduleQuery.loading}
-				showClear={Boolean(store.meta.impactFile)}
-				onRunSeed={runSeed}
-				onRunImpact={runImpact}
-				onRunModule={runModule}
-				onClearImpact={clearImpact}
-			/>
-		{/if}
+	{#if GraphSeedBar}
+		<GraphSeedBar
+			bind:seedMode
+			bind:seedId
+			bind:pathStart
+			bind:pathEnd
+			bind:pathDepth
+			bind:subgraphIds
+			bind:overviewLimit
+			bind:egoDepth
+			bind:egoDirection
+			bind:impactFile
+			bind:impactMode
+			bind:impactEntity
+			bind:impactScope
+			bind:impactDepth
+			bind:serverRelationTypes
+			bind:serverIncludeExternal
+			loading={store.loading}
+			{impactBusy}
+			moduleLoading={moduleQuery.loading}
+			showClear={Boolean(store.meta.impactFile)}
+			onRunSeed={runSeed}
+			onRunImpact={runImpact}
+			onRunModule={runModule}
+			onClearImpact={clearImpact}
+		/>
+	{/if}
 
-		{#if impactMessage}
-			<Notice
-				variant="info"
-				label={t('graph.impactResult')}
-				message={impactMessage}
-			/>
-		{/if}
+	{#if impactMessage}
+		<Notice
+			variant="info"
+			label={t('graph.impactResult')}
+			message={impactMessage}
+		/>
+	{/if}
 
-		{#if impactError}
-			<InlineError
-				message={impactError.message}
-				code={impactError.code}
-				hint={impactError.hint}
-			/>
-		{/if}
+	{#if impactError}
+		<InlineError
+			message={impactError.message}
+			code={impactError.code}
+			hint={impactError.hint}
+		/>
+	{/if}
 
-		{#if store.meta.impactDirect.length || store.meta.impactTransitive.length}
-			<div class="impact-dependents">
-				{#if store.meta.impactDirect.length}
-					<details open>
-						<summary
-							>{t('graph.directDependents', {
-								count: store.meta.impactDirect.length,
-							})}</summary
-						>
-						<ul class="impact-list">
-							{#each store.meta.impactDirect as id (id)}
-								<li>
-									<Button
-										variant="ghost"
-										size="xs"
-										onclick={() => {
-											selectedId = id;
-											centerGraphOn(cy, id);
-										}}>{id}</Button
-									>
-								</li>
-							{/each}
-						</ul>
-					</details>
-				{/if}
-				{#if store.meta.impactTransitive.length}
-					<details>
-						<summary
-							>{t('graph.indirectDependents', {
-								count: store.meta.impactTransitive.length,
-							})}</summary
-						>
-						<ul class="impact-list">
-							{#each store.meta.impactTransitive as id (id)}
-								<li>
-									<Button
-										variant="ghost"
-										size="xs"
-										onclick={() => {
-											selectedId = id;
-											centerGraphOn(cy, id);
-										}}>{id}</Button
-									>
-								</li>
-							{/each}
-						</ul>
-					</details>
-				{/if}
-			</div>
-		{/if}
-
-		{#if store.error}
-			<ErrorBanner
-				message={store.error.message}
-				code={store.error.code}
-				hint={store.error.hint}
-				onRetry={store.error.retryable ? () => void runSeed() : undefined}
-			/>
-			{#if candidates.length > 0}
-				<SymbolCandidatePanel {candidates} onPick={useCandidate} />
-			{/if}
-		{/if}
-
-		{#if isStale}
-			<Notice variant="warning">
-				{t('graph.indexAdvanced', {
-					watch: watchEpoch ?? 0,
-					current: store.meta.epoch ?? 0,
-				})}
-				{#snippet action()}
-					<Button variant="ghost" onclick={runSeed}>{t('graph.reload')}</Button>
-				{/snippet}
-			</Notice>
-		{/if}
-
-		{#if store.truncated}
-			<Notice variant="warning">
-				{t('graph.nodeLimit')}
-			</Notice>
-		{/if}
-
-		<div class="workspace-grid">
-			<div class="filter-column">
-				{#if GraphFilterPanel}
-					<GraphFilterPanel
-						domains={store.filters.domains}
-						{availableDomains}
-						search={store.filters.search}
-						{showEdgeLabels}
-						{searchMatchCount}
-						{searchMatches}
-						onToggleDomain={(domain) => {
-							graphStore.toggleDomain(domain);
-						}}
-						onSearch={(value) => graphStore.setSearch(value)}
-						onToggleEdgeLabels={() => (showEdgeLabels = !showEdgeLabels)}
-						onFocusMatches={focusSearchMatches}
-						onPickMatch={handleMatchPick}
-					/>
-				{/if}
-			</div>
-
-			<div class="canvas-column surface">
-				<GraphToolbar
-					nodeCount={nodes.length}
-					edgeCount={edges.length}
-					{layout}
-					loading={store.loading}
-					onZoomIn={() => zoomGraphViewport(cy, 1)}
-					onZoomOut={() => zoomGraphViewport(cy, -1)}
-					onFit={() => fitGraphViewport(cy)}
-					onReset={() => resetGraphViewport(cy)}
-					onRelayout={relayout}
-					onLayoutChange={(value) => (layout = value)}
-					onExportPng={() => exportGraphPng(cy)}
-					onExportViewport={() => exportGraphViewportPng(cy)}
-				/>
-				<GraphCanvas
-					bind:cy
-					elements={graphStore.elements}
-					{layout}
-					loading={store.loading}
-					focusId={store.meta.focusId}
-					{selectedId}
-					visibleDomains={store.filters.domains}
-					search={store.filters.search}
-					impactDirect={store.meta.impactDirect}
-					impactTransitive={store.meta.impactTransitive}
-					{showEdgeLabels}
-					onNodeSelect={handleNodeSelect}
-					onNodeActivate={handleNodeActivate}
-				/>
-				<p class="canvas-hint">
-					{t('graph.canvasHint')}
-				</p>
-				<details class="canvas-help">
-					<summary>{t('graph.navHelp')}</summary>
-					<ul class="canvas-help-list">
-						<li>{t('graph.helpPan')}</li>
-						<li>{t('graph.helpInspect')}</li>
-						<li>{t('graph.helpZoom')}</li>
-						<li>{t('graph.helpExpand')}</li>
+	{#if store.meta.impactDirect.length || store.meta.impactTransitive.length}
+		<div class="impact-dependents">
+			{#if store.meta.impactDirect.length}
+				<details open>
+					<summary>
+						{t('graph.directDependents', {
+							count: store.meta.impactDirect.length,
+						})}
+					</summary>
+					<ul class="impact-list">
+						{#each store.meta.impactDirect as id (id)}
+							<li>
+								<Button
+									variant="ghost"
+									size="xs"
+									onclick={() => {
+										selectedId = id;
+										centerGraphOn(cy, id);
+									}}
+								>
+									{id}
+								</Button>
+							</li>
+						{/each}
 					</ul>
 				</details>
-				{#if GraphLegend}
-					<div class="canvas-legend">
-						<GraphLegend />
-					</div>
-				{/if}
-			</div>
+			{/if}
+			{#if store.meta.impactTransitive.length}
+				<details>
+					<summary>
+						{t('graph.indirectDependents', {
+							count: store.meta.impactTransitive.length,
+						})}
+					</summary>
+					<ul class="impact-list">
+						{#each store.meta.impactTransitive as id (id)}
+							<li>
+								<Button
+									variant="ghost"
+									size="xs"
+									onclick={() => {
+										selectedId = id;
+										centerGraphOn(cy, id);
+									}}
+								>
+									{id}
+								</Button>
+							</li>
+						{/each}
+					</ul>
+				</details>
+			{/if}
+		</div>
+	{/if}
 
-			{#if GraphNodeInspector}
-				<GraphNodeInspector
-					node={selectedNode}
-					edges={selectedEdges}
-					communities={store.meta.communities}
-					onExpand={handleNodeActivate}
-					onCenter={(nodeId) => centerGraphOn(cy, nodeId)}
-					onFocusEntity={focusPeer}
+	{#if store.error}
+		<ErrorBanner
+			message={store.error.message}
+			code={store.error.code}
+			hint={store.error.hint}
+			onRetry={store.error.retryable ? () => void runSeed() : undefined}
+		/>
+		{#if candidates.length > 0}
+			<SymbolCandidatePanel {candidates} onPick={useCandidate} />
+		{/if}
+	{/if}
+
+	{#if isStale}
+		<Notice variant="warning">
+			{t('graph.indexAdvanced', {
+				watch: watchEpoch ?? 0,
+				current: store.meta.epoch ?? 0,
+			})}
+			{#snippet action()}
+				<Button variant="ghost" onclick={runSeed}>{t('graph.reload')}</Button>
+			{/snippet}
+		</Notice>
+	{/if}
+
+	{#if store.truncated}
+		<Notice variant="warning">
+			{t('graph.nodeLimit')}
+		</Notice>
+	{/if}
+
+	<div class="workspace-grid">
+		<div class="filter-column">
+			{#if GraphFilterPanel}
+				<GraphFilterPanel
+					domains={store.filters.domains}
+					{availableDomains}
+					search={store.filters.search}
+					{showEdgeLabels}
+					{searchMatchCount}
+					{searchMatches}
+					onToggleDomain={(domain) => {
+						graphStore.toggleDomain(domain);
+					}}
+					onSearch={(value) => graphStore.setSearch(value)}
+					onToggleEdgeLabels={() => (showEdgeLabels = !showEdgeLabels)}
+					onFocusMatches={focusSearchMatches}
+					onPickMatch={handleMatchPick}
 				/>
 			{/if}
 		</div>
 
-		<details class="result-section surface" open>
-			<summary class="result-section-summary mono-label"
-				>{t('graph.results')}</summary
-			>
-			<Tabs
-				variant="segmented"
-				label={t('graph.resultsLabel')}
-				active={resultTab}
-				tabs={[
-					{ id: 'communities', label: t('graph.tabCommunities') },
-					{ id: 'cycles', label: t('graph.tabCycles') },
-					{ id: 'module', label: t('graph.tabModule') },
-				]}
-				onSelect={(id) => (resultTab = id as typeof resultTab)}
+		<div class="canvas-column surface">
+			<GraphToolbar
+				nodeCount={nodes.length}
+				edgeCount={edges.length}
+				{layout}
+				loading={store.loading}
+				onZoomIn={() => zoomGraphViewport(cy, 1)}
+				onZoomOut={() => zoomGraphViewport(cy, -1)}
+				onFit={() => fitGraphViewport(cy)}
+				onReset={() => resetGraphViewport(cy)}
+				onRelayout={relayout}
+				onLayoutChange={(value) => (layout = value)}
+				onExportPng={() => exportGraphPng(cy)}
+				onExportViewport={() => exportGraphViewportPng(cy)}
 			/>
-
-			{#if resultTab === 'communities'}
-				<LazyPanel
-					loader={() =>
-						import('$lib/components/graph/GraphCommunitiesPanel.svelte')}
-					componentProps={{ communities, onLoad: openAsSubgraph }}
-					loadingMessage={t('graph.loadingCommunities')}
-				/>
-			{:else if resultTab === 'cycles'}
-				<LazyPanel
-					loader={() => import('$lib/components/graph/GraphCyclesPanel.svelte')}
-					componentProps={{ onLoadSubgraph: openAsSubgraph }}
-					loadingMessage={t('graph.loadingCycles')}
-				/>
-			{:else}
-				<LazyPanel
-					loader={() => import('$lib/components/graph/GraphModulePanel.svelte')}
-					componentProps={{
-						data: moduleQuery.data,
-						loading: moduleQuery.loading,
-						error: moduleQuery.error,
-						stale: moduleQuery.stale,
-						watchEpoch,
-						onFocusEntity: focusPeer,
-						onImpactFile: impactCallerFile,
-					}}
-					loadingMessage={t('graph.loadingModule')}
-				/>
+			<GraphCanvas
+				bind:cy
+				elements={graphStore.elements}
+				{layout}
+				loading={store.loading}
+				focusId={store.meta.focusId}
+				{selectedId}
+				visibleDomains={store.filters.domains}
+				search={store.filters.search}
+				impactDirect={store.meta.impactDirect}
+				impactTransitive={store.meta.impactTransitive}
+				{showEdgeLabels}
+				onNodeSelect={handleNodeSelect}
+				onNodeActivate={handleNodeActivate}
+			/>
+			<p class="canvas-hint">
+				{t('graph.canvasHint')}
+			</p>
+			<details class="canvas-help">
+				<summary>{t('graph.navHelp')}</summary>
+				<ul class="canvas-help-list">
+					<li>{t('graph.helpPan')}</li>
+					<li>{t('graph.helpInspect')}</li>
+					<li>{t('graph.helpZoom')}</li>
+					<li>{t('graph.helpExpand')}</li>
+				</ul>
+			</details>
+			{#if GraphLegend}
+				<div class="canvas-legend">
+					<GraphLegend />
+				</div>
 			{/if}
-		</details>
-	</PageShell>
+		</div>
+
+		{#if GraphNodeInspector}
+			<GraphNodeInspector
+				node={selectedNode}
+				edges={selectedEdges}
+				communities={store.meta.communities}
+				onExpand={handleNodeActivate}
+				onCenter={(nodeId) => centerGraphOn(cy, nodeId)}
+				onFocusEntity={focusPeer}
+			/>
+		{/if}
+	</div>
+
+	<details class="result-section surface" open>
+		<summary class="result-section-summary mono-label">
+			{t('graph.results')}
+		</summary>
+		<Tabs
+			variant="segmented"
+			label={t('graph.resultsLabel')}
+			active={resultTab}
+			tabs={[
+				{ id: 'communities', label: t('graph.tabCommunities') },
+				{ id: 'cycles', label: t('graph.tabCycles') },
+				{ id: 'module', label: t('graph.tabModule') },
+			]}
+			onSelect={(id) => (resultTab = id as typeof resultTab)}
+		/>
+
+		{#if resultTab === 'communities'}
+			<LazyPanel
+				loader={() =>
+					import('$lib/components/graph/GraphCommunitiesPanel.svelte')}
+				componentProps={{ communities, onLoad: openAsSubgraph }}
+				loadingMessage={t('graph.loadingCommunities')}
+			/>
+		{:else if resultTab === 'cycles'}
+			<LazyPanel
+				loader={() => import('$lib/components/graph/GraphCyclesPanel.svelte')}
+				componentProps={{ onLoadSubgraph: openAsSubgraph }}
+				loadingMessage={t('graph.loadingCycles')}
+			/>
+		{:else}
+			<LazyPanel
+				loader={() => import('$lib/components/graph/GraphModulePanel.svelte')}
+				componentProps={{
+					data: moduleQuery.data,
+					loading: moduleQuery.loading,
+					error: moduleQuery.error,
+					stale: moduleQuery.stale,
+					watchEpoch,
+					onFocusEntity: focusPeer,
+					onImpactFile: impactCallerFile,
+				}}
+				loadingMessage={t('graph.loadingModule')}
+			/>
+		{/if}
+	</details>
+</PageShell>
 
 <style>
 	.filter-column {

@@ -68,11 +68,11 @@
 		{#if healthStore.lastUpdated}
 			<div class="updated-row">
 				<span class="updated-label mono-label">{t('health.lastUpdated')}</span>
-				<span class="updated-value"
-					>{healthStore.lastUpdated.toLocaleTimeString(
+				<span class="updated-value">
+					{healthStore.lastUpdated.toLocaleTimeString(
 						localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-					)}</span
-				>
+					)}
+				</span>
 			</div>
 		{/if}
 	{:else}

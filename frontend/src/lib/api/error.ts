@@ -102,10 +102,14 @@ export function apiErrorFromPayload(
 	if (status === 401) unauthorizedHandler?.();
 	const fields = parseErrorFields(payload);
 	const message =
-		fields.message ??
-		nonEmptyString(fallbackMessage) ??
-		`HTTP ${status}`;
-	return new ApiError(message, status, fields.code ?? undefined, payload, fields);
+		fields.message ?? nonEmptyString(fallbackMessage) ?? `HTTP ${status}`;
+	return new ApiError(
+		message,
+		status,
+		fields.code ?? undefined,
+		payload,
+		fields,
+	);
 }
 
 /** Read a failed HTTP response body and build an ApiError from it. */
@@ -144,10 +148,20 @@ export function transportError(error: unknown): ApiError {
 	if (error instanceof ApiError) return error;
 	const name = errorName(error);
 	if (name === 'TimeoutError') {
-		return new ApiError(t('common.requestTimeout'), 0, 'REQUEST_TIMEOUT', error);
+		return new ApiError(
+			t('common.requestTimeout'),
+			0,
+			'REQUEST_TIMEOUT',
+			error,
+		);
 	}
 	if (name === 'AbortError') {
-		return new ApiError(t('common.requestAborted'), 0, 'REQUEST_ABORTED', error);
+		return new ApiError(
+			t('common.requestAborted'),
+			0,
+			'REQUEST_ABORTED',
+			error,
+		);
 	}
 	if (error instanceof TypeError || name === 'TypeError') {
 		return new ApiError(t('common.networkFailed'), 0, 'NETWORK', error);

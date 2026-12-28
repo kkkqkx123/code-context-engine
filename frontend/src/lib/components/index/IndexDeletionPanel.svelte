@@ -1,9 +1,5 @@
 <script lang="ts">
-	import {
-		createAppError,
-		toAppError,
-		type AppError,
-	} from '$lib/utils/errors';
+	import { createAppError, toAppError, type AppError } from '$lib/utils/errors';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';

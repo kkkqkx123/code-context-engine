@@ -8,9 +8,7 @@
 
 	let status = $derived(page.status);
 	let message = $derived(
-		status === 404
-			? t('error.notFound')
-			: t('error.unexpectedClient'),
+		status === 404 ? t('error.notFound') : t('error.unexpectedClient'),
 	);
 </script>
 
@@ -19,7 +17,7 @@
 </svelte:head>
 
 <main class="route-error">
-	<ErrorBanner message={message} code={String(status)} />
+	<ErrorBanner {message} code={String(status)} />
 	<Button variant="secondary" onclick={() => goto(resolve('/'))}>
 		{t('error.backHome')}
 	</Button>

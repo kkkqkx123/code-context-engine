@@ -1306,9 +1306,24 @@ export const mockParseEntities: ParseResult['entities'] = [
 ];
 
 export const mockParseRelations: ParseResult['relations'] = [
-	{ caller_ordinal: 1, callee_ordinal: 2, line: 52, relation_type: 'call.direct' },
-	{ caller_ordinal: 1, callee_ordinal: 3, line: 60, relation_type: 'type_reference' },
-	{ caller_ordinal: 4, callee_ordinal: 1, line: 130, relation_type: 'contains' },
+	{
+		caller_ordinal: 1,
+		callee_ordinal: 2,
+		line: 52,
+		relation_type: 'call.direct',
+	},
+	{
+		caller_ordinal: 1,
+		callee_ordinal: 3,
+		line: 60,
+		relation_type: 'type_reference',
+	},
+	{
+		caller_ordinal: 4,
+		callee_ordinal: 1,
+		line: 130,
+		relation_type: 'contains',
+	},
 ];
 
 // ─── Tools Mock Data ───────────────────────────────────────────────
@@ -1354,22 +1369,22 @@ export const mockFoldResult: FoldResponse = {
 
 export const mockSymbolsResult: GetSymbolsResponse = {
 	results: [
-			{
-				success: true,
-				path: 'crates/cce-parser/src/grouper.rs',
-				symbol_count: 3,
-				symbols: [
-					{ name: 'group_entities', kind: 'function', line: 45, end_line: 68 },
-					{ name: 'EntityGroup', kind: 'struct', line: 12, end_line: 18 },
-					{
-						name: 'calculate_proximity',
-						kind: 'function',
-						line: 72,
-						end_line: 85,
-					},
-				],
-			},
-		],
+		{
+			success: true,
+			path: 'crates/cce-parser/src/grouper.rs',
+			symbol_count: 3,
+			symbols: [
+				{ name: 'group_entities', kind: 'function', line: 45, end_line: 68 },
+				{ name: 'EntityGroup', kind: 'struct', line: 12, end_line: 18 },
+				{
+					name: 'calculate_proximity',
+					kind: 'function',
+					line: 72,
+					end_line: 85,
+				},
+			],
+		},
+	],
 	success_count: 1,
 	fail_count: 0,
 };

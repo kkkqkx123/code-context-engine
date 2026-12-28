@@ -73,141 +73,141 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('home.title')} subtitle={t('home.subtitle')} />
+	<PageHeader title={t('home.title')} subtitle={t('home.subtitle')} />
 
-		<div class="home-search">
-			<input
-				class="search-hero"
-				type="text"
-				placeholder={t('home.searchPlaceholder')}
-				aria-label={t('home.searchLabel')}
-				bind:value={homeQuery}
-				onkeydown={(e) => {
-					if (e.key === 'Enter') runSearch(homeQuery);
-				}}
-			/>
-			<Button
-				variant="primary"
-				size="lg"
-				onclick={() => runSearch(homeQuery)}
-				disabled={!homeQuery.trim()}
-			>
-				{t('search.search')}
-			</Button>
-		</div>
+	<div class="home-search">
+		<input
+			class="search-hero"
+			type="text"
+			placeholder={t('home.searchPlaceholder')}
+			aria-label={t('home.searchLabel')}
+			bind:value={homeQuery}
+			onkeydown={(e) => {
+				if (e.key === 'Enter') runSearch(homeQuery);
+			}}
+		/>
+		<Button
+			variant="primary"
+			size="lg"
+			onclick={() => runSearch(homeQuery)}
+			disabled={!homeQuery.trim()}
+		>
+			{t('search.search')}
+		</Button>
+	</div>
 
-		<div class="home-suggestions">
-			{#if recentQueries.length > 0}
-				<span class="suggest-label">{t('home.recent')}</span>
-				{#each recentQueries as query (query)}
-					<button
-						type="button"
-						class="suggest-chip"
-						onclick={() => runSearch(query)}
-					>
-						{query}
-					</button>
-				{/each}
-			{/if}
-			<span class="suggest-label">{t('home.try')}</span>
-			{#each EXAMPLES as example (example)}
+	<div class="home-suggestions">
+		{#if recentQueries.length > 0}
+			<span class="suggest-label">{t('home.recent')}</span>
+			{#each recentQueries as query (query)}
 				<button
 					type="button"
 					class="suggest-chip"
-					onclick={() => runSearch(example)}
+					onclick={() => runSearch(query)}
 				>
-					{example}
+					{query}
 				</button>
 			{/each}
-		</div>
+		{/if}
+		<span class="suggest-label">{t('home.try')}</span>
+		{#each EXAMPLES as example (example)}
+			<button
+				type="button"
+				class="suggest-chip"
+				onclick={() => runSearch(example)}
+			>
+				{example}
+			</button>
+		{/each}
+	</div>
 
-		<h2 class="section-heading">{t('home.systemStatus')}</h2>
+	<h2 class="section-heading">{t('home.systemStatus')}</h2>
 
-		<div class="kpi-grid">
-			<KpiCard
-				label={t('home.projects')}
-				value={String(projectStore.projects.length)}
-				meta={t('home.indexedCodebases')}
+	<div class="kpi-grid">
+		<KpiCard
+			label={t('home.projects')}
+			value={String(projectStore.projects.length)}
+			meta={t('home.indexedCodebases')}
+		/>
+		<KpiCard
+			label={t('home.vectors')}
+			value={String(vectorCount)}
+			meta={t('home.embeddingsStored')}
+		/>
+		<KpiCard
+			label={t('home.bm25docs')}
+			value={String(bm25Count)}
+			meta={t('home.fulltextIndex')}
+		/>
+		<KpiCard
+			label={t('home.server')}
+			meta={t('home.updated', { time: lastUpdatedText })}
+		>
+			<Badge
+				label={serverOk ? t('home.ok') : t('home.down')}
+				variant={serverOk ? 'success' : 'danger'}
 			/>
-			<KpiCard
-				label={t('home.vectors')}
-				value={String(vectorCount)}
-				meta={t('home.embeddingsStored')}
-			/>
-			<KpiCard
-				label={t('home.bm25docs')}
-				value={String(bm25Count)}
-				meta={t('home.fulltextIndex')}
-			/>
-			<KpiCard
-				label={t('home.server')}
-				meta={t('home.updated', { time: lastUpdatedText })}
-			>
-				<Badge
-					label={serverOk ? t('home.ok') : t('home.down')}
-					variant={serverOk ? 'success' : 'danger'}
-				/>
-			</KpiCard>
-		</div>
+		</KpiCard>
+	</div>
 
-		<div class="quick-grid">
-			<a
-				class="quick-tile"
-				href={resolve('/projects')}
-				onclick={(e) => {
-					e.preventDefault();
-					goto(resolve('/projects'));
-				}}
-			>
-				<h3>{t('home.projectWorkbench')}</h3>
-				<p>{t('home.projectWorkbenchDesc')}</p>
-			</a>
-			<a
-				class="quick-tile"
-				href={resolve('/search')}
-				onclick={(e) => {
-					e.preventDefault();
-					goto(resolve('/search'));
-				}}
-			>
-				<h3>{t('home.searchCode')}</h3>
-				<p>{t('home.searchCodeDesc')}</p>
-			</a>
-			<a
-				class="quick-tile"
-				href={resolve('/search?view=entities')}
-				onclick={(e) => {
-					e.preventDefault();
-					goto(resolve('/search?view=entities'));
-				}}
-			>
-				<h3>{t('home.exploreEntities')}</h3>
-				<p>{t('home.exploreEntitiesDesc')}</p>
-			</a>
-			<a
-				class="quick-tile"
-				href={resolve('/graph')}
-				onclick={(e) => {
-					e.preventDefault();
-					goto(resolve('/graph'));
-				}}
-			>
-				<h3>{t('home.graphExplorer')}</h3>
-				<p>{t('home.graphExplorerDesc')}</p>
-			</a>
-			<a
-				class="quick-tile"
-				href={resolve('/storage')}
-				onclick={(e) => {
-					e.preventDefault();
-					goto(resolve('/storage'));
-				}}
-			>
-				<h3>{t('home.manageStorage')}</h3>
-				<p>{t('home.manageStorageDesc')}</p>
-			</a>
-		</div>
-	</PageShell>
+	<div class="quick-grid">
+		<a
+			class="quick-tile"
+			href={resolve('/projects')}
+			onclick={(e) => {
+				e.preventDefault();
+				goto(resolve('/projects'));
+			}}
+		>
+			<h3>{t('home.projectWorkbench')}</h3>
+			<p>{t('home.projectWorkbenchDesc')}</p>
+		</a>
+		<a
+			class="quick-tile"
+			href={resolve('/search')}
+			onclick={(e) => {
+				e.preventDefault();
+				goto(resolve('/search'));
+			}}
+		>
+			<h3>{t('home.searchCode')}</h3>
+			<p>{t('home.searchCodeDesc')}</p>
+		</a>
+		<a
+			class="quick-tile"
+			href={resolve('/search?view=entities')}
+			onclick={(e) => {
+				e.preventDefault();
+				goto(resolve('/search?view=entities'));
+			}}
+		>
+			<h3>{t('home.exploreEntities')}</h3>
+			<p>{t('home.exploreEntitiesDesc')}</p>
+		</a>
+		<a
+			class="quick-tile"
+			href={resolve('/graph')}
+			onclick={(e) => {
+				e.preventDefault();
+				goto(resolve('/graph'));
+			}}
+		>
+			<h3>{t('home.graphExplorer')}</h3>
+			<p>{t('home.graphExplorerDesc')}</p>
+		</a>
+		<a
+			class="quick-tile"
+			href={resolve('/storage')}
+			onclick={(e) => {
+				e.preventDefault();
+				goto(resolve('/storage'));
+			}}
+		>
+			<h3>{t('home.manageStorage')}</h3>
+			<p>{t('home.manageStorageDesc')}</p>
+		</a>
+	</div>
+</PageShell>
 
 <style>
 	.home-search {

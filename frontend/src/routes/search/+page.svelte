@@ -145,172 +145,171 @@
 </svelte:head>
 
 <PageShell>
-		<PageHeader title={t('search.title')} subtitle={t('search.subtitle')} />
+	<PageHeader title={t('search.title')} subtitle={t('search.subtitle')} />
 
-		<Tabs
-			variant="segmented"
-			label={t('search.viewsLabel')}
-			active={view}
-			tabs={[
-				{ id: 'semantic', label: t('search.semantic') },
-				{ id: 'entities', label: t('search.entities') },
-				{ id: 'keyword', label: t('search.keyword') },
-			]}
-			onSelect={(id) => setView(id as QueryView)}
-		/>
+	<Tabs
+		variant="segmented"
+		label={t('search.viewsLabel')}
+		active={view}
+		tabs={[
+			{ id: 'semantic', label: t('search.semantic') },
+			{ id: 'entities', label: t('search.entities') },
+			{ id: 'keyword', label: t('search.keyword') },
+		]}
+		onSelect={(id) => setView(id as QueryView)}
+	/>
 
-		{#if view === 'semantic'}
-			<SearchInput onSearch={handleSearch} />
+	{#if view === 'semantic'}
+		<SearchInput onSearch={handleSearch} />
 
-			<div class="shortcut-hint">
-				{t('search.shortcuts')} <kbd>/</kbd>
-				{t('search.focusSearch')} · <kbd>j</kbd>/<kbd>k</kbd>
-				{t('search.selectResult')} · <kbd>Enter</kbd>
-				{t('search.openEntity')}
-			</div>
+		<div class="shortcut-hint">
+			{t('search.shortcuts')} <kbd>/</kbd>
+			{t('search.focusSearch')} · <kbd>j</kbd>/<kbd>k</kbd>
+			{t('search.selectResult')} · <kbd>Enter</kbd>
+			{t('search.openEntity')}
+		</div>
 
-			<div class="filter-toggle">
-				<Button
-					variant="secondary"
-					size="xs"
-					active={filterPanelVisible}
-					onclick={() => (filterPanelVisible = !filterPanelVisible)}
-				>
-					{filterPanelVisible
-						? t('search.hideFilters')
-						: t('search.showFilters')}
-				</Button>
-				<Button
-					variant="secondary"
-					size="xs"
-					active={compact}
-					onclick={() => (compact = !compact)}
-				>
-					{compact ? t('search.comfortable') : t('search.compact')}
-				</Button>
-			</div>
+		<div class="filter-toggle">
+			<Button
+				variant="secondary"
+				size="xs"
+				active={filterPanelVisible}
+				onclick={() => (filterPanelVisible = !filterPanelVisible)}
+			>
+				{filterPanelVisible ? t('search.hideFilters') : t('search.showFilters')}
+			</Button>
+			<Button
+				variant="secondary"
+				size="xs"
+				active={compact}
+				onclick={() => (compact = !compact)}
+			>
+				{compact ? t('search.comfortable') : t('search.compact')}
+			</Button>
+		</div>
 
-			{#if filterPanelVisible}
-				<LazyPanel
-					loader={() => import('$lib/components/search/FilterPanel.svelte')}
-					loadingMessage={t('search.loadingFilters')}
-				/>
-			{/if}
-
-			<SearchRunPanel />
-
-			{#if searchStore.error}
-				<ErrorBanner
-					message={searchStore.error.message}
-					code={searchStore.error.code}
-					hint={searchStore.error.hint}
-					onRetry={searchStore.error.retryable
-						? () => void searchStore.executeSearch(1)
-						: undefined}
-				/>
-				{#if searchStore.error.candidates.length > 0}
-					<SymbolCandidatePanel
-						candidates={searchStore.error.candidates}
-						onPick={(candidate) => pickCandidate(candidate.stable_id)}
-					/>
-				{/if}
-			{/if}
-
-			{#if searchStore.isSearching}
-				<Skeleton lines={4} label={t('search.searching')} />
-			{:else if searchStore.results.length > 0}
-				<Toolbar>
-					<h2 class="results-title">
-						{t('search.results', { total: searchStore.total })}
-						{#if searchStore.elapsedMs !== null}
-							<span class="elapsed">· {searchStore.elapsedMs}ms</span>
-						{/if}
-						{#if searchStore.mode === AGGREGATED_TYPE && searchStore.sourcesUsed.length > 0}
-							<span class="elapsed"
-								>· {t('search.sources', {
-									sources: searchStore.sourcesUsed.join(', '),
-								})}</span
-							>
-						{/if}
-					</h2>
-				</Toolbar>
-
-				{#if searchStore.failedSubQueries.length > 0}
-					<Notice variant="warning">
-						{t('search.subqueriesFailed', {
-							queries: searchStore.failedSubQueries.join(', '),
-						})}
-					</Notice>
-				{/if}
-
-				{#if searchStore.stale}
-					<Notice variant="warning">
-						{t('search.filtersStale')}
-					</Notice>
-				{/if}
-
-				{#if searchStore.relationStale}
-					<Notice variant="warning">
-						{t('search.relationStale')}
-						{#if searchStore.relationEpoch !== null}
-							<span
-								>({t('search.relationEpoch', {
-									epoch: searchStore.relationEpoch ?? 0,
-								})})</span
-							>
-						{/if}
-						{t('search.relationStaleTail')}
-					</Notice>
-				{:else if searchStore.relationEpoch !== null}
-					<div class="relation-meta">
-						{t('search.relationEpoch', {
-							epoch: searchStore.relationEpoch ?? 0,
-						})}
-					</div>
-				{/if}
-
-				<div class="list-stack" class:list-stack--compact={compact}>
-					{#each paginatedResults as result, i ((result.entities ?? []).map((e) => e.stable_id ?? '').join(',') + '-' + i)}
-						<ResultCard
-							{result}
-							onNavigate={handleNavigate}
-							selected={i === selectedIndex}
-							{queryTerms}
-						/>
-					{/each}
-				</div>
-
-				{#if hasMore || searchStore.pagination.page > 1}
-					<Pagination
-						mode="cumulative"
-						page={searchStore.pagination.page}
-						total={null}
-						nextLabel={t('search.loadMore')}
-						onPrev={prevPage}
-						onNext={nextPage}
-						prevDisabled={searchStore.pagination.page === 1}
-						nextDisabled={!hasMore}
-					/>
-				{/if}
-			{:else if searchStore.query && !searchStore.error}
-				<EmptyState
-					message={t('search.noResults', { query: searchStore.query })}
-					hint={t('search.adjustHint')}
-				/>
-			{/if}
-		{:else if view === 'entities'}
+		{#if filterPanelVisible}
 			<LazyPanel
-				loader={() =>
-					import('$lib/components/entities/EntitySearchView.svelte')}
-				loadingMessage={t('search.loadingEntities')}
-			/>
-		{:else}
-			<LazyPanel
-				loader={() => import('$lib/components/tools/KeywordSearchTool.svelte')}
-				loadingMessage={t('search.loadingKeyword')}
+				loader={() => import('$lib/components/search/FilterPanel.svelte')}
+				loadingMessage={t('search.loadingFilters')}
 			/>
 		{/if}
-	</PageShell>
+
+		<SearchRunPanel />
+
+		{#if searchStore.error}
+			<ErrorBanner
+				message={searchStore.error.message}
+				code={searchStore.error.code}
+				hint={searchStore.error.hint}
+				onRetry={searchStore.error.retryable
+					? () => void searchStore.executeSearch(1)
+					: undefined}
+			/>
+			{#if searchStore.error.candidates.length > 0}
+				<SymbolCandidatePanel
+					candidates={searchStore.error.candidates}
+					onPick={(candidate) => pickCandidate(candidate.stable_id)}
+				/>
+			{/if}
+		{/if}
+
+		{#if searchStore.isSearching}
+			<Skeleton lines={4} label={t('search.searching')} />
+		{:else if searchStore.results.length > 0}
+			<Toolbar>
+				<h2 class="results-title">
+					{t('search.results', { total: searchStore.total })}
+					{#if searchStore.elapsedMs !== null}
+						<span class="elapsed">· {searchStore.elapsedMs}ms</span>
+					{/if}
+					{#if searchStore.mode === AGGREGATED_TYPE && searchStore.sourcesUsed.length > 0}
+						<span class="elapsed">
+							· {t('search.sources', {
+								sources: searchStore.sourcesUsed.join(', '),
+							})}
+						</span>
+					{/if}
+				</h2>
+			</Toolbar>
+
+			{#if searchStore.failedSubQueries.length > 0}
+				<Notice variant="warning">
+					{t('search.subqueriesFailed', {
+						queries: searchStore.failedSubQueries.join(', '),
+					})}
+				</Notice>
+			{/if}
+
+			{#if searchStore.stale}
+				<Notice variant="warning">
+					{t('search.filtersStale')}
+				</Notice>
+			{/if}
+
+			{#if searchStore.relationStale}
+				<Notice variant="warning">
+					{t('search.relationStale')}
+					{#if searchStore.relationEpoch !== null}
+						<span>
+							({t('search.relationEpoch', {
+								epoch: searchStore.relationEpoch ?? 0,
+							})})
+						</span>
+					{/if}
+					{t('search.relationStaleTail')}
+				</Notice>
+			{:else if searchStore.relationEpoch !== null}
+				<div class="relation-meta">
+					{t('search.relationEpoch', {
+						epoch: searchStore.relationEpoch ?? 0,
+					})}
+				</div>
+			{/if}
+
+			<div class="list-stack" class:list-stack--compact={compact}>
+				{#each paginatedResults as result, i ((result.entities ?? [])
+					.map((e) => e.stable_id ?? '')
+					.join(',') + '-' + i)}
+					<ResultCard
+						{result}
+						onNavigate={handleNavigate}
+						selected={i === selectedIndex}
+						{queryTerms}
+					/>
+				{/each}
+			</div>
+
+			{#if hasMore || searchStore.pagination.page > 1}
+				<Pagination
+					mode="cumulative"
+					page={searchStore.pagination.page}
+					total={null}
+					nextLabel={t('search.loadMore')}
+					onPrev={prevPage}
+					onNext={nextPage}
+					prevDisabled={searchStore.pagination.page === 1}
+					nextDisabled={!hasMore}
+				/>
+			{/if}
+		{:else if searchStore.query && !searchStore.error}
+			<EmptyState
+				message={t('search.noResults', { query: searchStore.query })}
+				hint={t('search.adjustHint')}
+			/>
+		{/if}
+	{:else if view === 'entities'}
+		<LazyPanel
+			loader={() => import('$lib/components/entities/EntitySearchView.svelte')}
+			loadingMessage={t('search.loadingEntities')}
+		/>
+	{:else}
+		<LazyPanel
+			loader={() => import('$lib/components/tools/KeywordSearchTool.svelte')}
+			loadingMessage={t('search.loadingKeyword')}
+		/>
+	{/if}
+</PageShell>
 
 <style>
 	.shortcut-hint {

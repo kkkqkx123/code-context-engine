@@ -90,15 +90,15 @@
 			hint={loadError.hint}
 		/>
 		<div class="reload-actions">
-			<Button onclick={onReload} disabled={loading} variant="secondary"
-				>{t('config.retry')}</Button
-			>
+			<Button onclick={onReload} disabled={loading} variant="secondary">
+				{t('config.retry')}
+			</Button>
 		</div>
 	{:else if overview}
 		<div class="version-row">
-			<span class="form-label"
-				>{t('config.projectLabel', { id: projectId })}</span
-			>
+			<span class="form-label">
+				{t('config.projectLabel', { id: projectId })}
+			</span>
 			{#if overview.config_version !== undefined}
 				<Badge label={`v${overview.config_version}`} variant="active" />
 			{/if}
@@ -185,11 +185,11 @@
 		<div class="table-wrap">
 			<table class="table">
 				<thead>
-					<tr
-						><th>{t('config.colId')}</th><th>{t('config.colName')}</th><th
-							>{t('config.colBaseUrl')}</th
-						><th>{t('config.colKeys')}</th><th>{t('config.colModels')}</th></tr
-					>
+					<tr>
+						<th>{t('config.colId')}</th><th>{t('config.colName')}</th><th>
+							{t('config.colBaseUrl')}
+						</th><th>{t('config.colKeys')}</th><th>{t('config.colModels')}</th>
+					</tr>
 				</thead>
 				<tbody>
 					{#each overview.providers as provider (provider.id)}
@@ -226,12 +226,13 @@
 		<div class="table-wrap">
 			<table class="table">
 				<thead>
-					<tr
-						><th>{t('config.colKey')}</th><th>{t('config.colModel')}</th><th
-							>{t('config.colDim')}</th
-						><th>{t('config.colDefault')}</th><th>{t('config.colProbe')}</th
-						></tr
-					>
+					<tr>
+						<th>{t('config.colKey')}</th><th>{t('config.colModel')}</th><th>
+							{t('config.colDim')}
+						</th><th>{t('config.colDefault')}</th><th>
+							{t('config.colProbe')}
+						</th>
+					</tr>
 				</thead>
 				<tbody>
 					{#each overview.embedding_models as model (model.key)}
@@ -250,8 +251,10 @@
 									onclick={() => onTest('embedding', model.key)}
 									disabled={testing}
 									variant="secondary"
-									size="sm">{t('config.test')}</Button
+									size="sm"
 								>
+									{t('config.test')}
+								</Button>
 							</td>
 						</tr>
 					{/each}
@@ -343,11 +346,11 @@
 		<div class="table-wrap">
 			<table class="table">
 				<thead>
-					<tr
-						><th>Key</th><th>Model</th><th>Temp</th><th>Default</th><th
-							>Probe</th
-						></tr
-					>
+					<tr>
+						<th>Key</th><th>Model</th><th>Temp</th><th>Default</th><th>
+							Probe
+						</th>
+					</tr>
 				</thead>
 				<tbody>
 					{#each overview.chat_models as model (model.key)}
@@ -366,8 +369,10 @@
 									onclick={() => onTest('chat', model.key)}
 									disabled={testing}
 									variant="secondary"
-									size="sm">{t('config.test')}</Button
+									size="sm"
 								>
+									{t('config.test')}
+								</Button>
 							</td>
 						</tr>
 					{/each}
@@ -422,9 +427,9 @@
 					variant={saveResult.hot_reload_applied ? 'success' : 'warning'}
 				/>
 				<Badge label={t('config.ephemeral')} variant="info" />
-				<span class="reload-message"
-					>v{saveResult.config_version} — {saveResult.message}</span
-				>
+				<span class="reload-message">
+					v{saveResult.config_version} — {saveResult.message}
+				</span>
 			</div>
 		{/if}
 	{:else}

@@ -79,9 +79,9 @@
 								caller.function_id && handleNavigate(caller.function_id)}
 						>
 							<span class="item-name">{caller.function_name}</span>
-							<span class="item-location"
-								>{caller.file_path}:{caller.call_line ?? ''}</span
-							>
+							<span class="item-location">
+								{caller.file_path}:{caller.call_line ?? ''}
+							</span>
 						</button>
 					</li>
 				{/each}
@@ -115,9 +115,9 @@
 								call.function_id && handleNavigate(call.function_id)}
 						>
 							<span class="item-name">{call.function_name}</span>
-							<span class="item-location"
-								>{call.file_path}:{call.call_line ?? ''}</span
-							>
+							<span class="item-location">
+								{call.file_path}:{call.call_line ?? ''}
+							</span>
 						</button>
 					</li>
 				{/each}

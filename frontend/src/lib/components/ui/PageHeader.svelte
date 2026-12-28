@@ -39,13 +39,13 @@
 				class="page-header-project"
 				title={projectStore.currentProject.root_path}
 			>
-				<span class="page-header-project-name"
-					>{projectStore.currentProject.name}</span
-				>
+				<span class="page-header-project-name">
+					{projectStore.currentProject.name}
+				</span>
 				<span class="page-header-project-sep">·</span>
-				<span class="page-header-project-path"
-					>{projectStore.currentProject.root_path}</span
-				>
+				<span class="page-header-project-path">
+					{projectStore.currentProject.root_path}
+				</span>
 			</p>
 		{/if}
 	</div>

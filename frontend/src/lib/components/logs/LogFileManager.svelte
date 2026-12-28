@@ -63,11 +63,7 @@
 
 <Card title={t('logs.filesCard')} subtitle={t('logs.filesCardSubtitle')}>
 	{#if error}
-		<InlineError
-			message={error.message}
-			code={error.code}
-			hint={error.hint}
-		/>
+		<InlineError message={error.message} code={error.code} hint={error.hint} />
 	{/if}
 	<Toolbar>
 		<span class="count">{t('logs.fileCount', { count: files.length })}</span>
@@ -103,8 +99,10 @@
 										class="download-link mono-label"
 										href={logsApi.downloadUrl(f.name)}
 										target="_blank"
-										rel="external">{t('logs.download')}</a
+										rel="external"
 									>
+										{t('logs.download')}
+									</a>
 									<Button
 										variant="danger"
 										size="xs"
@@ -131,9 +129,9 @@
 			<Button variant="secondary" onclick={() => (deleteTarget = null)}>
 				{t('common.cancel')}
 			</Button>
-			<Button variant="danger" onclick={confirmDelete}
-				>{t('logs.delete')}</Button
-			>
+			<Button variant="danger" onclick={confirmDelete}>
+				{t('logs.delete')}
+			</Button>
 		{/snippet}
 	</Modal>
 {/if}

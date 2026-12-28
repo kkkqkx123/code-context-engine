@@ -103,9 +103,9 @@
 			<dt class="mono-label">{t('graph.kindTerm')}</dt>
 			<dd>
 				{node.kind}
-				<span class="kind-note"
-					>{t(NODE_KINDS[normalizeNodeKind(node.kind)].descriptionKey)}</span
-				>
+				<span class="kind-note">
+					{t(NODE_KINDS[normalizeNodeKind(node.kind)].descriptionKey)}
+				</span>
 			</dd>
 			<dt class="mono-label">{t('graph.locationTerm')}</dt>
 			<dd class="font-mono">
@@ -142,9 +142,9 @@
 						<Badge variant={outgoing ? 'active' : 'default'}>
 							{outgoing ? 'OUT' : 'IN'}
 						</Badge>
-						<span class="relation-domain mono-label"
-							>{t(domainLabelKey(edge))}</span
-						>
+						<span class="relation-domain mono-label">
+							{t(domainLabelKey(edge))}
+						</span>
 					</div>
 					<p class="relation-name">{relationLabel(edge.relation)}</p>
 					<div class="peer-actions">

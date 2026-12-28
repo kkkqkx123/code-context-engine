@@ -174,9 +174,9 @@
 					onkeydown={handleSeedKeydown}
 					aria-label={t('graph.pathStartLabel')}
 				/>
-				<span class="path-arrow" aria-hidden="true"
-					><Icon name="arrow-right" /></span
-				>
+				<span class="path-arrow" aria-hidden="true">
+					<Icon name="arrow-right" />
+				</span>
 				<input
 					class="text-input"
 					type="text"

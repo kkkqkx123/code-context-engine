@@ -66,43 +66,43 @@
 			<div class="stats-grid">
 				<div class="stat-item">
 					<span class="stat-label">{t('index.statFiles')}</span>
-					<span class="stat-value"
-						>{stats.total_files.toLocaleString(
+					<span class="stat-value">
+						{stats.total_files.toLocaleString(
 							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-						)}</span
-					>
+						)}
+					</span>
 				</div>
 				<div class="stat-item">
 					<span class="stat-label">{t('index.statEntities')}</span>
-					<span class="stat-value"
-						>{stats.total_entities.toLocaleString(
+					<span class="stat-value">
+						{stats.total_entities.toLocaleString(
 							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-						)}</span
-					>
+						)}
+					</span>
 				</div>
 				<div class="stat-item">
 					<span class="stat-label">{t('index.statRelations')}</span>
-					<span class="stat-value"
-						>{stats.total_relations.toLocaleString(
+					<span class="stat-value">
+						{stats.total_relations.toLocaleString(
 							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-						)}</span
-					>
+						)}
+					</span>
 				</div>
 				<div class="stat-item">
 					<span class="stat-label">{t('index.statVectors')}</span>
-					<span class="stat-value"
-						>{stats.total_vectors.toLocaleString(
+					<span class="stat-value">
+						{stats.total_vectors.toLocaleString(
 							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-						)}</span
-					>
+						)}
+					</span>
 				</div>
 				<div class="stat-item">
 					<span class="stat-label">{t('index.statBm25')}</span>
-					<span class="stat-value"
-						>{stats.total_bm25_documents.toLocaleString(
+					<span class="stat-value">
+						{stats.total_bm25_documents.toLocaleString(
 							localeStore.current === 'zh' ? 'zh-CN' : 'en-US',
-						)}</span
-					>
+						)}
+					</span>
 				</div>
 			</div>
 			<p class="stats-meta mono">

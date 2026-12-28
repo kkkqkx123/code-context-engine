@@ -25,11 +25,7 @@ import { projectStore, onProjectChange } from './project.svelte';
 import { SvelteURLSearchParams } from 'svelte/reactivity';
 import { readSearchParams, replaceSearchParams } from '$lib/utils/url-state';
 
-export const QUERY_TYPES: readonly QueryType[] = [
-	'vector',
-	'bm25',
-	'hybrid',
-];
+export const QUERY_TYPES: readonly QueryType[] = ['vector', 'bm25', 'hybrid'];
 
 /** Query types a sub-query may use (backend validates: vector, bm25, hybrid) */
 export const SUB_QUERY_TYPES: readonly QueryType[] = [
