@@ -21,9 +21,6 @@ pub struct OrchestratorConfig {
     /// Hot update configuration
     #[serde(default)]
     pub hot_update: HotUpdateConfig,
-    /// Cache configuration
-    #[serde(default)]
-    pub cache: CacheConfig,
     /// Indexer configuration
     #[serde(default)]
     pub indexer: IndexerConfig,
@@ -149,12 +146,23 @@ fn default_metadata_size_warn_bytes_per_file() -> u64 {
     1024 * 1024
 }
 
+fn default_arena_trim_rss_threshold_kb() -> u64 {
+    cce_utils::mem_total_bytes()
+        .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024) / 1024)
+        .unwrap_or(0)
+}
+
+fn default_rss_ceiling_kb() -> u64 {
+    cce_utils::mem_total_bytes()
+        .map(|bytes| (bytes / 2).min(8 * 1024 * 1024 * 1024) / 1024)
+        .unwrap_or(0)
+}
+
 impl Default for OrchestratorConfig {
     fn default() -> Self {
         Self {
             batch: BatchConfig::default(),
             hot_update: HotUpdateConfig::default(),
-            cache: CacheConfig::default(),
             indexer: IndexerConfig::default(),
             checkpoint_ttl_seconds: default_checkpoint_ttl_seconds(),
             checkpoint_cleanup_interval_secs: default_checkpoint_cleanup_interval_secs(),
@@ -206,14 +214,14 @@ pub struct BatchConfig {
     #[serde(default = "default_embedding_stage_timeout_secs")]
     pub embedding_stage_timeout_secs: u64,
     /// Resident-set threshold in KiB that arms conditional `malloc_trim`
-    /// at batch gaps (0 disables, default).
+    /// at batch gaps (0 disables).
     ///
     /// The batch phase leaves transient high-water allocations parked in
-    /// the allocator; when sampled RSS stays above this threshold the
+    /// the allocator; when sampled RSS exceeds this threshold the
     /// orchestrator asks the allocator to return freed pages to the OS
-    /// between batches. Pure reclamation timing: no data structure or
-    /// counting changes, and the default keeps the previous behavior.
-    #[serde(default)]
+    /// between batches. Defaults to a quarter of host memory capped at
+    /// 2 GiB, and is derived from `MemTotal` on Linux only.
+    #[serde(default = "default_arena_trim_rss_threshold_kb")]
     pub arena_trim_rss_threshold_kb: u64,
     /// Per-file metadata growth warning threshold in bytes (1MiB by default).
     ///
@@ -259,13 +267,14 @@ pub struct BatchConfig {
     #[serde(default = "default_bm25_commit_documents")]
     pub bm25_commit_documents: usize,
     /// Resident-set ceiling in KiB that arms the batch-gap governor
-    /// (0 disables, default).
+    /// (0 disables).
     ///
-    /// When sampled RSS stays above this threshold the orchestrator
-    /// reclaims allocator pages, warns, and counts the action. Only
-    /// correctness-preserving actions run here: reclamation timing and
-    /// accounting, never data eviction.
-    #[serde(default)]
+    /// When sampled RSS reaches this threshold the orchestrator reclaims
+    /// allocator pages, warns, counts the action, and halves processing
+    /// concurrency for subsequent batches. Only correctness-preserving
+    /// actions run here: reclamation, throttling and accounting, never
+    /// data eviction. Defaults to half of host memory capped at 8 GiB.
+    #[serde(default = "default_rss_ceiling_kb")]
     pub rss_ceiling_kb: u64,
     /// Staged-vector bound in points that forces a deferred commit
     /// (20000 by default).
@@ -310,13 +319,13 @@ impl Default for BatchConfig {
             embedding_batch_size: 32,
             embedding_batch_delay_ms: 0,
             embedding_stage_timeout_secs: 0,
-            arena_trim_rss_threshold_kb: 0,
+            arena_trim_rss_threshold_kb: default_arena_trim_rss_threshold_kb(),
             metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
             ast_max_depth: default_ast_max_depth(),
             ast_max_nodes: default_ast_max_nodes(),
             scan_batch_bytes: default_scan_batch_bytes(),
             bm25_commit_documents: default_bm25_commit_documents(),
-            rss_ceiling_kb: 0,
+            rss_ceiling_kb: default_rss_ceiling_kb(),
             vector_commit_points: default_vector_commit_points(),
             batch_stage_overlap: default_batch_stage_overlap(),
             embedding_microbatch_concurrency: default_embedding_microbatch_concurrency(),
@@ -397,17 +406,7 @@ impl BatchConfig {
             store_batch_size: 25,
             embedding_batch_size: 32,
             embedding_batch_delay_ms: 50,
-            embedding_stage_timeout_secs: 0,
-            arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
-            ast_max_depth: default_ast_max_depth(),
-            ast_max_nodes: default_ast_max_nodes(),
-            scan_batch_bytes: default_scan_batch_bytes(),
-            bm25_commit_documents: default_bm25_commit_documents(),
-            rss_ceiling_kb: 0,
-            vector_commit_points: default_vector_commit_points(),
-            batch_stage_overlap: default_batch_stage_overlap(),
-            embedding_microbatch_concurrency: default_embedding_microbatch_concurrency(),
+            ..Self::default()
         }
     }
 
@@ -420,17 +419,7 @@ impl BatchConfig {
             store_batch_size: 100,
             embedding_batch_size: 64,
             embedding_batch_delay_ms: 200,
-            embedding_stage_timeout_secs: 0,
-            arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
-            ast_max_depth: default_ast_max_depth(),
-            ast_max_nodes: default_ast_max_nodes(),
-            scan_batch_bytes: default_scan_batch_bytes(),
-            bm25_commit_documents: default_bm25_commit_documents(),
-            rss_ceiling_kb: 0,
-            vector_commit_points: default_vector_commit_points(),
-            batch_stage_overlap: default_batch_stage_overlap(),
-            embedding_microbatch_concurrency: default_embedding_microbatch_concurrency(),
+            ..Self::default()
         }
     }
 
@@ -444,16 +433,14 @@ impl BatchConfig {
             embedding_batch_size: 16,
             embedding_batch_delay_ms: 150,
             embedding_stage_timeout_secs: 0,
-            arena_trim_rss_threshold_kb: 0,
-            metadata_size_warn_bytes_per_file: default_metadata_size_warn_bytes_per_file(),
-            ast_max_depth: default_ast_max_depth(),
-            ast_max_nodes: default_ast_max_nodes(),
+            arena_trim_rss_threshold_kb: 256 * 1024,
+            rss_ceiling_kb: 1024 * 1024,
             scan_batch_bytes: 8 * 1024 * 1024,
-            bm25_commit_documents: default_bm25_commit_documents(),
-            rss_ceiling_kb: 0,
+            bm25_commit_documents: 512,
             vector_commit_points: 5_000,
             batch_stage_overlap: false,
             embedding_microbatch_concurrency: 1,
+            ..Self::default()
         }
     }
 
@@ -736,30 +723,6 @@ impl Default for DebounceConfig {
     }
 }
 
-/// Cache configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CacheConfig {
-    /// Maximum number of files to cache chunk results
-    #[serde(default = "default_chunk_cache_size")]
-    pub chunk_cache_size: usize,
-    /// Whether caching is enabled
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-fn default_chunk_cache_size() -> usize {
-    100
-}
-
-impl Default for CacheConfig {
-    fn default() -> Self {
-        Self {
-            chunk_cache_size: 100,
-            enabled: true,
-        }
-    }
-}
-
 /// Indexer configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexerConfig {
@@ -931,7 +894,6 @@ mod tests {
             1
         );
         assert!(config.hot_update.enabled);
-        assert!(config.cache.enabled);
     }
 
     #[test]
@@ -959,13 +921,6 @@ mod tests {
         let config = DebounceConfig::default();
         assert_eq!(config.pending_interval_secs, 30);
         assert_eq!(config.max_wait_time_secs, 300);
-    }
-
-    #[test]
-    fn test_default_cache_config() {
-        let config = CacheConfig::default();
-        assert_eq!(config.chunk_cache_size, 100);
-        assert!(config.enabled);
     }
 
     #[test]

@@ -256,10 +256,6 @@ pub struct ProjectOrchestratorConfig {
     #[serde(default)]
     pub indexer: Option<ProjectIndexerPatch>,
 
-    /// Cache configuration patch
-    #[serde(default)]
-    pub cache: Option<ProjectCachePatch>,
-
     /// Checkpoint recovery freshness window and cleanup TTL in seconds
     /// (overrides the global `orchestrator.checkpoint_ttl_seconds`)
     #[serde(default)]
@@ -378,14 +374,6 @@ pub struct ProjectHotUpdatePatch {
     pub embedding_batch_size: Option<usize>,
     pub storage_batch_size: Option<usize>,
     pub file_watch: Option<ProjectFileWatchPatch>,
-}
-
-/// Project-level cache patch.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ProjectCachePatch {
-    pub chunk_cache_size: Option<usize>,
-    pub enabled: Option<bool>,
 }
 
 /// Project-level grouper patch.

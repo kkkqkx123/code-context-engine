@@ -24,7 +24,7 @@ mod tests;
 pub use logging::{LogFormat, LogLevel, LogOutput, LoggingConfig};
 pub use metrics::{MetricsAggregationConfig, MetricsConfig};
 pub use resolved::{ResolvedChatConfig, ResolvedEmbeddingConfig, ResolvedLlmConnection};
-pub use sqlite::{SqliteConfig, SqliteSyncMode};
+pub use sqlite::{SqliteConfig, SqliteSyncMode, SqliteTempStore};
 
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +40,7 @@ use crate::modules::{
     FulltextBackend, FulltextRemoteConfig, MetadataBackend, MetadataRemoteConfig,
 };
 use crate::validation::{ConfigWarning, Validate, ValidationResult};
-use cce_types::error::config::ConfigValidationError;
+use cce_types::error::{ConfigError, config::ConfigValidationError};
 
 /// Database configuration (combines vector backends, SQLite, and BM25)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +190,14 @@ impl AppConfig {
         config.orchestrator.batch = crate::modules::BatchConfig::low_memory();
         config.relation = RelationConfig::low_memory();
         config.symbol_resolution = SymbolResolutionConfig::low_memory();
+        config.database.sqlite.cache_size = -8192;
+        config.database.sqlite.mmap_size = 0;
+        config.database.sqlite.max_project_clients = 2;
+        config.database.bm25.index_manager.writer_memory_budget = 10_000_000;
+        config.cache.query_result.max_entries = 200;
+        config.cache.query_embedding.max_entries = 128;
+        config.cache.engine.max_projects = 4;
+        config.metrics.memory.eviction_enabled = true;
         config
     }
 
@@ -233,10 +241,65 @@ impl AppConfig {
     }
 }
 
+/// Explicit memory profile selectable in configuration or via `CCE_MEMORY_PRESET`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryPreset {
+    /// Balanced default workload.
+    #[default]
+    Balanced,
+    /// Memory-constrained build worker.
+    LowMemory,
+    /// Dedicated high-throughput indexing node.
+    HighThroughput,
+}
+
+impl MemoryPreset {
+    /// Parse a preset name from an environment variable.
+    pub fn parse(value: &str) -> Result<Self, ConfigError> {
+        match value.trim().to_lowercase().as_str() {
+            "balanced" => Ok(Self::Balanced),
+            "low_memory" => Ok(Self::LowMemory),
+            "high_throughput" => Ok(Self::HighThroughput),
+            other => Err(ConfigError::invalid_env_var(
+                "CCE_MEMORY_PRESET",
+                format!("unknown memory preset: {other}"),
+            )),
+        }
+    }
+
+    /// Overlay the preset's memory-related settings onto an existing config.
+    ///
+    /// Storage locations and credentials are preserved; only capacity,
+    /// concurrency, cache and reclamation settings are replaced.
+    pub fn apply(self, config: &mut AppConfig) {
+        let preset = match self {
+            Self::Balanced => AppConfig::balanced(),
+            Self::LowMemory => AppConfig::low_memory(),
+            Self::HighThroughput => AppConfig::high_throughput(),
+        };
+        config.orchestrator.batch = preset.orchestrator.batch;
+        config.relation = preset.relation;
+        config.symbol_resolution = preset.symbol_resolution;
+        config.database.sqlite.cache_size = preset.database.sqlite.cache_size;
+        config.database.sqlite.mmap_size = preset.database.sqlite.mmap_size;
+        config.database.sqlite.temp_store = preset.database.sqlite.temp_store;
+        config.database.sqlite.max_project_clients = preset.database.sqlite.max_project_clients;
+        config.database.bm25.index_manager.writer_memory_budget =
+            preset.database.bm25.index_manager.writer_memory_budget;
+        config.cache = preset.cache;
+        config.metrics.memory = preset.metrics.memory;
+        config.memory_preset = Some(self);
+    }
+}
+
 /// Global application configuration
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    /// Explicit memory profile applied during configuration loading.
+    #[serde(default)]
+    pub memory_preset: Option<MemoryPreset>,
     /// Server configuration
     #[serde(default)]
     pub server: ServerConfig,

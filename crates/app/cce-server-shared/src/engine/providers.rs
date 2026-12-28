@@ -253,8 +253,12 @@ impl super::CodeContextEngine {
                     &config.ast_to_nl,
                     &config.license_header,
                 )
-                // Apply chunk cache capacity from orchestrator config
-                .with_chunk_cache_size(config.orchestrator.cache.chunk_cache_size)
+                // Apply chunk cache capacity from the unified cache config
+                .with_chunk_cache_size(if config.cache.enabled {
+                    config.cache.chunk.max_entries
+                } else {
+                    0
+                })
                 // Apply project-specific summary config
                 .with_summary_config(config.summary.clone())
                 .with_project_fingerprint(project_group_id.clone())
@@ -523,6 +527,7 @@ impl super::CodeContextEngine {
         .with_capabilities(capabilities)
         .with_metrics_registry(self.metrics_registry.clone())
         .with_shared_cache(self.get_query_cache(project_id).await)
+        .with_embedding_cache_config(self.embedding_cache_config.0, self.embedding_cache_config.1)
         .with_retry_queue(self.get_retry_queue(project_id).await);
 
         // Annotation budgets price with the default chat model's

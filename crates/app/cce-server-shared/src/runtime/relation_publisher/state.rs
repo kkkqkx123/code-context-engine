@@ -32,6 +32,7 @@ pub struct ServerRelationSnapshotPublisher {
     pub(crate) runtime: Arc<RelationRuntime>,
     pub(crate) writer: ResolutionPipelineService,
     pub(crate) publish_lock: Arc<Mutex<()>>,
+    pub(crate) shard_config: cce_types::ShardQueryConfig,
 }
 
 impl ServerRelationSnapshotPublisher {
@@ -41,6 +42,12 @@ impl ServerRelationSnapshotPublisher {
             store,
             publish_lock: runtime.publication_lock(),
             runtime,
+            shard_config: cce_types::ShardQueryConfig::default(),
         }
+    }
+
+    pub fn with_shard_config(mut self, config: cce_types::ShardQueryConfig) -> Self {
+        self.shard_config = config;
+        self
     }
 }

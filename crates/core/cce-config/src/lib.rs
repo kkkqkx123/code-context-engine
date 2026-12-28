@@ -13,7 +13,7 @@ pub mod validation;
 
 pub use global::{
     AppConfig, DatabaseConfig, FrontendConfig, LogFormat, LogLevel, LogOutput, LoggingConfig,
-    ServerConfig, SqliteConfig, SqliteSyncMode,
+    MemoryPreset, ServerConfig, SqliteConfig, SqliteSyncMode, SqliteTempStore,
 };
 pub use loader::ConfigLoader;
 pub use project::{
@@ -25,10 +25,10 @@ pub use validation::{
 };
 
 pub use modules::{
-    AstToNlConfig, BatchConfig, Bm25Config, Bm25GeneratorConfig, CacheConfig, ChunkingConfig,
-    DebounceConfig, EmbedderConfig, EmbeddingGeneratorConfig, ExternalDepsMode, FileWatchConfig,
-    GlossaryScope, HotUpdateConfig, IndexConfig, IndexerConfig, LicenseHeaderConfig,
-    LicenseHeaderRule, NestProcessorConfig, OrchestratorConfig, PreprocessorConfig, QdrantConfig,
+    AstToNlConfig, BatchConfig, Bm25Config, Bm25GeneratorConfig, ChunkingConfig, DebounceConfig,
+    EmbedderConfig, EmbeddingGeneratorConfig, ExternalDepsMode, FileWatchConfig, GlossaryScope,
+    HotUpdateConfig, IndexConfig, IndexerConfig, LicenseHeaderConfig, LicenseHeaderRule,
+    NestProcessorConfig, OrchestratorConfig, PreprocessorConfig, QdrantConfig,
     RelationBuilderParams, RelationConfig, RerankConfig, ScannerConfig, SemanticIndexConfig,
     SummaryConfig, SummaryGenerationStrategy, SymbolResolutionConfig, WikiCommunityConfig,
     WikiExportConfig, default_embed_input_token_limit,

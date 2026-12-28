@@ -105,6 +105,16 @@ impl IndexConfig {
             filter_stdlib_calls: true,
         }
     }
+
+    /// Create a configuration for memory-constrained workers.
+    pub fn low_memory() -> Self {
+        Self {
+            enabled: true,
+            max_relations_per_file: 2000,
+            resolve_call_chains: true,
+            filter_stdlib_calls: true,
+        }
+    }
 }
 
 /// Framework semantic extraction configuration.
@@ -369,9 +379,14 @@ impl RelationConfig {
     /// Memory-constrained preset.
     pub fn low_memory() -> Self {
         Self {
+            max_call_depth: 5,
+            semantic: SemanticIndexConfig {
+                max_facts_per_file: 2000,
+                ..SemanticIndexConfig::default()
+            },
             artifact_chunk_bytes: 2 * 1024 * 1024,
             shard: ShardQueryConfig::low_memory(),
-            index: IndexConfig::small_codebase(),
+            index: IndexConfig::low_memory(),
             ..Self::default()
         }
     }

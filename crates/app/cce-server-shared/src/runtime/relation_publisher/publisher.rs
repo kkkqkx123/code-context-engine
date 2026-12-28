@@ -47,7 +47,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 Arc::new(self.store.clone()),
                 project_id,
                 active_epoch,
-                cce_types::ShardQueryConfig::default(),
+                self.shard_config.clone(),
             );
             match disk_index {
                 Ok(index) => {
@@ -120,7 +120,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
 
         self.runtime.set_updating().await;
         let integrity = Self::integrity(artifact);
-        let shard_config = cce_types::ShardQueryConfig::default();
+        let shard_config = self.shard_config.clone();
         let previous_epoch = self
             .store
             .project_meta_get_int_optional(project_id, "active_relation_epoch")
@@ -297,7 +297,7 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                         Arc::new(self.store.clone()),
                         project_id,
                         base_epoch,
-                        cce_types::ShardQueryConfig::default(),
+                        self.shard_config.clone(),
                     ),
                     deltas,
                 ) {

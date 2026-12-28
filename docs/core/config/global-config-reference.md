@@ -123,8 +123,9 @@ enable_fk = true                      # 启用外键约束
 synchronous = "NORMAL"                # 同步模式: OFF, NORMAL, FULL, EXTRA
 cache_size = -64000                   # 缓存大小（KB），负数表示 KB，正数表示页数
 busy_timeout_ms = 5000               # 锁等待超时时间（毫秒）
-temp_store = "MEMORY"                 # 临时存储位置: DEFAULT, FILE, MEMORY, NONE
+temp_store = "FILE"                   # 临时存储位置: DEFAULT, FILE, MEMORY
 mmap_size = 268435456                 # 内存映射 I/O 大小（字节），0 表示禁用
+max_project_clients = 8               # 缓存的项目 SQLite 客户端数上限，0 表示不限
 ```
 
 #### 同步模式说明
@@ -144,6 +145,8 @@ mmap_size = 268435456                 # 内存映射 I/O 大小（字节），0 
 - `CCE_DB_SQLITE_BUSY_TIMEOUT`: 覆盖 busy_timeout_ms
 - `CCE_DB_SQLITE_TEMP_STORE`: 覆盖 temp_store
 - `CCE_DB_SQLITE_MMAP_SIZE`: 覆盖 mmap_size
+- `CCE_DB_SQLITE_MAX_PROJECT_CLIENTS`: 覆盖 max_project_clients
+- `CCE_MEMORY_PRESET`: 选择内存预设（balanced / low_memory / high_throughput）
 
 ### BM25 全文检索
 
@@ -447,8 +450,9 @@ preset = "large"
 enable_wal = true              # 启用 WAL 模式
 synchronous = "NORMAL"         # WAL 模式下推荐 NORMAL
 cache_size = -64000            # 64MB 缓存
-temp_store = "MEMORY"          # 内存临时存储
+temp_store = "FILE"            # 临时数据落盘，避免内存无界增长
 mmap_size = 268435456          # 256MB 内存映射
+max_project_clients = 8        # 项目客户端缓存上限
 ```
 
 ### 4. 配置多个 LLM 提供者以实现高可用

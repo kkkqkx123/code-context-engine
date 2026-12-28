@@ -29,6 +29,29 @@ impl std::fmt::Display for SqliteSyncMode {
     }
 }
 
+/// SQLite temporary storage location
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum SqliteTempStore {
+    /// Let SQLite choose (file-backed in standard builds).
+    Default,
+    /// Spill temporary tables and sort results to disk.
+    #[default]
+    File,
+    /// Keep temporary tables and sort results in memory.
+    Memory,
+}
+
+impl std::fmt::Display for SqliteTempStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Default => write!(f, "DEFAULT"),
+            Self::File => write!(f, "FILE"),
+            Self::Memory => write!(f, "MEMORY"),
+        }
+    }
+}
+
 /// SQLite configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +75,17 @@ pub struct SqliteConfig {
     /// Memory-mapped I/O size in bytes (0 to disable)
     /// Default: 268435456 (256MB)
     pub mmap_size: u64,
+    /// Where SQLite places temporary tables and sort results.
+    /// Default: FILE to avoid unbounded in-memory temporary structures.
+    #[serde(default)]
+    pub temp_store: SqliteTempStore,
+    /// Maximum number of per-project clients cached in memory (0 = unlimited).
+    #[serde(default = "default_max_project_clients")]
+    pub max_project_clients: usize,
+}
+
+fn default_max_project_clients() -> usize {
+    8
 }
 
 impl Default for SqliteConfig {
@@ -64,6 +98,8 @@ impl Default for SqliteConfig {
             cache_size: -64000,
             busy_timeout_ms: 5000,
             mmap_size: 268435456,
+            temp_store: SqliteTempStore::default(),
+            max_project_clients: default_max_project_clients(),
         }
     }
 }
@@ -131,6 +167,16 @@ impl SqliteConfig {
 
     pub fn mmap_size(mut self, size: u64) -> Self {
         self.mmap_size = size;
+        self
+    }
+
+    pub fn temp_store(mut self, store: SqliteTempStore) -> Self {
+        self.temp_store = store;
+        self
+    }
+
+    pub fn max_project_clients(mut self, max: usize) -> Self {
+        self.max_project_clients = max;
         self
     }
 }

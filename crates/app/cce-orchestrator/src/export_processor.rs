@@ -95,6 +95,8 @@ pub struct NlDocumentUpdateProcessor {
     staging: Mutex<ExportStaging>,
     /// Last relation epoch loaded for enhancement caching.
     relation_epoch_cache: Mutex<Option<i64>>,
+    /// Capacity controls for the sharded relation snapshot used for enhancement.
+    shard_config: cce_types::ShardQueryConfig,
     /// AST-to-NL pipeline configuration used for rendering (fingerprinted so
     /// recovery can detect configuration drift).
     ast_to_nl_config: Arc<tokio::sync::RwLock<AstToNlConfig>>,
@@ -171,6 +173,7 @@ impl NlDocumentUpdateProcessor {
             project_id: 0,
             staging: Mutex::new(ExportStaging::default()),
             relation_epoch_cache: Mutex::new(None),
+            shard_config: cce_types::ShardQueryConfig::default(),
             ast_to_nl_config: Arc::new(tokio::sync::RwLock::new(ast_to_nl_config)),
             plugin_registry,
             grouper_fingerprint: String::new(),
@@ -186,6 +189,12 @@ impl NlDocumentUpdateProcessor {
     ) -> std::result::Result<Self, cce_types::error::ConfigError> {
         let config = Settings::ast_to_nl()?;
         Ok(Self::new_with_config(exporter, &config, None))
+    }
+
+    /// Configure shard capacity controls for relation enhancement.
+    pub fn with_shard_config(mut self, config: cce_types::ShardQueryConfig) -> Self {
+        self.shard_config = config;
+        self
     }
 
     /// Set enabled state
@@ -285,7 +294,7 @@ impl NlDocumentUpdateProcessor {
             Arc::new(store),
             self.project_id,
             epoch,
-            cce_types::ShardQueryConfig::default(),
+            self.shard_config.clone(),
         ) {
             Ok(snapshot) => {
                 let exporter = self.exporter().await;

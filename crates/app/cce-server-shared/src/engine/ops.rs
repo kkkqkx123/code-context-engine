@@ -186,7 +186,7 @@ impl super::CodeContextEngine {
                     Arc::new(metadata_store.clone()),
                     project_id,
                     relation_epoch,
-                    cce_types::ShardQueryConfig::default(),
+                    self.shard_config.clone(),
                 )
             });
             match facade {

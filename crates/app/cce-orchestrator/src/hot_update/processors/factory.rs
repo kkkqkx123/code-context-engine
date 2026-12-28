@@ -140,6 +140,7 @@ pub fn create_export_processor(
     grouper_config: &NestProcessorConfig,
     summary_config: Option<&cce_config::SummaryConfig>,
     plugin_registry: Option<Arc<PluginRegistry>>,
+    shard_config: &cce_types::ShardQueryConfig,
 ) -> NlDocumentUpdateProcessor {
     let grouper_fingerprint = cce_export::config_fingerprint(grouper_config);
     let summary_fingerprint = summary_config
@@ -154,6 +155,7 @@ pub fn create_export_processor(
     };
     processor
         .with_grouper_config(grouper_config.clone())
+        .with_shard_config(shard_config.clone())
         .with_render_inputs(grouper_fingerprint, summary_fingerprint)
 }
 
@@ -447,6 +449,7 @@ impl ProcessorFactory {
                 grouper_config,
                 summary_config,
                 plugin_registry.clone(),
+                &relation_config.shard,
             );
             if let Some(cm) = &checkpoint_manager {
                 export_processor = export_processor.with_checkpoint_manager(cm.clone());

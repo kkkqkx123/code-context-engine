@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::hot_update::error::{HotUpdateError, Result};
 
+use crate::index::RelationBaseCache;
 use crate::index::vector_store::MetadataStore;
 use cce_codegraph::BuildConfigParser;
 use cce_codegraph::index::RelationIndexView;
@@ -35,6 +36,7 @@ impl RelationUpdateProcessor {
         self.max_fingerprint_scope_ratio = config.max_fingerprint_scope_ratio;
         self.manifest_scan_depth = config.manifest_scan_depth;
         self.semantic = config.semantic.clone();
+        self.base_cache = RelationBaseCache::with_shard_config(config.shard.clone());
 
         // Fields consumed only at query time, not during graph construction.
         // Logged here so the build path is transparent about ignoring them.

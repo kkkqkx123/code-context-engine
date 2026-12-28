@@ -162,6 +162,18 @@ impl QueryCoordinatorBuilder {
         self
     }
 
+    /// Configure the per-searcher query embedding cache (forwarded).
+    pub fn with_embedding_cache_config(
+        mut self,
+        max_entries: u64,
+        ttl: std::time::Duration,
+    ) -> Self {
+        if let Some(builder) = self.searcher_builder.take() {
+            self.searcher_builder = Some(builder.with_embedding_cache_config(max_entries, ttl));
+        }
+        self
+    }
+
     /// Configure query cache
     pub fn with_cache_config(mut self, cache_config: CacheConfig) -> Self {
         self.cache_config = Some(cache_config);

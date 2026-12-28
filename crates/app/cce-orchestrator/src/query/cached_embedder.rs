@@ -35,11 +35,19 @@ pub struct CachedEmbedder<E = cce_llm_client::OpenAICompatibleProvider> {
 }
 
 impl<E: EmbeddingProvider> CachedEmbedder<E> {
-    /// Wrap the given embedder with a small TTL cache.
+    /// Wrap the given embedder with the default TTL cache.
     pub fn new(inner: Arc<E>) -> Self {
+        Self::with_config(inner, CACHE_MAX_ENTRIES, CACHE_TTL)
+    }
+
+    /// Wrap the embedder with an explicit capacity and TTL.
+    pub fn with_config(inner: Arc<E>, max_entries: u64, ttl: Duration) -> Self {
         Self {
             inner,
-            cache: Self::build_cache(CACHE_TTL),
+            cache: Cache::builder()
+                .max_capacity(max_entries)
+                .time_to_live(ttl)
+                .build(),
             last_timing: Mutex::new(EmbeddingTiming::default()),
         }
     }
@@ -47,18 +55,7 @@ impl<E: EmbeddingProvider> CachedEmbedder<E> {
     /// Wrap with an explicit TTL; test-only, used for expiry testing.
     #[cfg(test)]
     fn with_ttl(inner: Arc<E>, ttl: Duration) -> Self {
-        Self {
-            inner,
-            cache: Self::build_cache(ttl),
-            last_timing: Mutex::new(EmbeddingTiming::default()),
-        }
-    }
-
-    fn build_cache(ttl: Duration) -> Cache<String, Vec<f32>> {
-        Cache::builder()
-            .max_capacity(CACHE_MAX_ENTRIES)
-            .time_to_live(ttl)
-            .build()
+        Self::with_config(inner, CACHE_MAX_ENTRIES, ttl)
     }
 }
 

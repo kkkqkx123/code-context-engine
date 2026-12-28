@@ -2,7 +2,7 @@
 
 use parking_lot::Mutex;
 use rusqlite::{Connection, Transaction};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
@@ -10,6 +10,7 @@ use tracing::{debug, error, info, warn};
 use crate::metrics::SqliteMetrics;
 use crate::repo::ProjectRepository;
 use crate::schema;
+use cce_config::global::SqliteTempStore;
 use cce_config::validation::Validate;
 use cce_types::StorageError;
 
@@ -36,6 +37,7 @@ pub struct SqliteClient {
     config: SqliteConfig,
     metrics: Option<Arc<SqliteMetrics>>,
     project_clients: Arc<Mutex<HashMap<i64, Arc<SqliteClient>>>>,
+    project_client_order: Arc<Mutex<VecDeque<i64>>>,
     scoped_project_id: Option<i64>,
 }
 
@@ -59,6 +61,7 @@ impl SqliteClient {
             config,
             metrics: None,
             project_clients: Arc::new(Mutex::new(HashMap::new())),
+            project_client_order: Arc::new(Mutex::new(VecDeque::new())),
             scoped_project_id: None,
         };
 
@@ -126,7 +129,18 @@ impl SqliteClient {
         if let Some(existing) = clients.get(&project_id) {
             return Ok(existing.clone());
         }
+        let mut order = self.project_client_order.lock();
         clients.insert(project_id, client.clone());
+        order.retain(|&id| id != project_id);
+        order.push_back(project_id);
+        let max = self.config.max_project_clients;
+        if max > 0 {
+            while clients.len() > max
+                && let Some(oldest) = order.pop_front()
+            {
+                clients.remove(&oldest);
+            }
+        }
         Ok(client)
     }
 
@@ -214,11 +228,11 @@ impl SqliteClient {
             StorageError::Connection(format!("Failed to set busy timeout: {}", e))
         })?;
 
-        conn.execute_batch("PRAGMA temp_store = MEMORY;")
-            .map_err(|e| {
-                error!(path = %config.path, error = %e, "Failed to set temp store");
-                StorageError::Connection(format!("Failed to set temp store: {}", e))
-            })?;
+        let temp_pragma = format!("PRAGMA temp_store = {};", config.temp_store);
+        conn.execute_batch(&temp_pragma).map_err(|e| {
+            error!(path = %config.path, error = %e, "Failed to set temp store");
+            StorageError::Connection(format!("Failed to set temp store: {}", e))
+        })?;
 
         let mmap_pragma = format!("PRAGMA mmap_size = {};", config.mmap_size);
         conn.execute_batch(&mmap_pragma).map_err(|e| {
@@ -443,6 +457,9 @@ impl SqliteClient {
 
     pub fn delete_project_db_sync(&self, project_id: i64) -> Result<usize, StorageError> {
         self.project_clients.lock().remove(&project_id);
+        self.project_client_order
+            .lock()
+            .retain(|&id| id != project_id);
 
         let path = project_db_path(&self.config.path, project_id)?;
         let mut removed = 0;
@@ -634,6 +651,47 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("Failed to read schema version");
         assert_eq!(schema_version, migration::LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn test_temp_store_pragma_follows_config() {
+        let file_client = SqliteClient::new(SqliteConfig::new(":memory:".to_string()))
+            .expect("Failed to create client");
+        let conn = file_client
+            .write_connection()
+            .expect("Failed to get connection");
+        let file_value: i64 = conn
+            .query_row("PRAGMA temp_store", [], |row| row.get(0))
+            .expect("Failed to read temp_store");
+        assert_eq!(file_value, 1);
+
+        let mem_client = SqliteClient::new(
+            SqliteConfig::new(":memory:".to_string()).temp_store(SqliteTempStore::Memory),
+        )
+        .expect("Failed to create client");
+        let conn = mem_client
+            .write_connection()
+            .expect("Failed to get connection");
+        let mem_value: i64 = conn
+            .query_row("PRAGMA temp_store", [], |row| row.get(0))
+            .expect("Failed to read temp_store");
+        assert_eq!(mem_value, 2);
+    }
+
+    #[test]
+    fn test_project_client_cache_evicts_oldest() {
+        let temp = NamedTempFile::new().expect("Failed to create temp file");
+        let path = temp.path().to_string_lossy().to_string();
+        let config = SqliteConfig::new(path).max_project_clients(1);
+        let client = SqliteClient::new(config).expect("Failed to create client");
+
+        let first = client.for_project(1).expect("Failed to open project 1");
+        assert_eq!(client.project_clients.lock().len(), 1);
+        let _second = client.for_project(2).expect("Failed to open project 2");
+        assert_eq!(client.project_clients.lock().len(), 1);
+        assert!(!client.project_clients.lock().contains_key(&1));
+        assert!(client.project_clients.lock().contains_key(&2));
+        assert_eq!(first.scoped_project_id, Some(1));
     }
 
     #[test]

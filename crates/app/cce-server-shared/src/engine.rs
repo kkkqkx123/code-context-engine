@@ -5,6 +5,7 @@
 //! use this facade rather than assembling individual components manually.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::Mutex;
 
@@ -83,6 +84,12 @@ pub struct CodeContextEngine {
     /// Configuration for the shared query result cache, resolved from the
     /// global `[cache]` section at startup.
     query_cache_config: CacheConfig,
+
+    /// Maximum entries and TTL for the per-searcher query embedding cache.
+    embedding_cache_config: (u64, Duration),
+
+    /// Capacity controls for shard-backed relation snapshots.
+    shard_config: cce_types::ShardQueryConfig,
 
     /// Project registry for multi-project support
     project_registry: Arc<ProjectRegistry>,
@@ -166,6 +173,16 @@ impl CodeContextEngine {
         // Resolve the shared query result cache configuration once; each
         // project's cache is created lazily from this value.
         let query_cache_config = CacheConfig::from(&config.cache);
+        let project_cache_capacity = config.cache.engine.max_projects;
+        let embedding_cache_config = (
+            if config.cache.enabled {
+                config.cache.query_embedding.max_entries
+            } else {
+                0
+            },
+            Duration::from_secs(config.cache.query_embedding.ttl_secs),
+        );
+        let shard_config = config.relation.shard.clone();
 
         // Create global metrics registry with the configured label allowlist.
         let metrics_registry = Arc::new(MetricsRegistry::with_label_config(
@@ -297,22 +314,24 @@ impl CodeContextEngine {
             fulltext: fulltext_store,
             embedder,
             metadata_store: metadata_store_for_engine,
-            orchestrator_cache: ProjectCache::new(),
-            plugin_registry_cache: ProjectCache::new(),
-            query_result_cache: ProjectCache::new(),
+            orchestrator_cache: ProjectCache::with_capacity(project_cache_capacity),
+            plugin_registry_cache: ProjectCache::with_capacity(project_cache_capacity),
+            query_result_cache: ProjectCache::with_capacity(project_cache_capacity),
             query_cache_config,
+            embedding_cache_config,
+            shard_config,
             project_registry,
-            hot_update_cache: ProjectCache::new(),
-            operation_coordinator_cache: ProjectCache::new(),
-            relation_runtime_cache: ProjectCache::new(),
-            progress_tracker: ProjectCache::new(),
+            hot_update_cache: ProjectCache::with_capacity(project_cache_capacity),
+            operation_coordinator_cache: ProjectCache::with_capacity(project_cache_capacity),
+            relation_runtime_cache: ProjectCache::with_capacity(project_cache_capacity),
+            progress_tracker: ProjectCache::with_capacity(project_cache_capacity),
             qdrant_control: None,
             metrics_registry,
             metrics_aggregator,
             runtime_metrics: Some(runtime_metrics),
             system_metrics: Some(system_metrics),
             llm_health_metrics: Some(llm_health_metrics),
-            retry_queue: ProjectCache::new(),
+            retry_queue: ProjectCache::with_capacity(project_cache_capacity),
             render_cache: Arc::new(tokio::sync::RwLock::new(None)),
         })
     }

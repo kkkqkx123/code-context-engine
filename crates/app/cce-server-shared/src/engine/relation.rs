@@ -63,9 +63,10 @@ impl super::CodeContextEngine {
             .for_project(project_id)
             .map_err(|e| EngineError::Config(format!("Failed to open project database: {e}")))?;
         let runtime = self.get_relation_runtime(project_id).await?;
-        Ok(Arc::new(ServerRelationSnapshotPublisher::new(
-            store, runtime,
-        )))
+        Ok(Arc::new(
+            ServerRelationSnapshotPublisher::new(store, runtime)
+                .with_shard_config(self.shard_config.clone()),
+        ))
     }
 
     /// Project ids whose relation runtime is rebuilding a full generation.

@@ -183,6 +183,18 @@ impl ConfigLoader {
         debug!("Resolving environment variable placeholders");
         env_loader::resolve_config_placeholders(&mut config);
 
+        // Apply the selected memory profile after file parsing so its bounds
+        // become the baseline; explicit CCE_* overrides below still win.
+        let preset = match std::env::var("CCE_MEMORY_PRESET") {
+            Ok(value) if !value.trim().is_empty() => {
+                Some(super::global::MemoryPreset::parse(&value)?)
+            }
+            _ => config.memory_preset,
+        };
+        if let Some(preset) = preset {
+            preset.apply(&mut config);
+        }
+
         // Set provider IDs from hashmap keys (required because #[serde(skip)] on id field)
         debug!("Setting provider IDs from configuration keys");
         for (provider_id, provider) in config.llm.providers.iter_mut() {

@@ -876,3 +876,36 @@ fn test_frontend_resolve_validated_rejects_missing_dir() {
         .expect_err("missing dir must fail");
     assert!(err.contains("/definitely/missing/cce-web-dir"));
 }
+
+#[test]
+fn test_low_memory_preset_bounds_all_major_residents() {
+    let mut config = AppConfig::default();
+    config.database.sqlite.path = "/data/metadata.db".to_string();
+    MemoryPreset::LowMemory.apply(&mut config);
+
+    assert_eq!(config.memory_preset, Some(MemoryPreset::LowMemory));
+    assert!(!config.orchestrator.batch.batch_stage_overlap);
+    assert_eq!(
+        config.orchestrator.batch.embedding_microbatch_concurrency,
+        1
+    );
+    assert_eq!(config.relation.index.max_relations_per_file, 2000);
+    assert_eq!(config.database.sqlite.cache_size, -8192);
+    assert_eq!(config.database.sqlite.mmap_size, 0);
+    assert_eq!(
+        config.database.sqlite.temp_store,
+        super::SqliteTempStore::File
+    );
+    assert_eq!(config.cache.engine.max_projects, 4);
+    assert!(config.metrics.memory.eviction_enabled);
+    assert_eq!(config.database.sqlite.path, "/data/metadata.db");
+}
+
+#[test]
+fn test_sqlite_temp_store_env_parsing() {
+    let toml = "temp_store = 'MEMORY'\nmax_project_clients = 3\n";
+    let sqlite: super::SqliteConfig = toml::from_str(toml).expect("valid sqlite config");
+    assert_eq!(sqlite.temp_store, super::SqliteTempStore::Memory);
+    assert_eq!(sqlite.max_project_clients, 3);
+    assert_eq!(super::SqliteTempStore::File.to_string(), "FILE");
+}

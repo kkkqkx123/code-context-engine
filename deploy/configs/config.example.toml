@@ -1,6 +1,11 @@
 # Code Context Engine Configuration
 # This is an example configuration file with all available options
 
+# Explicit memory profile: balanced, low_memory, high_throughput.
+# Overlayed after this file is parsed; explicit CCE_* env vars still take
+# precedence. Also selectable via CCE_MEMORY_PRESET.
+# memory_preset = "balanced"
+
 [server]
 # Server host address
 host = "0.0.0.0"
@@ -98,6 +103,10 @@ busy_timeout_ms = 5000
 # Memory-mapped I/O size in bytes (0 to disable)
 # Default: 268435456 (256MB)
 mmap_size = 268435456
+# Temporary storage location: DEFAULT, FILE, MEMORY
+temp_store = "FILE"
+# Maximum cached per-project SQLite clients (0 = unlimited)
+max_project_clients = 8
 
 # BM25 index configuration
 [database.bm25]
@@ -565,6 +574,24 @@ store_batch_size = 50
 embedding_batch_size = 32
 # Milliseconds to sleep between embedding batches
 embedding_batch_delay_ms = 100
+# Source-byte budget per processing wave (0 disables wave splitting)
+scan_batch_bytes = 33554432
+# Maximum AST nodes converted per file
+ast_max_nodes = 2000000
+# BM25 staged documents that force a deferred commit
+bm25_commit_documents = 2048
+# Staged vector points that force a deferred commit
+vector_commit_points = 20000
+# Overlap the vector, fulltext and summary stages of one batch
+batch_stage_overlap = true
+# Concurrent embedding microbatches within one vector stage
+embedding_microbatch_concurrency = 4
+# RSS threshold in KiB for conditional batch-gap allocator trim (0 disables;
+# defaults to a quarter of host memory capped at 2 GiB)
+# arena_trim_rss_threshold_kb = 0
+# RSS ceiling in KiB for the batch-gap governor (0 disables; defaults to half
+# of host memory capped at 8 GiB)
+# rss_ceiling_kb = 0
 
 # Hot update configuration
 [orchestrator.hot_update]
@@ -641,21 +668,13 @@ max_hash_file_size = 10485760
 default_max_content_size = 1048576
 max_file_size = 512000
 
-# Cache configuration (legacy, kept for backward compatibility)
-[orchestrator.cache]
-# Maximum number of files to cache chunk results
-chunk_cache_size = 100
-# Whether caching is enabled
-enabled = true
-
 # =============================================================================
 # Unified Cache Configuration
 # =============================================================================
-# Consolidates all cache subsystem parameters into one place.
-# When present, these values override the per-subsystem defaults.
+# Single source of truth for derived cache capacities.
 [cache]
 
-# Master switch for all caches
+# Master switch for derived caches
 enabled = true
 
 # --- Chunk / file processing cache (LRU) ---
@@ -679,28 +698,10 @@ max_entries = 512
 # Time-to-live for one cached query embedding in seconds
 ttl_secs = 600
 
-# --- SQLite page cache ---
-[cache.sqlite]
-# Cache size in KB (negative = KB, positive = pages)
-# Default: -64000 (64 MB)
-size = -64000
-
-# --- BM25 reader cache (Tantivy) ---
-[cache.bm25_reader]
-# Enable reader caching
-enabled = true
-# Reload policy: "on_commit", "on_commit_with_delay", "manual"
-reload_policy = "on_commit_with_delay"
-
-# --- Symbol resolution cache ---
-[cache.symbol_resolution]
-# Maximum number of cached resolution entries
-max_entries = 4096
-
 # --- Engine component caches (per-project) ---
 [cache.engine]
 # Maximum number of projects whose components stay cached (0 = unlimited)
-max_projects = 0
+max_projects = 16
 
 # Indexer configuration
 [orchestrator.indexer]

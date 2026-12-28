@@ -33,18 +33,18 @@ impl<T: Clone> Mergeable for Option<T> {
 
 use crate::modules::pattern_detection::GetterSetterDetectionConfig;
 use crate::modules::{
-    AstToNlConfig, BatchConfig, Bm25GeneratorConfig, CacheConfig, ChunkingConfig, DebounceConfig,
+    AstToNlConfig, BatchConfig, Bm25GeneratorConfig, ChunkingConfig, DebounceConfig,
     EmbeddingGeneratorConfig, FileWatchConfig, HotUpdateConfig, IndexConfig, IndexerConfig,
     LicenseHeaderConfig, NestProcessorConfig, OrchestratorConfig, RelationConfig, ScannerConfig,
     SummaryConfig, SymbolResolutionConfig,
 };
 use crate::project::{
-    ProjectAstToNlPatch, ProjectBatchPatch, ProjectBm25GeneratorPatch, ProjectCachePatch,
-    ProjectChunkingPatch, ProjectDebouncePatch, ProjectEmbeddingGeneratorPatch,
-    ProjectFileWatchPatch, ProjectGetterSetterPatch, ProjectGrouperPatch, ProjectHotUpdatePatch,
-    ProjectIndexerPatch, ProjectLicenseHeaderPatch, ProjectOrchestratorConfig,
-    ProjectRelationIndexPatch, ProjectRelationPatch, ProjectScannerPatch, ProjectShardPatch,
-    ProjectSummaryPatch, ProjectSymbolResolutionPatch, ProjectTextCleanerPatch,
+    ProjectAstToNlPatch, ProjectBatchPatch, ProjectBm25GeneratorPatch, ProjectChunkingPatch,
+    ProjectDebouncePatch, ProjectEmbeddingGeneratorPatch, ProjectFileWatchPatch,
+    ProjectGetterSetterPatch, ProjectGrouperPatch, ProjectHotUpdatePatch, ProjectIndexerPatch,
+    ProjectLicenseHeaderPatch, ProjectOrchestratorConfig, ProjectRelationIndexPatch,
+    ProjectRelationPatch, ProjectScannerPatch, ProjectShardPatch, ProjectSummaryPatch,
+    ProjectSymbolResolutionPatch, ProjectTextCleanerPatch,
 };
 use cce_text::Bm25TextCleanerConfig;
 use cce_types::ShardQueryConfig;
@@ -266,19 +266,6 @@ impl Mergeable for HotUpdateConfig {
     }
 }
 
-impl Mergeable for CacheConfig {
-    type Override = ProjectCachePatch;
-
-    fn merge(&mut self, patch: &ProjectCachePatch) {
-        if let Some(value) = patch.chunk_cache_size {
-            self.chunk_cache_size = value;
-        }
-        if let Some(value) = patch.enabled {
-            self.enabled = value;
-        }
-    }
-}
-
 impl Mergeable for OrchestratorConfig {
     type Override = ProjectOrchestratorConfig;
 
@@ -291,9 +278,6 @@ impl Mergeable for OrchestratorConfig {
         }
         if let Some(ref indexer) = override_config.indexer {
             self.indexer.merge(indexer);
-        }
-        if let Some(ref cache) = override_config.cache {
-            self.cache.merge(cache);
         }
         if let Some(ttl) = override_config.checkpoint_ttl_seconds {
             self.checkpoint_ttl_seconds = ttl;

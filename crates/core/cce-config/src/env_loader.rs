@@ -42,6 +42,8 @@
 //! - `CCE_DB_SQLITE_CACHE_SIZE` - SQLite cache size in KB
 //! - `CCE_DB_SQLITE_BUSY_TIMEOUT` - SQLite busy timeout in ms
 //! - `CCE_DB_SQLITE_MMAP_SIZE` - SQLite mmap size in bytes
+//! - `CCE_DB_SQLITE_TEMP_STORE` - SQLite temporary storage (DEFAULT|FILE|MEMORY)
+//! - `CCE_DB_SQLITE_MAX_PROJECT_CLIENTS` - Cached per-project SQLite clients
 //!
 //! ## Embedder (Multi-Provider Support)
 //!
@@ -266,7 +268,7 @@ fn apply_server_env_vars(config: &mut AppConfig) -> Result<(), ConfigError> {
 
 /// Apply database-related environment variables
 fn apply_database_env_vars(config: &mut AppConfig) -> Result<(), ConfigError> {
-    use crate::global::SqliteSyncMode;
+    use crate::global::{SqliteSyncMode, SqliteTempStore};
 
     if let Ok(val) = std::env::var("CCE_DB_VECTOR_BACKEND") {
         config.database.vector_backend = match val.to_lowercase().as_str() {
@@ -404,6 +406,24 @@ fn apply_database_env_vars(config: &mut AppConfig) -> Result<(), ConfigError> {
     if let Ok(val) = std::env::var("CCE_DB_SQLITE_MMAP_SIZE") {
         config.database.sqlite.mmap_size = val.parse().map_err(|_| {
             ConfigError::invalid_env_var("CCE_DB_SQLITE_MMAP_SIZE", "invalid value")
+        })?;
+    }
+    if let Ok(val) = std::env::var("CCE_DB_SQLITE_TEMP_STORE") {
+        config.database.sqlite.temp_store = match val.to_uppercase().as_str() {
+            "DEFAULT" => SqliteTempStore::Default,
+            "FILE" => SqliteTempStore::File,
+            "MEMORY" => SqliteTempStore::Memory,
+            _ => {
+                return Err(ConfigError::invalid_env_var(
+                    "CCE_DB_SQLITE_TEMP_STORE",
+                    format!("invalid temp store: {val}"),
+                ));
+            }
+        };
+    }
+    if let Ok(val) = std::env::var("CCE_DB_SQLITE_MAX_PROJECT_CLIENTS") {
+        config.database.sqlite.max_project_clients = val.parse().map_err(|_| {
+            ConfigError::invalid_env_var("CCE_DB_SQLITE_MAX_PROJECT_CLIENTS", "invalid value")
         })?;
     }
 

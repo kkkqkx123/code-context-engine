@@ -9,6 +9,7 @@
 //! - ResultProcessor: Ranking, filtering, and threshold application
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use cce_config::project_registry::ProjectScope;
 
@@ -31,6 +32,7 @@ pub(crate) struct SearcherBuilder {
     scope: ProjectScope,
     search_metrics: Option<Arc<SearchMetrics>>,
     cache: Option<crate::query::cache::QueryCache>,
+    embedding_cache_config: Option<(u64, Duration)>,
     annotation_token_estimator: Option<Arc<cce_utils::token_estimation::TokenEstimator>>,
 }
 
@@ -53,6 +55,7 @@ impl SearcherBuilder {
             scope,
             search_metrics: None,
             cache: None,
+            embedding_cache_config: None,
             annotation_token_estimator: None,
         }
     }
@@ -121,6 +124,12 @@ impl SearcherBuilder {
         self
     }
 
+    /// Configure capacity and TTL for the query embedding memoization cache.
+    pub fn with_embedding_cache_config(mut self, max_entries: u64, ttl: Duration) -> Self {
+        self.embedding_cache_config = Some((max_entries, ttl));
+        self
+    }
+
     /// Build the Searcher instance
     pub fn build(self) -> Searcher {
         // Vector backend (local or Qdrant) backs dense retrieval;
@@ -129,9 +138,14 @@ impl SearcherBuilder {
 
         // Memoize query embeddings so repeated embedding calls within one
         // search flow collapse into a single remote call.
-        let embedder = Arc::new(crate::query::cached_embedder::CachedEmbedder::new(
-            self.embedder.clone(),
-        ));
+        let embedder = Arc::new(match self.embedding_cache_config {
+            Some((max_entries, ttl)) => crate::query::cached_embedder::CachedEmbedder::with_config(
+                self.embedder.clone(),
+                max_entries,
+                ttl,
+            ),
+            None => crate::query::cached_embedder::CachedEmbedder::new(self.embedder.clone()),
+        });
 
         Searcher {
             vector,

@@ -27,7 +27,7 @@ pub mod supply;
 mod error;
 
 pub use cce_config::{
-    BatchConfig, CacheConfig, DebounceConfig, HotUpdateConfig, IndexerConfig, OrchestratorConfig,
+    BatchConfig, DebounceConfig, HotUpdateConfig, IndexerConfig, OrchestratorConfig,
 };
 
 pub use query::{

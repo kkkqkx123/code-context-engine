@@ -94,7 +94,7 @@ impl ServerRelationSnapshotPublisher {
             Arc::new(self.store.clone()),
             project_id,
             base_epoch,
-            cce_types::ShardQueryConfig::default(),
+            self.shard_config.clone(),
         ) {
             Ok(base) => base,
             Err(error) => {
@@ -212,7 +212,7 @@ impl ServerRelationSnapshotPublisher {
             Arc::new(self.store.clone()),
             project_id,
             epoch,
-            cce_types::ShardQueryConfig::default(),
+            self.shard_config.clone(),
         )?);
         let layered = Arc::new(LayeredSnapshotIndex::new(snapshot_index));
         let analysis = super::super::relation_analysis::load_or_build_analysis(

@@ -1026,35 +1026,26 @@ impl IndexOrchestrator {
             }
             ctx.stages.checkpoint_ms += checkpoint_started.elapsed().as_millis() as u64;
 
-            // Conditional allocator trim at the batch gap: when the
-            // configured RSS threshold is exceeded, ask the allocator to
-            // return freed transient pages to the OS before the next
-            // batch. Zero threshold disables the trim (default); the
-            // counter records how many trims fired for the manifest.
+            // Batch-gap reclamation: sample RSS once and perform at most one
+            // allocator trim. The governor ceiling takes precedence because
+            // it also throttles concurrency for subsequent batches; the
+            // conditional trim handles lower-pressure arena retention.
             let rss_now = cce_utils::rss_kb();
-            if self.batch_config.arena_trim_rss_threshold_kb > 0
-                && let Some(rss) = rss_now
-                && rss >= self.batch_config.arena_trim_rss_threshold_kb
-                && cce_utils::trim_allocator_pages()
-            {
-                ctx.stages.arena_trim_count += 1;
-            }
-            // Batch-gap governor: when the configured ceiling is exceeded,
-            // reclaim allocator pages, warn, and count the action. Only
-            // correctness-preserving actions run here: reclamation timing
-            // and accounting, never data eviction. Zero ceiling disables
-            // the governor (default).
-            if self.batch_config.rss_ceiling_kb > 0
-                && let Some(rss) = rss_now
-                && rss >= self.batch_config.rss_ceiling_kb
-            {
-                cce_utils::trim_allocator_pages();
-                tracing::warn!(
-                    rss_kb = rss,
-                    ceiling_kb = self.batch_config.rss_ceiling_kb,
-                    "RSS above governor ceiling at batch gap; reclaimed and continuing"
-                );
-                ctx.stages.rss_governor_actions += 1;
+            if let Some(rss) = rss_now {
+                if self.batch_config.rss_ceiling_kb > 0 && rss >= self.batch_config.rss_ceiling_kb {
+                    cce_utils::trim_allocator_pages();
+                    tracing::warn!(
+                        rss_kb = rss,
+                        ceiling_kb = self.batch_config.rss_ceiling_kb,
+                        "RSS above governor ceiling at batch gap; reclaimed and continuing"
+                    );
+                    ctx.stages.rss_governor_actions += 1;
+                } else if self.batch_config.arena_trim_rss_threshold_kb > 0
+                    && rss >= self.batch_config.arena_trim_rss_threshold_kb
+                    && cce_utils::trim_allocator_pages()
+                {
+                    ctx.stages.arena_trim_count += 1;
+                }
             }
 
             ctx.stages.rss_peak_batch_kb = ctx

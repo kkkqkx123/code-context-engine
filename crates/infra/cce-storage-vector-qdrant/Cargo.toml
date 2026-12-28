@@ -14,7 +14,7 @@ cce-utils = { version = "0.1.0", path = "../../core/cce-utils" }
 cce-storage-common = { version = "0.1.0", path = "../cce-storage-common" }
 cce-circuit-breaker = { version = "0.1.0", path = "../cce-circuit-breaker" }
 cce-metrics = { version = "0.1.0", path = "../../core/cce-metrics" }
-reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+reqwest = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }

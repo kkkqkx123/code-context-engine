@@ -69,12 +69,21 @@ struct CachedBase {
 #[derive(Debug, Default)]
 pub struct RelationBaseCache {
     projects: DashMap<i64, CachedBase>,
+    shard_config: cce_types::ShardQueryConfig,
 }
 
 impl RelationBaseCache {
-    /// Create an empty cache.
+    /// Create an empty cache with default shard capacity controls.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create an empty cache with explicit shard capacity controls.
+    pub fn with_shard_config(shard_config: cce_types::ShardQueryConfig) -> Self {
+        Self {
+            projects: DashMap::new(),
+            shard_config,
+        }
     }
 
     /// Return the read-only layered view of the state at `epoch`, loading the
@@ -106,7 +115,7 @@ impl RelationBaseCache {
             Arc::new(store.clone()),
             project_id,
             epoch,
-            cce_types::ShardQueryConfig::default(),
+            self.shard_config.clone(),
         )?);
         self.projects.insert(
             project_id,
@@ -181,7 +190,7 @@ impl RelationBaseCache {
             Arc::new(store.clone()),
             project_id,
             epoch,
-            cce_types::ShardQueryConfig::default(),
+            self.shard_config.clone(),
         )?);
         self.projects.insert(
             project_id,

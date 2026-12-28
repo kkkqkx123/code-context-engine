@@ -242,17 +242,11 @@ build_relations = true              # 构建关系索引
 parse_doc_comments = true           # 解析文档注释
 max_file_parse_time_secs = 30       # 单文件最大解析时间（秒）
 
-# 缓存配置
-[orchestrator.cache]
-enabled = true                      # 启用缓存
-persistent = true                   # 启用持久化缓存
-cache_dir = ".cce/cache"            # 缓存目录
-max_cache_size_mb = 1024            # 最大缓存大小（MB）
-cache_ttl_hours = 24                # 缓存生存时间（小时）
-
-[orchestrator.cache.persistent]
-compression = "zstd"                # 压缩算法: none, zstd, lz4
-compression_level = 3               # 压缩级别（1-22，仅适用于 zstd）
+# 缓存配置由全局 [cache] 统一控制（项目级不覆写）
+# [cache]
+# enabled = true                    # 派生缓存总开关
+# [cache.chunk]
+# max_entries = 100                 # 分块 LRU 条目上限
 ```
 
 ### 批处理配置预设
@@ -548,11 +542,6 @@ enabled = true
 debounce_ms = 2000
 batch_process_interval_ms = 5000
 
-[orchestrator.cache]
-enabled = true
-persistent = true
-max_cache_size_mb = 2048
-cache_ttl_hours = 48
 
 [orchestrator.indexer]
 store_vectors = true
@@ -621,11 +610,14 @@ batch_process_interval_ms = 5000
 ### 3. 合理配置缓存
 
 ```toml
-[orchestrator.cache]
+[cache]
 enabled = true
-persistent = true
-max_cache_size_mb = 1024  # 根据可用内存调整
-cache_ttl_hours = 24      # 每天刷新一次
+
+[cache.chunk]
+max_entries = 100          # 根据可用内存调整分块缓存条目上限
+
+[cache.engine]
+max_projects = 16          # 常驻项目组件缓存上限（0 表示不限）
 ```
 
 ### 4. 选择性启用关系索引
