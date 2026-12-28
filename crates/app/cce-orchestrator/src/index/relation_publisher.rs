@@ -132,14 +132,11 @@ pub trait RelationSnapshotPublisher: Send + Sync {
     /// the runtime with a layered index (base + delta). The `base_epoch`
     /// identifies which full snapshot this delta builds upon.
     ///
-    /// `base` supplies the process-internal layered state of `delta.base_epoch`
-    /// (the relation base cache: a materialized base plus the already published
-    /// delta chain). When provided, implementations must use it directly
-    /// instead of re-reading the base from durable storage, and they may share
-    /// its maps into the runtime projection (zero copy). The caller guarantees
-    /// the view is used read-only. When `None` (cold path: no cache, e.g. after
-    /// a full index or process restart), implementations fall back to loading
-    /// the base from the store.
+    /// The implementation resolves the layered state of `delta.base_epoch`
+    /// itself (the process-wide snapshot registry: the single materialized
+    /// base plus the already published delta chain, cold-loaded from the
+    /// store on a miss) and appends the delta to that registry after
+    /// activation, so there is exactly one delta-chain authority.
     ///
     /// `contract` carries the contract graph of the new generation together
     /// with the facts of the files this delta re-extracted. Its graph covers
@@ -150,7 +147,6 @@ pub trait RelationSnapshotPublisher: Send + Sync {
         project_id: i64,
         operation_id: &str,
         delta: SnapshotDelta,
-        base: Option<LayeredSnapshotIndex>,
         contract: Option<ContractGeneration>,
     ) -> Result<RelationPublication, StorageError>;
 

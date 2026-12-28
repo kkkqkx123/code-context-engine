@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use super::EngineError;
 use crate::runtime::{ProjectMeta, RecoveryResult, SnapshotIntegrity, StartupRecoveryCoordinator};
@@ -7,6 +6,7 @@ use cce_codegraph::index::snapshot_loader::RelationSnapshotLoader;
 use cce_orchestrator::query::types::{QueryOptions, QueryResult};
 use cce_orchestrator::{IndexOptions, IndexResult};
 use cce_storage_common::MetadataStorage;
+use cce_types::relation::RelationSnapshotStore;
 
 impl super::CodeContextEngine {
     // --- Index operations ---
@@ -179,20 +179,26 @@ impl super::CodeContextEngine {
             .unwrap_or(meta.active_relation_epoch);
 
         if relation_epoch > 0 {
+            // A delta tail is verified against its base epoch, then served
+            // through the registry view that replays the persisted chain.
+            let base_epoch = metadata_store
+                .find_base_epoch(project_id, relation_epoch)
+                .unwrap_or(Some(relation_epoch))
+                .unwrap_or(relation_epoch);
             let verified =
-                RelationSnapshotLoader::validate_epoch(&metadata_store, project_id, relation_epoch);
+                RelationSnapshotLoader::validate_epoch(&metadata_store, project_id, base_epoch);
             let facade = verified.and_then(|_| {
-                cce_codegraph::index::RelationSnapshotIndex::from_store(
-                    Arc::new(metadata_store.clone()),
+                self.snapshot_registry.get_or_load(
+                    &metadata_store,
                     project_id,
                     relation_epoch,
-                    self.shard_config.clone(),
+                    &self.shard_config,
                 )
             });
             match facade {
-                Ok(index) => {
-                    result.entity_count = index.function_count();
-                    result.relation_count = index.resolved_relation_count();
+                Ok(layered) => {
+                    result.entity_count = layered.function_count();
+                    result.relation_count = layered.resolved_relation_count();
                     // Manifest, counts and canonical fingerprint were verified
                     // without materializing the full graph.
                     let integrity = if result.entity_count == 0 {
@@ -208,7 +214,7 @@ impl super::CodeContextEngine {
 
                     self.init_relation_runtime(
                         project_id,
-                        Arc::new(index),
+                        layered,
                         relation_epoch,
                         integrity,
                         manifest_id,

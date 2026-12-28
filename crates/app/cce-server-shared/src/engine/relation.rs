@@ -12,7 +12,6 @@ use cce_orchestrator::hot_update::processors::RelationUpdateProcessor;
 use cce_orchestrator::index::StorageCoordinator;
 use cce_orchestrator::query::retry_queue::RetryQueue;
 use cce_storage_common::MetadataStorage;
-use cce_types::relation::RelationSnapshotStore;
 
 impl super::CodeContextEngine {
     /// Get or create project-specific RelationRuntime
@@ -65,7 +64,8 @@ impl super::CodeContextEngine {
         let runtime = self.get_relation_runtime(project_id).await?;
         Ok(Arc::new(
             ServerRelationSnapshotPublisher::new(store, runtime)
-                .with_shard_config(self.shard_config.clone()),
+                .with_shard_config(self.shard_config.clone())
+                .with_snapshot_registry(self.snapshot_registry.clone()),
         ))
     }
 
@@ -185,20 +185,17 @@ impl super::CodeContextEngine {
             .map(|entry| entry.config.relation.shard.clone())
             .unwrap_or_default();
         runtime.set_updating().await;
-        match cce_codegraph::index::RelationSnapshotIndex::from_store(
-            Arc::new(store.clone()),
-            project_id,
-            active_epoch,
-            shard_config,
-        ) {
-            Ok(snapshot_index) => {
+        match self
+            .snapshot_registry
+            .get_or_load(&store, project_id, active_epoch, &shard_config)
+        {
+            Ok(layered) => {
                 // The published view holds only a bounded shard directory and
                 // LRU; no full graph is loaded on the cold path. Contract
                 // queries are served from indexed storage reads instead of a
-                // resident graph attached to the snapshot.
-                let layered = Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(Arc::new(
-                    snapshot_index,
-                )));
+                // resident graph attached to the snapshot. A delta tail
+                // replays its persisted chain through the registry view.
+                let layered = Arc::clone(&layered);
                 let analysis = crate::runtime::relation_analysis::load_or_build_analysis(
                     &store,
                     project_id,
@@ -279,14 +276,11 @@ impl super::CodeContextEngine {
     pub async fn init_relation_runtime(
         &self,
         project_id: i64,
-        snapshot_index: Arc<cce_codegraph::index::RelationSnapshotIndex>,
+        layered: Arc<cce_codegraph::index::LayeredSnapshotIndex>,
         relation_epoch: i64,
         integrity: SnapshotIntegrity,
         manifest_id: Option<String>,
     ) -> Result<(), EngineError> {
-        let layered = Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(
-            snapshot_index,
-        ));
         let analysis = match self.metadata_store.for_project(project_id) {
             Ok(store) => {
                 let analysis = crate::runtime::relation_analysis::load_or_build_analysis(
@@ -368,25 +362,10 @@ impl super::CodeContextEngine {
             .await
             .map(|entry| entry.config.relation.shard)
             .unwrap_or_default();
-        let base_epoch = store
-            .find_base_epoch(project_id, active_epoch)
-            .map_err(|e| EngineError::Config(format!("cannot find base epoch: {e}")))?
-            .unwrap_or(active_epoch);
-        let base = cce_codegraph::index::RelationSnapshotIndex::from_store(
-            Arc::new(store.clone()),
-            project_id,
-            base_epoch,
-            shard_config.clone(),
-        )
-        .map_err(|e| EngineError::Config(format!("Failed to open base epoch: {e}")))?;
-        let deltas = store
-            .get_delta_chain(project_id, base_epoch, active_epoch)
-            .map_err(|e| EngineError::Config(format!("cannot read delta chain: {e}")))?;
-        let layered = cce_codegraph::index::LayeredSnapshotIndex::with_deltas(
-            Arc::new(base),
-            deltas.into_iter().map(Arc::new).collect(),
-        )
-        .map_err(|error| EngineError::Config(error.to_string()))?;
+        let layered = self
+            .snapshot_registry
+            .get_or_load(&store, project_id, active_epoch, &shard_config)
+            .map_err(|e| EngineError::Config(format!("Failed to open base epoch: {e}")))?;
         let config_fingerprint = store
             .snapshot_manifest(project_id, active_epoch)
             .await
@@ -483,7 +462,8 @@ impl super::CodeContextEngine {
             Path::new(&project.metadata.root_path),
             project_id,
         )
-        .with_publisher(publisher.clone());
+        .with_publisher(publisher.clone())
+        .with_snapshot_registry(self.snapshot_registry.clone());
         if let Some(registry) = self.load_plugin_registry(project_id, &project).await {
             processor = processor.with_plugin_registry(registry);
         }
@@ -585,6 +565,7 @@ impl super::CodeContextEngine {
 
     /// Remove relation runtime for a project (cleanup on deletion)
     pub async fn remove_relation_runtime(&self, project_id: i64) {
+        self.snapshot_registry.remove(project_id);
         if let Some(runtime) = self.relation_runtime_cache.remove(project_id).await {
             runtime.clear().await;
             tracing::info!(project_id, "Removed RelationRuntime from cache");

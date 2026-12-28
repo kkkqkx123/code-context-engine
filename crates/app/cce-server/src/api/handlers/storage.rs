@@ -225,7 +225,7 @@ pub async fn handle_delete_file(
     // Step 3: Remove relations via the hot-update incremental path.
     // The full-index builder is round-local and retired at publish, so no
     // direct builder mutation occurs here. Deletions publish a delta over the
-    // base cache; the shared snapshot stays immutable.
+    // snapshot registry; the shared snapshot stays immutable.
     let relations_deleted;
     {
         let estimate = estimate_file_relation_count(&state, project_id, &file_path).await;
@@ -531,7 +531,7 @@ pub async fn handle_batch_delete(
     }
 
     // Publish relation deletions as one incremental delta. No builder is
-    // touched; the delta flows through the base cache and runtime.
+    // touched; the delta flows through the snapshot registry and runtime.
     if !delta_files.is_empty() {
         let changes: Vec<(std::path::PathBuf, bool)> =
             delta_files.into_iter().map(|path| (path, true)).collect();

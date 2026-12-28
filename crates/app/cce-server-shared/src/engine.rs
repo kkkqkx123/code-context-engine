@@ -91,6 +91,11 @@ pub struct CodeContextEngine {
     /// Capacity controls for shard-backed relation snapshots.
     shard_config: cce_types::ShardQueryConfig,
 
+    /// Single materialization owner for published relation bases, shared
+    /// by the publisher, hot-update processors, export enhancement, and
+    /// cold-start recovery. Bounded by the engine project capacity.
+    snapshot_registry: Arc<cce_codegraph::index::SnapshotRegistry>,
+
     /// Project registry for multi-project support
     project_registry: Arc<ProjectRegistry>,
 
@@ -334,6 +339,9 @@ impl CodeContextEngine {
             query_cache_config,
             embedding_cache_config,
             shard_config,
+            snapshot_registry: Arc::new(cce_codegraph::index::SnapshotRegistry::with_capacity(
+                project_cache_capacity,
+            )),
             project_registry,
             hot_update_cache: ProjectCache::with_capacity(project_cache_capacity),
             operation_coordinator_cache: ProjectCache::with_capacity(project_cache_capacity),

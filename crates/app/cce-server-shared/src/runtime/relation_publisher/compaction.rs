@@ -3,7 +3,6 @@
 use super::*;
 use std::sync::Arc;
 
-use cce_codegraph::index::snapshot_index::{LayeredSnapshotIndex, RelationSnapshotIndex};
 use cce_orchestrator::index::{ContractFactWrite, ContractGeneration, RelationPublication};
 use cce_storage_common::MetadataStorage;
 use cce_types::StorageError;
@@ -90,33 +89,18 @@ impl ServerRelationSnapshotPublisher {
             .find_base_epoch(project_id, active_epoch)
             .unwrap_or(Some(active_epoch))
             .unwrap_or(active_epoch);
-        let base = match RelationSnapshotIndex::from_store(
-            Arc::new(self.store.clone()),
+        let layered = match self.snapshot_registry.get_or_load(
+            &self.store,
             project_id,
-            base_epoch,
-            self.shard_config.clone(),
+            active_epoch,
+            &self.shard_config,
         ) {
-            Ok(base) => base,
+            Ok(view) => (*view).clone(),
             Err(error) => {
                 self.runtime.report_failure(error.to_string()).await;
                 return Err(error);
             }
         };
-        let deltas = match self
-            .store
-            .get_delta_chain(project_id, base_epoch, active_epoch)
-        {
-            Ok(deltas) => deltas,
-            Err(error) => {
-                self.runtime.report_failure(error.to_string()).await;
-                return Err(error);
-            }
-        };
-        let layered = LayeredSnapshotIndex::with_deltas(
-            Arc::new(base),
-            deltas.into_iter().map(Arc::new).collect(),
-        )
-        .map_err(|error| StorageError::Validation(error.to_string()))?;
         let artifact = match layered.build_artifact(config_fingerprint, Default::default()) {
             Ok(artifact) => artifact,
             Err(error) => {
@@ -206,15 +190,17 @@ impl ServerRelationSnapshotPublisher {
             .await
             .unwrap_or(0);
 
-        // Publish the newly activated epoch as a sharded base-only snapshot.
-        // The merged builder graph goes out of scope at the end of compaction.
-        let snapshot_index = Arc::new(RelationSnapshotIndex::from_store(
-            Arc::new(self.store.clone()),
+        // Publish the newly activated epoch as a sharded base-only
+        // snapshot. Loading it through the registry also registers it as
+        // the project's single materialized base, replacing the compacted
+        // chain; in-flight holders of the old base keep it alive until
+        // their last reference drops.
+        let layered = self.snapshot_registry.get_or_load(
+            &self.store,
             project_id,
             epoch,
-            self.shard_config.clone(),
-        )?);
-        let layered = Arc::new(LayeredSnapshotIndex::new(snapshot_index));
+            &self.shard_config,
+        )?;
         let analysis = super::super::relation_analysis::load_or_build_analysis(
             &self.store,
             project_id,

@@ -36,11 +36,13 @@ use crate::types::ExportInfo;
 mod query_optimized;
 mod sharded;
 mod snapshot_builder;
+mod snapshot_registry;
 #[cfg(test)]
 mod tests;
 
 pub use query_optimized::{QueryOptimizedIndex, TransitiveFileDeps};
 pub use snapshot_builder::StreamingSnapshotArtifactBuilder;
+pub use snapshot_registry::{RegistryCapacityReport, RegistryProjectReport, SnapshotRegistry};
 
 use sharded::ShardedSnapshotIndex;
 pub(crate) use snapshot_builder::shared_view;

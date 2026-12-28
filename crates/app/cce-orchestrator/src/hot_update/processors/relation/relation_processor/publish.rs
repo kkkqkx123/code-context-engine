@@ -103,16 +103,21 @@ impl RelationUpdateProcessor {
                     return Err(HotUpdateError::relation(error.to_string()));
                 }
             };
-            // Reuse the process-internal base cache
-            // instead of reloading the full graph from SQLite on every
-            // attempt. On a CAS conflict the active epoch has advanced and
-            // the cache rebuilds from the store exactly once.
-            // Read-only layered view over the cached state at `active_epoch`:
-            // the materialized base plus the delta chain published on top of
-            // it. Dependency propagation, fingerprinting, and delta
-            // computation all read through this view; the cached base is
-            // never mutated.
-            let base_view = match self.base_cache.get_or_load(store, project_id, active_epoch) {
+            // Reuse the process-wide snapshot registry instead of reloading
+            // the full graph from SQLite on every attempt. On a CAS
+            // conflict the active epoch has advanced and the registry
+            // rebuilds from the store exactly once.
+            // Read-only layered view over the registered state at
+            // `active_epoch`: the materialized base plus the delta chain
+            // published on top of it. Dependency propagation, fingerprinting,
+            // and delta computation all read through this view; the
+            // registered base is never mutated.
+            let base_view = match self.base_registry.get_or_load(
+                store,
+                project_id,
+                active_epoch,
+                &self.shard_config,
+            ) {
                 Ok(view) => view,
                 Err(error) => {
                     return Err(HotUpdateError::relation(error.to_string()));
@@ -570,24 +575,16 @@ impl RelationUpdateProcessor {
             )
             .await?;
 
-            // Append the published delta to the layered cache. No full
-            // materialization on the hot path: the base is shared and only
-            // compaction (inside the cache, when the chain crosses a
-            // threshold) produces one O(project) merge.
-            let cache_delta = delta.clone();
+            // The publisher resolves the layered state from the shared
+            // snapshot registry and appends the published delta there after
+            // activation, so the registry chain stays the single authority.
+            // No full materialization on the hot path: the base is shared
+            // and only compaction produces one O(project) merge.
             match publisher
-                .publish_delta(
-                    project_id,
-                    operation_id,
-                    delta,
-                    Some(base_view.as_ref().clone()),
-                    contract,
-                )
+                .publish_delta(project_id, operation_id, delta, contract)
                 .await
             {
                 Ok(publication) => {
-                    self.base_cache
-                        .update(project_id, publication.relation_epoch, cache_delta);
                     if let Some(storage) = &self.storage {
                         storage.set_candidate_relation_epoch(publication.relation_epoch);
                     }

@@ -9,9 +9,9 @@ use cce_config::RelationBuilderParams;
 use cce_metrics::RelationMetrics;
 use cce_plugin::PluginRegistry;
 
-use crate::index::RelationBaseCache;
 use crate::index::RelationSnapshotPublisher;
 use crate::index::StorageCoordinator;
+use cce_codegraph::index::SnapshotRegistry;
 
 pub struct RelationUpdateProcessor {
     /// Relation backend for persistence (project_meta reads, manifest access,
@@ -58,12 +58,15 @@ pub struct RelationUpdateProcessor {
     pub(crate) project_id: i64,
     /// Shared publication coordinator for the hot-update data candidate.
     pub(crate) storage: Option<Arc<StorageCoordinator>>,
-    /// Process-internal cache of the materialized relation base.
-    ///
-    /// Hot updates reuse the cached base instead of reloading the full graph
-    /// from SQLite on every attempt; the base is rebuilt only when the active
-    /// epoch advanced (CAS conflict) or after a cold start.
-    pub(crate) base_cache: RelationBaseCache,
+    /// Process-wide registry holding the single materialized relation base
+    /// and its published delta chain. Hot updates read layered views from
+    /// it instead of reloading the full graph from SQLite; the publisher
+    /// appends published deltas to the same registry.
+    pub(crate) base_registry: Arc<SnapshotRegistry>,
+    /// Shard capacity controls handed to the registry on cold loads. The
+    /// first materialization of a base fixes its budgets; later loads at
+    /// other epochs reuse the registered base.
+    pub(crate) shard_config: cce_types::ShardQueryConfig,
     /// Refuse relation writes when no unified publisher is configured.
     pub(crate) safe_mode: bool,
     /// Relation pipeline metrics (unbounded edge-dropped counter).
@@ -102,7 +105,8 @@ impl RelationUpdateProcessor {
             project_root: Mutex::new(None),
             project_id: 0,
             storage: None,
-            base_cache: RelationBaseCache::new(),
+            base_registry: Arc::new(SnapshotRegistry::new()),
+            shard_config: cce_types::ShardQueryConfig::default(),
             safe_mode: true,
             relation_metrics: None,
             license_header: cce_config::LicenseHeaderConfig::default(),
@@ -132,7 +136,8 @@ impl RelationUpdateProcessor {
             project_root: Mutex::new(Some(project_root.to_path_buf())),
             project_id: 0,
             storage: None,
-            base_cache: RelationBaseCache::new(),
+            base_registry: Arc::new(SnapshotRegistry::new()),
+            shard_config: cce_types::ShardQueryConfig::default(),
             safe_mode: true,
             relation_metrics: None,
             license_header: cce_config::LicenseHeaderConfig::default(),
@@ -162,7 +167,8 @@ impl RelationUpdateProcessor {
             project_root: Mutex::new(None),
             project_id: 0,
             storage: None,
-            base_cache: RelationBaseCache::new(),
+            base_registry: Arc::new(SnapshotRegistry::new()),
+            shard_config: cce_types::ShardQueryConfig::default(),
             safe_mode: false,
             relation_metrics: None,
             license_header: cce_config::LicenseHeaderConfig::default(),
@@ -196,7 +202,8 @@ impl RelationUpdateProcessor {
             project_root: Mutex::new(Some(project_root.to_path_buf())),
             project_id,
             storage: None,
-            base_cache: RelationBaseCache::new(),
+            base_registry: Arc::new(SnapshotRegistry::new()),
+            shard_config: cce_types::ShardQueryConfig::default(),
             safe_mode: true,
             relation_metrics: None,
             license_header: cce_config::LicenseHeaderConfig::default(),
@@ -216,6 +223,13 @@ impl RelationUpdateProcessor {
     /// Set project ID
     pub fn set_project_id(&mut self, project_id: i64) {
         self.project_id = project_id;
+    }
+
+    /// Attach the shared snapshot registry that also backs the publisher
+    /// and the query runtime, so one base is materialized per project.
+    pub fn with_snapshot_registry(mut self, registry: Arc<SnapshotRegistry>) -> Self {
+        self.base_registry = registry;
+        self
     }
 
     /// Attach the server-owned publisher that synchronizes SQLite and runtime.

@@ -70,6 +70,11 @@ impl super::CodeContextEngine {
         self.embedder.clone()
     }
 
+    /// Get the shared snapshot registry (single relation-base owner).
+    pub fn snapshot_registry_clone(&self) -> Arc<cce_codegraph::index::SnapshotRegistry> {
+        Arc::clone(&self.snapshot_registry)
+    }
+
     /// Get the relation backend enum selected at assembly time.
     ///
     /// The backend is stored as a neutral handle so callers cannot assume
@@ -133,6 +138,7 @@ impl super::CodeContextEngine {
         self.hot_update_cache.clear().await;
         self.operation_coordinator_cache.clear().await;
         self.relation_runtime_cache.clear().await;
+        self.snapshot_registry.clear();
         self.progress_tracker.clear().await;
         self.retry_queue.clear().await;
         self.query_result_cache.clear().await;

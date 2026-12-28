@@ -178,7 +178,12 @@ pub fn classify_processor(name: &str) -> ProcessorPhase {
 }
 
 /// Processor factory for creating processors from application state
-pub struct ProcessorFactory;
+pub struct ProcessorFactory {
+    /// Shared snapshot registry handed to the relation and export
+    /// processors so they materialize the same relation base as the
+    /// publisher and the query runtime.
+    snapshot_registry: Option<Arc<cce_codegraph::index::SnapshotRegistry>>,
+}
 
 impl Default for ProcessorFactory {
     fn default() -> Self {
@@ -189,7 +194,18 @@ impl Default for ProcessorFactory {
 impl ProcessorFactory {
     /// Create a new processor factory
     pub fn new() -> Self {
-        Self
+        Self {
+            snapshot_registry: None,
+        }
+    }
+
+    /// Attach the process-wide snapshot registry shared with the publisher.
+    pub fn with_snapshot_registry(
+        mut self,
+        registry: Arc<cce_codegraph::index::SnapshotRegistry>,
+    ) -> Self {
+        self.snapshot_registry = Some(registry);
+        self
     }
 
     /// Create all enabled processors from backend enums.
@@ -422,6 +438,10 @@ impl ProcessorFactory {
                     "Relation processor disabled until a unified snapshot publisher is configured"
                 );
             }
+            if let Some(registry) = self.snapshot_registry.as_ref() {
+                relation_processor =
+                    relation_processor.with_snapshot_registry(Arc::clone(registry));
+            }
             if let Some(registry) = plugin_registry.as_ref() {
                 relation_processor = relation_processor.with_plugin_registry(registry.clone());
             }
@@ -451,6 +471,9 @@ impl ProcessorFactory {
                 plugin_registry.clone(),
                 &relation_config.shard,
             );
+            if let Some(registry) = self.snapshot_registry.as_ref() {
+                export_processor = export_processor.with_snapshot_registry(Arc::clone(registry));
+            }
             if let Some(cm) = &checkpoint_manager {
                 export_processor = export_processor.with_checkpoint_manager(cm.clone());
             }

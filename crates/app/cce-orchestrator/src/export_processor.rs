@@ -97,6 +97,9 @@ pub struct NlDocumentUpdateProcessor {
     relation_epoch_cache: Mutex<Option<i64>>,
     /// Capacity controls for the sharded relation snapshot used for enhancement.
     shard_config: cce_types::ShardQueryConfig,
+    /// Registry holding the single materialized relation base shared with
+    /// the publisher, the hot-update builder, and the query runtime.
+    snapshot_registry: Arc<cce_codegraph::index::SnapshotRegistry>,
     /// AST-to-NL pipeline configuration used for rendering (fingerprinted so
     /// recovery can detect configuration drift).
     ast_to_nl_config: Arc<tokio::sync::RwLock<AstToNlConfig>>,
@@ -174,6 +177,7 @@ impl NlDocumentUpdateProcessor {
             staging: Mutex::new(ExportStaging::default()),
             relation_epoch_cache: Mutex::new(None),
             shard_config: cce_types::ShardQueryConfig::default(),
+            snapshot_registry: Arc::new(cce_codegraph::index::SnapshotRegistry::new()),
             ast_to_nl_config: Arc::new(tokio::sync::RwLock::new(ast_to_nl_config)),
             plugin_registry,
             grouper_fingerprint: String::new(),
@@ -194,6 +198,16 @@ impl NlDocumentUpdateProcessor {
     /// Configure shard capacity controls for relation enhancement.
     pub fn with_shard_config(mut self, config: cce_types::ShardQueryConfig) -> Self {
         self.shard_config = config;
+        self
+    }
+
+    /// Attach the shared snapshot registry so export enhancement reads the
+    /// same materialized base as the publisher and the query runtime.
+    pub fn with_snapshot_registry(
+        mut self,
+        registry: Arc<cce_codegraph::index::SnapshotRegistry>,
+    ) -> Self {
+        self.snapshot_registry = registry;
         self
     }
 
@@ -290,18 +304,13 @@ impl NlDocumentUpdateProcessor {
         if *cache == Some(epoch) {
             return Ok(());
         }
-        match cce_codegraph::index::RelationSnapshotIndex::from_store(
-            Arc::new(store),
-            self.project_id,
-            epoch,
-            self.shard_config.clone(),
-        ) {
-            Ok(snapshot) => {
+        match self
+            .snapshot_registry
+            .get_or_load(&store, self.project_id, epoch, &self.shard_config)
+        {
+            Ok(layered) => {
                 let exporter = self.exporter().await;
                 let enhancer_config = cce_export::RelationEnhancerConfig::default();
-                let layered = Arc::new(cce_codegraph::index::LayeredSnapshotIndex::new(Arc::new(
-                    snapshot,
-                )));
                 exporter.set_relation_enhancement(layered, enhancer_config);
                 *cache = Some(epoch);
                 tracing::info!(

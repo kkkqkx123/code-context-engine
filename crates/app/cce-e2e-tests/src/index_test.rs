@@ -105,7 +105,6 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
         project_id: i64,
         operation_id: &str,
         delta: SnapshotDelta,
-        base: Option<cce_codegraph::index::LayeredSnapshotIndex>,
         _contract: Option<cce_orchestrator::index::ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         self.ensure_project(project_id).await?;
@@ -137,28 +136,29 @@ impl RelationSnapshotPublisher for TestRelationPublisher {
                 StorageError::Validation(format!("failed to persist relation delta: {error}"))
             })?;
 
-        let snapshot = match base {
-            Some(view) => {
-                let delta_arc = Arc::new(delta);
-                if view.deltas.is_empty() {
-                    Arc::new(cce_codegraph::index::LayeredSnapshotIndex::with_delta(
-                        Arc::clone(&view.base),
-                        delta_arc,
-                    ))
-                } else {
-                    let mut deltas = view.deltas.clone();
-                    deltas.push(delta_arc);
-                    Arc::new(
-                        cce_codegraph::index::LayeredSnapshotIndex::with_deltas(
-                            Arc::clone(&view.base),
-                            deltas,
-                        )
-                        .expect("delta chain within the compaction threshold"),
-                    )
-                }
-            }
-            None => Arc::new(cce_codegraph::index::LayeredSnapshotIndex::empty()),
-        };
+        // Resolve the published generation from the store like the
+        // production publisher's registry view: base epoch plus the
+        // persisted chain up to the delta just written.
+        use cce_types::relation::RelationSnapshotStore;
+        let base_epoch = self
+            .store
+            .find_base_epoch(project_id, delta.base_epoch)
+            .unwrap_or(Some(delta.base_epoch))
+            .unwrap_or(delta.base_epoch);
+        let base = Arc::new(cce_codegraph::index::RelationSnapshotIndex::from_store(
+            Arc::new(self.store.clone()),
+            project_id,
+            base_epoch,
+            cce_types::ShardQueryConfig::default(),
+        )?);
+        let chain = self.store.get_delta_chain(project_id, base_epoch, epoch)?;
+        let snapshot = Arc::new(
+            cce_codegraph::index::LayeredSnapshotIndex::with_deltas(
+                base,
+                chain.into_iter().map(Arc::new).collect(),
+            )
+            .map_err(|error| StorageError::Validation(error.to_string()))?,
+        );
         Ok(RelationPublication {
             relation_epoch: epoch,
             snapshot,

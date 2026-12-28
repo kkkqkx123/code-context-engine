@@ -56,7 +56,6 @@ impl crate::index::RelationSnapshotPublisher for RecordingPublisher {
         _project_id: i64,
         _operation_id: &str,
         _delta: cce_types::SnapshotDelta,
-        _base: Option<LayeredSnapshotIndex>,
         _contract: Option<crate::index::ContractGeneration>,
     ) -> Result<crate::index::RelationPublication, cce_types::StorageError> {
         Err(cce_types::StorageError::validation("not published"))
@@ -151,7 +150,6 @@ impl crate::index::RelationSnapshotPublisher for PrepareFailingPublisher {
         _project_id: i64,
         _operation_id: &str,
         _delta: cce_types::SnapshotDelta,
-        _base: Option<LayeredSnapshotIndex>,
         _contract: Option<crate::index::ContractGeneration>,
     ) -> Result<crate::index::RelationPublication, cce_types::StorageError> {
         Err(cce_types::StorageError::validation("not published"))

@@ -117,6 +117,7 @@ impl super::CodeContextEngine {
                 None
             };
         let (processors, storage_coordinator) = ProcessorFactory::new()
+            .with_snapshot_registry(self.snapshot_registry.clone())
             .create_all_processors_from_stores(
                 Some(self.vector.clone()),
                 Some(self.fulltext_store()),

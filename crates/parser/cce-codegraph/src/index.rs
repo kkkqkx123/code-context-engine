@@ -77,7 +77,8 @@ pub use cce_parser_core::{LocalCall, LocalCallResolver, LocalCallResolverConfig}
 pub use relation_query::{FrontendQueryOps, HierarchyQueryOps, RelationQueryOps};
 pub use resolver::RelationResolver;
 pub use snapshot_index::{
-    LAYERED_CHAIN_COMPACTION_THRESHOLD, LayeredSnapshotIndex, RelationSnapshotIndex,
+    LAYERED_CHAIN_COMPACTION_THRESHOLD, LayeredSnapshotIndex, RegistryCapacityReport,
+    RegistryProjectReport, RelationSnapshotIndex, SnapshotRegistry,
     StreamingSnapshotArtifactBuilder,
 };
 pub use snapshot_query::{

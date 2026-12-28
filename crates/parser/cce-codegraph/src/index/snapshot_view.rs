@@ -7,7 +7,7 @@
 //!   time (removed entries hidden, added entries visible), with merge
 //!   semantics identical to applying each delta via `RelationIndex::
 //!   apply_delta` in epoch order. This is the single layered-view
-//!   implementation: the runtime projection and the hot-update base cache
+//!   implementation: the runtime projection and the hot-update snapshot registry
 //!   share one type instead of maintaining parallel merge logic.
 
 mod layered_view_impl;

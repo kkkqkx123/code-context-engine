@@ -33,6 +33,9 @@ pub struct ServerRelationSnapshotPublisher {
     pub(crate) writer: ResolutionPipelineService,
     pub(crate) publish_lock: Arc<Mutex<()>>,
     pub(crate) shard_config: cce_types::ShardQueryConfig,
+    /// Single materialization owner shared with the hot-update builder,
+    /// the query runtime loaders, and export enhancement.
+    pub(crate) snapshot_registry: Arc<cce_codegraph::index::SnapshotRegistry>,
 }
 
 impl ServerRelationSnapshotPublisher {
@@ -43,11 +46,20 @@ impl ServerRelationSnapshotPublisher {
             publish_lock: runtime.publication_lock(),
             runtime,
             shard_config: cce_types::ShardQueryConfig::default(),
+            snapshot_registry: Arc::new(cce_codegraph::index::SnapshotRegistry::new()),
         }
     }
 
     pub fn with_shard_config(mut self, config: cce_types::ShardQueryConfig) -> Self {
         self.shard_config = config;
+        self
+    }
+
+    pub fn with_snapshot_registry(
+        mut self,
+        registry: Arc<cce_codegraph::index::SnapshotRegistry>,
+    ) -> Self {
+        self.snapshot_registry = registry;
         self
     }
 }

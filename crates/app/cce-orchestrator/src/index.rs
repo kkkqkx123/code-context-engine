@@ -13,7 +13,6 @@
 //! - `orchestrator`: Main indexing orchestrator
 //! - `vector_store`: Backend enums for vector, fulltext and relation storage
 //! - `relation_build_spool` / `export_spool`: On-disk staging for large builds
-//! - `relation_base_cache`: Materialized relation base reuse across publications
 //! - `relation_publisher`: Publication boundary implemented by the server
 //! - `resolution_pipeline`: Relation resolution pipeline
 
@@ -22,7 +21,6 @@ mod file_indexer;
 mod file_processor;
 mod options;
 mod orchestrator;
-mod relation_base_cache;
 mod relation_build_spool;
 pub(crate) use relation_build_spool::ParseInputCache;
 pub mod relation_publisher;
@@ -37,7 +35,6 @@ pub use file_processor::FileProcessor;
 pub use options::IndexOptions;
 pub use orchestrator::DeadLetterRetryReport;
 pub use orchestrator::IndexOrchestrator;
-pub use relation_base_cache::RelationBaseCache;
 pub use relation_publisher::{
     ContractFactWrite, ContractGeneration, RelationPublication, RelationRebuildPreparation,
     RelationSnapshotPublisher,

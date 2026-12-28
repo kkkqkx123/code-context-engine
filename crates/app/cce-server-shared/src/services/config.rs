@@ -115,6 +115,7 @@ pub async fn reload_project(state: &SharedContext, project_id: i64) -> Result<()
             generator
         });
     let processors = ProcessorFactory::new()
+        .with_snapshot_registry(engine.snapshot_registry_clone())
         .create_all_processors(
             Some(state.engine.vector_clone()),
             Some(state.engine.fulltext_clone()),

@@ -2,7 +2,7 @@
 //!
 //! Single-file operations parse or evict one path from the document and
 //! vector backends only. Relation graph changes always flow through the
-//! hot-update incremental path (delta publish over the base cache), never
+//! hot-update incremental path (delta publish over the snapshot registry), never
 //! through direct builder writes: the full-index builder is round-local and
 //! retired at publish, so any direct mutation would corrupt the shared
 //! snapshot.

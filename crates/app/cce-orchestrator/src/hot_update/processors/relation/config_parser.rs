@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use crate::hot_update::error::{HotUpdateError, Result};
 
-use crate::index::RelationBaseCache;
 use crate::index::vector_store::MetadataStore;
 use cce_codegraph::BuildConfigParser;
 use cce_codegraph::index::RelationIndexView;
@@ -36,7 +35,7 @@ impl RelationUpdateProcessor {
         self.max_fingerprint_scope_ratio = config.max_fingerprint_scope_ratio;
         self.manifest_scan_depth = config.manifest_scan_depth;
         self.semantic = config.semantic.clone();
-        self.base_cache = RelationBaseCache::with_shard_config(config.shard.clone());
+        self.shard_config = config.shard.clone();
 
         // Fields consumed only at query time, not during graph construction.
         // Logged here so the build path is transparent about ignoring them.
@@ -181,7 +180,12 @@ impl RelationUpdateProcessor {
         // Reuse the process-internal materialized base + delta chain instead
         // of reloading the full graph from SQLite; a config reload typically
         // happens right after a hot update that already populated the cache.
-        let view = match self.base_cache.get_or_load(store, project_id, active_epoch) {
+        let view = match self.base_registry.get_or_load(
+            store,
+            project_id,
+            active_epoch,
+            &self.shard_config,
+        ) {
             Ok(view) => view,
             Err(error) => {
                 return Err(HotUpdateError::relation(error.to_string()));
@@ -264,8 +268,8 @@ impl RelationUpdateProcessor {
             return Ok(extension_files);
         }
         let view = self
-            .base_cache
-            .get_or_load(store, project_id, active_epoch)
+            .base_registry
+            .get_or_load(store, project_id, active_epoch, &self.shard_config)
             .map_err(|e| HotUpdateError::relation(e.to_string()))?;
         let project_root = self.project_root(store).await?;
         // Build set of extension_files for quick lookup

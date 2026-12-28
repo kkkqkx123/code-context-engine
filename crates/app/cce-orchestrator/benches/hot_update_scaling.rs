@@ -181,7 +181,7 @@ fn main() {
         .as_secs_f64()
             * 1000.0;
 
-        // Base index: the materialized state that RelationBaseCache holds.
+        // Base index: the materialized state that the snapshot registry holds.
         let base = build_index(file_count, None);
 
         // Candidate: rebuild the whole project with file 0 edited.

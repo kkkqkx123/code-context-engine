@@ -10,10 +10,10 @@ use cce_storage_common::metadb::ContractFactRecord;
 use cce_types::{CanonicalRelationSnapshot, CanonicalSnapshotArtifact, SnapshotDelta};
 use std::sync::Arc;
 
+use cce_codegraph::index::RelationSnapshotIndex;
 use cce_codegraph::index::snapshot_query::{
     SnapshotEntityQueryOps, SnapshotFileQueryOps, SnapshotRelationQueryOps, SnapshotSymbolQueryOps,
 };
-use cce_codegraph::index::{LayeredSnapshotIndex, RelationSnapshotIndex};
 use cce_storage_common::metadb::NewProjectRecord;
 use cce_types::relation::CallContext;
 use cce_types::{
@@ -108,25 +108,6 @@ fn snapshot() -> CanonicalRelationSnapshot {
         cfg_condition: None,
     });
     snapshot
-}
-
-/// Build the in-memory index matching `snapshot()`.
-fn snapshot_index(snapshot: &CanonicalRelationSnapshot) -> cce_codegraph::index::RelationIndex {
-    RelationSnapshotLoader::load_canonical(snapshot).expect("test snapshot should load")
-}
-
-/// Layered base view over `snapshot`'s in-memory index (empty chain).
-fn test_layered_base(snapshot: &CanonicalRelationSnapshot) -> LayeredSnapshotIndex {
-    LayeredSnapshotIndex::new(Arc::new(RelationSnapshotIndex::from_index_shared(
-        &snapshot_index(snapshot),
-    )))
-}
-
-/// Layered base view over an already-built in-memory index (empty chain).
-fn test_layered_base_from_index(
-    index: &cce_codegraph::index::RelationIndex,
-) -> LayeredSnapshotIndex {
-    LayeredSnapshotIndex::new(Arc::new(RelationSnapshotIndex::from_index_shared(index)))
 }
 
 fn published_artifact(snapshot: &CanonicalRelationSnapshot) -> CanonicalSnapshotArtifact {
@@ -340,16 +321,7 @@ async fn delta_publish_is_immediately_visible_to_runtime_queries() {
         renamed_entities: Vec::new(),
     };
     let publication = publisher
-        .publish_delta(
-            1,
-            "operation-delta",
-            delta.clone(),
-            // Hot path: supply the in-process layered base (as the
-            // hot-update relation base cache would) so the publisher skips
-            // the SQLite reload and validates scoped.
-            Some(test_layered_base(&base_snapshot)),
-            None,
-        )
+        .publish_delta(1, "operation-delta", delta.clone(), None)
         .await
         .expect("delta should publish");
 
@@ -416,7 +388,7 @@ async fn delta_publish_is_immediately_visible_to_runtime_queries() {
         renamed_entities: Vec::new(),
     };
     let error = publisher
-        .publish_delta(1, "operation-dangling", dangling, None, None)
+        .publish_delta(1, "operation-dangling", dangling, None)
         .await
         .expect_err("dangling delta must be rejected");
     assert!(
@@ -548,7 +520,7 @@ async fn cold_path_delta_publish_is_scoped_without_full_merge() {
         renamed_entities: Vec::new(),
     };
     let publication = publisher
-        .publish_delta(1, "operation-cold-delta", delta, None, None)
+        .publish_delta(1, "operation-cold-delta", delta, None)
         .await
         .expect("cold-path delta should publish");
 
@@ -693,21 +665,13 @@ async fn chain_hot_publish_merges_accumulated_deltas_for_runtime() {
     // Publish delta1 for real: this advances the active epoch to 2, so the
     // layered base below can legally serve a follow-up delta at epoch 3.
     publisher
-        .publish_delta(
-            1,
-            "operation-delta-1",
-            delta1.clone(),
-            Some(test_layered_base(&base_snapshot)),
-            None,
-        )
+        .publish_delta(1, "operation-delta-1", delta1.clone(), None)
         .await
         .expect("delta1 should publish");
 
-    // The in-process base cache has already accumulated delta1: the
-    // layered base handed to the publisher carries a non-empty chain
-    // (R9: 6.4b chain non-empty merge path).
-    let mut layered = test_layered_base(&base_snapshot);
-    layered.deltas.push(Arc::new(delta1.clone()));
+    // Publishing delta1 appended it to the publisher's snapshot registry,
+    // so the follow-up publish resolves a layered state whose chain
+    // already carries delta1 (the chain non-empty merge path).
 
     // Delta 2: drop extra_fn, add extra2_fn in a new file.
     let extra2_id = cce_types::EntityId(4);
@@ -803,13 +767,7 @@ async fn chain_hot_publish_merges_accumulated_deltas_for_runtime() {
     };
 
     let publication = publisher
-        .publish_delta(
-            1,
-            "operation-chain-delta",
-            delta2.clone(),
-            Some(layered),
-            None,
-        )
+        .publish_delta(1, "operation-chain-delta", delta2.clone(), None)
         .await
         .expect("chain hot publish should merge the accumulated deltas");
 
@@ -838,13 +796,12 @@ async fn chain_hot_publish_merges_accumulated_deltas_for_runtime() {
 }
 
 #[tokio::test]
-async fn delta_with_provided_base_is_rejected_by_scoped_validation() {
+async fn delta_is_rejected_by_scoped_validation() {
     let store = setup_store().await;
     let runtime = Arc::new(RelationRuntime::new(1));
     let publisher = ServerRelationSnapshotPublisher::new(store.clone(), runtime.clone());
 
     let base_snapshot = snapshot();
-    let base_index = Arc::new(snapshot_index(&base_snapshot));
     let base = publisher
         .publish(
             1,
@@ -876,15 +833,9 @@ async fn delta_with_provided_base_is_rejected_by_scoped_validation() {
         renamed_entities: Vec::new(),
     };
     let error = publisher
-        .publish_delta(
-            1,
-            "operation-dangling-hot",
-            dangling,
-            Some(test_layered_base_from_index(&base_index)),
-            None,
-        )
+        .publish_delta(1, "operation-dangling-hot", dangling, None)
         .await
-        .expect_err("dangling delta with provided base must be rejected");
+        .expect_err("dangling delta must be rejected");
     assert!(
         error.to_string().contains("failed scoped validation"),
         "error should mention scoped validation, got: {error}"
@@ -924,7 +875,7 @@ async fn delta_with_provided_base_is_rejected_by_scoped_validation() {
         renamed_entities: Vec::new(),
     };
     let error = publisher
-        .publish_delta(1, "operation-ghost", missing_target, None, None)
+        .publish_delta(1, "operation-ghost", missing_target, None)
         .await
         .expect_err("added relation with missing internal target must be rejected");
     assert!(
@@ -1005,7 +956,7 @@ async fn publish_add_deltas(
             renamed_entities: Vec::new(),
         };
         publisher
-            .publish_delta(1, &format!("operation-delta-{i}"), delta, None, None)
+            .publish_delta(1, &format!("operation-delta-{i}"), delta, None)
             .await
             .expect("add delta should publish");
     }
@@ -1438,7 +1389,7 @@ async fn delta_without_a_contract_payload_keeps_the_base_graph_visible() {
         renamed_entities: Vec::new(),
     };
     publisher
-        .publish_delta(1, "operation-contract-delta", delta, None, None)
+        .publish_delta(1, "operation-contract-delta", delta, None)
         .await
         .expect("delta publish");
 
@@ -1508,7 +1459,7 @@ public class AddedController {
         renamed_entities: Vec::new(),
     };
     let _delta_publication = publisher
-        .publish_delta(1, "operation-compact-delta", delta, None, Some(patch))
+        .publish_delta(1, "operation-compact-delta", delta, Some(patch))
         .await
         .expect("delta publish");
 

@@ -9,7 +9,6 @@ use cce_orchestrator::index::{
     ContractGeneration, RelationPublication, RelationRebuildPreparation, RelationSnapshotPublisher,
 };
 use cce_storage_common::MetadataStorage;
-use cce_types::relation::RelationSnapshotStore;
 use cce_types::{CanonicalSnapshotArtifact, SnapshotDelta, StorageError};
 
 use super::super::SnapshotIntegrity;
@@ -43,20 +42,19 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
             snapshot.relation_epoch == active_epoch && snapshot.index.is_disk_backed()
         });
         if !already_disk_backed {
-            let disk_index = RelationSnapshotIndex::from_store(
-                Arc::new(self.store.clone()),
+            let disk_view = self.snapshot_registry.get_or_load(
+                &self.store,
                 project_id,
                 active_epoch,
-                self.shard_config.clone(),
+                &self.shard_config,
             );
-            match disk_index {
-                Ok(index) => {
-                    let integrity = if index.function_count() == 0 {
+            match disk_view {
+                Ok(layered) => {
+                    let integrity = if layered.function_count() == 0 {
                         SnapshotIntegrity::Empty
                     } else {
                         SnapshotIntegrity::Full
                     };
-                    let layered = Arc::new(LayeredSnapshotIndex::new(Arc::new(index)));
                     let analysis =
                         load_or_build_analysis(&self.store, project_id, active_epoch, &layered)
                             .await;
@@ -192,6 +190,8 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         }
         let layered = Arc::new((*layered).clone().with_analysis(analysis));
         if !project_candidate {
+            self.snapshot_registry
+                .register_base(project_id, epoch, Arc::clone(&published));
             self.runtime
                 .publish_layered_snapshot(
                     Arc::clone(&layered),
@@ -239,7 +239,6 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
         project_id: i64,
         operation_id: &str,
         delta: SnapshotDelta,
-        base: Option<LayeredSnapshotIndex>,
         contract: Option<ContractGeneration>,
     ) -> Result<RelationPublication, StorageError> {
         let _guard = self.publish_lock.lock().await;
@@ -258,59 +257,24 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
 
         self.runtime.set_updating().await;
 
-        // The runtime projection IS the supplied layered view on the hot
-        // path (base + accumulated chain, zero conversions); the cold path
-        // assembles it from a full SQLite load.
-        let scoped_base: LayeredSnapshotIndex = match base {
-            Some(view) => {
-                // Hot path: reuse the in-process base cache instead of
-                // re-reading the full base from SQLite. The base was validated
-                // when it was published, so only the delta's own surface is
-                // validated here (scoped validation).
-                //
-                // Zero-copy pass-through: the view already shares the cached
-                // materialized base's maps and carries the accumulated chain,
-                // so no conversion or re-cloning happens here.
-                view
-            }
-            None => {
-                // Cold path: validate the delta's own surface against the
-                // loaded base read-only instead of merging the full graph just
-                // to re-validate it. The base was validated when it was
-                // persisted (a relation epoch must be independently loadable),
-                // and `validate_delta_scoped` below pins every invariant a
-                // delta can violate (added edges referencing missing entities;
-                // removed entities still referenced without a scheduled
-                // removal). No detached O(project) clone is performed here;
-                // `detached_clone` is reserved for scenarios that genuinely
-                // need an independent mutable copy (e.g. compaction)
-                let base_epoch = self
-                    .store
-                    .find_base_epoch(project_id, delta.base_epoch)
-                    .unwrap_or(Some(delta.base_epoch))
-                    .unwrap_or(delta.base_epoch);
-                let deltas = self
-                    .store
-                    .get_delta_chain(project_id, base_epoch, delta.base_epoch);
-                match (
-                    RelationSnapshotIndex::from_store(
-                        Arc::new(self.store.clone()),
-                        project_id,
-                        base_epoch,
-                        self.shard_config.clone(),
-                    ),
-                    deltas,
-                ) {
-                    (Ok(base), Ok(deltas)) => LayeredSnapshotIndex::with_deltas(
-                        Arc::new(base),
-                        deltas.into_iter().map(Arc::new).collect(),
-                    )
-                    .map_err(|error| StorageError::Validation(error.to_string()))?,
-                    (Err(error), _) | (_, Err(error)) => {
-                        self.runtime.report_failure(error.to_string()).await;
-                        return Err(error);
-                    }
-                }
+        // Scoped validation reads the registered layered state at
+        // `delta.base_epoch` (single materialized base plus the published
+        // chain, cold-loaded from the store on a registry miss). The base
+        // was validated when it was published, so only the delta's own
+        // surface is validated here; `validate_delta_scoped` below pins
+        // every invariant a delta can violate (added edges referencing
+        // missing entities; removed entities still referenced without a
+        // scheduled removal). No detached O(project) clone is performed.
+        let scoped_base: LayeredSnapshotIndex = match self.snapshot_registry.get_or_load(
+            &self.store,
+            project_id,
+            delta.base_epoch,
+            &self.shard_config,
+        ) {
+            Ok(view) => (*view).clone(),
+            Err(error) => {
+                self.runtime.report_failure(error.to_string()).await;
+                return Err(error);
             }
         };
 
@@ -369,12 +333,11 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
             }
         };
 
-        // Zero-copy runtime projection: share the base's maps into the
-        // snapshot view instead of deep-copying them (the caller keeps the
-        // canonical base alive in the relation base cache). The accumulated
-        // delta chain from the base cache is passed through as-is, so the
-        // runtime `LayeredSnapshotIndex` traverses the full chain at query
-        // time without an O(project) merge.
+        // Zero-copy runtime projection: share the registered base into the
+        // snapshot view instead of deep-copying it. The accumulated chain
+        // from the registry is passed through as-is, so the runtime
+        // `LayeredSnapshotIndex` traverses the full chain at query time
+        // without an O(project) merge.
         let delta_arc = Arc::new(delta);
         if scoped_base.deltas.len() >= cce_codegraph::index::LAYERED_CHAIN_COMPACTION_THRESHOLD {
             let error = StorageError::Validation(format!(
@@ -386,10 +349,10 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
             return Err(error);
         }
         let base_layered = if scoped_base.deltas.is_empty() {
-            LayeredSnapshotIndex::with_delta(Arc::clone(&scoped_base.base), delta_arc)
+            LayeredSnapshotIndex::with_delta(Arc::clone(&scoped_base.base), Arc::clone(&delta_arc))
         } else {
             let mut deltas = scoped_base.deltas.clone();
-            deltas.push(delta_arc);
+            deltas.push(Arc::clone(&delta_arc));
             LayeredSnapshotIndex::with_deltas(Arc::clone(&scoped_base.base), deltas)
                 .map_err(|error| StorageError::Validation(error.to_string()))?
         };
@@ -412,6 +375,13 @@ impl RelationSnapshotPublisher for ServerRelationSnapshotPublisher {
                 self.runtime.report_failure(error.to_string()).await;
                 return Err(error);
             }
+            // The registry is the single delta-chain authority: append
+            // only after activation, so an unpublished candidate epoch is
+            // never served. A dropped append (chain full) only costs the
+            // resident chain; the next registry read cold-loads it.
+            let _ = self
+                .snapshot_registry
+                .append_delta(project_id, epoch, Arc::clone(&delta_arc));
             self.runtime
                 .publish_layered_snapshot(
                     Arc::clone(&layered),
