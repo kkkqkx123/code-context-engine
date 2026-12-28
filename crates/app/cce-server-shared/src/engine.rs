@@ -218,7 +218,21 @@ impl CodeContextEngine {
             metadata_store.clone(),
         ));
 
-        let vector = VectorStore::from_database_config(&config.database)
+        // Bound local HNSW build parallelism by the indexing pipeline's own
+        // concurrency (capped at 12, the process-concurrency ceiling) so a
+        // graph build cannot transiently take every core on top of parallel
+        // indexing. An explicit operator setting wins over the derivation.
+        let mut database = config.database.clone();
+        if database.vector_local.hnsw_max_indexing_threads.is_none() {
+            database.vector_local.hnsw_max_indexing_threads = Some(
+                config
+                    .orchestrator
+                    .batch
+                    .process_concurrency
+                    .min(cce_config::modules::BatchConfig::PROCESS_CONCURRENCY_CAP),
+            );
+        }
+        let vector = VectorStore::from_database_config(&database)
             .map_err(|e| EngineError::Config(e.to_string()))?;
 
         let mut fulltext_store = FulltextStore::from_database_config(&config.database)

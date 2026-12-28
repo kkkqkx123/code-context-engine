@@ -97,6 +97,27 @@ fn merge_storage(merged: &mut AppConfig, project: &ProjectAppConfig) {
             if let Some(threshold) = project_local.full_scan_threshold {
                 merged.database.vector_local.full_scan_threshold = Some(threshold);
             }
+            if let Some(threads) = project_local.hnsw_max_indexing_threads {
+                merged.database.vector_local.hnsw_max_indexing_threads = Some(threads);
+            }
+            if let Some(placement) = project_local.memory_placement {
+                merged.database.vector_local.memory_placement = placement;
+            }
+            if let Some(budget) = project_local.memory_budget_bytes {
+                merged.database.vector_local.memory_budget_bytes = budget;
+            }
+            if let Some(budget) = project_local.storage_build_memory_budget_bytes {
+                merged
+                    .database
+                    .vector_local
+                    .storage_build_memory_budget_bytes = budget;
+            }
+            if let Some(ref quantization) = project_local.quantization {
+                merged.database.vector_local.quantization = quantization.clone();
+            }
+            if let Some(oversampling) = project_local.quantization_oversampling {
+                merged.database.vector_local.quantization_oversampling = Some(oversampling);
+            }
         }
         // Qdrant
         if let Some(ref project_qdrant) = project_storage.qdrant {

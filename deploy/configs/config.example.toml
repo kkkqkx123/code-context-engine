@@ -48,6 +48,28 @@ distance_metric = "cosine"
 # hnsw_ef_search = 100
 # Live-point threshold promoting exact scan to HNSW (optional)
 # full_scan_threshold = 10000
+# Memory placement of the vector column: cold (pages fault in on demand,
+# no pre-touch at open) or cached (primed at open, evictable). Creation-time
+# setting; changing it against an existing collection requires a reindex.
+# memory_placement = "cached"
+# Per-collection byte budget by admission estimate (not an RSS promise):
+# 80% soft quota (warn), 100% hard quota (growth rejected). The estimate is
+# a high-water mark including churn slots, so size it above steady-state
+# footprint plus overwrite headroom. 0 disables both quotas.
+# memory_budget_bytes = 536870912
+# Transient build-memory budget for index/quantization builds; builds over
+# budget are skipped and exact scan keeps serving. 0 = engine default.
+# storage_build_memory_budget_bytes = 267755520
+# Quantization tier written at collection creation (changes the search
+# path; switching requires a reindex). Disabled keeps exact f32 storage.
+# Local scalar is int8-only, product compression up to x64.
+# [database.vector_local.quantization]
+# type = "scalar"
+# quant_type = "int8"
+# quantile = 0.99
+# Per-query quantization candidate multiplier (rescoring stays on).
+# Requires quantization to be enabled.
+# quantization_oversampling = 2.0
 
 # Qdrant vector database configuration (effective when vector_backend = "qdrant")
 [database.qdrant]

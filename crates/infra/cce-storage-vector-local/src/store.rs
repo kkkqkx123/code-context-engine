@@ -3,16 +3,23 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cce_config::modules::{DistanceMetric as CceDistance, LocalVectorConfig};
+use cce_config::modules::{
+    DistanceMetric as CceDistance, LocalVectorConfig, MemoryPlacement,
+    QuantizationConfig as CceQuantization,
+};
 use cce_storage_common::{
     DenseSearchQuery, Payload, ScoredPoint, SearchFilter, VectorPoint, VectorStorage,
     VectorWriteMetrics, internal_fetch_limit, payload_matches_filter, vector_collection_name,
 };
 use cce_types::{PointKind, StorageError};
 use simvec::{
-    CollectionConfig, DistanceMetric as SimDistance, FilterCondition, HnswConfig as SimHnsw,
-    LocalVectorEngine, PointId, SearchQuery as SimQuery, VectorFilter as SimFilter,
-    VectorPoint as SimPoint, error::VectorSearchError,
+    CollectionConfig, CompressionRatio as SimCompression, DEFAULT_VECTOR_NAME,
+    DistanceMetric as SimDistance, FilterCondition, HnswConfig as SimHnsw, LocalVectorEngine,
+    Memory as SimMemory, PointId, QuantizationConfig as SimQuantization,
+    QuantizationSearchParams as SimQuantizationSearchParams,
+    QuantizationType as SimQuantizationType, SearchQuery as SimQuery,
+    StorageConfig as SimStorageConfig, VectorFilter as SimFilter, VectorPoint as SimPoint,
+    VectorSpaceConfig as SimVectorSpaceConfig, error::VectorSearchError,
 };
 
 /// Embedded local vector store (single collection, group-isolated).
@@ -27,6 +34,12 @@ pub struct LocalVectorStore {
     collection: String,
     vector_size: usize,
     distance: SimDistance,
+    // The collection-creation config derived from LocalVectorConfig.
+    // ensure_collection recreates from this exact config so a collection
+    // deleted out-of-band comes back with its placement, quotas and
+    // quantization tier intact instead of silently degrading to defaults.
+    collection_config: CollectionConfig,
+    quantization_oversampling: Option<f64>,
 }
 
 impl std::fmt::Debug for LocalVectorStore {
@@ -35,6 +48,7 @@ impl std::fmt::Debug for LocalVectorStore {
             .field("collection", &self.collection)
             .field("vector_size", &self.vector_size)
             .field("distance", &self.distance)
+            .field("quantization_oversampling", &self.quantization_oversampling)
             .finish()
     }
 }
@@ -44,55 +58,7 @@ impl LocalVectorStore {
     /// the shared collection exists with the configured dimension and metric.
     pub fn open(config: &LocalVectorConfig, sqlite_path: &str) -> Result<Self, StorageError> {
         let data_dir = config.resolved_data_dir(sqlite_path);
-        let engine = LocalVectorEngine::open(&data_dir).map_err(map_simvec_error)?;
-        let collection = vector_collection_name();
-        let distance = map_distance(config.distance_metric);
-        if !engine.collection_exists(&collection) {
-            let mut collection_config = CollectionConfig::new(config.vector_size, distance);
-            if let Some(hnsw) = build_hnsw_config(config) {
-                collection_config = collection_config.with_hnsw(hnsw);
-            }
-            engine
-                .create_collection(&collection, &collection_config)
-                .map_err(map_simvec_error)?;
-        } else {
-            match engine.collection_config(&collection) {
-                Ok(Some(existing)) => {
-                    if existing.vector_size != config.vector_size {
-                        return Err(StorageError::validation(format!(
-                            "local vector dimension mismatch: collection has {}, config wants {} (rebuild required)",
-                            existing.vector_size, config.vector_size
-                        )));
-                    }
-                }
-                Ok(None) => {
-                    return Err(StorageError::not_found(format!("collection {collection}")));
-                }
-                Err(VectorSearchError::CorruptData(reason)) => {
-                    tracing::warn!(
-                        reason = %reason,
-                        "local collection metadata incompatible with current simvec format; rebuilding"
-                    );
-                    engine
-                        .delete_collection(&collection)
-                        .map_err(map_simvec_error)?;
-                    let mut collection_config = CollectionConfig::new(config.vector_size, distance);
-                    if let Some(hnsw) = build_hnsw_config(config) {
-                        collection_config = collection_config.with_hnsw(hnsw);
-                    }
-                    engine
-                        .create_collection(&collection, &collection_config)
-                        .map_err(map_simvec_error)?;
-                }
-                Err(other) => return Err(map_simvec_error(other)),
-            }
-        }
-        Ok(Self {
-            engine: Arc::new(engine),
-            collection,
-            vector_size: config.vector_size,
-            distance,
-        })
+        Self::open_inner(std::path::PathBuf::from(data_dir), config)
     }
 
     /// Open with an explicit data dir (tests and tooling).
@@ -100,26 +66,31 @@ impl LocalVectorStore {
         data_dir: impl AsRef<std::path::Path>,
         config: &LocalVectorConfig,
     ) -> Result<Self, StorageError> {
-        let engine = LocalVectorEngine::open(data_dir.as_ref()).map_err(map_simvec_error)?;
+        Self::open_inner(data_dir.as_ref().to_path_buf(), config)
+    }
+
+    fn open_inner(
+        data_dir: std::path::PathBuf,
+        config: &LocalVectorConfig,
+    ) -> Result<Self, StorageError> {
+        let storage = SimStorageConfig {
+            build_memory_budget_bytes: (config.storage_build_memory_budget_bytes > 0)
+                .then_some(config.storage_build_memory_budget_bytes),
+            ..SimStorageConfig::default()
+        };
+        let engine =
+            LocalVectorEngine::open_with_storage(&data_dir, storage).map_err(map_simvec_error)?;
         let collection = vector_collection_name();
         let distance = map_distance(config.distance_metric);
+        let desired = build_collection_config(config, distance)?;
         if !engine.collection_exists(&collection) {
-            let mut collection_config = CollectionConfig::new(config.vector_size, distance);
-            if let Some(hnsw) = build_hnsw_config(config) {
-                collection_config = collection_config.with_hnsw(hnsw);
-            }
             engine
-                .create_collection(&collection, &collection_config)
+                .create_collection(&collection, &desired)
                 .map_err(map_simvec_error)?;
         } else {
             match engine.collection_config(&collection) {
                 Ok(Some(existing)) => {
-                    if existing.vector_size != config.vector_size {
-                        return Err(StorageError::validation(format!(
-                            "local vector dimension mismatch: collection has {}, config wants {} (rebuild required)",
-                            existing.vector_size, config.vector_size
-                        )));
-                    }
+                    check_collection_compatible(&existing, &desired)?;
                 }
                 Ok(None) => {
                     return Err(StorageError::not_found(format!("collection {collection}")));
@@ -132,23 +103,61 @@ impl LocalVectorStore {
                     engine
                         .delete_collection(&collection)
                         .map_err(map_simvec_error)?;
-                    let mut collection_config = CollectionConfig::new(config.vector_size, distance);
-                    if let Some(hnsw) = build_hnsw_config(config) {
-                        collection_config = collection_config.with_hnsw(hnsw);
-                    }
                     engine
-                        .create_collection(&collection, &collection_config)
+                        .create_collection(&collection, &desired)
                         .map_err(map_simvec_error)?;
                 }
                 Err(other) => return Err(map_simvec_error(other)),
             }
         }
-        Ok(Self {
+        let store = Self {
             engine: Arc::new(engine),
-            collection,
+            collection: collection.clone(),
             vector_size: config.vector_size,
             distance,
-        })
+            collection_config: desired,
+            quantization_oversampling: config.quantization_oversampling,
+        };
+        store.log_footprint(config);
+        Ok(store)
+    }
+
+    /// Report the collection footprint at open using the engine's own
+    /// admission estimate (vector column capacity, payload pages, graph
+    /// nodes, quantization codes, WAL). The estimate is the same figure
+    /// the byte quotas judge against, so both numbers stay consistent.
+    /// Crossing the soft quota or half of host memory warns at startup and
+    /// points at the only two remedies: a larger budget, or the remote
+    /// backend behind a full reindex. Nothing is migrated automatically.
+    fn log_footprint(&self, config: &LocalVectorConfig) {
+        let info = match self.engine.collection_info(&self.collection) {
+            Ok(info) => info,
+            Err(e) => {
+                tracing::warn!(error = %e, "local vector collection info unavailable at open");
+                return;
+            }
+        };
+        let over_host_half =
+            cce_utils::mem_total_bytes().is_some_and(|total| info.memory_bytes > total / 2);
+        if info.quota_soft_exceeded || over_host_half {
+            tracing::warn!(
+                points = info.vector_count,
+                estimated_bytes = info.memory_bytes,
+                soft_bytes = ?info.quota_soft_bytes,
+                hard_bytes = ?info.quota_hard_bytes,
+                placement = %config.memory_placement.as_str(),
+                "local vector collection exceeds its memory budget; raise memory_budget_bytes or switch vector_backend to qdrant (full reindex required)"
+            );
+        } else {
+            tracing::info!(
+                points = info.vector_count,
+                estimated_bytes = info.memory_bytes,
+                soft_bytes = ?info.quota_soft_bytes,
+                hard_bytes = ?info.quota_hard_bytes,
+                placement = %config.memory_placement.as_str(),
+                "local vector collection ready"
+            );
+        }
     }
 
     /// Underlying engine root (diagnostics and tests).
@@ -258,7 +267,13 @@ fn build_hnsw_config(config: &LocalVectorConfig) -> Option<SimHnsw> {
     let ef_construct = config.hnsw_ef_construct.map(|v| v as usize);
     let ef_search = config.hnsw_ef_search;
     let threshold = config.full_scan_threshold;
-    if m.is_none() && ef_construct.is_none() && ef_search.is_none() && threshold.is_none() {
+    let threads = config.hnsw_max_indexing_threads;
+    if m.is_none()
+        && ef_construct.is_none()
+        && ef_search.is_none()
+        && threshold.is_none()
+        && threads.is_none()
+    {
         return None;
     }
     let mut hnsw = SimHnsw::default();
@@ -274,11 +289,184 @@ fn build_hnsw_config(config: &LocalVectorConfig) -> Option<SimHnsw> {
     if let Some(threshold) = threshold {
         hnsw.full_scan_threshold = Some(threshold);
     }
+    if let Some(threads) = threads {
+        hnsw.max_indexing_threads = Some(threads);
+    }
     if let Err(e) = hnsw.validate() {
         tracing::warn!(error = %e, "invalid local hnsw config, using engine default");
         return None;
     }
     Some(hnsw)
+}
+
+/// Map the configured placement onto the engine placement. Only cold and
+/// cached are exposed: pinned dense storage is rejected by the engine and
+/// would defeat the mmap design.
+fn map_memory(placement: MemoryPlacement) -> SimMemory {
+    match placement {
+        MemoryPlacement::Cold => SimMemory::Cold,
+        MemoryPlacement::Cached => SimMemory::Cached,
+    }
+}
+
+/// Map the shared quantization tier onto the engine tier. The local
+/// mapping is deliberately narrower than the shared config: scalar int8
+/// only, product compression x8..x64, binary direct. Anything else is a
+/// validation error here, never a silent downgrade at creation time.
+/// Quantization codes follow the vector column placement, so a cold
+/// column also keeps code pages out of idle residency; the authoritative
+/// f32 vectors stay stored for exact rescoring either way.
+fn map_quantization(
+    quantization: &CceQuantization,
+    placement: SimMemory,
+) -> Result<Option<SimQuantization>, StorageError> {
+    let mapped = match quantization {
+        CceQuantization::Disabled => None,
+        CceQuantization::Binary => Some(SimQuantization::binary()),
+        CceQuantization::Scalar(config) => {
+            if config.quant_type != "int8" {
+                return Err(StorageError::validation(format!(
+                    "local vector scalar quantization supports int8 only, got '{}'",
+                    config.quant_type
+                )));
+            }
+            if !config.quantile.is_finite() || !(0.5..=1.0).contains(&config.quantile) {
+                return Err(StorageError::validation(format!(
+                    "local scalar quantization quantile must be in [0.5, 1.0], got {}",
+                    config.quantile
+                )));
+            }
+            Some(SimQuantization::scalar(config.quantile))
+        }
+        CceQuantization::Product(config) => {
+            let compression = match config.compression.as_str() {
+                "x8" => SimCompression::X8,
+                "x16" => SimCompression::X16,
+                "x32" => SimCompression::X32,
+                "x64" => SimCompression::X64,
+                other => {
+                    return Err(StorageError::validation(format!(
+                        "local product quantization compression must be one of x8/x16/x32/x64, got '{other}'"
+                    )));
+                }
+            };
+            Some(SimQuantization::product(compression))
+        }
+    };
+    Ok(mapped.map(|quant| quant.with_memory(placement)))
+}
+
+/// Assemble the collection-creation config: placement on the dense space,
+/// the byte budget mapped to the engine soft (80%) and hard (100%) quotas,
+/// and the quantization tier. The budget judges the engine admission
+/// estimate (a high-water mark including churn slots), so it must be
+/// sized above the steady-state footprint plus overwrite headroom.
+fn build_collection_config(
+    config: &LocalVectorConfig,
+    distance: SimDistance,
+) -> Result<CollectionConfig, StorageError> {
+    let mut collection_config = CollectionConfig::new(config.vector_size, distance);
+    if let Some(hnsw) = build_hnsw_config(config) {
+        collection_config = collection_config.with_hnsw(hnsw);
+    }
+    let placement = map_memory(config.memory_placement);
+    if let Some(space) = collection_config.vectors.get_mut(DEFAULT_VECTOR_NAME) {
+        let owned = std::mem::replace(
+            space,
+            SimVectorSpaceConfig::dense(config.vector_size, distance),
+        );
+        *space = owned.with_memory(placement);
+    }
+    if config.memory_budget_bytes > 0 {
+        let budget = config.memory_budget_bytes;
+        collection_config = collection_config
+            .with_soft_bytes(budget - budget / 5)
+            .with_max_bytes(budget);
+    }
+    if let Some(quantization) = map_quantization(&config.quantization, placement)? {
+        collection_config = collection_config.with_quantization(quantization);
+    }
+    Ok(collection_config)
+}
+
+/// Effective placement of a persisted collection config. Collections
+/// created before placement was writable carry no explicit value, which
+/// the engine treats as its default (cached), so absence normalizes to
+/// the default instead of demanding a rebuild under default settings.
+fn effective_memory(config: &CollectionConfig) -> SimMemory {
+    config
+        .default_space()
+        .and_then(|space| space.memory())
+        .unwrap_or_default()
+}
+
+fn quantization_label(quantization: Option<&SimQuantization>) -> &'static str {
+    match quantization {
+        None => "disabled",
+        Some(quant) => match &quant.quant_type {
+            SimQuantizationType::Scalar { .. } => "scalar",
+            SimQuantizationType::Product { .. } => "product",
+            SimQuantizationType::Binary { .. } => "binary",
+        },
+    }
+}
+
+/// Reject an existing collection whose creation-time settings (dimension,
+/// distance, placement, byte quotas, quantization tier) disagree with the
+/// desired config. These settings are baked into the persisted segments;
+/// the only remedy is a full reindex, stated explicitly in the error.
+/// Quantization code placement of `None` normalizes to following the
+/// column placement, matching how the engine reads it back.
+fn check_collection_compatible(
+    existing: &CollectionConfig,
+    desired: &CollectionConfig,
+) -> Result<(), StorageError> {
+    if existing.vector_size != desired.vector_size {
+        return Err(StorageError::validation(format!(
+            "local vector dimension mismatch: collection has {}, config wants {} (rebuild required)",
+            existing.vector_size, desired.vector_size
+        )));
+    }
+    if existing.distance != desired.distance {
+        return Err(StorageError::validation(format!(
+            "local vector distance mismatch: collection has {:?}, config wants {:?} (rebuild required)",
+            existing.distance, desired.distance
+        )));
+    }
+    let existing_memory = effective_memory(existing);
+    if existing_memory != effective_memory(desired) {
+        return Err(StorageError::validation(format!(
+            "local vector memory placement mismatch: collection has {existing_memory:?}, config wants {:?} (rebuild required)",
+            effective_memory(desired)
+        )));
+    }
+    if existing.soft_bytes != desired.soft_bytes {
+        return Err(StorageError::validation(format!(
+            "local vector soft byte quota mismatch: collection has {:?}, config wants {:?} (rebuild required)",
+            existing.soft_bytes, desired.soft_bytes
+        )));
+    }
+    if existing.max_bytes != desired.max_bytes {
+        return Err(StorageError::validation(format!(
+            "local vector hard byte quota mismatch: collection has {:?}, config wants {:?} (rebuild required)",
+            existing.max_bytes, desired.max_bytes
+        )));
+    }
+    let existing_quantization = existing.quantization_config.as_ref().map(|quant| {
+        if quant.memory_placement().is_none() {
+            quant.clone().with_memory(existing_memory)
+        } else {
+            quant.clone()
+        }
+    });
+    if existing_quantization != desired.quantization_config {
+        return Err(StorageError::validation(format!(
+            "local vector quantization mismatch: collection has {}, config wants {} (rebuild required)",
+            quantization_label(existing_quantization.as_ref()),
+            quantization_label(desired.quantization_config.as_ref())
+        )));
+    }
+    Ok(())
 }
 
 /// Convert shared payload to simvec payload map.
@@ -376,10 +564,11 @@ impl VectorStorage for LocalVectorStore {
             return Ok(false);
         }
         // Open-time creation already ensures the collection; reaching here
-        // means it was deleted out-of-band, so recreate with stored size.
-        let config = CollectionConfig::new(self.vector_size, self.distance);
+        // means it was deleted out-of-band, so recreate with the exact
+        // creation config (placement, quotas, quantization, HNSW) the
+        // collection was opened with.
         self.engine
-            .create_collection(&self.collection, &config)
+            .create_collection(&self.collection, &self.collection_config)
             .map_err(map_simvec_error)?;
         Ok(true)
     }
@@ -481,6 +670,16 @@ impl VectorStorage for LocalVectorStore {
         }
         if let Some(ef) = query.hnsw_ef {
             sim_query = sim_query.with_knn(fetch_limit, Some(ef as usize));
+        }
+        // Quantized traversal keeps the engine defaults for rescoring
+        // (on); only the configured candidate multiplier is injected.
+        // Without quantization configured this stays unset and the engine
+        // ignores the parameters on the exact path.
+        if let Some(oversampling) = self.quantization_oversampling {
+            sim_query = sim_query.with_quantization_params(SimQuantizationSearchParams {
+                oversampling: Some(oversampling),
+                ..SimQuantizationSearchParams::default()
+            });
         }
         if let Some(ref filter) = query.filter
             && let Some(sim_filter) = Self::simvec_filter(filter)
@@ -736,13 +935,8 @@ mod tests {
 
     fn test_config(dim: usize) -> LocalVectorConfig {
         LocalVectorConfig {
-            data_dir: None,
             vector_size: dim,
-            distance_metric: CceDistance::Cosine,
-            hnsw_m: None,
-            hnsw_ef_construct: None,
-            hnsw_ef_search: None,
-            full_scan_threshold: None,
+            ..Default::default()
         }
     }
 
@@ -875,6 +1069,183 @@ mod tests {
             .await
             .expect_err("dimension mismatch must fail");
         assert!(err.to_string().contains("dimension"));
+    }
+
+    #[tokio::test]
+    async fn budget_rejects_growth_past_hard_quota_and_keeps_data() {
+        use cce_config::modules::MemoryPlacement;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = test_config(2);
+        config.memory_placement = MemoryPlacement::Cold;
+        // Above the engine's minimum payload footprint, but with too
+        // little headroom for unbounded growth: batches must eventually
+        // be rejected by the admission estimate.
+        config.memory_budget_bytes = 5 * 1024 * 1024;
+        let store = LocalVectorStore::open_at(dir.path(), &config).expect("open store");
+        store
+            .upsert_points(&[point("seed", vec![1.0, 0.0], "src/a.rs", "g1", 1)])
+            .await
+            .expect("first batch fits the budget");
+
+        let mut rejected = None;
+        for batch in 0..100 {
+            let points: Vec<VectorPoint> = (0..200)
+                .map(|i| {
+                    point(
+                        &format!("b{batch}-{i}"),
+                        vec![(i as f32) * 0.001, 1.0],
+                        "src/a.rs",
+                        "g1",
+                        1,
+                    )
+                })
+                .collect();
+            match store.upsert_points(&points).await {
+                Ok(()) => {}
+                Err(e) => {
+                    rejected = Some(e);
+                    break;
+                }
+            }
+        }
+        let err = rejected.expect("growth past the hard quota must be rejected");
+        assert!(!err.to_string().is_empty());
+        // Already-admitted data stays queryable after the rejection.
+        assert!(store.count_all_points().await.expect("count") > 0);
+        let results = store
+            .search_dense(DenseSearchQuery::new(vec![1.0, 0.0], 5))
+            .await
+            .expect("search after quota rejection");
+        assert!(!results.is_empty());
+        assert_eq!(results[0].id, "seed");
+    }
+
+    #[tokio::test]
+    async fn placement_mismatch_requires_rebuild() {
+        use cce_config::modules::MemoryPlacement;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut cold = test_config(2);
+        cold.memory_placement = MemoryPlacement::Cold;
+        let store = LocalVectorStore::open_at(dir.path(), &cold).expect("open cold");
+        drop(store);
+
+        let cached = test_config(2);
+        let err = LocalVectorStore::open_at(dir.path(), &cached)
+            .expect_err("cached against cold collection must fail");
+        assert!(
+            err.to_string().contains("memory placement mismatch"),
+            "unexpected error: {err}"
+        );
+        // The matching placement opens again.
+        let reopened = LocalVectorStore::open_at(dir.path(), &cold).expect("reopen cold");
+        drop(reopened);
+    }
+
+    #[tokio::test]
+    async fn legacy_collection_without_placement_opens_under_default() {
+        use cce_config::modules::MemoryPlacement;
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Create the collection the pre-placement way: bare engine config
+        // with no explicit space memory. The engine default is cached, so
+        // the default wrapper config must accept it without a rebuild.
+        {
+            let engine = LocalVectorEngine::open(dir.path()).expect("raw engine");
+            let config = CollectionConfig::new(2, SimDistance::Cosine);
+            engine
+                .create_collection(&vector_collection_name(), &config)
+                .expect("create legacy collection");
+        }
+        let store = LocalVectorStore::open_at(dir.path(), &test_config(2))
+            .expect("legacy None placement normalizes to cached default");
+        drop(store);
+        let mut cold = test_config(2);
+        cold.memory_placement = MemoryPlacement::Cold;
+        let err = LocalVectorStore::open_at(dir.path(), &cold)
+            .expect_err("cold against legacy cached collection must fail");
+        assert!(err.to_string().contains("memory placement mismatch"));
+    }
+
+    #[tokio::test]
+    async fn ensure_collection_recreates_with_configured_tier() {
+        use cce_config::modules::{MemoryPlacement, QuantizationConfig};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = test_config(16);
+        config.memory_placement = MemoryPlacement::Cold;
+        config.memory_budget_bytes = 8 * 1024 * 1024;
+        config.quantization = QuantizationConfig::Binary;
+        let store = LocalVectorStore::open_at(dir.path(), &config).expect("open store");
+        store.delete_collection().await.expect("delete");
+        assert!(store.ensure_collection().await.expect("recreate"));
+
+        let persisted = store
+            .engine
+            .collection_config(&store.collection)
+            .expect("read config")
+            .expect("collection exists");
+        assert_eq!(persisted.max_bytes, Some(8 * 1024 * 1024));
+        assert_eq!(
+            persisted.soft_bytes,
+            Some(8 * 1024 * 1024 - 8 * 1024 * 1024 / 5)
+        );
+        assert!(persisted.quantization_config.is_some());
+        assert_eq!(
+            effective_memory(&persisted),
+            SimMemory::Cold,
+            "recreated collection keeps the cold placement"
+        );
+    }
+
+    #[tokio::test]
+    async fn quantized_modes_serve_search() {
+        use cce_config::modules::{MemoryPlacement, QuantizationConfig, ScalarQuantizationConfig};
+        for quantization in [
+            QuantizationConfig::Scalar(ScalarQuantizationConfig::default()),
+            QuantizationConfig::Binary,
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let mut config = test_config(16);
+            config.memory_placement = MemoryPlacement::Cold;
+            config.quantization = quantization;
+            config.quantization_oversampling = Some(2.0);
+            let store = LocalVectorStore::open_at(dir.path(), &config).expect("open store");
+            let mut target = vec![0.0; 16];
+            target[0] = 1.0;
+            let mut near = target.clone();
+            near[1] = 0.1;
+            let mut far = vec![0.0; 16];
+            far[2] = 1.0;
+            store
+                .upsert_points(&[
+                    point("far", far, "src/b.rs", "g1", 1),
+                    point("near", near, "src/a.rs", "g1", 1),
+                ])
+                .await
+                .expect("upsert");
+            let results = store
+                .search_dense(DenseSearchQuery::new(target, 2).with_filter(SearchFilter {
+                    group_id: Some("g1".to_string()),
+                    epochs: vec![1],
+                    ..Default::default()
+                }))
+                .await
+                .expect("quantized search");
+            assert_eq!(results.len(), 2);
+            assert_eq!(results[0].id, "near", "quantized serving keeps ranking");
+        }
+    }
+
+    #[tokio::test]
+    async fn unmappable_local_quantization_fails_at_open() {
+        use cce_config::modules::{QuantizationConfig, ScalarQuantizationConfig};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = test_config(4);
+        config.quantization = QuantizationConfig::Scalar(ScalarQuantizationConfig {
+            quant_type: "int16".to_string(),
+            ..Default::default()
+        });
+        let err = LocalVectorStore::open_at(dir.path(), &config)
+            .expect_err("int16 has no local mapping and must fail");
+        assert!(err.to_string().contains("int8"), "unexpected error: {err}");
     }
 
     #[test]

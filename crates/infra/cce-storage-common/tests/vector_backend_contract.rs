@@ -543,16 +543,11 @@ async fn run_contract_suite(store: &impl VectorStorage, tag: &str) {
 
 #[tokio::test]
 async fn local_backend_contract() {
-    use cce_config::modules::{DistanceMetric, LocalVectorConfig};
+    use cce_config::modules::LocalVectorConfig;
     let dir = tempfile::tempdir().expect("tempdir");
     let config = LocalVectorConfig {
-        data_dir: None,
         vector_size: DIM,
-        distance_metric: DistanceMetric::Cosine,
-        hnsw_m: None,
-        hnsw_ef_construct: None,
-        hnsw_ef_search: None,
-        full_scan_threshold: None,
+        ..Default::default()
     };
     let store = cce_storage_vector_local::LocalVectorStore::open_at(dir.path(), &config)
         .expect("open store");

@@ -180,22 +180,7 @@ impl CollectionOperations {
         }
 
         if let Some(quant) = quantization {
-            body["quantization_config"] = match quant {
-                QuantizationConfig::Scalar(config) => json!({
-                    "scalar": {
-                        "type": config.quant_type,
-                        "quantile": config.quantile,
-                        "always_ram": config.always_ram,
-                    }
-                }),
-                QuantizationConfig::Product(config) => json!({
-                    "product": {
-                        "compression": config.compression,
-                        "always_ram": config.always_ram,
-                    }
-                }),
-                QuantizationConfig::Disabled => json!(null),
-            };
+            body["quantization_config"] = quantization_body(&quant);
         }
 
         if let Some(wal) = wal {
@@ -279,6 +264,34 @@ impl CollectionOperations {
         }
 
         Ok(())
+    }
+}
+
+/// Quantization request body for collection creation. Binary uses the
+/// server default one-bit encoding with codes kept off RAM (the shared
+/// config carries no always_ram knob for binary, matching the local
+/// branch where code placement follows the column placement).
+fn quantization_body(quant: &QuantizationConfig) -> serde_json::Value {
+    match quant {
+        QuantizationConfig::Scalar(config) => json!({
+            "scalar": {
+                "type": config.quant_type,
+                "quantile": config.quantile,
+                "always_ram": config.always_ram,
+            }
+        }),
+        QuantizationConfig::Product(config) => json!({
+            "product": {
+                "compression": config.compression,
+                "always_ram": config.always_ram,
+            }
+        }),
+        QuantizationConfig::Binary => json!({
+            "binary": {
+                "always_ram": false,
+            }
+        }),
+        QuantizationConfig::Disabled => json!(null),
     }
 }
 
@@ -1077,6 +1090,26 @@ mod tests {
         assert!(
             err.to_string().contains("not fully applied"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn quantization_body_maps_every_variant() {
+        use crate::config::{ProductQuantizationConfig, ScalarQuantizationConfig};
+        let scalar = quantization_body(&QuantizationConfig::Scalar(
+            ScalarQuantizationConfig::default(),
+        ));
+        assert_eq!(scalar["scalar"]["type"], "int8");
+        let product = quantization_body(&QuantizationConfig::Product(
+            ProductQuantizationConfig::default(),
+        ));
+        assert_eq!(product["product"]["compression"], "x32");
+        let binary = quantization_body(&QuantizationConfig::Binary);
+        assert_eq!(binary["binary"]["always_ram"], false);
+        assert!(binary.get("scalar").is_none());
+        assert_eq!(
+            quantization_body(&QuantizationConfig::Disabled),
+            serde_json::Value::Null
         );
     }
 

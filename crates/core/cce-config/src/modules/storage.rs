@@ -284,6 +284,36 @@ impl FulltextRemoteConfig {
     }
 }
 
+/// Memory placement of the local vector column (and of its quantization
+/// codes, which follow the column placement).
+///
+/// Placement is a collection-creation setting: changing it against an
+/// existing collection is rejected at open and requires a full reindex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryPlacement {
+    /// Pages fault in on demand; opening the engine does not touch the
+    /// vector files, so idle residency stays near zero for this component.
+    Cold,
+    /// Files are primed into the page cache at open (first query is fast,
+    /// idle pages remain evictable by the kernel). Historical default.
+    #[default]
+    Cached,
+}
+
+impl MemoryPlacement {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Cold => "cold",
+            Self::Cached => "cached",
+        }
+    }
+
+    pub fn is_cold(&self) -> bool {
+        matches!(self, Self::Cold)
+    }
+}
+
 /// Local vector engine configuration (embedded simvec).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -304,6 +334,39 @@ pub struct LocalVectorConfig {
     /// Live-point threshold above which exact scan promotes to HNSW.
     /// None uses the engine default (10000, Qdrant parity).
     pub full_scan_threshold: Option<usize>,
+    /// HNSW build parallelism cap. None keeps the engine default
+    /// (sequential insertion). Bound it to the indexing pipeline's own
+    /// concurrency so a graph build cannot transiently take every core
+    /// on top of parallel indexing.
+    pub hnsw_max_indexing_threads: Option<usize>,
+    /// Memory placement of the vector column and quantization codes.
+    /// Written at collection creation; a mismatch against an existing
+    /// collection fails at open and requires a full reindex.
+    pub memory_placement: MemoryPlacement,
+    /// Per-collection byte budget (admission estimate, not an RSS promise):
+    /// 80% maps to the engine soft quota (warn only) and 100% to the hard
+    /// quota (growth rejected). 0 disables both quotas.
+    ///
+    /// The engine estimate is a high-water mark: overwritten points
+    /// allocate fresh slots and deletes do not shrink it until
+    /// compaction, so size the budget with churn headroom above the
+    /// steady-state footprint. RSS itself stays the deployment layer's
+    /// responsibility (cgroup/systemd).
+    pub memory_budget_bytes: u64,
+    /// Engine-level budget for transient index/quantization build memory.
+    /// 0 keeps the engine default (unbounded). When a build exceeds the
+    /// budget the engine skips graph/code construction and keeps serving
+    /// exact scan.
+    pub storage_build_memory_budget_bytes: u64,
+    /// Quantization tier written at collection creation. Disabled keeps
+    /// exact f32 storage (historical default). Enabling changes the
+    /// search path and score distribution; switching it against an
+    /// existing collection requires a full reindex.
+    pub quantization: QuantizationConfig,
+    /// Per-query quantization candidate multiplier (rescoring stays on).
+    /// None uses the engine default per quantization kind. Rejected when
+    /// quantization is disabled, where it would be a silent no-op.
+    pub quantization_oversampling: Option<f64>,
 }
 
 impl Default for LocalVectorConfig {
@@ -316,6 +379,12 @@ impl Default for LocalVectorConfig {
             hnsw_ef_construct: None,
             hnsw_ef_search: None,
             full_scan_threshold: None,
+            hnsw_max_indexing_threads: None,
+            memory_placement: MemoryPlacement::Cached,
+            memory_budget_bytes: 0,
+            storage_build_memory_budget_bytes: 0,
+            quantization: QuantizationConfig::Disabled,
+            quantization_oversampling: None,
         }
     }
 }
@@ -356,6 +425,69 @@ impl Validate for LocalVectorConfig {
                 "hnsw_ef_search",
                 "must be greater than 0",
             ));
+        }
+        if let Some(threads) = self.hnsw_max_indexing_threads
+            && threads == 0
+        {
+            errors.push(ConfigValidationError::invalid_field(
+                "hnsw_max_indexing_threads",
+                "must be greater than 0 when set",
+            ));
+        }
+        // The local engine accepts a narrower quantization tier than the
+        // shared config (which also serves Qdrant): scalar int8 only with
+        // a quantile the engine can build a codebook from, and product
+        // compression up to x64. Unsupported combinations are rejected
+        // here instead of silently degrading at collection creation.
+        match &self.quantization {
+            QuantizationConfig::Scalar(config) => {
+                if config.quant_type == "int16" {
+                    errors.push(ConfigValidationError::invalid_field(
+                        "quantization.quant_type",
+                        "local vector engine supports scalar int8 only; int16 is Qdrant-only",
+                    ));
+                } else if config.quant_type != "int8" {
+                    errors.push(ConfigValidationError::invalid_field(
+                        "quantization.quant_type",
+                        format!("must be 'int8', got '{}'", config.quant_type),
+                    ));
+                }
+                if !config.quantile.is_finite() || !(0.5..=1.0).contains(&config.quantile) {
+                    errors.push(ConfigValidationError::invalid_field(
+                        "quantization.quantile",
+                        format!(
+                            "local scalar quantization quantile must be in [0.5, 1.0], got {}",
+                            config.quantile
+                        ),
+                    ));
+                }
+            }
+            QuantizationConfig::Product(config) => {
+                if !matches!(config.compression.as_str(), "x8" | "x16" | "x32" | "x64") {
+                    errors.push(ConfigValidationError::invalid_field(
+                        "quantization.compression",
+                        format!(
+                            "local product quantization compression must be one of x8/x16/x32/x64, got '{}'",
+                            config.compression
+                        ),
+                    ));
+                }
+            }
+            QuantizationConfig::Binary | QuantizationConfig::Disabled => {}
+        }
+        if let Some(oversampling) = self.quantization_oversampling {
+            if !oversampling.is_finite() || oversampling < 1.0 {
+                errors.push(ConfigValidationError::invalid_field(
+                    "quantization_oversampling",
+                    format!("must be a finite multiplier >= 1.0, got {oversampling}"),
+                ));
+            }
+            if matches!(self.quantization, QuantizationConfig::Disabled) {
+                errors.push(ConfigValidationError::invalid_field(
+                    "quantization_oversampling",
+                    "requires quantization to be enabled; set quantization or remove the oversampling",
+                ));
+            }
         }
         if errors.is_empty() {
             Ok(())
@@ -577,7 +709,7 @@ impl Default for VectorStorageConfig {
 }
 
 /// Scalar quantization configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScalarQuantizationConfig {
     /// Quantization type: int8 or int16
@@ -629,7 +761,7 @@ impl Validate for ScalarQuantizationConfig {
 }
 
 /// Product quantization configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProductQuantizationConfig {
     /// Compression ratio: x8, x16, x32, x64, x128
@@ -665,13 +797,15 @@ impl Validate for ProductQuantizationConfig {
 }
 
 /// Quantization configuration (enum with type discriminator)
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum QuantizationConfig {
     /// Scalar quantization (int8/int16)
     Scalar(ScalarQuantizationConfig),
     /// Product quantization
     Product(ProductQuantizationConfig),
+    /// One-bit binary quantization (1 bit per dimension)
+    Binary,
     /// Disabled quantization
     #[default]
     Disabled,
@@ -682,7 +816,7 @@ impl Validate for QuantizationConfig {
         match self {
             Self::Scalar(config) => config.validate_structured(),
             Self::Product(config) => config.validate_structured(),
-            Self::Disabled => Ok(()),
+            Self::Binary | Self::Disabled => Ok(()),
         }
     }
 }
@@ -1179,5 +1313,79 @@ mod tests {
             .validate_structured()
             .is_err()
         );
+        assert!(QuantizationConfig::Binary.validate_structured().is_ok());
+    }
+
+    #[test]
+    fn test_local_vector_defaults_keep_exact_serving() {
+        let config = LocalVectorConfig::default();
+        assert_eq!(config.memory_placement, MemoryPlacement::Cached);
+        assert_eq!(config.memory_budget_bytes, 0);
+        assert_eq!(config.storage_build_memory_budget_bytes, 0);
+        assert_eq!(config.quantization, QuantizationConfig::Disabled);
+        assert_eq!(config.quantization_oversampling, None);
+        assert_eq!(config.hnsw_max_indexing_threads, None);
+        assert!(config.validate_structured().is_ok());
+    }
+
+    #[test]
+    fn test_local_vector_rejects_unmappable_quantization() {
+        // int16 is legal for the shared config (Qdrant) but the local
+        // engine has no mapping for it; the local branch must reject.
+        let int16 = LocalVectorConfig {
+            quantization: QuantizationConfig::Scalar(ScalarQuantizationConfig {
+                quant_type: "int16".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(int16.validate_structured().is_err());
+        // The engine cannot build a scalar codebook below quantile 0.5.
+        let low_quantile = LocalVectorConfig {
+            quantization: QuantizationConfig::Scalar(ScalarQuantizationConfig {
+                quant_type: "int8".to_string(),
+                quantile: 0.3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(low_quantile.validate_structured().is_err());
+        // x128 exceeds the local engine's maximum product compression.
+        let x128 = LocalVectorConfig {
+            quantization: QuantizationConfig::Product(ProductQuantizationConfig {
+                compression: "x128".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(x128.validate_structured().is_err());
+        // Legal local tiers pass.
+        for quantization in [
+            QuantizationConfig::Binary,
+            QuantizationConfig::Scalar(ScalarQuantizationConfig::default()),
+            QuantizationConfig::Product(ProductQuantizationConfig::default()),
+        ] {
+            let config = LocalVectorConfig {
+                quantization,
+                quantization_oversampling: Some(2.0),
+                ..Default::default()
+            };
+            assert!(config.validate_structured().is_ok());
+        }
+    }
+
+    #[test]
+    fn test_local_vector_rejects_orphan_oversampling() {
+        let orphan = LocalVectorConfig {
+            quantization_oversampling: Some(2.0),
+            ..Default::default()
+        };
+        assert!(orphan.validate_structured().is_err());
+        let too_small = LocalVectorConfig {
+            quantization: QuantizationConfig::Binary,
+            quantization_oversampling: Some(0.5),
+            ..Default::default()
+        };
+        assert!(too_small.validate_structured().is_err());
     }
 }

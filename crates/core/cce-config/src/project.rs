@@ -599,8 +599,11 @@ pub struct ProjectStorageConfig {
 
 /// Project-level local vector tuning override.
 ///
-/// Only HNSW knobs are overridable per project; data_dir and dimension stay
-/// global so one engine directory serves all projects via group isolation.
+/// HNSW knobs, memory placement, byte budgets and quantization are
+/// overridable per project; data_dir and dimension stay global so one
+/// engine directory serves all projects via group isolation. Placement,
+/// budgets and quantization are collection-creation settings: changing
+/// them against an existing collection requires a full reindex.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectLocalVectorConfig {
@@ -608,6 +611,12 @@ pub struct ProjectLocalVectorConfig {
     pub hnsw_ef_construct: Option<u32>,
     pub hnsw_ef_search: Option<usize>,
     pub full_scan_threshold: Option<usize>,
+    pub hnsw_max_indexing_threads: Option<usize>,
+    pub memory_placement: Option<super::modules::storage::MemoryPlacement>,
+    pub memory_budget_bytes: Option<u64>,
+    pub storage_build_memory_budget_bytes: Option<u64>,
+    pub quantization: Option<QuantizationConfig>,
+    pub quantization_oversampling: Option<f64>,
 }
 
 /// Project-level Qdrant configuration override

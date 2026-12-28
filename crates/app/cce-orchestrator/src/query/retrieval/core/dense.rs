@@ -132,19 +132,14 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_raw_filter_on_business_path() {
-        use cce_config::modules::{DistanceMetric, LocalVectorConfig};
+        use cce_config::modules::LocalVectorConfig;
         // Declared before the store so it outlives the memory-mapped engine.
         let dir = tempfile::tempdir().expect("tempdir");
         let store = cce_storage_vector_local::LocalVectorStore::open_at(
             dir.path(),
             &LocalVectorConfig {
-                data_dir: None,
                 vector_size: 4,
-                distance_metric: DistanceMetric::Cosine,
-                hnsw_m: None,
-                hnsw_ef_construct: None,
-                hnsw_ef_search: None,
-                full_scan_threshold: None,
+                ..Default::default()
             },
         )
         .expect("open store");

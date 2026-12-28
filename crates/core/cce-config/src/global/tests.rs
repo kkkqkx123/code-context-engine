@@ -490,6 +490,41 @@ fn test_merge_with_project_storage_full_config() {
 }
 
 #[test]
+fn test_merge_with_project_local_vector_patch() {
+    use crate::modules::storage::{MemoryPlacement, QuantizationConfig};
+    use crate::project::{ProjectLocalVectorConfig, ProjectStorageConfig};
+
+    let global = AppConfig::default();
+    let project = ProjectAppConfig {
+        storage: Some(ProjectStorageConfig {
+            vector_local: Some(ProjectLocalVectorConfig {
+                memory_placement: Some(MemoryPlacement::Cold),
+                memory_budget_bytes: Some(64 * 1024 * 1024),
+                storage_build_memory_budget_bytes: Some(32 * 1024 * 1024),
+                quantization: Some(QuantizationConfig::Binary),
+                quantization_oversampling: Some(3.0),
+                hnsw_max_indexing_threads: Some(4),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let merged = global.merge_with_project(&project);
+    let local = &merged.database.vector_local;
+    assert_eq!(local.memory_placement, MemoryPlacement::Cold);
+    assert_eq!(local.memory_budget_bytes, 64 * 1024 * 1024);
+    assert_eq!(local.storage_build_memory_budget_bytes, 32 * 1024 * 1024);
+    assert_eq!(local.quantization, QuantizationConfig::Binary);
+    assert_eq!(local.quantization_oversampling, Some(3.0));
+    assert_eq!(local.hnsw_max_indexing_threads, Some(4));
+    // Unpatched fields keep the global values.
+    assert_eq!(local.vector_size, global.database.vector_local.vector_size);
+    assert!(local.validate_structured().is_ok());
+}
+
+#[test]
 fn test_merge_qdrant_partial_patch_preserves_base() {
     use crate::modules::storage::{CollectionPreset, HnswConfig, QuantizationConfig};
     use crate::project::{HnswConfigOverride, ProjectQdrantConfig, ProjectStorageConfig};
@@ -899,6 +934,28 @@ fn test_low_memory_preset_bounds_all_major_residents() {
     assert_eq!(config.cache.engine.max_projects, 4);
     assert!(config.metrics.memory.eviction_enabled);
     assert_eq!(config.database.sqlite.path, "/data/metadata.db");
+    // Local vector residency follows the preset: cold placement, host-derived
+    // byte budgets (0 only where MemTotal is unavailable), quantization off
+    // until its recall gate is recorded.
+    assert_eq!(
+        config.database.vector_local.memory_placement,
+        crate::modules::MemoryPlacement::Cold
+    );
+    assert!(
+        config.database.vector_local.memory_budget_bytes <= 1024 * 1024 * 1024,
+        "budget must stay capped at 1 GiB"
+    );
+    assert_eq!(
+        config.database.vector_local.memory_budget_bytes,
+        config
+            .database
+            .vector_local
+            .storage_build_memory_budget_bytes
+    );
+    assert_eq!(
+        config.database.vector_local.quantization,
+        crate::modules::QuantizationConfig::Disabled
+    );
 }
 
 #[test]

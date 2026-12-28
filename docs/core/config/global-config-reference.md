@@ -78,7 +78,13 @@ hnsw_m = 16                             # HNSW 图连接度（可选，缺省用
 hnsw_ef_construct = 200                 # HNSW 构建候选数（可选）
 hnsw_ef_search = 100                    # HNSW 查询候选数（可选）
 full_scan_threshold = 10000             # 精确扫描转 HNSW 的活跃点数阈值（可选）
+memory_placement = "cached"             # cold/cached（可选）：cold 打开时不预触向量文件、按需调页；建集时生效，变更需重建
+memory_budget_bytes = 0                 # 集合字节预算（可选，0=不限）：80% 软配额告警、100% 硬配额拒写；按准入高水位估算（含 churn 新槽位），需预留余量，不是 RSS 承诺
+storage_build_memory_budget_bytes = 0   # 构建期瞬时内存预算（可选，0=引擎默认不限）：超预算跳过图/量化构建，保留精确扫描服务
+quantization_oversampling = 2.0         # 量化候选放大倍数（可选）：仅量化启用时有效，重排恒开
 ```
+
+量化档位在 `[database.vector_local.quantization]` 子表声明（`type = "scalar" | "product" | "binary" | "disabled"`）：本地分支标量仅支持 int8（int16 为 Qdrant 专属，本地校验拒绝）、乘积压缩比最高 x64、二值 1 bit/维。量化与布局、配额同属建集配置，与既有集合不一致时启动显式报错要求全量重建；原始 f32 向量在量化后仍保留供精确重排，量化收益主要来自 cold 布局下码与原向量的按需触页。每点足迹估算以引擎准入估算为准（向量列容量 + payload 页 + 图节点 `(64 + (2m+1)·4)` 字节/点 + 量化码 + WAL），开库日志按同一口径输出。
 
 HNSW 参数全部可选，不填即用引擎默认值；`vector_size` 与所选嵌入模型的输出维度不一致时启动即报错。
 

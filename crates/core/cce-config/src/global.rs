@@ -200,6 +200,23 @@ impl AppConfig {
         config.cache.query_embedding.max_entries = 128;
         config.cache.engine.max_projects = 4;
         config.metrics.memory.eviction_enabled = true;
+        // Local vector residency: cold placement keeps idle file pages out
+        // of RSS, and a per-collection byte budget derived from host memory
+        // (1/8 of MemTotal, capped at 1 GiB) bounds admission growth. The
+        // budget is a single-collection quota; the project-cache cap above
+        // bounds how many such collections can be open at once. Quantization
+        // stays disabled here: its recall gate (quantized vs exact recall@10
+        // on the same corpus) has not been recorded yet, so the preset must
+        // not change the search path by default.
+        let host_budget = cce_utils::mem_total_bytes()
+            .map(|bytes| (bytes / 8).min(1024 * 1024 * 1024))
+            .unwrap_or(0);
+        config.database.vector_local.memory_placement = crate::modules::MemoryPlacement::Cold;
+        config.database.vector_local.memory_budget_bytes = host_budget;
+        config
+            .database
+            .vector_local
+            .storage_build_memory_budget_bytes = host_budget;
         config
     }
 
@@ -289,6 +306,22 @@ impl MemoryPreset {
         config.database.sqlite.max_project_clients = preset.database.sqlite.max_project_clients;
         config.database.bm25.index_manager.writer_memory_budget =
             preset.database.bm25.index_manager.writer_memory_budget;
+        // Only the low-memory preset carries vector residency settings;
+        // balanced/high-throughput presets leave the operator's explicit
+        // local-vector configuration untouched.
+        if matches!(self, Self::LowMemory) {
+            config.database.vector_local.memory_placement =
+                preset.database.vector_local.memory_placement;
+            config.database.vector_local.memory_budget_bytes =
+                preset.database.vector_local.memory_budget_bytes;
+            config
+                .database
+                .vector_local
+                .storage_build_memory_budget_bytes = preset
+                .database
+                .vector_local
+                .storage_build_memory_budget_bytes;
+        }
         config.cache = preset.cache;
         config.metrics.memory = preset.metrics.memory;
         config.memory_preset = Some(self);
