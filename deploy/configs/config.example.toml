@@ -2,14 +2,20 @@
 # This is an example configuration file with all available options
 
 # Explicit memory profile: balanced, low_memory, high_throughput.
-# Overlayed after this file is parsed; explicit CCE_* env vars still take
-# precedence. Also selectable via CCE_MEMORY_PRESET.
+# Overlayed after this file is parsed: capacity sections (batch, relation,
+# symbol resolution, SQLite, BM25 writer budget, caches, metrics memory)
+# are replaced by the preset, so remove or comment this field when tuning
+# those sections individually in this file. Explicit CCE_* env vars still
+# take precedence over the preset. Also selectable via CCE_MEMORY_PRESET.
 # memory_preset = "balanced"
 
 # The application has no process-wide hard memory cap: every budget above
-# is a per-component, per-project soft quota. Enforce a hard ceiling at
-# the deployment layer (for example systemd MemoryMax= or a container
-# memory limit) sized above the summed quotas you configure.
+# is a per-component, per-project soft quota. Host-derived defaults use the
+# effective memory limit (smaller of host MemTotal and the visible
+# container cgroup limit). Enforce a hard ceiling at the deployment layer
+# (for example systemd MemoryMax= or a container memory limit) sized above
+# the summed quotas you configure; startup logs a warning when the
+# configured anonymous-memory budgets exceed the effective limit.
 
 [server]
 # Server host address
@@ -619,11 +625,14 @@ vector_commit_points = 20000
 batch_stage_overlap = true
 # Concurrent embedding microbatches within one vector stage
 embedding_microbatch_concurrency = 4
-# RSS threshold in KiB for conditional batch-gap allocator trim (0 disables;
-# defaults to a quarter of host memory capped at 2 GiB)
+# Anonymous (heap) resident threshold in KiB for conditional batch-gap
+# allocator trim (0 disables; defaults to a quarter of the effective memory
+# limit capped at 2 GiB; file-backed mmap pages are excluded)
 # arena_trim_rss_threshold_kb = 0
-# RSS ceiling in KiB for the batch-gap governor (0 disables; defaults to half
-# of host memory capped at 8 GiB)
+# Anonymous (heap) resident ceiling in KiB for the batch-gap governor
+# (0 disables; defaults to half of the effective memory limit capped at
+# 8 GiB; hit reclaims, warns, halves subsequent concurrency and recovers
+# one level per batch once pressure clears)
 # rss_ceiling_kb = 0
 
 # Hot update configuration
@@ -742,8 +751,9 @@ ttl_secs = 600
 # Maximum number of projects whose components stay cached (0 = unlimited)
 max_projects = 16
 # Total accounted bytes shared by all cached projects' chunk cache,
-# query result cache and relation shard LRU (0 = no total budget)
-max_total_bytes = 0
+# query result cache and relation shard LRU. 0 = no total budget; default
+# derives a quarter of the effective memory limit capped at 2 GiB.
+# max_total_bytes = 0
 
 # Indexer configuration
 [orchestrator.indexer]

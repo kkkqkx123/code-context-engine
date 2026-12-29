@@ -193,6 +193,10 @@ impl ConfigLoader {
         };
         if let Some(preset) = preset {
             preset.apply(&mut config);
+            info!(
+                preset = ?preset,
+                "memory preset applied; capacity sections from the config file are replaced by the preset (explicit CCE_* overrides still win)"
+            );
         }
 
         // Set provider IDs from hashmap keys (required because #[serde(skip)] on id field)

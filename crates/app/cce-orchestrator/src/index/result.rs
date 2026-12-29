@@ -137,6 +137,11 @@ pub struct IndexStageTimings {
     pub rss_after_relation_kb: u64,
     pub rss_final_kb: u64,
     pub rss_peak_batch_kb: u64,
+    /// Process peak resident set in KiB since process start (`VmHWM`).
+    ///
+    /// Kernel high-water mark, so unlike the batch-gap samples it covers
+    /// intra-batch transients. Unsampled platforms record zero.
+    pub rss_peak_process_kb: u64,
     /// File-backed resident pages at the same four water marks.
     ///
     /// The page-cache component of the RSS waters above; the heap

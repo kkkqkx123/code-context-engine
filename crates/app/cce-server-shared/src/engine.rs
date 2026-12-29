@@ -193,6 +193,31 @@ impl CodeContextEngine {
                 (config.relation.shard.shard_lru_bytes as f64 * cache_scale) as u64;
         }
 
+        // Compare the configured component budgets against the effective
+        // memory limit (host total or container cgroup, whichever is
+        // smaller) so quota sums that cannot fit together are visible at
+        // startup instead of surfacing as a late OOM.
+        let memory_budget = config.memory_budget_summary();
+        if memory_budget.exceeds_limit() {
+            tracing::warn!(
+                limit_bytes = ?memory_budget.limit_bytes,
+                total_bytes = memory_budget.total_bytes(),
+                cache_bytes = memory_budget.cache_bytes,
+                sqlite_cache_bytes = memory_budget.sqlite_cache_bytes,
+                vector_budget_bytes = memory_budget.vector_budget_bytes,
+                relation_shard_bytes = memory_budget.relation_shard_bytes,
+                unbounded = ?memory_budget.unbounded_components,
+                "configured anonymous memory budgets exceed the effective memory limit; lower the component quotas or raise the deployment limit"
+            );
+        } else {
+            tracing::info!(
+                limit_bytes = ?memory_budget.limit_bytes,
+                total_bytes = memory_budget.total_bytes(),
+                unbounded = ?memory_budget.unbounded_components,
+                "configured anonymous memory budgets checked against the effective memory limit"
+            );
+        }
+
         // Resolve the shared query result cache configuration once; each
         // project's cache is created lazily from this value.
         let query_cache_config = CacheConfig::from(&config.cache);
@@ -221,8 +246,8 @@ impl CodeContextEngine {
             metrics_registry.start_cleanup_task();
         }
         // A long-lived query service sees few index batch gaps, so the
-        // same RSS thresholds also drive a periodic allocator trim.
-        // Disabled entirely when both thresholds are zero.
+        // same anonymous-resident thresholds also drive a periodic allocator
+        // trim. Disabled entirely when both thresholds are zero.
         let trim_ceiling_kb = config.orchestrator.batch.rss_ceiling_kb;
         let trim_threshold_kb = config.orchestrator.batch.arena_trim_rss_threshold_kb;
         if trim_ceiling_kb > 0 || trim_threshold_kb > 0 {

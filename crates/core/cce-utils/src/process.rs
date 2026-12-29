@@ -5,13 +5,39 @@
 /// Returns `None` on platforms or containers where the file is unavailable.
 /// Stage reports treat `None` as an unsampled value instead of guessing.
 pub fn rss_kb() -> Option<u64> {
+    proc_status_kb("VmRSS:")
+}
+
+/// Peak resident set size since process start in KiB (`VmHWM`).
+///
+/// Returns `None` on platforms or containers where the status file is
+/// unavailable. Unlike stage watermarks sampled at batch gaps, this is the
+/// kernel high-water mark and therefore captures intra-batch transients.
+pub fn peak_rss_kb() -> Option<u64> {
+    proc_status_kb("VmHWM:")
+}
+
+/// Anonymous (heap) resident set in KiB.
+///
+/// File-backed resident pages (mmap'd metadata database, local vector files,
+/// ordinary page cache) are reclaimable by the kernel and must not drive
+/// heap-pressure decisions. When the file-backed decomposition is
+/// unavailable this falls back to total RSS, matching the decision rule used
+/// by [`trim_allocator_if_rss_above`].
+pub fn anon_rss_kb() -> Option<u64> {
+    let rss = rss_kb()?;
+    Some(match rss_file_kb() {
+        Some(file) => rss.saturating_sub(file),
+        None => rss,
+    })
+}
+
+fn proc_status_kb(key: &str) -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     for line in status.lines() {
-        let Some(value) = line.strip_prefix("VmRSS:") else {
-            continue;
-        };
-        let kib = value.split_whitespace().next()?.parse::<u64>().ok()?;
-        return Some(kib);
+        if let Some(value) = line.strip_prefix(key) {
+            return value.split_whitespace().next()?.parse::<u64>().ok();
+        }
     }
     None
 }
@@ -86,23 +112,37 @@ pub fn trim_allocator_pages() -> bool {
 /// Outcome of one conditional allocator-reclamation check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllocatorTrimAction {
-    /// RSS below both thresholds (or unsampled): nothing was reclaimed.
+    /// Anonymous resident below both thresholds (or unsampled): nothing was
+    /// reclaimed.
     None,
-    /// RSS reached the conditional trim threshold and a trim was issued.
+    /// Anonymous resident reached the conditional trim threshold and a trim
+    /// was issued.
     Trimmed {
-        /// Sampled resident set in KiB at the check.
+        /// Sampled total resident set in KiB at the check.
         rss_kb: u64,
+        /// Sampled anonymous (heap) resident set in KiB used for the decision.
+        heap_kb: u64,
     },
-    /// RSS reached the governor ceiling: a trim was issued and the caller
-    /// should additionally apply backpressure (for example, reduced
-    /// concurrency for subsequent work). Takes precedence over `Trimmed`.
+    /// Anonymous resident reached the governor ceiling: a trim was issued and
+    /// the caller should additionally apply backpressure (for example,
+    /// reduced concurrency for subsequent work). Takes precedence over
+    /// `Trimmed`.
     Governor {
-        /// Sampled resident set in KiB at the check.
+        /// Sampled total resident set in KiB at the check.
         rss_kb: u64,
+        /// Sampled anonymous (heap) resident set in KiB used for the decision.
+        heap_kb: u64,
     },
 }
 
-/// Sample RSS once and reclaim allocator pages when a threshold is met.
+/// Sample resident memory once and reclaim allocator pages when a threshold
+/// is met.
+///
+/// Thresholds are compared against the anonymous (heap) resident set:
+/// file-backed pages (metadata mmap, vector mmap) are kernel-reclaimable and
+/// must not trigger allocator trimming or backpressure. When the
+/// file-backed decomposition is unavailable the total resident set is used
+/// as the decision value.
 ///
 /// At most one trim is issued per call. A threshold of 0 disables that
 /// tier. This is the single implementation of the batch-gap policy shared
@@ -115,14 +155,23 @@ pub fn trim_allocator_if_rss_above(
     let Some(rss) = rss_kb() else {
         return AllocatorTrimAction::None;
     };
-    if rss_ceiling_kb > 0 && rss >= rss_ceiling_kb {
+    let heap = rss_file_kb()
+        .map(|file| rss.saturating_sub(file))
+        .unwrap_or(rss);
+    if rss_ceiling_kb > 0 && heap >= rss_ceiling_kb {
         trim_allocator_pages();
-        AllocatorTrimAction::Governor { rss_kb: rss }
+        AllocatorTrimAction::Governor {
+            rss_kb: rss,
+            heap_kb: heap,
+        }
     } else if arena_trim_rss_threshold_kb > 0
-        && rss >= arena_trim_rss_threshold_kb
+        && heap >= arena_trim_rss_threshold_kb
         && trim_allocator_pages()
     {
-        AllocatorTrimAction::Trimmed { rss_kb: rss }
+        AllocatorTrimAction::Trimmed {
+            rss_kb: rss,
+            heap_kb: heap,
+        }
     } else {
         AllocatorTrimAction::None
     }
@@ -131,28 +180,38 @@ pub fn trim_allocator_if_rss_above(
 /// Free bytes available to unprivileged callers on the filesystem holding
 /// `path`, via `statvfs`. Used by benchmark pre-flight checks to fail fast
 /// instead of running out of scratch space mid-run. Returns an error when
-/// the filesystem cannot be queried.
-#[cfg(target_os = "linux")]
+/// the filesystem cannot be queried or the platform has no equivalent.
 pub fn filesystem_available_bytes(path: &std::path::Path) -> std::io::Result<u64> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    let raw = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
-    // Documented in `docs/archive/unsafe.md`: libc carries no invariants
-    // the compiler can check, so the call is audited by reading.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    let result = unsafe { libc::statvfs(raw.as_ptr(), &mut stat) };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error());
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let raw = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL")
+        })?;
+        // Documented in `docs/archive/unsafe.md`: libc carries no invariants
+        // the compiler can check, so the call is audited by reading.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let result = unsafe { libc::statvfs(raw.as_ptr(), &mut stat) };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(stat.f_bavail * stat.f_frsize)
     }
-    Ok(stat.f_bavail * stat.f_frsize)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "filesystem availability probe is only available on Linux",
+        ))
+    }
 }
 
 /// Total physical memory in bytes from `/proc/meminfo`.
 ///
 /// Returns `None` off Linux or when the rollup is unavailable; callers
 /// skip the check instead of guessing.
-#[cfg(target_os = "linux")]
 pub fn mem_total_bytes() -> Option<u64> {
     meminfo_kib("MemTotal:").map(|kib| kib * 1024)
 }
@@ -161,12 +220,27 @@ pub fn mem_total_bytes() -> Option<u64> {
 ///
 /// Same availability contract as [`mem_total_bytes`]: `None` means the
 /// check is skipped, never that memory is zero.
-#[cfg(target_os = "linux")]
 pub fn mem_available_bytes() -> Option<u64> {
     meminfo_kib("MemAvailable:").map(|kib| kib * 1024)
 }
 
-#[cfg(target_os = "linux")]
+/// Effective memory limit for this process in bytes.
+///
+/// The smaller of host physical memory (`MemTotal`) and any container
+/// cgroup limit visible to the process. Returns `None` when neither source
+/// is readable (non-Linux or stripped `/proc`); callers skip host-derived
+/// defaults instead of guessing.
+pub fn memory_limit_bytes() -> Option<u64> {
+    let host = mem_total_bytes();
+    let cgroup = cgroup_limit_bytes();
+    match (host, cgroup) {
+        (Some(host), Some(cgroup)) => Some(host.min(cgroup)),
+        (Some(host), None) => Some(host),
+        (None, Some(cgroup)) => Some(cgroup),
+        (None, None) => None,
+    }
+}
+
 fn meminfo_kib(key: &str) -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in info.lines() {
@@ -175,6 +249,87 @@ fn meminfo_kib(key: &str) -> Option<u64> {
         }
     }
     None
+}
+
+fn cgroup_limit_bytes() -> Option<u64> {
+    cgroup_limit_from(
+        std::path::Path::new("/sys/fs/cgroup"),
+        std::path::Path::new("/proc/self/cgroup"),
+    )
+}
+
+/// Resolve the visible cgroup memory limit from a sysfs root and a
+/// `/proc/self/cgroup` snapshot.
+///
+/// Both cgroup v2 (`memory.max`) and v1 (`memory.limit_in_bytes`) are
+/// considered. The process's own cgroup path and every ancestor up to the
+/// root contribute their limit; the smallest valid value wins. Unlimited
+/// markers (`max` and the near-`u64` v1 sentinel) are ignored.
+fn cgroup_limit_from(sys_root: &std::path::Path, self_cgroup: &std::path::Path) -> Option<u64> {
+    let mut limits = Vec::new();
+    if let Some(limit) = read_cgroup_limit_file(&sys_root.join("memory.max")) {
+        limits.push(limit);
+    }
+    if let Some(limit) =
+        read_cgroup_limit_file(&sys_root.join("memory").join("memory.limit_in_bytes"))
+    {
+        limits.push(limit);
+    }
+    if let Ok(raw) = std::fs::read_to_string(self_cgroup) {
+        for line in raw.lines() {
+            let mut parts = line.splitn(3, ':');
+            let (Some(hierarchy), Some(controllers), Some(rel_path)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if hierarchy == "0" && controllers.is_empty() {
+                collect_ancestor_limits(sys_root, rel_path, "memory.max", &mut limits);
+            } else if controllers.split(',').any(|name| name == "memory") {
+                let v1_root = sys_root.join("memory");
+                collect_ancestor_limits(&v1_root, rel_path, "memory.limit_in_bytes", &mut limits);
+            }
+        }
+    }
+    limits.into_iter().min()
+}
+
+fn collect_ancestor_limits(
+    base: &std::path::Path,
+    rel_path: &str,
+    file_name: &str,
+    limits: &mut Vec<u64>,
+) {
+    let mut current = rel_path.trim_matches('/').to_string();
+    loop {
+        let dir = if current.is_empty() {
+            base.to_path_buf()
+        } else {
+            base.join(&current)
+        };
+        if let Some(limit) = read_cgroup_limit_file(&dir.join(file_name)) {
+            limits.push(limit);
+        }
+        if current.is_empty() {
+            break;
+        }
+        match current.rfind('/') {
+            Some(index) => current.truncate(index),
+            None => current.clear(),
+        }
+    }
+}
+
+fn read_cgroup_limit_file(path: &std::path::Path) -> Option<u64> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("max") {
+        return None;
+    }
+    let bytes = trimmed.parse::<u64>().ok()?;
+    // cgroup v1 reports a near-u64 ceiling for "unlimited"; anything at or
+    // above 2^60 cannot be a real container limit.
+    (bytes > 0 && bytes < (1u64 << 60)).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -193,5 +348,82 @@ mod tests {
             file <= rss,
             "file-backed {file} KiB exceeds resident {rss} KiB"
         );
+    }
+
+    #[test]
+    fn anonymous_resident_does_not_exceed_total() {
+        let (rss, anon) = match (rss_kb(), anon_rss_kb()) {
+            (Some(rss), Some(anon)) => (rss, anon),
+            _ => return,
+        };
+        assert!(
+            anon <= rss,
+            "anonymous {anon} KiB exceeds resident {rss} KiB"
+        );
+    }
+
+    #[test]
+    fn peak_resident_covers_current_resident() {
+        let (rss, peak) = match (rss_kb(), peak_rss_kb()) {
+            (Some(rss), Some(peak)) => (rss, peak),
+            _ => return,
+        };
+        assert!(peak >= rss, "peak {peak} KiB is below resident {rss} KiB");
+    }
+
+    #[test]
+    fn memory_limit_does_not_exceed_host_total() {
+        let (limit, host) = match (memory_limit_bytes(), mem_total_bytes()) {
+            (Some(limit), Some(host)) => (limit, host),
+            _ => return,
+        };
+        assert!(
+            limit <= host,
+            "effective limit {limit} exceeds host total {host}"
+        );
+    }
+
+    #[test]
+    fn cgroup_limit_uses_minimum_ancestor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("a/b")).expect("create cgroup dirs");
+        std::fs::write(root.join("memory.max"), "max\n").expect("write root limit");
+        std::fs::write(root.join("a/memory.max"), "1073741824\n").expect("write parent limit");
+        std::fs::write(root.join("a/b/memory.max"), "536870912\n").expect("write leaf limit");
+        let self_cgroup = root.join("self_cgroup");
+        std::fs::write(&self_cgroup, "0::/a/b\n").expect("write self cgroup");
+        assert_eq!(cgroup_limit_from(root, &self_cgroup), Some(536_870_912));
+    }
+
+    #[test]
+    fn cgroup_unlimited_markers_are_ignored() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("memory")).expect("create cgroup dirs");
+        std::fs::write(root.join("memory.max"), "max\n").expect("write v2 root limit");
+        std::fs::write(
+            root.join("memory/memory.limit_in_bytes"),
+            "9223372036854771712\n",
+        )
+        .expect("write v1 sentinel limit");
+        let self_cgroup = root.join("self_cgroup");
+        std::fs::write(&self_cgroup, "4:memory:/\n").expect("write self cgroup");
+        assert_eq!(cgroup_limit_from(root, &self_cgroup), None);
+    }
+
+    #[test]
+    fn cgroup_v1_limit_is_resolved() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("memory/docker/abc")).expect("create cgroup dirs");
+        std::fs::write(
+            root.join("memory/docker/abc/memory.limit_in_bytes"),
+            "268435456\n",
+        )
+        .expect("write v1 limit");
+        let self_cgroup = root.join("self_cgroup");
+        std::fs::write(&self_cgroup, "4:memory:/docker/abc\n").expect("write self cgroup");
+        assert_eq!(cgroup_limit_from(root, &self_cgroup), Some(268_435_456));
     }
 }

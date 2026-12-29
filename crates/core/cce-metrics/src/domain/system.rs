@@ -19,6 +19,7 @@ pub struct SystemMetrics {
 
     memory_used_bytes: LabeledGauge,
     memory_total_bytes: LabeledGauge,
+    memory_limit_bytes: LabeledGauge,
     memory_usage_percent: LabeledFloatGauge,
 
     swap_used_bytes: LabeledGauge,
@@ -28,6 +29,8 @@ pub struct SystemMetrics {
     disk_write_bytes: LabeledGauge,
 
     process_rss_bytes: LabeledGauge,
+    process_anon_rss_bytes: LabeledGauge,
+    process_file_rss_bytes: LabeledGauge,
     process_cpu_usage_percent: LabeledFloatGauge,
     process_open_fds: LabeledGauge,
 
@@ -49,6 +52,7 @@ impl SystemMetrics {
 
             memory_used_bytes: registry.gauge("system_memory_used_bytes", &[]),
             memory_total_bytes: registry.gauge("system_memory_total_bytes", &[]),
+            memory_limit_bytes: registry.gauge("system_memory_limit_bytes", &[]),
             memory_usage_percent: registry.float_gauge("system_memory_usage_percent", &[]),
 
             swap_used_bytes: registry.gauge("system_swap_used_bytes", &[]),
@@ -58,6 +62,8 @@ impl SystemMetrics {
             disk_write_bytes: registry.gauge("system_disk_write_bytes", &[]),
 
             process_rss_bytes: registry.gauge("process_rss_bytes", &[]),
+            process_anon_rss_bytes: registry.gauge("process_anon_rss_bytes", &[]),
+            process_file_rss_bytes: registry.gauge("process_file_rss_bytes", &[]),
             process_cpu_usage_percent: registry.float_gauge("process_cpu_usage_percent", &[]),
             process_open_fds: registry.gauge("process_open_fds", &[]),
 
@@ -90,6 +96,18 @@ impl SystemMetrics {
             debug!("Failed to collect own process info from sysinfo");
         }
 
+        // Split the resident set into anonymous (heap) and file-backed
+        // (mmap/page cache) components so dashboard readers can tell
+        // reclaimable pages from heap pressure.
+        if let Some(anon_kb) = cce_utils::anon_rss_kb() {
+            self.process_anon_rss_bytes
+                .set(anon_kb.saturating_mul(1024));
+        }
+        if let Some(file_kb) = cce_utils::rss_file_kb() {
+            self.process_file_rss_bytes
+                .set(file_kb.saturating_mul(1024));
+        }
+
         #[cfg(target_os = "linux")]
         {
             use procfs::process::Process;
@@ -120,6 +138,8 @@ impl SystemMetrics {
 
         self.memory_used_bytes.set(memory_used);
         self.memory_total_bytes.set(memory_total);
+        self.memory_limit_bytes
+            .set(cce_utils::memory_limit_bytes().unwrap_or(memory_total));
         self.memory_usage_percent.set(memory_percent);
 
         let swap_used = system.used_swap();
@@ -194,6 +214,7 @@ impl SystemMetrics {
             cpu_usage_percent: system.global_cpu_usage() as f64,
             memory_used_bytes: memory_used,
             memory_total_bytes: memory_total,
+            memory_limit_bytes: self.memory_limit_bytes.get(),
             memory_usage_percent: memory_percent,
             swap_used_bytes: system.used_swap(),
             swap_total_bytes: system.total_swap(),
@@ -202,6 +223,8 @@ impl SystemMetrics {
             net_recv_bytes: self.net_recv_bytes.get(),
             net_sent_bytes: self.net_sent_bytes.get(),
             process_rss_bytes: self.process_rss_bytes.get(),
+            process_anon_rss_bytes: self.process_anon_rss_bytes.get(),
+            process_file_rss_bytes: self.process_file_rss_bytes.get(),
             process_open_fds: self.process_open_fds.get(),
         }
     }
@@ -217,6 +240,9 @@ pub struct SystemHealthSummary {
     pub cpu_usage_percent: f64,
     pub memory_used_bytes: u64,
     pub memory_total_bytes: u64,
+    /// Effective memory limit (host total or container cgroup, whichever is
+    /// smaller); falls back to host total when no limit can be read.
+    pub memory_limit_bytes: u64,
     pub memory_usage_percent: f64,
     pub swap_used_bytes: u64,
     pub swap_total_bytes: u64,
@@ -225,6 +251,8 @@ pub struct SystemHealthSummary {
     pub net_recv_bytes: u64,
     pub net_sent_bytes: u64,
     pub process_rss_bytes: u64,
+    pub process_anon_rss_bytes: u64,
+    pub process_file_rss_bytes: u64,
     pub process_open_fds: u64,
 }
 
@@ -301,5 +329,29 @@ mod tests {
         assert_eq!(disk_write.get(), 0);
         assert_eq!(net_recv.get(), 0);
         assert_eq!(net_sent.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_memory_breakdown_gauges_collected() {
+        let registry = Arc::new(MetricsRegistry::new());
+        let metrics = SystemMetrics::new(&registry);
+        metrics.collect();
+
+        let memory_limit = registry.gauge("system_memory_limit_bytes", &[]).get();
+        assert!(memory_limit > 0, "effective memory limit must be populated");
+
+        let process_rss = registry.gauge("process_rss_bytes", &[]).get();
+        let anon = registry.gauge("process_anon_rss_bytes", &[]).get();
+        let file = registry.gauge("process_file_rss_bytes", &[]).get();
+        if process_rss > 0 {
+            assert!(
+                anon <= process_rss,
+                "anonymous {anon} exceeds process RSS {process_rss}"
+            );
+        }
+        assert!(
+            file <= process_rss || process_rss == 0,
+            "file-backed {file} exceeds process RSS {process_rss}"
+        );
     }
 }

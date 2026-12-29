@@ -126,7 +126,8 @@ impl LocalVectorStore {
     /// admission estimate (vector column capacity, payload pages, graph
     /// nodes, quantization codes, WAL). The estimate is the same figure
     /// the byte quotas judge against, so both numbers stay consistent.
-    /// Crossing the soft quota or half of host memory warns at startup and
+    /// Crossing the soft quota or half the effective memory limit (host
+    /// total or container cgroup, whichever is smaller) warns at startup and
     /// points at the only two remedies: a larger budget, or the remote
     /// backend behind a full reindex. Nothing is migrated automatically.
     fn log_footprint(&self, config: &LocalVectorConfig) {
@@ -137,9 +138,9 @@ impl LocalVectorStore {
                 return;
             }
         };
-        let over_host_half =
-            cce_utils::mem_total_bytes().is_some_and(|total| info.memory_bytes > total / 2);
-        if info.quota_soft_exceeded || over_host_half {
+        let over_limit_half =
+            cce_utils::memory_limit_bytes().is_some_and(|limit| info.memory_bytes > limit / 2);
+        if info.quota_soft_exceeded || over_limit_half {
             tracing::warn!(
                 points = info.vector_count,
                 estimated_bytes = info.memory_bytes,

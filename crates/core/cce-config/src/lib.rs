@@ -13,7 +13,7 @@ pub mod validation;
 
 pub use global::{
     AppConfig, DatabaseConfig, FrontendConfig, LogFormat, LogLevel, LogOutput, LoggingConfig,
-    MemoryPreset, ServerConfig, SqliteConfig, SqliteSyncMode, SqliteTempStore,
+    MemoryBudgetSummary, MemoryPreset, ServerConfig, SqliteConfig, SqliteSyncMode, SqliteTempStore,
 };
 pub use loader::ConfigLoader;
 pub use project::{
