@@ -126,8 +126,8 @@ impl LocalVectorStore {
     /// admission estimate (vector column capacity, payload pages, graph
     /// nodes, quantization codes, WAL). The estimate is the same figure
     /// the byte quotas judge against, so both numbers stay consistent.
-    /// Crossing the soft quota or half of host memory warns at startup and
-    /// points at the only two remedies: a larger budget, or the remote
+    /// Crossing the soft quota or half of effective memory warns at startup
+    /// and points at the only two remedies: a larger budget, or the remote
     /// backend behind a full reindex. Nothing is migrated automatically.
     fn log_footprint(&self, config: &LocalVectorConfig) {
         let info = match self.engine.collection_info(&self.collection) {
@@ -137,9 +137,9 @@ impl LocalVectorStore {
                 return;
             }
         };
-        let over_host_half =
+        let over_memory_half =
             cce_utils::mem_total_bytes().is_some_and(|total| info.memory_bytes > total / 2);
-        if info.quota_soft_exceeded || over_host_half {
+        if info.quota_soft_exceeded || over_memory_half {
             tracing::warn!(
                 points = info.vector_count,
                 estimated_bytes = info.memory_bytes,
@@ -147,6 +147,13 @@ impl LocalVectorStore {
                 hard_bytes = ?info.quota_hard_bytes,
                 placement = %config.memory_placement.as_str(),
                 "local vector collection exceeds its memory budget; raise memory_budget_bytes or switch vector_backend to qdrant (full reindex required)"
+            );
+        } else if config.memory_budget_bytes == 0 {
+            tracing::warn!(
+                points = info.vector_count,
+                estimated_bytes = info.memory_bytes,
+                placement = %config.memory_placement.as_str(),
+                "local vector collection has no memory_budget_bytes quota; growth is bounded only by the deployment memory limit; set memory_budget_bytes or switch vector_backend to qdrant (full reindex required)"
             );
         } else {
             tracing::info!(

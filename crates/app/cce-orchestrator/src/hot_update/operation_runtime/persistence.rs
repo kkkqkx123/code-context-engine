@@ -188,7 +188,8 @@ impl HotUpdateOperationRuntime {
     /// Create a file processor whose parser seeds the raw entity ID counter.
     pub(crate) async fn new_file_processor(&self) -> FileProcessor {
         let processor = FileProcessor::with_entity_id_seed(self.entity_id_seed().await)
-            .with_license_config(self.license_header.clone());
+            .with_license_config(self.license_header.clone())
+            .with_rss_thresholds(self.rss_ceiling_kb, self.arena_trim_rss_threshold_kb);
         match &self.parse_probe {
             Some(probe) => processor.with_parse_counter(probe.clone()),
             None => processor,

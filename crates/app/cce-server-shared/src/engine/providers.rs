@@ -177,7 +177,15 @@ impl super::CodeContextEngine {
             .with_heartbeat_interval(std::time::Duration::from_secs(
                 project_entry.config.orchestrator.heartbeat_interval_secs,
             ))
-            .with_license_config(project_entry.config.license_header.clone());
+            .with_license_config(project_entry.config.license_header.clone())
+            .with_rss_thresholds(
+                project_entry.config.orchestrator.batch.rss_ceiling_kb,
+                project_entry
+                    .config
+                    .orchestrator
+                    .batch
+                    .arena_trim_rss_threshold_kb,
+            );
         let coordinator = Arc::new(Mutex::new(coordinator));
 
         // Double-check: another task may have inserted while we were building

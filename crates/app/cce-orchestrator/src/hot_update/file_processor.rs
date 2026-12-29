@@ -42,10 +42,12 @@ pub struct FileProcessor {
     /// this processor increments it, giving recovery tests a durable proof of
     /// whether a file was re-parsed or reused from its checkpoint envelope.
     parse_counter: Option<Arc<AtomicUsize>>,
-    /// RSS ceiling arming allocator reclamation between parallel waves;
-    /// reaching it also asks for the shared trim helper's governor action.
+    /// Anonymous-RSS ceiling arming allocator reclamation between parallel
+    /// waves; reaching it also asks for the shared trim helper's governor
+    /// action.
     rss_ceiling_kb: u64,
-    /// RSS threshold arming conditional allocator reclamation between waves.
+    /// Anonymous-RSS threshold arming conditional allocator reclamation
+    /// between waves.
     arena_trim_rss_threshold_kb: u64,
 }
 

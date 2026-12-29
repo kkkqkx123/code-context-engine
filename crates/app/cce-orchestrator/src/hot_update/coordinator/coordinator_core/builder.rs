@@ -199,6 +199,18 @@ impl HotUpdateCoordinator {
         self
     }
 
+    /// Apply the effective batch memory thresholds to hot-update wave-gap
+    /// reclamation and governor decisions.
+    pub fn with_rss_thresholds(
+        mut self,
+        rss_ceiling_kb: u64,
+        arena_trim_rss_threshold_kb: u64,
+    ) -> Self {
+        self.runtime_builder()
+            .set_rss_thresholds(rss_ceiling_kb, arena_trim_rss_threshold_kb);
+        self
+    }
+
     /// Set configuration
     pub fn with_config(mut self, config: HotUpdateConfig) -> Self {
         let scan_options = ScanOptions::from(config.scanner.clone().unwrap_or_default());
@@ -264,10 +276,15 @@ impl HotUpdateCoordinator {
             // Keep license header filtering in sync with the project config.
             let license_config = project_entry.config.license_header.clone();
             self.parser.set_license_config(license_config.clone());
-            self.operation
-                .lock()
-                .await
-                .set_license_config(license_config);
+            let rss_ceiling_kb = project_entry.config.orchestrator.batch.rss_ceiling_kb;
+            let arena_trim_kb = project_entry
+                .config
+                .orchestrator
+                .batch
+                .arena_trim_rss_threshold_kb;
+            let mut runtime = self.operation.lock().await;
+            runtime.set_license_config(license_config);
+            runtime.set_rss_thresholds(rss_ceiling_kb, arena_trim_kb);
 
             tracing::info!(
                 project_id = project_id,

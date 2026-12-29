@@ -205,14 +205,16 @@ pub struct BatchConfig {
     /// 0 means auto-derive: microbatch count x per-microbatch retry budget.
     #[serde(default = "default_embedding_stage_timeout_secs")]
     pub embedding_stage_timeout_secs: u64,
-    /// Resident-set threshold in KiB that arms conditional `malloc_trim`
-    /// at batch gaps (0 disables).
+    /// Anonymous (heap) resident-set threshold in KiB that arms conditional
+    /// `malloc_trim` at batch gaps (0 disables).
     ///
     /// The batch phase leaves transient high-water allocations parked in
-    /// the allocator; when sampled RSS exceeds this threshold the
+    /// the allocator; when sampled anonymous RSS exceeds this threshold the
     /// orchestrator asks the allocator to return freed pages to the OS
-    /// between batches. Defaults to a quarter of host memory capped at
-    /// 2 GiB, and is derived from `MemTotal` on Linux only.
+    /// between batches. File-backed page cache is excluded so reclaimable
+    /// mappings do not trigger heap reclamation. Defaults to a quarter of
+    /// effective memory capped at 2 GiB; on Linux effective memory is the
+    /// minimum of host `MemTotal` and the cgroup limit.
     #[serde(default = "default_arena_trim_rss_threshold_kb")]
     pub arena_trim_rss_threshold_kb: u64,
     /// Per-file metadata growth warning threshold in bytes (1MiB by default).
@@ -258,14 +260,17 @@ pub struct BatchConfig {
     /// either way; merge time records the tradeoff.
     #[serde(default = "default_bm25_commit_documents")]
     pub bm25_commit_documents: usize,
-    /// Resident-set ceiling in KiB that arms the batch-gap governor
-    /// (0 disables).
+    /// Anonymous (heap) resident-set ceiling in KiB that arms the batch-gap
+    /// governor (0 disables).
     ///
-    /// When sampled RSS reaches this threshold the orchestrator reclaims
-    /// allocator pages, warns, counts the action, and halves processing
-    /// concurrency for subsequent batches. Only correctness-preserving
-    /// actions run here: reclamation, throttling and accounting, never
-    /// data eviction. Defaults to half of host memory capped at 8 GiB.
+    /// When sampled anonymous RSS reaches this threshold the orchestrator
+    /// reclaims allocator pages, warns, counts the action, and halves
+    /// processing concurrency for subsequent batches. File-backed page cache
+    /// is excluded so reclaimable mappings do not throttle indexing. Only
+    /// correctness-preserving actions run here: reclamation, throttling and
+    /// accounting, never data eviction. Defaults to half of effective memory
+    /// capped at 8 GiB; on Linux effective memory is the minimum of host
+    /// `MemTotal` and the cgroup limit.
     #[serde(default = "default_rss_ceiling_kb")]
     pub rss_ceiling_kb: u64,
     /// Staged-vector bound in points that forces a deferred commit

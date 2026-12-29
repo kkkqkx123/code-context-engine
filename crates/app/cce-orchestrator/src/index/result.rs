@@ -163,6 +163,9 @@ pub struct IndexStageTimings {
     /// against silent collection drift beyond the document count.
     pub bm25_probe_hits: u64,
     /// Batch-gap governor actions (reclaim plus warn) taken.
+    ///
+    /// Triggered by anonymous (heap) RSS crossing the configured ceiling;
+    /// file-backed page cache does not count toward the ceiling.
     pub rss_governor_actions: u64,
     /// Deferred commits forced by the staged-vector point bound.
     ///

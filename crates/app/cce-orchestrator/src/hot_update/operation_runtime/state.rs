@@ -55,6 +55,12 @@ pub struct HotUpdateOperationRuntime {
     /// operation. Defaults to 60s; may be overridden from
     /// `orchestrator.heartbeat_interval_secs`.
     pub(crate) heartbeat_interval: Duration,
+    /// Anonymous-RSS ceiling in KiB arming the wave-gap governor for hot
+    /// update parsing; mirrors `orchestrator.batch.rss_ceiling_kb`.
+    pub(crate) rss_ceiling_kb: u64,
+    /// Anonymous-RSS threshold in KiB arming conditional allocator
+    /// reclamation between hot-update waves.
+    pub(crate) arena_trim_rss_threshold_kb: u64,
 }
 
 /// Guard that aborts the periodic heartbeat task on drop.

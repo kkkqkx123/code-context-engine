@@ -25,6 +25,7 @@ impl HotUpdateOperationRuntime {
     ) -> Self {
         let mut change_detector = ChangeDetector::new(store, scan_options);
         change_detector.set_project_id(project_id);
+        let batch_defaults = cce_config::BatchConfig::default();
         Self {
             project_id,
             change_detector,
@@ -40,6 +41,8 @@ impl HotUpdateOperationRuntime {
             metrics: None,
             license_header: cce_config::LicenseHeaderConfig::default(),
             heartbeat_interval: Duration::from_secs(60),
+            rss_ceiling_kb: batch_defaults.rss_ceiling_kb,
+            arena_trim_rss_threshold_kb: batch_defaults.arena_trim_rss_threshold_kb,
         }
     }
 
@@ -115,6 +118,13 @@ impl HotUpdateOperationRuntime {
 
     pub fn set_license_config(&mut self, config: cce_config::LicenseHeaderConfig) {
         self.license_header = config;
+    }
+
+    /// Apply the effective anonymous-RSS thresholds used by hot-update
+    /// wave-gap reclamation and governor decisions.
+    pub fn set_rss_thresholds(&mut self, rss_ceiling_kb: u64, arena_trim_rss_threshold_kb: u64) {
+        self.rss_ceiling_kb = rss_ceiling_kb;
+        self.arena_trim_rss_threshold_kb = arena_trim_rss_threshold_kb;
     }
 
     pub fn metrics(&self) -> Option<&Arc<HotUpdateMetrics>> {

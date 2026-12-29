@@ -203,8 +203,9 @@ impl AppConfig {
         config.cache.engine.max_total_bytes = 128 * 1024 * 1024;
         config.metrics.memory.eviction_enabled = true;
         // Local vector residency: cold placement keeps idle file pages out
-        // of RSS, and a per-collection byte budget derived from host memory
-        // (1/8 of MemTotal, capped at 1 GiB) bounds admission growth. The
+        // of RSS, and a per-collection byte budget derived from effective
+        // memory (1/8 of the visible total, capped at 1 GiB) bounds admission
+        // growth. Effective memory honours a cgroup limit when present. The
         // budget is a single-collection quota; the project-cache cap above
         // bounds how many such collections can be open at once. Quantization
         // stays disabled here: its recall gate (quantized vs exact recall@10
