@@ -112,10 +112,6 @@ impl IndexOrchestrator {
             std::collections::HashMap::new();
         let mut source_entity_id_peak = 0u64;
         let mut seen_body_hashes: HashSet<u64> = HashSet::new();
-        // Current concurrency reduction level applied by the governor.
-        // Escalation follows each ceiling hit; recovery steps back down one
-        // level per batch once pressure drops below the trim threshold.
-        let mut governor_shift: u32 = 0;
 
         for batch_idx in ctx.start_batch..ctx.total_batches {
             ctx.stages.batches += 1;
@@ -228,28 +224,8 @@ impl IndexOrchestrator {
             // An explicit zero budget disables splitting and keeps one wave.
             ctx.stages.input_source_bytes += batch.iter().map(|f| f.size).sum::<u64>();
             let waves = split_byte_waves(&batch, self.batch_config.scan_batch_bytes);
-            ctx.stages.process_waves += waves.len() as u64;
-            // Governor escalation: each governor action halves the
-            // effective processing concurrency for subsequent batches
-            // (floor one) so a pressured run sheds in-flight file work;
-            // recovery restores one level per batch once pressure clears.
-            // The batch partition, storage cadence, and checkpoint scope
-            // are untouched; only task parallelism changes.
-            let mut scaled_options;
-            let wave_options = if governor_shift > 0 {
-                let shifts = governor_shift.min(MAX_GOVERNOR_SHIFT);
-                let scaled = (options.max_concurrency >> shifts).max(1);
-                if scaled < options.max_concurrency {
-                    ctx.stages.governor_throttled_batches += 1;
-                    scaled_options = options.clone();
-                    scaled_options.max_concurrency = scaled;
-                    &scaled_options
-                } else {
-                    options
-                }
-            } else {
-                options
-            };
+            let wave_count = waves.len();
+            ctx.stages.process_waves += wave_count as u64;
             // Baseline for batch-level (infrastructure) errors: per-file
             // processing failures inside the waves must not abort the loop,
             // but a wave-level entity failure is captured against this mark
@@ -272,7 +248,23 @@ impl IndexOrchestrator {
             // replay idempotently on resume (entity upserts, spool rebuilt
             // per run, file checkpoint rows overwritten by path).
             let mut entity_store_ok = true;
-            for (start, end) in waves {
+            for (wave_idx, (start, end)) in waves.into_iter().enumerate() {
+                // The process-wide governor halves effective concurrency per
+                // reduction level so wave work sheds heap pressure observed by
+                // any indexing or hot-update task. The batch partition,
+                // storage cadence, and checkpoint scope stay untouched; only
+                // task parallelism changes.
+                let scaled_concurrency =
+                    cce_utils::scale_concurrency_by_pressure(options.max_concurrency);
+                let mut scaled_options;
+                let wave_options = if scaled_concurrency < options.max_concurrency {
+                    ctx.stages.governor_throttled_batches += 1;
+                    scaled_options = options.clone();
+                    scaled_options.max_concurrency = scaled_concurrency;
+                    &scaled_options
+                } else {
+                    options
+                };
                 let wave_started = Instant::now();
                 let mut wave_result = self
                     .process_batch_with_mode(
@@ -537,6 +529,29 @@ impl IndexOrchestrator {
                         }
                     }
                     ctx.stages.export_spool_ms += export_spool_started.elapsed().as_millis() as u64;
+                }
+
+                // Intermediate wave gaps sample heap pressure so a large
+                // batch throttles its remaining waves and shares the
+                // reduction level with the other tasks. The last wave leaves
+                // the observation to the batch gap below, keeping one
+                // escalation/recovery step per single-wave batch.
+                if wave_idx + 1 < wave_count {
+                    ctx.stages.rss_peak_batch_kb = ctx
+                        .stages
+                        .rss_peak_batch_kb
+                        .max(cce_utils::rss_kb().unwrap_or(0));
+                    let action = cce_utils::trim_allocator_if_rss_above(
+                        self.batch_config.rss_ceiling_kb,
+                        self.batch_config.arena_trim_rss_threshold_kb,
+                    );
+                    record_pressure_action(
+                        &mut ctx.stages,
+                        action,
+                        self.batch_config.rss_ceiling_kb,
+                        "wave",
+                    );
+                    cce_utils::apply_pressure_action(action);
                 }
 
                 // Parsed files and grouping results release here; chunks
@@ -1053,22 +1068,13 @@ impl IndexOrchestrator {
                 self.batch_config.rss_ceiling_kb,
                 self.batch_config.arena_trim_rss_threshold_kb,
             );
-            match action {
-                cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } => {
-                    tracing::warn!(
-                        rss_kb,
-                        heap_kb,
-                        ceiling_kb = self.batch_config.rss_ceiling_kb,
-                        "heap RSS above governor ceiling at batch gap; reclaimed and reducing concurrency"
-                    );
-                    ctx.stages.rss_governor_actions += 1;
-                }
-                cce_utils::AllocatorTrimAction::Trimmed { .. } => {
-                    ctx.stages.arena_trim_count += 1;
-                }
-                cce_utils::AllocatorTrimAction::None => {}
-            }
-            governor_shift = governor_shift_after_action(governor_shift, action);
+            record_pressure_action(
+                &mut ctx.stages,
+                action,
+                self.batch_config.rss_ceiling_kb,
+                "batch",
+            );
+            cce_utils::apply_pressure_action(action);
         }
 
         if !pending_batches.is_empty()
@@ -1138,65 +1144,27 @@ impl IndexOrchestrator {
     }
 }
 
-/// Maximum concurrency-reduction levels; each level halves concurrency.
-const MAX_GOVERNOR_SHIFT: u32 = 32;
-
-/// Update the governor's concurrency-reduction level from one gap action.
-///
-/// A governor hit escalates one level (saturating at the shift cap), a
-/// conditional trim keeps the current level, and an action of `None` means
-/// anonymous resident pressure fell below both thresholds, so one level is
-/// restored for subsequent batches.
-fn governor_shift_after_action(current: u32, action: cce_utils::AllocatorTrimAction) -> u32 {
+/// Record one pressure action on the stage counters and warn on governor hits.
+fn record_pressure_action(
+    stages: &mut crate::index::result::IndexStageTimings,
+    action: cce_utils::AllocatorTrimAction,
+    ceiling_kb: u64,
+    gap: &'static str,
+) {
     match action {
-        cce_utils::AllocatorTrimAction::Governor { .. } => (current + 1).min(MAX_GOVERNOR_SHIFT),
-        cce_utils::AllocatorTrimAction::Trimmed { .. } => current,
-        cce_utils::AllocatorTrimAction::None => current.saturating_sub(1),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn governor_escalates_and_recovers_symmetrically() {
-        let governor = cce_utils::AllocatorTrimAction::Governor {
-            rss_kb: 100,
-            heap_kb: 100,
-        };
-        let trimmed = cce_utils::AllocatorTrimAction::Trimmed {
-            rss_kb: 100,
-            heap_kb: 100,
-        };
-        assert_eq!(governor_shift_after_action(0, governor), 1);
-        assert_eq!(governor_shift_after_action(1, governor), 2);
-        // Trimmed sits between the two thresholds: hold the current level.
-        assert_eq!(governor_shift_after_action(2, trimmed), 2);
-        // Pressure cleared: recover one level per gap.
-        assert_eq!(
-            governor_shift_after_action(2, cce_utils::AllocatorTrimAction::None),
-            1
-        );
-        assert_eq!(
-            governor_shift_after_action(1, cce_utils::AllocatorTrimAction::None),
-            0
-        );
-        assert_eq!(
-            governor_shift_after_action(0, cce_utils::AllocatorTrimAction::None),
-            0
-        );
-    }
-
-    #[test]
-    fn governor_shift_saturates_at_cap() {
-        let governor = cce_utils::AllocatorTrimAction::Governor {
-            rss_kb: 100,
-            heap_kb: 100,
-        };
-        assert_eq!(
-            governor_shift_after_action(MAX_GOVERNOR_SHIFT, governor),
-            MAX_GOVERNOR_SHIFT
-        );
+        cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } => {
+            tracing::warn!(
+                rss_kb,
+                heap_kb,
+                ceiling_kb,
+                gap,
+                "heap RSS above governor ceiling; reclaimed and reducing concurrency"
+            );
+            stages.rss_governor_actions += 1;
+        }
+        cce_utils::AllocatorTrimAction::Trimmed { .. } => {
+            stages.arena_trim_count += 1;
+        }
+        cce_utils::AllocatorTrimAction::None => {}
     }
 }

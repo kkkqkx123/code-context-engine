@@ -3,6 +3,7 @@
 pub mod env_loader;
 pub mod global;
 pub mod loader;
+pub mod memory_profile;
 pub mod merge;
 pub mod modules;
 pub mod project;
@@ -16,6 +17,7 @@ pub use global::{
     MemoryBudgetSummary, MemoryPreset, ServerConfig, SqliteConfig, SqliteSyncMode, SqliteTempStore,
 };
 pub use loader::ConfigLoader;
+pub use memory_profile::MemoryProfile;
 pub use project::{
     ProjectAppConfig, ProjectEmbedderConfig, ProjectLlmConfig, ProjectOrchestratorConfig,
 };

@@ -176,22 +176,11 @@ impl CodeContextEngine {
         // Resolve configuration dependencies (auto-enable required features)
         config.resolve_dependencies();
 
-        // Enforce the engine cache total budget once, at assembly: when
-        // one project's summed per-project byte budgets exceed its share
-        // of the total, scale all three down by the same factor so the
-        // resident sum over every cached project stays within the total.
-        let summed_cache_bytes = config.cache.chunk.max_bytes as u64
-            + config.cache.query_result.max_bytes
-            + config.relation.shard.shard_lru_bytes;
-        let cache_scale = config.cache.engine.scale_for_budget_sum(summed_cache_bytes);
-        if cache_scale < 1.0 {
-            config.cache.chunk.max_bytes =
-                ((config.cache.chunk.max_bytes as f64 * cache_scale) as usize).max(1);
-            config.cache.query_result.max_bytes =
-                (config.cache.query_result.max_bytes as f64 * cache_scale) as u64;
-            config.relation.shard.shard_lru_bytes =
-                (config.relation.shard.shard_lru_bytes as f64 * cache_scale) as u64;
-        }
+        // Resolve memory budgets once, at assembly: the effective memory
+        // limit scales the per-project cache budgets (relation shard counted
+        // at its two resident materializations) and derives the local vector
+        // byte budgets when auto derivation is enabled.
+        config.resolve_memory_budgets();
 
         // Compare the configured component budgets against the effective
         // memory limit (host total or container cgroup, whichever is
@@ -206,6 +195,7 @@ impl CodeContextEngine {
                 sqlite_cache_bytes = memory_budget.sqlite_cache_bytes,
                 vector_budget_bytes = memory_budget.vector_budget_bytes,
                 relation_shard_bytes = memory_budget.relation_shard_bytes,
+                bm25_writer_bytes = memory_budget.bm25_writer_bytes,
                 unbounded = ?memory_budget.unbounded_components,
                 "configured anonymous memory budgets exceed the effective memory limit; lower the component quotas or raise the deployment limit"
             );
@@ -250,14 +240,31 @@ impl CodeContextEngine {
         // trim. Disabled entirely when both thresholds are zero.
         let trim_ceiling_kb = config.orchestrator.batch.rss_ceiling_kb;
         let trim_threshold_kb = config.orchestrator.batch.arena_trim_rss_threshold_kb;
+        if trim_ceiling_kb == 0 && trim_threshold_kb == 0 {
+            if cce_utils::memory_limit_bytes().is_none() {
+                tracing::warn!(
+                    "effective memory limit unavailable; allocator governance thresholds stay zero"
+                );
+            } else {
+                tracing::info!("allocator governance disabled by zero thresholds");
+            }
+        }
         if trim_ceiling_kb > 0 || trim_threshold_kb > 0 {
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
                 interval.tick().await;
                 loop {
                     interval.tick().await;
-                    let _ =
+                    let action =
                         cce_utils::trim_allocator_if_rss_above(trim_ceiling_kb, trim_threshold_kb);
+                    if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = action {
+                        tracing::warn!(
+                            rss_kb,
+                            heap_kb,
+                            ceiling_kb = trim_ceiling_kb,
+                            "heap RSS above the governor ceiling; allocator pages reclaimed"
+                        );
+                    }
                 }
             });
         }

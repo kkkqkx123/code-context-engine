@@ -614,6 +614,7 @@ pub struct ProjectLocalVectorConfig {
     pub hnsw_max_indexing_threads: Option<usize>,
     pub memory_placement: Option<super::modules::storage::MemoryPlacement>,
     pub memory_budget_bytes: Option<u64>,
+    pub auto_memory_budget: Option<bool>,
     pub storage_build_memory_budget_bytes: Option<u64>,
     pub quantization: Option<QuantizationConfig>,
     pub quantization_oversampling: Option<f64>,
@@ -863,6 +864,15 @@ impl Validate for ProjectBatchPatch {
         }
         if let Some(value) = self.embedding_microbatch_concurrency {
             require_positive("embedding_microbatch_concurrency", value, &mut errors);
+        }
+        if let (Some(ceiling), Some(trim)) = (self.rss_ceiling_kb, self.arena_trim_rss_threshold_kb)
+            && ceiling > 0
+            && trim > 0
+            && trim >= ceiling
+        {
+            errors.push(ConfigValidationError::dependency_conflict(
+                "arena_trim_rss_threshold_kb must be lower than rss_ceiling_kb when both are set",
+            ));
         }
         if errors.is_empty() {
             Ok(())

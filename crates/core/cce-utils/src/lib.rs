@@ -30,9 +30,10 @@ pub use time::{current_timestamp_ms, current_timestamp_secs};
 
 pub mod process;
 pub use process::{
-    AllocatorTrimAction, anon_rss_kb, filesystem_available_bytes, mem_available_bytes,
-    mem_total_bytes, memory_limit_bytes, peak_rss_kb, rss_file_kb, rss_kb,
-    trim_allocator_if_rss_above, trim_allocator_pages,
+    AllocatorTrimAction, MAX_GOVERNOR_SHIFT, PROCESS_PRESSURE_GOVERNOR, PressureGovernor,
+    anon_rss_kb, apply_pressure_action, filesystem_available_bytes, mem_available_bytes,
+    mem_total_bytes, memory_limit_bytes, peak_rss_kb, pressure_shift_level, rss_file_kb, rss_kb,
+    scale_concurrency_by_pressure, trim_allocator_if_rss_above, trim_allocator_pages,
 };
 
 pub mod token_estimation;

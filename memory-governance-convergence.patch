@@ -1,0 +1,1460 @@
+diff --git a/crates/app/cce-orchestrator/src/hot_update/file_processor.rs b/crates/app/cce-orchestrator/src/hot_update/file_processor.rs
+index 0660244..80e3b71 100644
+--- a/crates/app/cce-orchestrator/src/hot_update/file_processor.rs
++++ b/crates/app/cce-orchestrator/src/hot_update/file_processor.rs
+@@ -159,14 +159,22 @@ impl FileProcessor {
+             return outcomes;
+         }
+         let base = self.entity_id_seed;
+-        let parallelism = cce_config::BatchConfig::default_file_concurrency()
++        let base_parallelism = cce_config::BatchConfig::default_file_concurrency()
+             .clamp(1, cce_config::BatchConfig::PROCESS_CONCURRENCY_CAP);
+         // Overflow seeds start past every interval so a fallback re-parse
+         // can never collide with the batch's own intervals.
+         let mut overflow_next =
+             base.saturating_add((files.len() as u64).saturating_mul(PARALLEL_ENTITY_ID_STRIDE));
+         let mut processed = 0usize;
+-        for wave in files.chunks(parallelism) {
++        let mut offset = 0usize;
++        while offset < files.len() {
++            // Effective wave size follows the process-wide pressure governor
++            // so heap pressure observed elsewhere throttles hot-update parsing
++            // as well.
++            let parallelism = cce_utils::scale_concurrency_by_pressure(base_parallelism);
++            let end = (offset + parallelism).min(files.len());
++            let wave = &files[offset..end];
++            offset = end;
+             // Overlap the reads first: async IO with no CPU involved.
+             let contents: Vec<Result<String>> =
+                 join_all(wave.iter().map(|(read_path, _, _)| async move {
+@@ -283,11 +291,22 @@ impl FileProcessor {
+                 }
+             }
+             // Wave-gap reclamation, mirroring the full-index batch gap:
+-            // parse transients stay in arena retention only until here.
+-            let _ = cce_utils::trim_allocator_if_rss_above(
++            // parse transients stay in arena retention only until here. The
++            // action feeds the process-wide governor so subsequent waves and
++            // concurrent tasks inherit the reduction.
++            let action = cce_utils::trim_allocator_if_rss_above(
+                 self.rss_ceiling_kb,
+                 self.arena_trim_rss_threshold_kb,
+             );
++            if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = action {
++                tracing::warn!(
++                    rss_kb,
++                    heap_kb,
++                    ceiling_kb = self.rss_ceiling_kb,
++                    "hot-update heap RSS above governor ceiling; reclaimed and reducing concurrency"
++                );
++            }
++            cce_utils::apply_pressure_action(action);
+         }
+         outcomes
+     }
+diff --git a/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs b/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs
+index 91accd1..e5d0a61 100644
+--- a/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs
++++ b/crates/app/cce-orchestrator/src/index/orchestrator/batch/deferred.rs
+@@ -112,10 +112,6 @@ impl IndexOrchestrator {
+             std::collections::HashMap::new();
+         let mut source_entity_id_peak = 0u64;
+         let mut seen_body_hashes: HashSet<u64> = HashSet::new();
+-        // Current concurrency reduction level applied by the governor.
+-        // Escalation follows each ceiling hit; recovery steps back down one
+-        // level per batch once pressure drops below the trim threshold.
+-        let mut governor_shift: u32 = 0;
+ 
+         for batch_idx in ctx.start_batch..ctx.total_batches {
+             ctx.stages.batches += 1;
+@@ -228,28 +224,8 @@ impl IndexOrchestrator {
+             // An explicit zero budget disables splitting and keeps one wave.
+             ctx.stages.input_source_bytes += batch.iter().map(|f| f.size).sum::<u64>();
+             let waves = split_byte_waves(&batch, self.batch_config.scan_batch_bytes);
+-            ctx.stages.process_waves += waves.len() as u64;
+-            // Governor escalation: each governor action halves the
+-            // effective processing concurrency for subsequent batches
+-            // (floor one) so a pressured run sheds in-flight file work;
+-            // recovery restores one level per batch once pressure clears.
+-            // The batch partition, storage cadence, and checkpoint scope
+-            // are untouched; only task parallelism changes.
+-            let mut scaled_options;
+-            let wave_options = if governor_shift > 0 {
+-                let shifts = governor_shift.min(MAX_GOVERNOR_SHIFT);
+-                let scaled = (options.max_concurrency >> shifts).max(1);
+-                if scaled < options.max_concurrency {
+-                    ctx.stages.governor_throttled_batches += 1;
+-                    scaled_options = options.clone();
+-                    scaled_options.max_concurrency = scaled;
+-                    &scaled_options
+-                } else {
+-                    options
+-                }
+-            } else {
+-                options
+-            };
++            let wave_count = waves.len();
++            ctx.stages.process_waves += wave_count as u64;
+             // Baseline for batch-level (infrastructure) errors: per-file
+             // processing failures inside the waves must not abort the loop,
+             // but a wave-level entity failure is captured against this mark
+@@ -272,7 +248,23 @@ impl IndexOrchestrator {
+             // replay idempotently on resume (entity upserts, spool rebuilt
+             // per run, file checkpoint rows overwritten by path).
+             let mut entity_store_ok = true;
+-            for (start, end) in waves {
++            for (wave_idx, (start, end)) in waves.into_iter().enumerate() {
++                // The process-wide governor halves effective concurrency per
++                // reduction level so wave work sheds heap pressure observed by
++                // any indexing or hot-update task. The batch partition,
++                // storage cadence, and checkpoint scope stay untouched; only
++                // task parallelism changes.
++                let scaled_concurrency =
++                    cce_utils::scale_concurrency_by_pressure(options.max_concurrency);
++                let mut scaled_options;
++                let wave_options = if scaled_concurrency < options.max_concurrency {
++                    ctx.stages.governor_throttled_batches += 1;
++                    scaled_options = options.clone();
++                    scaled_options.max_concurrency = scaled_concurrency;
++                    &scaled_options
++                } else {
++                    options
++                };
+                 let wave_started = Instant::now();
+                 let mut wave_result = self
+                     .process_batch_with_mode(
+@@ -539,6 +531,29 @@ impl IndexOrchestrator {
+                     ctx.stages.export_spool_ms += export_spool_started.elapsed().as_millis() as u64;
+                 }
+ 
++                // Intermediate wave gaps sample heap pressure so a large
++                // batch throttles its remaining waves and shares the
++                // reduction level with the other tasks. The last wave leaves
++                // the observation to the batch gap below, keeping one
++                // escalation/recovery step per single-wave batch.
++                if wave_idx + 1 < wave_count {
++                    ctx.stages.rss_peak_batch_kb = ctx
++                        .stages
++                        .rss_peak_batch_kb
++                        .max(cce_utils::rss_kb().unwrap_or(0));
++                    let action = cce_utils::trim_allocator_if_rss_above(
++                        self.batch_config.rss_ceiling_kb,
++                        self.batch_config.arena_trim_rss_threshold_kb,
++                    );
++                    record_pressure_action(
++                        &mut ctx.stages,
++                        action,
++                        self.batch_config.rss_ceiling_kb,
++                        "wave",
++                    );
++                    cce_utils::apply_pressure_action(action);
++                }
++
+                 // Parsed files and grouping results release here; chunks
+                 // and scalar counts fold into the batch accumulator.
+                 batch_result.merge(wave_result);
+@@ -1053,22 +1068,13 @@ impl IndexOrchestrator {
+                 self.batch_config.rss_ceiling_kb,
+                 self.batch_config.arena_trim_rss_threshold_kb,
+             );
+-            match action {
+-                cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } => {
+-                    tracing::warn!(
+-                        rss_kb,
+-                        heap_kb,
+-                        ceiling_kb = self.batch_config.rss_ceiling_kb,
+-                        "heap RSS above governor ceiling at batch gap; reclaimed and reducing concurrency"
+-                    );
+-                    ctx.stages.rss_governor_actions += 1;
+-                }
+-                cce_utils::AllocatorTrimAction::Trimmed { .. } => {
+-                    ctx.stages.arena_trim_count += 1;
+-                }
+-                cce_utils::AllocatorTrimAction::None => {}
+-            }
+-            governor_shift = governor_shift_after_action(governor_shift, action);
++            record_pressure_action(
++                &mut ctx.stages,
++                action,
++                self.batch_config.rss_ceiling_kb,
++                "batch",
++            );
++            cce_utils::apply_pressure_action(action);
+         }
+ 
+         if !pending_batches.is_empty()
+@@ -1138,65 +1144,27 @@ impl IndexOrchestrator {
+     }
+ }
+ 
+-/// Maximum concurrency-reduction levels; each level halves concurrency.
+-const MAX_GOVERNOR_SHIFT: u32 = 32;
+-
+-/// Update the governor's concurrency-reduction level from one gap action.
+-///
+-/// A governor hit escalates one level (saturating at the shift cap), a
+-/// conditional trim keeps the current level, and an action of `None` means
+-/// anonymous resident pressure fell below both thresholds, so one level is
+-/// restored for subsequent batches.
+-fn governor_shift_after_action(current: u32, action: cce_utils::AllocatorTrimAction) -> u32 {
++/// Record one pressure action on the stage counters and warn on governor hits.
++fn record_pressure_action(
++    stages: &mut crate::index::result::IndexStageTimings,
++    action: cce_utils::AllocatorTrimAction,
++    ceiling_kb: u64,
++    gap: &'static str,
++) {
+     match action {
+-        cce_utils::AllocatorTrimAction::Governor { .. } => (current + 1).min(MAX_GOVERNOR_SHIFT),
+-        cce_utils::AllocatorTrimAction::Trimmed { .. } => current,
+-        cce_utils::AllocatorTrimAction::None => current.saturating_sub(1),
+-    }
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn governor_escalates_and_recovers_symmetrically() {
+-        let governor = cce_utils::AllocatorTrimAction::Governor {
+-            rss_kb: 100,
+-            heap_kb: 100,
+-        };
+-        let trimmed = cce_utils::AllocatorTrimAction::Trimmed {
+-            rss_kb: 100,
+-            heap_kb: 100,
+-        };
+-        assert_eq!(governor_shift_after_action(0, governor), 1);
+-        assert_eq!(governor_shift_after_action(1, governor), 2);
+-        // Trimmed sits between the two thresholds: hold the current level.
+-        assert_eq!(governor_shift_after_action(2, trimmed), 2);
+-        // Pressure cleared: recover one level per gap.
+-        assert_eq!(
+-            governor_shift_after_action(2, cce_utils::AllocatorTrimAction::None),
+-            1
+-        );
+-        assert_eq!(
+-            governor_shift_after_action(1, cce_utils::AllocatorTrimAction::None),
+-            0
+-        );
+-        assert_eq!(
+-            governor_shift_after_action(0, cce_utils::AllocatorTrimAction::None),
+-            0
+-        );
+-    }
+-
+-    #[test]
+-    fn governor_shift_saturates_at_cap() {
+-        let governor = cce_utils::AllocatorTrimAction::Governor {
+-            rss_kb: 100,
+-            heap_kb: 100,
+-        };
+-        assert_eq!(
+-            governor_shift_after_action(MAX_GOVERNOR_SHIFT, governor),
+-            MAX_GOVERNOR_SHIFT
+-        );
++        cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } => {
++            tracing::warn!(
++                rss_kb,
++                heap_kb,
++                ceiling_kb,
++                gap,
++                "heap RSS above governor ceiling; reclaimed and reducing concurrency"
++            );
++            stages.rss_governor_actions += 1;
++        }
++        cce_utils::AllocatorTrimAction::Trimmed { .. } => {
++            stages.arena_trim_count += 1;
++        }
++        cce_utils::AllocatorTrimAction::None => {}
+     }
+ }
+diff --git a/crates/app/cce-orchestrator/src/index/orchestrator/execute.rs b/crates/app/cce-orchestrator/src/index/orchestrator/execute.rs
+index d7012ce..afd026c 100644
+--- a/crates/app/cce-orchestrator/src/index/orchestrator/execute.rs
++++ b/crates/app/cce-orchestrator/src/index/orchestrator/execute.rs
+@@ -336,11 +336,22 @@ impl IndexOrchestrator {
+         ctx.stages.rss_after_relation_kb = cce_utils::rss_kb().unwrap_or(0);
+         ctx.stages.rss_file_after_relation_kb = cce_utils::rss_file_kb().unwrap_or(0);
+         // Reclaim between the relation finalize and the export stage so
+-        // build transients do not compound with export buffers.
+-        let _ = cce_utils::trim_allocator_if_rss_above(
++        // build transients do not compound with export buffers. The action
++        // updates the process-wide governor so the reduction is shared with
++        // subsequent stages and concurrent tasks.
++        let relation_action = cce_utils::trim_allocator_if_rss_above(
+             self.batch_config.rss_ceiling_kb,
+             self.batch_config.arena_trim_rss_threshold_kb,
+         );
++        if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = relation_action {
++            tracing::warn!(
++                rss_kb,
++                heap_kb,
++                ceiling_kb = self.batch_config.rss_ceiling_kb,
++                "relation finalize heap RSS above governor ceiling; reclaimed and reducing concurrency"
++            );
++        }
++        cce_utils::apply_pressure_action(relation_action);
+ 
+         // Export NL documents after the relation index is finalized so
+         // relation enhancement is active. Only runs when every batch succeeded
+@@ -370,11 +381,21 @@ impl IndexOrchestrator {
+         ctx.stages.manifest_ms = manifest_started.elapsed().as_millis() as u64;
+         self.state_tracker.end_deferred_persistence().await;
+         // Final reclamation before the closing water marks so a long-run
+-        // server does not idle on build-stage arena retention.
+-        let _ = cce_utils::trim_allocator_if_rss_above(
++        // server does not idle on build-stage arena retention. The action
++        // updates the process-wide governor for subsequent runs.
++        let final_action = cce_utils::trim_allocator_if_rss_above(
+             self.batch_config.rss_ceiling_kb,
+             self.batch_config.arena_trim_rss_threshold_kb,
+         );
++        if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = final_action {
++            tracing::warn!(
++                rss_kb,
++                heap_kb,
++                ceiling_kb = self.batch_config.rss_ceiling_kb,
++                "index finalize heap RSS above governor ceiling; reclaimed and reducing concurrency"
++            );
++        }
++        cce_utils::apply_pressure_action(final_action);
+         ctx.stages.rss_final_kb = cce_utils::rss_kb().unwrap_or(0);
+         ctx.stages.rss_file_final_kb = cce_utils::rss_file_kb().unwrap_or(0);
+         ctx.stages.rss_peak_process_kb = cce_utils::peak_rss_kb().unwrap_or(0);
+diff --git a/crates/app/cce-orchestrator/src/index/result.rs b/crates/app/cce-orchestrator/src/index/result.rs
+index 2d38f39..0c575d0 100644
+--- a/crates/app/cce-orchestrator/src/index/result.rs
++++ b/crates/app/cce-orchestrator/src/index/result.rs
+@@ -167,17 +167,17 @@ pub struct IndexStageTimings {
+     /// Same probe term on every run; guards the writer/commit changes
+     /// against silent collection drift beyond the document count.
+     pub bm25_probe_hits: u64,
+-    /// Batch-gap governor actions (reclaim plus warn) taken.
++    /// Governor actions (reclaim plus warn) taken at wave and batch gaps.
+     pub rss_governor_actions: u64,
+     /// Deferred commits forced by the staged-vector point bound.
+     ///
+     /// Zero when the bound never fires; proves the bound
+     /// fires on vector-dense input.
+     pub vector_forced_commits: u64,
+-    /// Batches processed under governor-reduced concurrency.
++    /// Waves processed under governor-reduced concurrency.
+     ///
+-    /// Zero unless the RSS ceiling fires; each governor action halves
+-    /// subsequent effective concurrency (floor one).
++    /// Zero unless heap pressure escalates the process-wide governor; each
++    /// reduction level halves effective concurrency (floor one).
+     pub governor_throttled_batches: u64,
+     pub vector_pending_points_max: u64,
+     pub bm25_pending_documents_max: u64,
+@@ -261,7 +261,7 @@ pub struct IndexStageTimings {
+     /// (0 for the remote backend or when the file is unavailable).
+     /// The bound lives on this disk growth, not on the heap.
+     pub metadata_db_bytes: u64,
+-    /// Conditional `malloc_trim` calls issued at batch gaps
++    /// Conditional `malloc_trim` calls issued at wave and batch gaps
+     /// (only when the arena-trim threshold is configured).
+     pub arena_trim_count: u64,
+     /// AST subtrees skipped by the parser depth cap during the run
+diff --git a/crates/app/cce-server-shared/src/engine.rs b/crates/app/cce-server-shared/src/engine.rs
+index 2c6ac17..8dc1274 100644
+--- a/crates/app/cce-server-shared/src/engine.rs
++++ b/crates/app/cce-server-shared/src/engine.rs
+@@ -176,22 +176,11 @@ impl CodeContextEngine {
+         // Resolve configuration dependencies (auto-enable required features)
+         config.resolve_dependencies();
+ 
+-        // Enforce the engine cache total budget once, at assembly: when
+-        // one project's summed per-project byte budgets exceed its share
+-        // of the total, scale all three down by the same factor so the
+-        // resident sum over every cached project stays within the total.
+-        let summed_cache_bytes = config.cache.chunk.max_bytes as u64
+-            + config.cache.query_result.max_bytes
+-            + config.relation.shard.shard_lru_bytes;
+-        let cache_scale = config.cache.engine.scale_for_budget_sum(summed_cache_bytes);
+-        if cache_scale < 1.0 {
+-            config.cache.chunk.max_bytes =
+-                ((config.cache.chunk.max_bytes as f64 * cache_scale) as usize).max(1);
+-            config.cache.query_result.max_bytes =
+-                (config.cache.query_result.max_bytes as f64 * cache_scale) as u64;
+-            config.relation.shard.shard_lru_bytes =
+-                (config.relation.shard.shard_lru_bytes as f64 * cache_scale) as u64;
+-        }
++        // Resolve memory budgets once, at assembly: the effective memory
++        // limit scales the per-project cache budgets (relation shard counted
++        // at its two resident materializations) and derives the local vector
++        // byte budgets when auto derivation is enabled.
++        config.resolve_memory_budgets();
+ 
+         // Compare the configured component budgets against the effective
+         // memory limit (host total or container cgroup, whichever is
+@@ -206,6 +195,7 @@ impl CodeContextEngine {
+                 sqlite_cache_bytes = memory_budget.sqlite_cache_bytes,
+                 vector_budget_bytes = memory_budget.vector_budget_bytes,
+                 relation_shard_bytes = memory_budget.relation_shard_bytes,
++                bm25_writer_bytes = memory_budget.bm25_writer_bytes,
+                 unbounded = ?memory_budget.unbounded_components,
+                 "configured anonymous memory budgets exceed the effective memory limit; lower the component quotas or raise the deployment limit"
+             );
+@@ -250,14 +240,31 @@ impl CodeContextEngine {
+         // trim. Disabled entirely when both thresholds are zero.
+         let trim_ceiling_kb = config.orchestrator.batch.rss_ceiling_kb;
+         let trim_threshold_kb = config.orchestrator.batch.arena_trim_rss_threshold_kb;
++        if trim_ceiling_kb == 0 && trim_threshold_kb == 0 {
++            if cce_utils::memory_limit_bytes().is_none() {
++                tracing::warn!(
++                    "effective memory limit unavailable; allocator governance thresholds stay zero"
++                );
++            } else {
++                tracing::info!("allocator governance disabled by zero thresholds");
++            }
++        }
+         if trim_ceiling_kb > 0 || trim_threshold_kb > 0 {
+             tokio::spawn(async move {
+                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                 interval.tick().await;
+                 loop {
+                     interval.tick().await;
+-                    let _ =
++                    let action =
+                         cce_utils::trim_allocator_if_rss_above(trim_ceiling_kb, trim_threshold_kb);
++                    if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = action {
++                        tracing::warn!(
++                            rss_kb,
++                            heap_kb,
++                            ceiling_kb = trim_ceiling_kb,
++                            "heap RSS above the governor ceiling; allocator pages reclaimed"
++                        );
++                    }
+                 }
+             });
+         }
+diff --git a/crates/core/cce-config/src/global.rs b/crates/core/cce-config/src/global.rs
+index 52f2261..1a3ec4f 100644
+--- a/crates/core/cce-config/src/global.rs
++++ b/crates/core/cce-config/src/global.rs
+@@ -211,10 +211,10 @@ impl AppConfig {
+         // stays disabled here: its recall gate (quantized vs exact recall@10
+         // on the same corpus) has not been recorded yet, so the preset must
+         // not change the search path by default.
+-        let host_budget = cce_utils::memory_limit_bytes()
+-            .map(|bytes| (bytes / 8).min(1024 * 1024 * 1024))
+-            .unwrap_or(0);
++        let host_budget =
++            crate::memory_profile::MemoryProfile::detect().low_memory_vector_budget_bytes();
+         config.database.vector_local.memory_placement = crate::modules::MemoryPlacement::Cold;
++        config.database.vector_local.auto_memory_budget = false;
+         config.database.vector_local.memory_budget_bytes = host_budget;
+         config
+             .database
+@@ -320,6 +320,8 @@ impl MemoryPreset {
+                 preset.database.vector_local.memory_placement;
+             config.database.vector_local.memory_budget_bytes =
+                 preset.database.vector_local.memory_budget_bytes;
++            config.database.vector_local.auto_memory_budget =
++                preset.database.vector_local.auto_memory_budget;
+             config
+                 .database
+                 .vector_local
+@@ -814,6 +816,9 @@ pub struct MemoryBudgetSummary {
+     pub vector_budget_bytes: u64,
+     /// Relation shard LRU budget across resident projects and snapshot copies.
+     pub relation_shard_bytes: u64,
++    /// Local BM25 writer heap budget when the local fulltext backend is
++    /// active and BM25 is enabled.
++    pub bm25_writer_bytes: u64,
+     /// Components whose configured budget is unbounded (0 = unlimited).
+     pub unbounded_components: Vec<&'static str>,
+ }
+@@ -825,6 +830,7 @@ impl MemoryBudgetSummary {
+             .saturating_add(self.sqlite_cache_bytes)
+             .saturating_add(self.vector_budget_bytes)
+             .saturating_add(self.relation_shard_bytes)
++            .saturating_add(self.bm25_writer_bytes)
+     }
+ 
+     /// Whether the summed component budgets exceed the effective memory
+@@ -886,10 +892,7 @@ impl AppConfig {
+         let raw_chunk = self.cache.chunk.max_bytes as u64;
+         let raw_query = self.cache.query_result.max_bytes;
+         let raw_relation_shard = self.relation.shard.shard_lru_bytes;
+-        let summed_project = raw_chunk
+-            .saturating_add(raw_query)
+-            .saturating_add(raw_relation_shard);
+-        let scale = engine.scale_for_budget_sum(summed_project);
++        let scale = engine.scale_for_project_caches(raw_chunk, raw_query, raw_relation_shard);
+         let scaled_project = |raw: u64| (raw as f64 * scale) as u64;
+         let project_factor = if engine.max_projects == 0 {
+             unbounded_components.push("cache.engine.max_projects");
+@@ -903,10 +906,9 @@ impl AppConfig {
+         // Published relation snapshots are materialized by both the runtime
+         // and the base cache, so the configured shard LRU has two resident
+         // instances per project.
+-        const RELATION_SNAPSHOT_COPIES: u64 = 2;
+         let relation_shard_bytes = scaled_project(raw_relation_shard)
+             .saturating_mul(project_factor)
+-            .saturating_mul(RELATION_SNAPSHOT_COPIES);
++            .saturating_mul(crate::modules::cache::RELATION_SNAPSHOT_COPIES);
+ 
+         let sqlite = &self.database.sqlite;
+         let connection_cache_bytes = sqlite_cache_bytes(sqlite.cache_size)
+@@ -929,16 +931,78 @@ impl AppConfig {
+             0
+         };
+ 
++        let bm25_writer_bytes = if self.database.is_local_fulltext() && self.database.bm25.enabled {
++            self.database.bm25.index_manager.writer_memory_budget as u64
++        } else {
++            0
++        };
++
+         MemoryBudgetSummary {
+             limit_bytes,
+             cache_bytes,
+             sqlite_cache_bytes,
+             vector_budget_bytes,
+             relation_shard_bytes,
++            bm25_writer_bytes,
+             unbounded_components,
+         }
+     }
+ 
++    /// Resolve memory budgets from the effective memory limit.
++    ///
++    /// Scales the per-project cache budgets (relation shard counted at its
++    /// two resident materializations) and derives the local vector byte
++    /// budgets when auto derivation is enabled. Runs once at engine
++    /// assembly after dependency resolution; explicit positive budgets stay
++    /// untouched and a missing limit leaves automatic derivations disabled.
++    pub fn resolve_memory_budgets(&mut self) {
++        self.resolve_memory_budgets_with_limit(cce_utils::memory_limit_bytes());
++    }
++
++    /// Deterministic counterpart of [`Self::resolve_memory_budgets`] with an
++    /// explicit effective limit.
++    pub fn resolve_memory_budgets_with_limit(&mut self, limit_bytes: Option<u64>) {
++        let profile = crate::memory_profile::MemoryProfile::from_limit(limit_bytes);
++        let scale = self.cache.engine.scale_for_project_caches(
++            self.cache.chunk.max_bytes as u64,
++            self.cache.query_result.max_bytes,
++            self.relation.shard.shard_lru_bytes,
++        );
++        if scale < 1.0 {
++            self.cache.chunk.max_bytes =
++                ((self.cache.chunk.max_bytes as f64 * scale) as usize).max(1);
++            self.cache.query_result.max_bytes =
++                (self.cache.query_result.max_bytes as f64 * scale) as u64;
++            self.relation.shard.shard_lru_bytes =
++                (self.relation.shard.shard_lru_bytes as f64 * scale) as u64;
++        }
++        if self.database.is_local_vector() && self.database.vector_local.auto_memory_budget {
++            let local = &mut self.database.vector_local;
++            if local.memory_budget_bytes == 0 {
++                let budget = profile.local_vector_budget_bytes();
++                if budget > 0 {
++                    local.memory_budget_bytes = budget;
++                    tracing::info!(
++                        budget_bytes = budget,
++                        limit_bytes = ?profile.limit_bytes(),
++                        "derived local vector collection budget from the effective memory limit"
++                    );
++                }
++            }
++            if local.storage_build_memory_budget_bytes == 0 {
++                let budget = profile.local_vector_build_budget_bytes();
++                if budget > 0 {
++                    local.storage_build_memory_budget_bytes = budget;
++                    tracing::info!(
++                        budget_bytes = budget,
++                        limit_bytes = ?profile.limit_bytes(),
++                        "derived local vector build budget from the effective memory limit"
++                    );
++                }
++            }
++        }
++    }
++
+     /// Validate configuration dependencies
+     ///
+     /// Returns a list of warnings for configuration issues where
+diff --git a/crates/core/cce-config/src/global/merge.rs b/crates/core/cce-config/src/global/merge.rs
+index 48f7b83..756364d 100644
+--- a/crates/core/cce-config/src/global/merge.rs
++++ b/crates/core/cce-config/src/global/merge.rs
+@@ -106,6 +106,9 @@ fn merge_storage(merged: &mut AppConfig, project: &ProjectAppConfig) {
+             if let Some(budget) = project_local.memory_budget_bytes {
+                 merged.database.vector_local.memory_budget_bytes = budget;
+             }
++            if let Some(auto) = project_local.auto_memory_budget {
++                merged.database.vector_local.auto_memory_budget = auto;
++            }
+             if let Some(budget) = project_local.storage_build_memory_budget_bytes {
+                 merged
+                     .database
+diff --git a/crates/core/cce-config/src/global/tests.rs b/crates/core/cce-config/src/global/tests.rs
+index 48dce22..c103f95 100644
+--- a/crates/core/cce-config/src/global/tests.rs
++++ b/crates/core/cce-config/src/global/tests.rs
+@@ -1001,12 +1001,15 @@ fn test_memory_budget_summary_counts_component_quotas() {
+     config.database.sqlite.read_cache_size = -4 * 1024;
+     config.database.sqlite.max_project_clients = 3;
+     config.database.vector_local.memory_budget_bytes = 64 * 1024 * 1024;
++    config.database.bm25.enabled = true;
++    config.database.bm25.index_manager.writer_memory_budget = 5 * 1024 * 1024;
+ 
+     let summary = config.memory_budget_summary();
+     assert_eq!(summary.cache_bytes, 2 * 30 * 1024 * 1024);
+     assert_eq!(summary.relation_shard_bytes, 2 * 2 * 30 * 1024 * 1024);
+     assert_eq!(summary.sqlite_cache_bytes, 3 * 20 * 1024 * 1024);
+     assert_eq!(summary.vector_budget_bytes, 64 * 1024 * 1024);
++    assert_eq!(summary.bm25_writer_bytes, 5 * 1024 * 1024);
+     assert!(summary.unbounded_components.is_empty());
+     assert_eq!(
+         summary.total_bytes(),
+@@ -1014,6 +1017,7 @@ fn test_memory_budget_summary_counts_component_quotas() {
+             + summary.sqlite_cache_bytes
+             + summary.vector_budget_bytes
+             + summary.relation_shard_bytes
++            + summary.bm25_writer_bytes
+     );
+ }
+ 
+@@ -1027,12 +1031,13 @@ fn test_memory_budget_summary_applies_engine_total_budget() {
+     config.relation.shard.shard_lru_bytes = 40 * 1024 * 1024;
+ 
+     let summary = config.memory_budget_summary();
+-    // Per-project sum (100 MiB) exceeds the 30 MiB share; scaling brings
+-    // one copy of all three caches back to the configured total.
+-    let one_copy = summary.cache_bytes + summary.relation_shard_bytes / 2;
++    // Weighted per-project sum (20 + 40 + 2 * 40 = 140 MiB) exceeds the
++    // 30 MiB share; scaling brings every resident copy, including the two
++    // relation snapshot copies, back to the configured total.
+     assert!(
+-        one_copy.abs_diff(60 * 1024 * 1024) <= 64,
+-        "one-copy cache total {one_copy} must match the engine budget"
++        summary.total_bytes().abs_diff(60 * 1024 * 1024) <= 64,
++        "resident cache total {} must match the engine budget",
++        summary.total_bytes()
+     );
+ }
+ 
+@@ -1065,10 +1070,11 @@ fn test_memory_budget_summary_flags_unbounded_components() {
+ fn test_memory_budget_summary_exceeds_limit() {
+     let within = MemoryBudgetSummary {
+         limit_bytes: Some(100),
+-        cache_bytes: 60,
++        cache_bytes: 55,
+         sqlite_cache_bytes: 20,
+         vector_budget_bytes: 10,
+         relation_shard_bytes: 10,
++        bm25_writer_bytes: 5,
+         unbounded_components: Vec::new(),
+     };
+     assert_eq!(within.total_bytes(), 100);
+@@ -1086,3 +1092,70 @@ fn test_memory_budget_summary_exceeds_limit() {
+     };
+     assert!(!unknown.exceeds_limit());
+ }
++
++#[test]
++fn test_resolve_memory_budgets_scales_relation_copies_and_derives_vector_budget() {
++    let mut config = AppConfig::default();
++    config.cache.engine.max_projects = 2;
++    config.cache.engine.max_total_bytes = 60 * 1024 * 1024;
++    config.cache.chunk.max_bytes = 20 * 1024 * 1024;
++    config.cache.query_result.max_bytes = 40 * 1024 * 1024;
++    config.relation.shard.shard_lru_bytes = 40 * 1024 * 1024;
++
++    let limit = 8 * 1024 * 1024 * 1024;
++    config.resolve_memory_budgets_with_limit(Some(limit));
++
++    // Same weighted scale as the summary: 30 MiB share over 140 MiB.
++    let scale = 30.0 / 140.0;
++    assert_eq!(
++        config.cache.chunk.max_bytes,
++        (20.0 * 1024.0 * 1024.0 * scale) as usize
++    );
++    assert_eq!(
++        config.cache.query_result.max_bytes,
++        (40.0 * 1024.0 * 1024.0 * scale) as u64
++    );
++    assert_eq!(
++        config.relation.shard.shard_lru_bytes,
++        (40.0 * 1024.0 * 1024.0 * scale) as u64
++    );
++    // Local vector budgets derive from the limit when auto derivation is on.
++    assert_eq!(
++        config.database.vector_local.memory_budget_bytes,
++        2 * 1024 * 1024 * 1024
++    );
++    assert_eq!(
++        config
++            .database
++            .vector_local
++            .storage_build_memory_budget_bytes,
++        1024 * 1024 * 1024
++    );
++}
++
++#[test]
++fn test_resolve_memory_budgets_keeps_explicit_budgets_and_allows_unbounded() {
++    let mut config = AppConfig::default();
++    config.database.vector_local.memory_budget_bytes = 64 * 1024 * 1024;
++    config.resolve_memory_budgets_with_limit(Some(8 * 1024 * 1024 * 1024));
++    assert_eq!(
++        config.database.vector_local.memory_budget_bytes,
++        64 * 1024 * 1024
++    );
++
++    let mut unbounded = AppConfig::default();
++    unbounded.database.vector_local.auto_memory_budget = false;
++    unbounded.resolve_memory_budgets_with_limit(Some(8 * 1024 * 1024 * 1024));
++    assert_eq!(unbounded.database.vector_local.memory_budget_bytes, 0);
++    assert_eq!(
++        unbounded
++            .database
++            .vector_local
++            .storage_build_memory_budget_bytes,
++        0
++    );
++
++    let mut missing_limit = AppConfig::default();
++    missing_limit.resolve_memory_budgets_with_limit(None);
++    assert_eq!(missing_limit.database.vector_local.memory_budget_bytes, 0);
++}
+diff --git a/crates/core/cce-config/src/lib.rs b/crates/core/cce-config/src/lib.rs
+index 3db78bb..57a033a 100644
+--- a/crates/core/cce-config/src/lib.rs
++++ b/crates/core/cce-config/src/lib.rs
+@@ -3,6 +3,7 @@
+ pub mod env_loader;
+ pub mod global;
+ pub mod loader;
++pub mod memory_profile;
+ pub mod merge;
+ pub mod modules;
+ pub mod project;
+@@ -16,6 +17,7 @@ pub use global::{
+     MemoryBudgetSummary, MemoryPreset, ServerConfig, SqliteConfig, SqliteSyncMode, SqliteTempStore,
+ };
+ pub use loader::ConfigLoader;
++pub use memory_profile::MemoryProfile;
+ pub use project::{
+     ProjectAppConfig, ProjectEmbedderConfig, ProjectLlmConfig, ProjectOrchestratorConfig,
+ };
+diff --git a/crates/core/cce-config/src/memory_profile.rs b/crates/core/cce-config/src/memory_profile.rs
+new file mode 100644
+index 0000000..6b4533b
+--- /dev/null
++++ b/crates/core/cce-config/src/memory_profile.rs
+@@ -0,0 +1,135 @@
++//! Memory defaults derived from the effective memory limit.
++//!
++//! Every anonymous-memory threshold and default component budget derives
++//! from a single source: the effective memory limit (host total or container
++//! cgroup limit, whichever is smaller). A missing or zero limit disables
++//! every derivation, keeping the zero-means-disabled contract of the
++//! configuration fields.
++
++const GIB: u64 = 1024 * 1024 * 1024;
++const KIB: u64 = 1024;
++
++/// Effective memory limit and the defaults derived from it.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub struct MemoryProfile {
++    limit_bytes: Option<u64>,
++}
++
++impl MemoryProfile {
++    /// Build a profile from an already-resolved limit.
++    pub fn from_limit(limit_bytes: Option<u64>) -> Self {
++        Self {
++            limit_bytes: limit_bytes.filter(|&bytes| bytes > 0),
++        }
++    }
++
++    /// Probe the effective memory limit of this process.
++    pub fn detect() -> Self {
++        Self::from_limit(cce_utils::memory_limit_bytes())
++    }
++
++    /// Effective limit in bytes when detectable.
++    pub fn limit_bytes(&self) -> Option<u64> {
++        self.limit_bytes
++    }
++
++    fn fraction(&self, divisor: u64, cap_bytes: u64) -> Option<u64> {
++        self.limit_bytes
++            .map(|limit| (limit / divisor).min(cap_bytes))
++    }
++
++    /// Anonymous (heap) resident threshold in KiB for conditional batch-gap
++    /// allocator trim: a quarter of the effective limit, capped at 2 GiB.
++    pub fn arena_trim_rss_threshold_kb(&self) -> u64 {
++        self.fraction(4, 2 * GIB)
++            .map(|bytes| bytes / KIB)
++            .unwrap_or(0)
++    }
++
++    /// Anonymous (heap) resident ceiling in KiB for the batch-gap governor:
++    /// half of the effective limit, capped at 8 GiB.
++    pub fn rss_ceiling_kb(&self) -> u64 {
++        self.fraction(2, 8 * GIB)
++            .map(|bytes| bytes / KIB)
++            .unwrap_or(0)
++    }
++
++    /// Total byte budget shared by every cached project's caches: a quarter
++    /// of the effective limit, capped at 2 GiB.
++    pub fn engine_cache_total_bytes(&self) -> u64 {
++        self.fraction(4, 2 * GIB).unwrap_or(0)
++    }
++
++    /// Default per-collection byte budget for the local vector engine: a
++    /// quarter of the effective limit, capped at 4 GiB.
++    pub fn local_vector_budget_bytes(&self) -> u64 {
++        self.fraction(4, 4 * GIB).unwrap_or(0)
++    }
++
++    /// Default transient build-memory budget for the local vector engine:
++    /// an eighth of the effective limit, capped at 2 GiB.
++    pub fn local_vector_build_budget_bytes(&self) -> u64 {
++        self.fraction(8, 2 * GIB).unwrap_or(0)
++    }
++
++    /// Per-collection budget used by the low-memory preset: an eighth of
++    /// the effective limit, capped at 1 GiB.
++    pub fn low_memory_vector_budget_bytes(&self) -> u64 {
++        self.fraction(8, GIB).unwrap_or(0)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn missing_limit_disables_every_derivation() {
++        for profile in [
++            MemoryProfile::from_limit(None),
++            MemoryProfile::from_limit(Some(0)),
++        ] {
++            assert_eq!(profile.limit_bytes(), None);
++            assert_eq!(profile.arena_trim_rss_threshold_kb(), 0);
++            assert_eq!(profile.rss_ceiling_kb(), 0);
++            assert_eq!(profile.engine_cache_total_bytes(), 0);
++            assert_eq!(profile.local_vector_budget_bytes(), 0);
++            assert_eq!(profile.local_vector_build_budget_bytes(), 0);
++            assert_eq!(profile.low_memory_vector_budget_bytes(), 0);
++        }
++    }
++
++    #[test]
++    fn eight_gib_limit_scales_linearly() {
++        let profile = MemoryProfile::from_limit(Some(8 * GIB));
++        assert_eq!(profile.limit_bytes(), Some(8 * GIB));
++        assert_eq!(profile.arena_trim_rss_threshold_kb(), 2 * GIB / KIB);
++        assert_eq!(profile.rss_ceiling_kb(), 4 * GIB / KIB);
++        assert_eq!(profile.engine_cache_total_bytes(), 2 * GIB);
++        assert_eq!(profile.local_vector_budget_bytes(), 2 * GIB);
++        assert_eq!(profile.local_vector_build_budget_bytes(), GIB);
++        assert_eq!(profile.low_memory_vector_budget_bytes(), GIB);
++    }
++
++    #[test]
++    fn large_limit_hits_every_cap() {
++        let profile = MemoryProfile::from_limit(Some(128 * GIB));
++        assert_eq!(profile.arena_trim_rss_threshold_kb(), 2 * GIB / KIB);
++        assert_eq!(profile.rss_ceiling_kb(), 8 * GIB / KIB);
++        assert_eq!(profile.engine_cache_total_bytes(), 2 * GIB);
++        assert_eq!(profile.local_vector_budget_bytes(), 4 * GIB);
++        assert_eq!(profile.local_vector_build_budget_bytes(), 2 * GIB);
++        assert_eq!(profile.low_memory_vector_budget_bytes(), GIB);
++    }
++
++    #[test]
++    fn small_limit_stays_below_caps() {
++        let profile = MemoryProfile::from_limit(Some(GIB));
++        assert_eq!(profile.arena_trim_rss_threshold_kb(), GIB / 4 / KIB);
++        assert_eq!(profile.rss_ceiling_kb(), GIB / 2 / KIB);
++        assert_eq!(profile.engine_cache_total_bytes(), GIB / 4);
++        assert_eq!(profile.local_vector_budget_bytes(), GIB / 4);
++        assert_eq!(profile.local_vector_build_budget_bytes(), GIB / 8);
++        assert_eq!(profile.low_memory_vector_budget_bytes(), GIB / 8);
++    }
++}
+diff --git a/crates/core/cce-config/src/modules/cache.rs b/crates/core/cce-config/src/modules/cache.rs
+index bfda044..144eedb 100644
+--- a/crates/core/cce-config/src/modules/cache.rs
++++ b/crates/core/cce-config/src/modules/cache.rs
+@@ -10,6 +10,11 @@ use cce_types::error::config::ConfigValidationError;
+ /// Default maximum number of resident projects per component cache.
+ pub const DEFAULT_ENGINE_MAX_PROJECTS: usize = 16;
+ 
++/// Number of resident materializations of a project's relation shard LRU:
++/// the runtime copy and the base cache copy. Budget scaling and the memory
++/// budget summary both account the shard LRU at this multiplicity.
++pub const RELATION_SNAPSHOT_COPIES: u64 = 2;
++
+ /// Global cache configuration
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ #[serde(default)]
+@@ -120,6 +125,22 @@ impl EngineCacheConfig {
+             share as f64 / summed_bytes as f64
+         }
+     }
++
++    /// Scale factor for one project's chunk cache, query result cache and
++    /// relation shard LRU budgets. The relation shard budget counts at its
++    /// two resident materializations so the scaling rule matches the memory
++    /// budget summary accounting.
++    pub fn scale_for_project_caches(
++        &self,
++        chunk_bytes: u64,
++        query_result_bytes: u64,
++        relation_shard_bytes: u64,
++    ) -> f64 {
++        let summed_bytes = chunk_bytes
++            .saturating_add(query_result_bytes)
++            .saturating_add(relation_shard_bytes.saturating_mul(RELATION_SNAPSHOT_COPIES));
++        self.scale_for_budget_sum(summed_bytes)
++    }
+ }
+ 
+ fn default_engine_max_projects() -> usize {
+@@ -127,9 +148,7 @@ fn default_engine_max_projects() -> usize {
+ }
+ 
+ fn default_engine_max_total_bytes() -> u64 {
+-    cce_utils::memory_limit_bytes()
+-        .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024))
+-        .unwrap_or(0)
++    crate::memory_profile::MemoryProfile::detect().engine_cache_total_bytes()
+ }
+ 
+ /// Generous ceilings for the entry-count knobs: 0 keeps its documented
+@@ -296,4 +315,20 @@ mod tests {
+         };
+         assert_eq!(unlimited_projects.per_project_share(), 1024);
+     }
++
++    #[test]
++    fn project_cache_scaling_counts_relation_shard_twice() {
++        let engine = EngineCacheConfig {
++            max_projects: 2,
++            max_total_bytes: 60 * 1024 * 1024,
++        };
++        // Raw one-copy sum is 20 + 40 + 40 = 100 MiB, weighted is 140 MiB;
++        // the share is 30 MiB, so the scale must use the weighted sum.
++        let scale =
++            engine.scale_for_project_caches(20 * 1024 * 1024, 40 * 1024 * 1024, 40 * 1024 * 1024);
++        assert!((scale - 30.0 / 140.0).abs() < 1e-9);
++        // Zero relation shard leaves the plain sum unchanged.
++        let plain = engine.scale_for_project_caches(20 * 1024 * 1024, 40 * 1024 * 1024, 0);
++        assert!((plain - 0.5).abs() < 1e-9);
++    }
+ }
+diff --git a/crates/core/cce-config/src/modules/orchestrator.rs b/crates/core/cce-config/src/modules/orchestrator.rs
+index 3a114de..a32dd4b 100644
+--- a/crates/core/cce-config/src/modules/orchestrator.rs
++++ b/crates/core/cce-config/src/modules/orchestrator.rs
+@@ -143,15 +143,11 @@ fn default_metadata_size_warn_bytes_per_file() -> u64 {
+ }
+ 
+ fn default_arena_trim_rss_threshold_kb() -> u64 {
+-    cce_utils::memory_limit_bytes()
+-        .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024) / 1024)
+-        .unwrap_or(0)
++    crate::memory_profile::MemoryProfile::detect().arena_trim_rss_threshold_kb()
+ }
+ 
+ fn default_rss_ceiling_kb() -> u64 {
+-    cce_utils::memory_limit_bytes()
+-        .map(|bytes| (bytes / 2).min(8 * 1024 * 1024 * 1024) / 1024)
+-        .unwrap_or(0)
++    crate::memory_profile::MemoryProfile::detect().rss_ceiling_kb()
+ }
+ 
+ impl Default for OrchestratorConfig {
+@@ -386,6 +382,14 @@ impl Validate for BatchConfig {
+                 "must be greater than 0",
+             ));
+         }
++        if self.rss_ceiling_kb > 0
++            && self.arena_trim_rss_threshold_kb > 0
++            && self.arena_trim_rss_threshold_kb >= self.rss_ceiling_kb
++        {
++            errors.push(ConfigValidationError::dependency_conflict(
++                "arena_trim_rss_threshold_kb must be lower than rss_ceiling_kb when both are set",
++            ));
++        }
+ 
+         if errors.is_empty() {
+             Ok(())
+@@ -907,6 +911,26 @@ mod tests {
+         assert!(low_mem.process_concurrency < 5);
+     }
+ 
++    #[test]
++    fn batch_validation_requires_trim_below_ceiling() {
++        let mut batch = BatchConfig::default();
++        batch.rss_ceiling_kb = 1024;
++        batch.arena_trim_rss_threshold_kb = 2048;
++        assert!(
++            batch.validate_structured().is_err(),
++            "trim threshold at or above the ceiling must be rejected"
++        );
++        batch.arena_trim_rss_threshold_kb = 512;
++        batch
++            .validate_structured()
++            .expect("trim threshold below the ceiling must validate");
++        batch.rss_ceiling_kb = 0;
++        batch.arena_trim_rss_threshold_kb = 2048;
++        batch
++            .validate_structured()
++            .expect("zero ceiling disables the ordering constraint");
++    }
++
+     #[test]
+     fn test_default_hot_update_config() {
+         let config = HotUpdateConfig::default();
+diff --git a/crates/core/cce-config/src/modules/storage.rs b/crates/core/cce-config/src/modules/storage.rs
+index 0cc6228..993b105 100644
+--- a/crates/core/cce-config/src/modules/storage.rs
++++ b/crates/core/cce-config/src/modules/storage.rs
+@@ -345,7 +345,9 @@ pub struct LocalVectorConfig {
+     pub memory_placement: MemoryPlacement,
+     /// Per-collection byte budget (admission estimate, not an RSS promise):
+     /// 80% maps to the engine soft quota (warn only) and 100% to the hard
+-    /// quota (growth rejected). 0 disables both quotas.
++    /// quota (growth rejected). With `auto_memory_budget` enabled a zero
++    /// value derives from the effective memory limit at engine assembly;
++    /// with auto derivation disabled, 0 leaves both quotas disabled.
+     ///
+     /// The engine estimate is a high-water mark: overwritten points
+     /// allocate fresh slots and deletes do not shrink it until
+@@ -353,10 +355,15 @@ pub struct LocalVectorConfig {
+     /// steady-state footprint. RSS itself stays the deployment layer's
+     /// responsibility (cgroup/systemd).
+     pub memory_budget_bytes: u64,
++    /// Whether zero byte budgets derive from the effective memory limit at
++    /// engine assembly. Explicit positive budgets always win; disabling this
++    /// switch keeps zero as explicitly unbounded.
++    pub auto_memory_budget: bool,
+     /// Engine-level budget for transient index/quantization build memory.
+-    /// 0 keeps the engine default (unbounded). When a build exceeds the
+-    /// budget the engine skips graph/code construction and keeps serving
+-    /// exact scan.
++    /// With `auto_memory_budget` enabled a zero value derives from the
++    /// effective memory limit; otherwise 0 keeps the engine default
++    /// (unbounded). When a build exceeds the budget the engine skips
++    /// graph/code construction and keeps serving exact scan.
+     pub storage_build_memory_budget_bytes: u64,
+     /// Quantization tier written at collection creation. Disabled keeps
+     /// exact f32 storage (historical default). Enabling changes the
+@@ -382,6 +389,7 @@ impl Default for LocalVectorConfig {
+             hnsw_max_indexing_threads: None,
+             memory_placement: MemoryPlacement::Cached,
+             memory_budget_bytes: 0,
++            auto_memory_budget: true,
+             storage_build_memory_budget_bytes: 0,
+             quantization: QuantizationConfig::Disabled,
+             quantization_oversampling: None,
+@@ -1324,6 +1332,7 @@ mod tests {
+         let config = LocalVectorConfig::default();
+         assert_eq!(config.memory_placement, MemoryPlacement::Cached);
+         assert_eq!(config.memory_budget_bytes, 0);
++        assert!(config.auto_memory_budget);
+         assert_eq!(config.storage_build_memory_budget_bytes, 0);
+         assert_eq!(config.quantization, QuantizationConfig::Disabled);
+         assert_eq!(config.quantization_oversampling, None);
+diff --git a/crates/core/cce-config/src/project.rs b/crates/core/cce-config/src/project.rs
+index e866f8c..4dc458b 100644
+--- a/crates/core/cce-config/src/project.rs
++++ b/crates/core/cce-config/src/project.rs
+@@ -614,6 +614,7 @@ pub struct ProjectLocalVectorConfig {
+     pub hnsw_max_indexing_threads: Option<usize>,
+     pub memory_placement: Option<super::modules::storage::MemoryPlacement>,
+     pub memory_budget_bytes: Option<u64>,
++    pub auto_memory_budget: Option<bool>,
+     pub storage_build_memory_budget_bytes: Option<u64>,
+     pub quantization: Option<QuantizationConfig>,
+     pub quantization_oversampling: Option<f64>,
+@@ -864,6 +865,15 @@ impl Validate for ProjectBatchPatch {
+         if let Some(value) = self.embedding_microbatch_concurrency {
+             require_positive("embedding_microbatch_concurrency", value, &mut errors);
+         }
++        if let (Some(ceiling), Some(trim)) = (self.rss_ceiling_kb, self.arena_trim_rss_threshold_kb)
++            && ceiling > 0
++            && trim > 0
++            && trim >= ceiling
++        {
++            errors.push(ConfigValidationError::dependency_conflict(
++                "arena_trim_rss_threshold_kb must be lower than rss_ceiling_kb when both are set",
++            ));
++        }
+         if errors.is_empty() {
+             Ok(())
+         } else {
+diff --git a/crates/core/cce-utils/src/lib.rs b/crates/core/cce-utils/src/lib.rs
+index 7295660..2a520f8 100644
+--- a/crates/core/cce-utils/src/lib.rs
++++ b/crates/core/cce-utils/src/lib.rs
+@@ -30,9 +30,10 @@ pub use time::{current_timestamp_ms, current_timestamp_secs};
+ 
+ pub mod process;
+ pub use process::{
+-    AllocatorTrimAction, anon_rss_kb, filesystem_available_bytes, mem_available_bytes,
+-    mem_total_bytes, memory_limit_bytes, peak_rss_kb, rss_file_kb, rss_kb,
+-    trim_allocator_if_rss_above, trim_allocator_pages,
++    AllocatorTrimAction, MAX_GOVERNOR_SHIFT, PROCESS_PRESSURE_GOVERNOR, PressureGovernor,
++    anon_rss_kb, apply_pressure_action, filesystem_available_bytes, mem_available_bytes,
++    mem_total_bytes, memory_limit_bytes, peak_rss_kb, pressure_shift_level, rss_file_kb, rss_kb,
++    scale_concurrency_by_pressure, trim_allocator_if_rss_above, trim_allocator_pages,
+ };
+ 
+ pub mod token_estimation;
+diff --git a/crates/core/cce-utils/src/process.rs b/crates/core/cce-utils/src/process.rs
+index 24f51b7..31a1089 100644
+--- a/crates/core/cce-utils/src/process.rs
++++ b/crates/core/cce-utils/src/process.rs
+@@ -1,5 +1,10 @@
+ //! Process-level resource probes used by index stage reporting.
+ 
++use std::sync::atomic::{AtomicU32, Ordering};
++
++/// Maximum concurrency-reduction levels; each level halves concurrency.
++pub const MAX_GOVERNOR_SHIFT: u32 = 32;
++
+ /// Current resident set size in KiB, read from the Linux process status file.
+ ///
+ /// Returns `None` on platforms or containers where the file is unavailable.
+@@ -177,6 +182,85 @@ pub fn trim_allocator_if_rss_above(
+     }
+ }
+ 
++/// Process-wide concurrency reduction state driven by allocator trim actions.
++///
++/// The state is shared by every indexing run, hot-update parse batch and
++/// long-lived task so heap pressure observed by one caller throttles the
++/// others. Transitions: a governor hit escalates one level, a conditional
++/// trim holds the level, and no pressure restores one level.
++#[derive(Debug, Default)]
++pub struct PressureGovernor {
++    shift: AtomicU32,
++}
++
++impl PressureGovernor {
++    /// Create a governor at the unreduced level.
++    pub const fn new() -> Self {
++        Self {
++            shift: AtomicU32::new(0),
++        }
++    }
++
++    /// Apply one gap action and return the resulting reduction level.
++    pub fn apply(&self, action: AllocatorTrimAction) -> u32 {
++        let mut current = self.shift.load(Ordering::Relaxed);
++        loop {
++            let next = match action {
++                AllocatorTrimAction::Governor { .. } => {
++                    current.saturating_add(1).min(MAX_GOVERNOR_SHIFT)
++                }
++                AllocatorTrimAction::Trimmed { .. } => current,
++                AllocatorTrimAction::None => current.saturating_sub(1),
++            };
++            match self.shift.compare_exchange_weak(
++                current,
++                next,
++                Ordering::AcqRel,
++                Ordering::Relaxed,
++            ) {
++                Ok(_) => return next,
++                Err(observed) => current = observed,
++            }
++        }
++    }
++
++    /// Current reduction level.
++    pub fn level(&self) -> u32 {
++        self.shift.load(Ordering::Relaxed)
++    }
++
++    /// Effective concurrency for `base` under the current reduction level,
++    /// halving per level with a floor of one. Uses checked shifting so a
++    /// level at or beyond the pointer width cannot overflow.
++    pub fn scale_concurrency(&self, base: usize) -> usize {
++        let level = self.level().min(MAX_GOVERNOR_SHIFT);
++        base.checked_shr(level).unwrap_or(0).max(1)
++    }
++
++    /// Reset the reduction level to zero.
++    pub fn reset(&self) {
++        self.shift.store(0, Ordering::Release);
++    }
++}
++
++/// Process-wide pressure governor shared by all indexing work.
++pub static PROCESS_PRESSURE_GOVERNOR: PressureGovernor = PressureGovernor::new();
++
++/// Apply one gap action to the process-wide governor and return the level.
++pub fn apply_pressure_action(action: AllocatorTrimAction) -> u32 {
++    PROCESS_PRESSURE_GOVERNOR.apply(action)
++}
++
++/// Current process-wide concurrency reduction level.
++pub fn pressure_shift_level() -> u32 {
++    PROCESS_PRESSURE_GOVERNOR.level()
++}
++
++/// Scale a base concurrency by the process-wide pressure level.
++pub fn scale_concurrency_by_pressure(base: usize) -> usize {
++    PROCESS_PRESSURE_GOVERNOR.scale_concurrency(base)
++}
++
+ /// Free bytes available to unprivileged callers on the filesystem holding
+ /// `path`, via `statvfs`. Used by benchmark pre-flight checks to fail fast
+ /// instead of running out of scratch space mid-run. Returns an error when
+@@ -371,6 +455,46 @@ mod tests {
+         assert!(peak >= rss, "peak {peak} KiB is below resident {rss} KiB");
+     }
+ 
++    #[test]
++    fn pressure_governor_escalates_holds_and_recovers() {
++        let governor = PressureGovernor::new();
++        let hit = AllocatorTrimAction::Governor {
++            rss_kb: 100,
++            heap_kb: 100,
++        };
++        let trimmed = AllocatorTrimAction::Trimmed {
++            rss_kb: 100,
++            heap_kb: 100,
++        };
++        assert_eq!(governor.apply(hit), 1);
++        assert_eq!(governor.apply(hit), 2);
++        // Between the thresholds the current level is held.
++        assert_eq!(governor.apply(trimmed), 2);
++        // Pressure cleared: recover one level per observation.
++        assert_eq!(governor.apply(AllocatorTrimAction::None), 1);
++        assert_eq!(governor.apply(AllocatorTrimAction::None), 0);
++        assert_eq!(governor.apply(AllocatorTrimAction::None), 0);
++    }
++
++    #[test]
++    fn pressure_governor_saturates_and_scales_safely() {
++        let governor = PressureGovernor::new();
++        let hit = AllocatorTrimAction::Governor {
++            rss_kb: 0,
++            heap_kb: 0,
++        };
++        for _ in 0..(MAX_GOVERNOR_SHIFT + 8) {
++            governor.apply(hit);
++        }
++        assert_eq!(governor.level(), MAX_GOVERNOR_SHIFT);
++        // Even at the saturation level the concurrency floor stays one.
++        assert_eq!(governor.scale_concurrency(16), 1);
++        governor.reset();
++        assert_eq!(governor.level(), 0);
++        assert_eq!(governor.scale_concurrency(16), 16);
++        assert_eq!(governor.scale_concurrency(0), 1);
++    }
++
+     #[test]
+     fn memory_limit_does_not_exceed_host_total() {
+         let (limit, host) = match (memory_limit_bytes(), mem_total_bytes()) {
+diff --git a/deploy/configs/config.example.toml b/deploy/configs/config.example.toml
+index 5ba38a7..003d058 100644
+--- a/deploy/configs/config.example.toml
++++ b/deploy/configs/config.example.toml
+@@ -66,10 +66,15 @@ distance_metric = "cosine"
+ # Per-collection byte budget by admission estimate (not an RSS promise):
+ # 80% soft quota (warn), 100% hard quota (growth rejected). The estimate is
+ # a high-water mark including churn slots, so size it above steady-state
+-# footprint plus overwrite headroom. 0 disables both quotas.
++# footprint plus overwrite headroom. With auto_memory_budget enabled a zero
++# value derives a quarter of the effective memory limit (capped at 4 GiB) at
++# engine assembly; disable auto derivation to keep 0 as explicitly unbounded.
+ # memory_budget_bytes = 536870912
++# auto_memory_budget = true
+ # Transient build-memory budget for index/quantization builds; builds over
+-# budget are skipped and exact scan keeps serving. 0 = engine default.
++# budget are skipped and exact scan keeps serving. A zero value derives an
++# eighth of the effective memory limit (capped at 2 GiB) when auto derivation
++# is enabled; otherwise 0 = engine default (unbounded).
+ # storage_build_memory_budget_bytes = 267755520
+ # Quantization tier written at collection creation (changes the search
+ # path; switching requires a reindex). Disabled keeps exact f32 storage.
+@@ -625,14 +630,16 @@ vector_commit_points = 20000
+ batch_stage_overlap = true
+ # Concurrent embedding microbatches within one vector stage
+ embedding_microbatch_concurrency = 4
+-# Anonymous (heap) resident threshold in KiB for conditional batch-gap
+-# allocator trim (0 disables; defaults to a quarter of the effective memory
+-# limit capped at 2 GiB; file-backed mmap pages are excluded)
++# Anonymous (heap) resident threshold in KiB for conditional allocator trim
++# (0 disables; defaults to a quarter of the effective memory limit capped at
++# 2 GiB; file-backed mmap pages are excluded). When both thresholds are set
++# this value must stay lower than rss_ceiling_kb.
+ # arena_trim_rss_threshold_kb = 0
+-# Anonymous (heap) resident ceiling in KiB for the batch-gap governor
++# Anonymous (heap) resident ceiling in KiB for the process-wide governor
+ # (0 disables; defaults to half of the effective memory limit capped at
+-# 8 GiB; hit reclaims, warns, halves subsequent concurrency and recovers
+-# one level per batch once pressure clears)
++# 8 GiB; hit reclaims, warns, halves effective concurrency for subsequent
++# waves and tasks, and recovers one level per observation once pressure
++# clears)
+ # rss_ceiling_kb = 0
+ 
+ # Hot update configuration
+@@ -751,8 +758,9 @@ ttl_secs = 600
+ # Maximum number of projects whose components stay cached (0 = unlimited)
+ max_projects = 16
+ # Total accounted bytes shared by all cached projects' chunk cache,
+-# query result cache and relation shard LRU. 0 = no total budget; default
+-# derives a quarter of the effective memory limit capped at 2 GiB.
++# query result cache and relation shard LRU (counted at its two resident
++# materializations). 0 = no total budget; default derives a quarter of the
++# effective memory limit capped at 2 GiB.
+ # max_total_bytes = 0
+ 
+ # Indexer configuration
+diff --git a/docs/core/config/global-config-reference.md b/docs/core/config/global-config-reference.md
+index eeea068..2d586d1 100644
+--- a/docs/core/config/global-config-reference.md
++++ b/docs/core/config/global-config-reference.md
+@@ -79,8 +79,9 @@ hnsw_ef_construct = 200                 # HNSW 构建候选数（可选）
+ hnsw_ef_search = 100                    # HNSW 查询候选数（可选）
+ full_scan_threshold = 10000             # 精确扫描转 HNSW 的活跃点数阈值（可选）
+ memory_placement = "cached"             # cold/cached（可选）：cold 打开时不预触向量文件、按需调页；建集时生效，变更需重建
+-memory_budget_bytes = 0                 # 集合字节预算（可选，0=不限）：80% 软配额告警、100% 硬配额拒写；按准入高水位估算（含 churn 新槽位），需预留余量，不是 RSS 承诺
+-storage_build_memory_budget_bytes = 0   # 构建期瞬时内存预算（可选，0=引擎默认不限）：超预算跳过图/量化构建，保留精确扫描服务
++memory_budget_bytes = 0                 # 集合字节预算（可选）：自动预算开启且为 0 时按有效内存上限的 1/4 推导（上限 4 GiB）；显式正数直接生效；关闭自动预算后 0 表示不设配额。80% 软配额告警、100% 硬配额拒写；按准入高水位估算（含 churn 新槽位），需预留余量，不是 RSS 承诺
++auto_memory_budget = true               # 自动预算开关（默认 true）：开启时零值预算在引擎装配阶段按有效内存上限推导；关闭后零值保持显式不限
++storage_build_memory_budget_bytes = 0   # 构建期瞬时内存预算（可选）：自动预算开启且为 0 时按有效内存上限的 1/8 推导（上限 2 GiB）；关闭自动预算后 0 保持引擎默认不限。超预算跳过图/量化构建，保留精确扫描服务
+ quantization_oversampling = 2.0         # 量化候选放大倍数（可选）：仅量化启用时有效，重排恒开
+ ```
+ 
+@@ -213,7 +214,7 @@ max_bytes = 8388608                   # 查询嵌入缓存字节上限（0 仅
+ 
+ [cache.engine]
+ max_projects = 16                     # 每类引擎项目缓存驻留项目数（0 不限，上限 4096）
+-max_total_bytes = 0                   # 全部驻留项目的 chunk/查询结果/关系分片缓存字节总量（0 不启用；默认按有效内存上限的 1/4 推导，上限 2 GiB）
++max_total_bytes = 0                   # 全部驻留项目的 chunk/查询结果/关系分片缓存字节总量（0 不启用；默认按有效内存上限的 1/4 推导，上限 2 GiB）；缩放与汇总均按关系分片的两份物化计入
+ ```
+ 
+ #### 内存控制与预算检查
+@@ -222,11 +223,13 @@ max_total_bytes = 0                   # 全部驻留项目的 chunk/查询结果
+ 
+ ```toml
+ [orchestrator.batch]
+-arena_trim_rss_threshold_kb = 0       # 匿名（堆）驻留阈值（KiB，0 关闭）：默认有效上限的 1/4，上限 2 GiB；文件后备页不计入判定
+-rss_ceiling_kb = 0                    # 匿名（堆）驻留上限（KiB，0 关闭）：默认有效上限的 1/2，上限 8 GiB；命中后回收、告警并将后续并发折半，压力回落后逐批恢复一级
++arena_trim_rss_threshold_kb = 0       # 匿名（堆）驻留阈值（KiB，0 关闭）：默认有效上限的 1/4，上限 2 GiB；文件后备页不计入判定；与 rss_ceiling_kb 同时非零时必须低于后者，否则配置校验报错
++rss_ceiling_kb = 0                    # 匿名（堆）驻留上限（KiB，0 关闭）：默认有效上限的 1/2，上限 8 GiB；命中后回收、告警并将后续并发折半，压力回落后逐次观察恢复一级
+ ```
+ 
+-- 引擎启动时汇总当前配置的匿名内存预算（缓存总量、SQLite 项目客户端页缓存、本地向量预算、关系分片 LRU 两份物化），总和超过有效内存上限会打印告警并列出各分量与无上限分量。
++- 压力档位为进程级共享：批间隙、批内波次间隙、热更新波次间隙、关系最终化与索引收尾的条件回收都会更新档位，后续波次与并发任务按当前档位折半有效并发（下限 1）；单个波次的批次仍只观察一次，保持每批一次升级/恢复的节奏。
++- 引擎启动时汇总当前配置的匿名内存预算（缓存总量、SQLite 项目客户端页缓存、本地向量预算、关系分片 LRU 两份物化、本地 BM25 写入器预算），总和超过有效内存上限会打印告警并列出各分量与无上限分量。
++- 有效内存上限不可读或阈值均为零时，启动日志会显式提示分配器治理未启用。
+ - 内存预设（`memory_preset` / `CCE_MEMORY_PRESET`）在配置文件解析之后覆盖容量相关段；若需在文件中逐项调优，请移除该字段，只有 `CCE_*` 环境变量在预设之后仍可覆盖。
+ - 指标新增 `process_anon_rss_bytes`、`process_file_rss_bytes`、`system_memory_limit_bytes`，健康摘要同步暴露。
+ 
+diff --git a/docs/plan/memory-governance-convergence-design.md b/docs/plan/memory-governance-convergence-design.md
+new file mode 100644
+index 0000000..5dced63
+--- /dev/null
++++ b/docs/plan/memory-governance-convergence-design.md
+@@ -0,0 +1,76 @@
++# 内存治理收敛设计（第二轮）
++
++## 背景与问题
++
++上一轮改造已经确立了以匿名（堆）驻留页与有效内存上限（宿主机总量与 cgroup 限额取小）为依据的治理骨架：批间隙条件修剪、governor 并发回退、缓存与分片配额、本地向量字节配额和启动期预算汇总。结合当前实现复核，仍存在以下收敛缺口：
++
++1. **阈值派生分散**：批间隙修剪阈值、governor 上限、缓存总预算、低内存向量预算分别在多个模块的默认值函数中读取有效内存上限，常量散落，难以统一审计。
++2. **阈值顺序缺少校验**：`rss_ceiling_kb` 与 `arena_trim_rss_threshold_kb` 同时非零时未校验大小关系；当修剪阈值高于 governor 上限时，压力回落后必须降到更高的修剪阈值以下才恢复并发，恢复语义反常。
++3. **并发移位边界**：governor 以固定最大档位对并发做右移，在窄位宽平台上存在移位溢出风险。
++4. **治理只在批间隙生效**：并发回退只影响下一批，波次内部、热更新和关系构建/最终化阶段不响应 governor；且降级状态是单个索引任务的局部变量，多个并发任务之间不共享。
++5. **预算缩放口径不一致**：引擎总预算缩放只按一份缓存预算求和，而关系分片 LRU 运行时物化两份（运行时与基础缓存），关系分片占主导时实际常驻可达预算的约两倍。
++6. **预算汇总遗漏组件**：启动期预算汇总未计入 BM25 写入器内存预算；默认配置下本地向量字节预算为 0（无上限），汇总只标记为无上限而不收敛。
++7. **观测与运维提示不足**：周期修剪任务（查询服务）丢弃治理动作结果；有效上限不可读或治理阈值均被关闭时启动期没有明确提示。
++
++## 目标与原则
++
++- 所有内存阈值与默认预算统一由单一内存画像结构推导，默认值与既有语义保持等价。
++- 对阈值配置做显式校验，消除反常恢复语义；并发缩减使用安全移位。
++- 压力状态提升为进程级共享，波次间隙、批间隙、热更新与关系收尾阶段均更新与响应。
++- 预算缩放口径与汇总口径一致（关系分片按两份物化计入）。
++- 本地向量字节预算默认从有效上限推导，并保留显式关闭自动推导、允许无上限的开关。
++- 不改变参与正确性的数据集合，治理动作仍限于分配器回收、并发节流、强制提交与告警计数。
++
++## 分阶段修改方案
++
++### 阶段一：内存画像、阈值校验与安全移位
++
++- 在配置层新增内存画像结构，由有效内存上限一次性推导四类默认值：匿名页修剪阈值（有效上限的 1/4，上限 2 GiB）、governor 上限（有效上限的 1/2，上限 8 GiB）、引擎缓存总预算（有效上限的 1/4，上限 2 GiB）、本地向量集合预算（有效上限的 1/4，上限 4 GiB）及其构建预算（有效上限的 1/8，上限 2 GiB）。读取不到上限时全部为 0（关闭）。
++- 各模块的默认值函数改为调用该画像，消除分散的派生逻辑与魔法常量。
++- 批配置校验增加阈值顺序规则：两个阈值同时非零且修剪阈值不低于 governor 上限时报错；项目级批补丁校验同步加入相同规则。
++- governor 并发缩减改为安全右移并保留下限 1，消除窄位宽平台的移位溢出。
++
++### 阶段二：预算缩放口径与预算汇总补全
++
++- 缓存引擎新增按项目缓存总额缩放的方法，把关系分片 LRU 按两份物化计入总和；引擎启动缩放与配置预算汇总共用同一口径。
++- 预算汇总新增 BM25 写入器内存预算字段，本地全文后端且 BM25 启用时计入总量；新增字段同步进入启动日志与超限判定。
++- 修正相关单测的期望值，补充按关系分片双副本缩放一致性的断言。
++
++### 阶段三：进程级压力状态与阶段联动
++
++- 在通用工具层新增进程级压力状态：以原子计数器保存当前缩减档位，提供动作应用（命中上限升级、中间阈值保持、压力回落逐级恢复）、档位读取、按基础并发计算有效并发与重置能力；同时暴露进程级单例与便捷函数。
++- 索引批处理循环：
++  - 压力缩放在波次粒度读取进程级档位，不再使用任务内局部变量；同一批次内多个波次也可逐波调整有效并发。
++  - 每个波次结束后采样并执行条件回收，依据匿名页压力更新进程级压力状态并累计阶段计数；批间隙保留原有采样与计数。
++  - 批次内基本保持原有语义：只有触发条件回收时才会升级档位，压力回落时每个观察间隙恢复一级。
++- 热更新：解析波次按进程级档位缩减有效并发；波次间的条件回收结果应用到进程级压力状态，不再丢弃 governor 动作。
++- 关系构建与最终化：收尾阶段的两处条件回收改为将动作应用到进程级压力状态，命中上限时记录告警日志；导出阶段与后续任务可继承该压力档位。
++- 查询服务的周期修剪任务：命中 governor 上限时记录告警日志，避免动作结果完全丢弃。
++
++### 阶段四：本地向量默认预算收敛
++
++- 本地向量配置新增自动预算开关（默认开启）。开启且集合字节预算为 0 时，在引擎装配阶段按有效内存上限推导集合预算并记录日志；构建期预算为 0 时同样推导。显式正数保持原值；关闭自动开关后，0 表示不设配额（允许无上限）。
++- 在配置层提供内存预算解析入口：先用统一口径缩放缓存与关系分片配额，再处理本地向量自动预算。引擎装配阶段调用该入口，替换原有的内联缓存缩放逻辑。
++- 低内存预设显式关闭自动预算开关，保持预设自身的预算取值不被装配阶段改写。
++- 项目级本地向量补丁新增自动预算开关字段，并同步合并到全局配置。
++
++### 阶段五：文档示例同步与验证
++
++- 更新全局配置参考与示例配置文件：统一说明默认值推导来源、阈值顺序约束、关系分片双副本缩放、BM25 写入器预算纳入汇总、本地向量预算的自动推导与关闭方式。
++- 补充单元测试：内存画像推导、阈值顺序校验、压力状态迁移与安全移位、预算缩放与汇总一致性、内存预算解析结果（缓存缩放、向量自动推导、无上限开关）。
++- 说明残余风险仍由部署层承担：分配器 arena 环境变量、原生插件无内存上限、SQLite 连接级页缓存与关系快照双副本的深度改造不在本次范围。
++
++## 验收
++
++- 受影响 crate 的代码语法与格式静态检查通过（当前工作区子模块未初始化，无法执行完整 `cargo clippy`/`cargo test`，需在完整仓库复核）。
++- 默认行为保持：有效上限可读时默认阈值与既有数值一致；读取失败时全部回退为 0（关闭）。
++- 新增单测覆盖阶段一、二、三、四的关键分支。
++
++## 实施记录
++
++- 阶段一：`cce-config` 新增内存画像模块，统一推导匿名页修剪阈值、governor 上限、引擎缓存总预算、本地向量集合预算与构建预算、低内存向量预算；各模块默认值函数改为调用该画像；批配置与项目级批补丁校验新增阈值顺序规则；并发缩减改为安全右移。
++- 阶段二：`cce-config` 缓存引擎新增按项目缓存缩放方法并计入关系分片两份物化，预算汇总与引擎装配缩放共用同一口径；预算汇总新增本地 BM25 写入器预算字段并计入总量与启动日志；相关单测期望值同步修正。
++- 阶段三：`cce-utils` 新增进程级压力状态与便捷函数，提供升级/保持/恢复迁移与安全缩放；索引批处理在波次粒度读取档位并在中间波次间隙观察回收，单波批次仍由批间隙观察一次；热更新波次按档位缩放并应用回收动作；关系最终化与索引收尾应用回收动作到进程级状态；查询服务周期修剪在命中上限时记录告警。
++- 阶段四：`cce-config` 新增内存预算解析入口，统一完成缓存缩放与本地向量自动预算推导；本地向量配置新增自动预算开关并同步项目级补丁合并与低内存预设覆盖；引擎装配阶段改为调用该入口。
++- 阶段五：全局配置参考、示例配置文件与本地向量存储说明同步默认推导、阈值顺序、双副本口径、汇总范围与自动预算语义；新增内存画像、阈值顺序、压力状态迁移与饱和、项目缓存缩放、预算解析等单测。
++- 验证说明：当前工作区子模块未初始化，无法运行完整 `cargo clippy`/`cargo test`；已完成全部改动 Rust 文件的 `rustfmt --edition 2024` 语法与格式检查，需在具备完整子模块的本地仓库运行完整检查与测试复核。
+diff --git a/docs/storage/vector/README.md b/docs/storage/vector/README.md
+index a52354f..8cc7d37 100644
+--- a/docs/storage/vector/README.md
++++ b/docs/storage/vector/README.md
+@@ -193,7 +193,7 @@ distance_metric = "Cosine"
+ # preset = "Medium"
+ ```
+ 
+-本地引擎常驻治理走建集配置：内存布局（`memory_placement = cold|cached`，cold 打开不预触文件）、字节预算（`memory_budget_bytes`，80% 软配额告警 / 100% 硬配额拒写，按准入高水位估算含 churn、非 RSS 承诺；`storage_build_memory_budget_bytes` 约束构建瞬时内存，超限保留精确扫描）与量化档位（`[database.vector_local.quantization]`，标量 int8 / 乘积 x8–x64 / 二值，`quantization_oversampling` 为候选放大倍数）写入集合元数据，与既有集合不一致时启动显式报错要求全量重建。量化后原始 f32 向量保留供精确重排，配额估算同时计入原始列与量化码；每点足迹以引擎准入估算为准（向量列 + payload 页 + 图节点 + 码 + WAL），开库日志同口径输出。`low_memory` 预设启用 cold 与派生预算（MemTotal 的 1/8、封顶 1 GiB），量化默认关闭直至召回基准验收在案。超预算时开库告警并建议改用 Qdrant 后端（全量重建、不自动切换）。
++本地引擎常驻治理走建集配置：内存布局（`memory_placement = cold|cached`，cold 打开不预触文件）、字节预算（`memory_budget_bytes`，80% 软配额告警 / 100% 硬配额拒写，按准入高水位估算含 churn、非 RSS 承诺；`storage_build_memory_budget_bytes` 约束构建瞬时内存，超限保留精确扫描）与量化档位（`[database.vector_local.quantization]`，标量 int8 / 乘积 x8–x64 / 二值，`quantization_oversampling` 为候选放大倍数）写入集合元数据，与既有集合不一致时启动显式报错要求全量重建。量化后原始 f32 向量保留供精确重排，配额估算同时计入原始列与量化码；每点足迹以引擎准入估算为准（向量列 + payload 页 + 图节点 + 码 + WAL），开库日志同口径输出。`low_memory` 预设启用 cold 与派生预算（有效内存上限的 1/8、封顶 1 GiB）；默认配置下自动预算开关开启，集合预算为 0 时在引擎装配阶段按有效内存上限的 1/4 推导（封顶 4 GiB），构建预算按 1/8 推导（封顶 2 GiB），关闭自动预算后零值保持显式不限；量化默认关闭直至召回基准验收在案。超预算时开库告警并建议改用 Qdrant 后端（全量重建、不自动切换）。
+ 
+ ## 扩展设计
+ 
