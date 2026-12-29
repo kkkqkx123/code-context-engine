@@ -89,9 +89,21 @@ pub fn chunk_from_row(row: &Row) -> Result<ChunkRecord, StorageError> {
     })
 }
 
-pub const CHUNK_COLUMNS: &str = "chunk_id, file_path, content, start_line, end_line, entity_ids, \
-     entity_names, entity_kinds, group_title, chunk_type, test_status, test_source, created_at, updated_at, project_id, \
-     epoch, batch_id, path, bm25_keywords, segment_id, truncated";
+/// Chunk columns joined with their group row, aliased to the plain
+/// column names `chunk_from_row` reads.
+pub const CHUNK_COLUMNS: &str = "c.chunk_id AS chunk_id, g.file_path AS file_path, \
+     c.content AS content, c.start_line AS start_line, c.end_line AS end_line, \
+     g.entity_ids AS entity_ids, g.entity_names AS entity_names, \
+     g.entity_kinds AS entity_kinds, g.group_title AS group_title, \
+     g.chunk_type AS chunk_type, c.test_status AS test_status, \
+     c.test_source AS test_source, c.created_at AS created_at, \
+     c.updated_at AS updated_at, c.project_id AS project_id, c.epoch AS epoch, \
+     c.batch_id AS batch_id, c.path AS path, g.bm25_keywords AS bm25_keywords, \
+     g.segment_id AS segment_id, c.truncated AS truncated";
+
+pub const CHUNK_GROUP_JOIN: &str = "FROM chunks c \
+     JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch \
+       AND g.segment_key = c.segment_key";
 
 pub fn entity_from_row(row: &Row) -> Result<EntityRecord, StorageError> {
     let rank: f64 = row.try_get("rank").map_err(classify_pg)?;

@@ -73,7 +73,7 @@ impl ExportSpool {
     pub(crate) fn append(
         &mut self,
         file_path: &str,
-        chunks: Vec<ChunkedResult>,
+        chunks: &[&ChunkedResult],
         summary: Option<FileSummary>,
     ) -> Result<(), OrchestratorError> {
         if chunks.is_empty() {
@@ -82,7 +82,16 @@ impl ExportSpool {
         let payload_path = self
             .directory
             .join(format!("{:06}.bin", self.entries.len()));
-        let encoded = encode_payload(&ExportPayload { chunks, summary }).map_err(|error| {
+        #[derive(Serialize)]
+        struct BorrowedPayload<'a> {
+            chunks: &'a [&'a ChunkedResult],
+            summary: &'a Option<FileSummary>,
+        }
+        let encoded = encode_payload(&BorrowedPayload {
+            chunks,
+            summary: &summary,
+        })
+        .map_err(|error| {
             OrchestratorError::index(
                 "export_spool",
                 format!("Failed to serialize chunks for {file_path}: {error}"),
@@ -204,7 +213,7 @@ impl Drop for ExportSpool {
     }
 }
 
-fn encode_payload(payload: &ExportPayload) -> Result<Vec<u8>, OrchestratorError> {
+fn encode_payload<T: Serialize>(payload: &T) -> Result<Vec<u8>, OrchestratorError> {
     let json = serde_json::to_vec(payload).map_err(|error| {
         OrchestratorError::index("export_spool", format!("JSON encoding failed: {error}"))
     })?;
@@ -272,8 +281,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut spool = ExportSpool::new(1, dir.path()).expect("spool creation");
         let chunks = sample_chunks();
+        let chunk_refs: Vec<&ChunkedResult> = chunks.iter().collect();
         spool
-            .append("src/main.rs", chunks.clone(), None)
+            .append("src/main.rs", &chunk_refs, None)
             .expect("append");
         assert_eq!(spool.file_paths(), vec!["src/main.rs".to_string()]);
         let restored = spool.load_chunks("src/main.rs").expect("load");
@@ -307,9 +317,9 @@ mod tests {
         let spool_dir = dir.path().join(".cce").join("export-spool-9");
         {
             let mut spool = ExportSpool::new(9, dir.path()).expect("spool creation");
-            spool
-                .append("src/main.rs", sample_chunks(), None)
-                .expect("append");
+            let owned = sample_chunks();
+            let refs: Vec<&ChunkedResult> = owned.iter().collect();
+            spool.append("src/main.rs", &refs, None).expect("append");
             assert!(spool_dir.exists());
         }
         assert!(

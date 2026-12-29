@@ -48,6 +48,12 @@ pub struct UpdateStateTracker {
     deferred_persistence: Arc<RwLock<bool>>,
     /// Files whose in-memory state changed since the last projection flush.
     dirty_paths: Arc<RwLock<HashSet<String>>>,
+    /// Whether the resident table may be incomplete because persisted
+    /// entries were evicted (or restore skipped the full reload).
+    /// Enumeration reads merge the durable projection while this is set.
+    projection_backed: Arc<RwLock<bool>>,
+    /// Durable projection row count as of the last flush or restore.
+    persisted_entry_count: Arc<RwLock<u64>>,
 }
 
 #[async_trait::async_trait]
@@ -71,6 +77,8 @@ impl UpdateStateTracker {
             database: Arc::new(RwLock::new(None)),
             deferred_persistence: Arc::new(RwLock::new(false)),
             dirty_paths: Arc::new(RwLock::new(HashSet::new())),
+            projection_backed: Arc::new(RwLock::new(false)),
+            persisted_entry_count: Arc::new(RwLock::new(0)),
         }
     }
 
@@ -131,7 +139,42 @@ impl UpdateStateTracker {
             tracing::warn!(%error, "Failed to persist deferred index state batch");
             return;
         }
-        self.dirty_paths.write().await.clear();
+        let persisted_versions: HashMap<String, u64> = rows
+            .iter()
+            .filter_map(|row| {
+                u64::try_from(row.version)
+                    .ok()
+                    .map(|version| (row.file_path.clone(), version))
+            })
+            .collect();
+        // Entries re-dirtied while the batch was in flight keep their
+        // dirty mark; clean persisted entries leave the resident table
+        // and are reloaded on demand.
+        {
+            let current = self.states.read().await;
+            let mut dirty = self.dirty_paths.write().await;
+            for (path, version) in &persisted_versions {
+                if current.get(path).map(|state| state.version) == Some(*version) {
+                    dirty.remove(path);
+                }
+            }
+        }
+        let mut evicted = 0usize;
+        {
+            let mut states = self.states.write().await;
+            for (path, version) in &persisted_versions {
+                if states.get(path).map(|state| state.version) == Some(*version) {
+                    states.remove(path);
+                    evicted += 1;
+                }
+            }
+        }
+        if evicted > 0 {
+            *self.projection_backed.write().await = true;
+        }
+        if let Ok((_, count)) = store.projection_stats(self.project_id, &operation_id).await {
+            *self.persisted_entry_count.write().await = count.max(0) as u64;
+        }
     }
 
     /// Flush pending changes and return to immediate projection writes.
@@ -141,23 +184,37 @@ impl UpdateStateTracker {
     }
 
     /// Restore file states for an operation after a process restart.
+    ///
+    /// Only the version upper bound and entry count come back; rows stay
+    /// durable and are reloaded per path on demand.
     pub async fn restore_operation(&self, operation_id: &str) {
         let database = self.database.read().await.clone();
         let Some(database) = database else { return };
-        let (restored, max_version) =
-            Self::load_projection(&database, self.project_id, operation_id).await;
-
-        if restored.is_empty() {
+        let (max_version, count) = match database
+            .projection_stats(self.project_id, operation_id)
+            .await
+        {
+            Ok(stats) => stats,
+            Err(error) => {
+                tracing::warn!(%error, "Failed to query durable index state recovery bounds");
+                return;
+            }
+        };
+        if count <= 0 {
             return;
         }
-        *self.states.write().await = restored;
-        *self.version_counter.write().await = max_version;
+        *self.states.write().await = HashMap::new();
+        self.dirty_paths.write().await.clear();
+        *self.version_counter.write().await = u64::try_from(max_version).unwrap_or(0);
+        *self.persisted_entry_count.write().await = count as u64;
+        *self.projection_backed.write().await = true;
         *self.current_operation_id.write().await = Some(operation_id.to_string());
         tracing::info!(
             project_id = self.project_id,
             operation_id,
             max_version,
-            "Restored durable file-level index state"
+            entries = count,
+            "Restored durable file-level index state bounds"
         );
     }
 
@@ -176,22 +233,80 @@ impl UpdateStateTracker {
 
         let mut restored = HashMap::new();
         let mut max_version = 0u64;
-        for row in rows {
-            let Ok(version) = u64::try_from(row.version) else {
-                tracing::warn!(file = %row.file_path, version = row.version, "Ignoring invalid durable index state version");
-                continue;
-            };
-            match serde_json::from_str::<FileUpdateState>(&row.state_json) {
-                Ok(state) if state.project_id == project_id && state.version == version => {
-                    max_version = max_version.max(version);
-                    restored.insert(row.file_path, state);
+        for row in &rows {
+            match Self::parse_projection_row(row, project_id) {
+                Some((path, state)) => {
+                    max_version = max_version.max(state.version);
+                    restored.insert(path, state);
                 }
-                Ok(_) | Err(_) => {
+                None => {
                     tracing::warn!(file = %row.file_path, "Ignoring incompatible durable index state row");
                 }
             }
         }
         (restored, max_version)
+    }
+
+    fn parse_projection_row(
+        row: &IndexStateProjection,
+        project_id: i64,
+    ) -> Option<(String, FileUpdateState)> {
+        let version = u64::try_from(row.version).ok()?;
+        let state: FileUpdateState = serde_json::from_str(&row.state_json).ok()?;
+        if state.project_id != project_id || state.version != version {
+            return None;
+        }
+        Some((row.file_path.clone(), state))
+    }
+
+    /// Load one persisted state, bypassing the resident table.
+    pub(crate) async fn load_persisted_state(&self, file_path: &str) -> Option<FileUpdateState> {
+        let store = self.database.read().await.clone()?;
+        let operation_id = self.current_operation_id.read().await.clone()?;
+        let row = store
+            .projection_get(self.project_id, &operation_id, file_path)
+            .await
+            .ok()??;
+        Self::parse_projection_row(&row, self.project_id).map(|(_, state)| state)
+    }
+
+    /// Resident state for `file_path`, reloading the persisted row on a
+    /// miss so mutating operations always find their target.
+    pub(crate) async fn ensure_resident(&self, file_path: &str) -> Option<FileUpdateState> {
+        {
+            let states = self.states.read().await;
+            if let Some(state) = states.get(file_path) {
+                return Some(state.clone());
+            }
+        }
+        let loaded = self.load_persisted_state(file_path).await?;
+        let mut states = self.states.write().await;
+        Some(
+            states
+                .entry(file_path.to_string())
+                .or_insert(loaded)
+                .clone(),
+        )
+    }
+
+    /// Full state view: resident entries overlaid on the durable
+    /// projection when eviction made the resident table incomplete.
+    pub(crate) async fn merged_states(&self) -> HashMap<String, FileUpdateState> {
+        let resident = self.states.read().await.clone();
+        if !*self.projection_backed.read().await {
+            return resident;
+        }
+        let Some(store) = self.database.read().await.clone() else {
+            return resident;
+        };
+        let Some(operation_id) = self.current_operation_id.read().await.clone() else {
+            return resident;
+        };
+        let (mut merged, _) = Self::load_projection(&store, self.project_id, &operation_id).await;
+        for (path, state) in resident {
+            merged.insert(path, state);
+        }
+        merged
     }
 
     fn projection_row(
@@ -385,5 +500,68 @@ mod tests {
             .expect("projection load");
         assert_eq!(after.len(), 1);
         tracker.end_deferred_persistence().await;
+    }
+
+    #[tokio::test]
+    async fn flushed_entries_evict_and_reload_on_demand() {
+        let database = in_memory_metadata_store().expect("in-memory store");
+        let checkpoint_manager = CheckpointManager::new_for_project(1, database.clone());
+        checkpoint_manager
+            .create_checkpoint(CreateCheckpointParams {
+                operation_id: "evict-operation",
+                operation_type: OperationKind::FullIndex,
+                root_dir: "/tmp/project",
+                total_files: 1,
+                batch_size: 1,
+                file_list_hash: "files",
+            })
+            .await
+            .expect("checkpoint should be created");
+
+        let tracker = UpdateStateTracker::new(1);
+        tracker
+            .set_database(database.clone())
+            .expect("database binding");
+        tracker
+            .start_full_index_for_operation(
+                "evict-operation".to_string(),
+                1,
+                1,
+                "/tmp/project".to_string(),
+            )
+            .await;
+        tracker.begin_deferred_persistence().await;
+        tracker
+            .create_full_index_batch(
+                &[PathBuf::from("src/lib.rs")],
+                0,
+                1,
+                1,
+                "/tmp/project".to_string(),
+            )
+            .await;
+        tracker
+            .mark_success(Path::new("src/lib.rs"), ModuleType::Relation)
+            .await
+            .expect("state should update");
+        tracker.flush_deferred_persistence().await;
+
+        assert!(
+            tracker.states.read().await.is_empty(),
+            "persisted clean entries must leave the resident table"
+        );
+        let reloaded = tracker
+            .get_state(Path::new("src/lib.rs"))
+            .await
+            .expect("evicted state reloads from the projection");
+        assert!(matches!(
+            reloaded.get_module_state(ModuleType::Relation).state,
+            ModuleUpdateState::Success
+        ));
+        assert_eq!(
+            tracker.get_stats().await.total_files,
+            1,
+            "merged enumeration must still count the evicted file"
+        );
     }
 }

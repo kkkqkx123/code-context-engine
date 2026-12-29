@@ -123,7 +123,7 @@ impl StorageCoordinator {
     pub async fn hot_update_bm25_files(
         &self,
         parsed_files: &[&cce_types::ParsedFile],
-        chunks: &[ChunkedResult],
+        chunks: &[&ChunkedResult],
     ) -> Result<(), OrchestratorError> {
         if parsed_files.is_empty() {
             return Ok(());
@@ -140,7 +140,7 @@ impl StorageCoordinator {
             .collect();
         self.store_parsed_files(&owned).await?;
 
-        self.store_bm25(chunks).await
+        self.store_bm25_refs(chunks, 100).await
     }
 
     /// Batch BM25 rewrite for files whose parsed entities are already stored

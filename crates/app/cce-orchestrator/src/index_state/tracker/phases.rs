@@ -20,6 +20,7 @@ impl UpdateStateTracker {
         checkpoint: Checkpoint,
     ) -> Result<(), StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         if let Some(state) = states.get_mut(&path_str) {
@@ -39,6 +40,9 @@ impl UpdateStateTracker {
         file_paths: &[PathBuf],
         phase: IndexPhase,
     ) -> Result<(), StateTrackerError> {
+        for file_path in file_paths {
+            self.ensure_resident(&file_path.to_string_lossy()).await;
+        }
         let mut states = self.states.write().await;
 
         for file_path in file_paths {
@@ -70,11 +74,10 @@ impl UpdateStateTracker {
     /// Removes states that are complete (all modules Success) and older than max_age.
     /// Returns the number of states removed.
     pub async fn cleanup_completed(&self, max_age: Duration) -> usize {
-        let mut states = self.states.write().await;
-
         let now = Utc::now();
+        let merged = self.merged_states().await;
 
-        let to_remove: Vec<String> = states
+        let to_remove: Vec<String> = merged
             .iter()
             .filter(|(_, state)| {
                 state.all_success()
@@ -89,10 +92,12 @@ impl UpdateStateTracker {
         let count = to_remove.len();
 
         let removed_paths = to_remove.clone();
-        for path in &to_remove {
-            states.remove(path);
+        {
+            let mut states = self.states.write().await;
+            for path in &to_remove {
+                states.remove(path);
+            }
         }
-        drop(states);
         for path in removed_paths {
             self.delete_persisted_state(&path).await;
         }
@@ -102,7 +107,7 @@ impl UpdateStateTracker {
 
     /// Get update state statistics
     pub async fn get_stats(&self) -> UpdateStateStats {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
         let total_files = states.len();
         let fully_updated = states.values().filter(|s| s.all_success()).count();
 
@@ -119,7 +124,7 @@ impl UpdateStateTracker {
         let resumable = self.get_resumable_files().await;
 
         // Build operation breakdown
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
         let mut operation_breakdown: HashMap<String, usize> = HashMap::new();
         let mut phase_distribution: HashMap<IndexPhase, usize> = HashMap::new();
 

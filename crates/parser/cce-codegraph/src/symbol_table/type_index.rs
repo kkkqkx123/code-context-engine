@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use cce_types::Span;
 use cce_types::entity::{EntityId, EntityKind};
@@ -55,11 +56,15 @@ mod keyed_pairs {
 pub const MAX_HIERARCHY_DEPTH: usize = 32;
 
 /// Stable key identifying a type definition.
+///
+/// `file_path` is reference-counted text so every key owned by one
+/// `TypeMemberIndex` can share the index pool's single allocation for
+/// that path; equality and ordering stay content-based.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TypeKey {
     pub qualified: String,
     pub simple: String,
-    pub file_path: String,
+    pub file_path: Arc<str>,
 }
 
 impl TypeKey {
@@ -67,8 +72,12 @@ impl TypeKey {
         Self {
             qualified,
             simple,
-            file_path,
+            file_path: Arc::from(file_path.as_str()),
         }
+    }
+
+    pub fn file_path(&self) -> &str {
+        &self.file_path
     }
 }
 
@@ -162,8 +171,42 @@ impl MemberEntry {
 }
 
 /// Index maintaining type -> members relationships.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+///
+/// Serialization writes the file pool in lexicographic path order so
+/// the persisted bytes do not depend on insertion order; loading marks
+/// the index for re-pooling on the next mutation.
+#[derive(Debug, Clone, Default)]
 pub struct TypeMemberIndex {
+    types: HashMap<TypeKey, TypeEntry>,
+    member_to_type: HashMap<EntityId, TypeKey>,
+    qualified_index: HashMap<String, Vec<TypeKey>>,
+    simple_index: HashMap<String, Vec<TypeKey>>,
+    /// Distinct file paths interned for key storage, in first-use order.
+    file_pool: Vec<Arc<str>>,
+    /// Path -> pool position lookup rebuilt alongside `file_pool`.
+    file_pool_ids: HashMap<Arc<str>, u32>,
+    /// Set when deserialized state carries unpooled key allocations;
+    /// the next mutating operation re-interns every stored key.
+    needs_repool: bool,
+}
+
+#[derive(Serialize)]
+struct TypeMemberIndexSer<'a> {
+    #[serde(with = "keyed_pairs")]
+    types: &'a HashMap<TypeKey, TypeEntry>,
+    #[serde(with = "keyed_pairs")]
+    member_to_type: &'a HashMap<EntityId, TypeKey>,
+    #[serde(with = "keyed_pairs")]
+    qualified_index: &'a HashMap<String, Vec<TypeKey>>,
+    #[serde(with = "keyed_pairs")]
+    simple_index: &'a HashMap<String, Vec<TypeKey>>,
+    file_pool: Vec<Arc<str>>,
+    file_pool_ids: std::collections::BTreeMap<Arc<str>, u32>,
+    needs_repool: bool,
+}
+
+#[derive(Deserialize)]
+struct TypeMemberIndexDe {
     #[serde(with = "keyed_pairs")]
     types: HashMap<TypeKey, TypeEntry>,
     #[serde(with = "keyed_pairs")]
@@ -172,11 +215,174 @@ pub struct TypeMemberIndex {
     qualified_index: HashMap<String, Vec<TypeKey>>,
     #[serde(with = "keyed_pairs")]
     simple_index: HashMap<String, Vec<TypeKey>>,
+    #[serde(default)]
+    file_pool: Vec<Arc<str>>,
+    #[serde(default)]
+    file_pool_ids: HashMap<Arc<str>, u32>,
+}
+
+impl Serialize for TypeMemberIndex {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut pool_paths: Vec<Arc<str>> = self
+            .types
+            .keys()
+            .map(|key| Arc::clone(&key.file_path))
+            .collect();
+        pool_paths.sort();
+        pool_paths.dedup();
+        let file_pool_ids: std::collections::BTreeMap<Arc<str>, u32> = pool_paths
+            .iter()
+            .enumerate()
+            .map(|(idx, path)| (Arc::clone(path), idx as u32))
+            .collect();
+        TypeMemberIndexSer {
+            types: &self.types,
+            member_to_type: &self.member_to_type,
+            qualified_index: &self.qualified_index,
+            simple_index: &self.simple_index,
+            file_pool: pool_paths,
+            file_pool_ids,
+            needs_repool: self.needs_repool,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TypeMemberIndex {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let shadow = TypeMemberIndexDe::deserialize(deserializer)?;
+        Ok(Self {
+            types: shadow.types,
+            member_to_type: shadow.member_to_type,
+            qualified_index: shadow.qualified_index,
+            simple_index: shadow.simple_index,
+            file_pool: shadow.file_pool,
+            file_pool_ids: shadow.file_pool_ids,
+            needs_repool: true,
+        })
+    }
 }
 
 impl TypeMemberIndex {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Intern a file path, returning the pool's shared allocation.
+    fn intern_file(&mut self, path: &str) -> Arc<str> {
+        if let Some(&idx) = self.file_pool_ids.get(path)
+            && let Some(pooled) = self.file_pool.get(idx as usize)
+        {
+            return Arc::clone(pooled);
+        }
+        // Repair pass for deserialized pools whose lookup map is empty.
+        if let Some((idx, pooled)) = self
+            .file_pool
+            .iter()
+            .enumerate()
+            .find(|(_, pooled)| pooled.as_ref() == path)
+        {
+            let pooled = Arc::clone(pooled);
+            self.file_pool_ids.insert(pooled.clone(), idx as u32);
+            return pooled;
+        }
+        let pooled: Arc<str> = Arc::from(path);
+        self.file_pool_ids
+            .insert(pooled.clone(), self.file_pool.len() as u32);
+        self.file_pool.push(pooled.clone());
+        pooled
+    }
+
+    /// Clone of `key` whose file path is the pool's shared allocation.
+    fn pooled_key(&mut self, key: &TypeKey) -> TypeKey {
+        let file_path = self.intern_file(&key.file_path);
+        TypeKey {
+            qualified: key.qualified.clone(),
+            simple: key.simple.clone(),
+            file_path,
+        }
+    }
+
+    /// Re-intern every stored key after deserialization, rebuilding the
+    /// pool in lexicographic path order so the resident layout is
+    /// deterministic.
+    fn ensure_repooled(&mut self) {
+        if !self.needs_repool {
+            return;
+        }
+        self.needs_repool = false;
+        let mut paths: Vec<Arc<str>> = Vec::new();
+        let mut seen: HashSet<Arc<str>> = HashSet::new();
+        let mut collect = |key: &TypeKey| {
+            if seen.insert(Arc::clone(&key.file_path)) {
+                paths.push(Arc::clone(&key.file_path));
+            }
+        };
+        for key in self.types.keys() {
+            collect(key);
+        }
+        for key in self.member_to_type.values() {
+            collect(key);
+        }
+        for keys in self.qualified_index.values() {
+            for key in keys {
+                collect(key);
+            }
+        }
+        for keys in self.simple_index.values() {
+            for key in keys {
+                collect(key);
+            }
+        }
+        drop(collect);
+        paths.sort();
+        paths.dedup();
+        self.file_pool_ids = paths
+            .iter()
+            .enumerate()
+            .map(|(idx, path)| (Arc::clone(path), idx as u32))
+            .collect();
+        self.file_pool = paths;
+        let pool_key = |key: &TypeKey, pool: &HashMap<Arc<str>, u32>, file_pool: &[Arc<str>]| {
+            let idx = pool[&key.file_path] as usize;
+            TypeKey {
+                qualified: key.qualified.clone(),
+                simple: key.simple.clone(),
+                file_path: Arc::clone(&file_pool[idx]),
+            }
+        };
+        let old_types = std::mem::take(&mut self.types);
+        self.types = old_types
+            .into_iter()
+            .map(|(key, mut entry)| {
+                let pooled = pool_key(&key, &self.file_pool_ids, &self.file_pool);
+                entry.key = pooled.clone();
+                (pooled, entry)
+            })
+            .collect();
+        let pool_ids = std::mem::take(&mut self.file_pool_ids);
+        let pool = std::mem::take(&mut self.file_pool);
+        for keys in self.qualified_index.values_mut() {
+            for key in keys.iter_mut() {
+                *key = pool_key(key, &pool_ids, &pool);
+            }
+        }
+        for keys in self.simple_index.values_mut() {
+            for key in keys.iter_mut() {
+                *key = pool_key(key, &pool_ids, &pool);
+            }
+        }
+        for key in self.member_to_type.values_mut() {
+            *key = pool_key(key, &pool_ids, &pool);
+        }
+        self.file_pool_ids = pool_ids;
+        self.file_pool = pool;
     }
 
     pub fn len_types(&self) -> usize {
@@ -199,6 +405,8 @@ impl TypeMemberIndex {
     }
 
     pub fn insert_type(&mut self, key: TypeKey, mut entry: TypeEntry) {
+        self.ensure_repooled();
+        let key = self.pooled_key(&key);
         entry.key = key.clone();
         if self.types.contains_key(&key) {
             return;
@@ -215,6 +423,8 @@ impl TypeMemberIndex {
     }
 
     pub fn upsert_type_placeholder(&mut self, key: TypeKey, language: Language) -> &mut TypeEntry {
+        self.ensure_repooled();
+        let key = self.pooled_key(&key);
         if !self.types.contains_key(&key) {
             let placeholder = TypeEntry::placeholder(key.clone(), language);
             self.qualified_index
@@ -389,6 +599,9 @@ impl TypeMemberIndex {
         type_key: &TypeKey,
         member: MemberEntry,
     ) -> Option<DuplicateEvent> {
+        self.ensure_repooled();
+        let pooled = self.pooled_key(type_key);
+        let type_key = &pooled;
         let is_ctor = member.kind == EntityKind::Constructor;
         let is_field = matches!(member.kind, EntityKind::Field | EntityKind::Property);
         if let Some(entry) = self.types.get_mut(type_key) {
@@ -457,7 +670,7 @@ impl TypeMemberIndex {
     pub fn file_contribution_keys(&self, file_path: &str) -> HashSet<TypeKey> {
         self.types
             .keys()
-            .filter(|k| k.file_path == file_path)
+            .filter(|k| &*k.file_path == file_path)
             .cloned()
             .collect()
     }
@@ -466,7 +679,7 @@ impl TypeMemberIndex {
         let keys: Vec<TypeKey> = self
             .types
             .keys()
-            .filter(|k| k.file_path == file_path)
+            .filter(|k| &*k.file_path == file_path)
             .cloned()
             .collect();
         for k in keys {
@@ -498,7 +711,7 @@ impl TypeMemberIndex {
             .member_to_type
             .iter()
             .filter_map(|(mid, tk)| {
-                if tk.file_path == file_path {
+                if &*tk.file_path == file_path {
                     Some(*mid)
                 } else {
                     None
@@ -541,6 +754,7 @@ impl TypeMemberIndex {
     }
 
     pub fn merge_from(&mut self, other: &TypeMemberIndex) -> Vec<DuplicateEvent> {
+        self.ensure_repooled();
         let mut dups = Vec::new();
         for (key, entry) in &other.types {
             if let Some(existing) = self.types.get_mut(key) {
@@ -633,6 +847,7 @@ impl TypeMemberIndex {
     /// belong to a real type (`a::Foo`), this method moves those members
     /// into the real type and removes the placeholder.
     pub fn complete_placeholders_from(&mut self, source: &TypeMemberIndex) {
+        self.ensure_repooled();
         // Collect placeholder keys from source that have a matching real type in self
         let mut to_merge: Vec<(TypeKey, TypeKey)> = Vec::new(); // (placeholder_key, real_key)
         for (src_key, src_entry) in &source.types {

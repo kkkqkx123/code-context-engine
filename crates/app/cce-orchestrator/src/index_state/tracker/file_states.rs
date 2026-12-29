@@ -17,18 +17,17 @@ impl UpdateStateTracker {
         op_id.clone()
     }
 
-    /// Get the current state for a file
+    /// Get the current state for a file (resident, else reloaded from
+    /// the durable projection)
     pub async fn get_state(&self, file_path: &Path) -> Option<FileUpdateState> {
-        let states = self.states.read().await;
-        states
-            .get(&file_path.to_string_lossy().to_string())
-            .cloned()
+        self.ensure_resident(&file_path.to_string_lossy()).await
     }
 
     /// Check if a state exists for the given file
     pub async fn has_state(&self, file_path: &Path) -> bool {
-        let states = self.states.read().await;
-        states.contains_key(&file_path.to_string_lossy().to_string())
+        self.ensure_resident(&file_path.to_string_lossy())
+            .await
+            .is_some()
     }
 
     /// Update the state for a specific module
@@ -44,6 +43,7 @@ impl UpdateStateTracker {
         new_state: ModuleUpdateState,
     ) -> Result<(), StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         if let Some(state) = states.get_mut(&path_str) {
@@ -64,6 +64,7 @@ impl UpdateStateTracker {
         module: ModuleType,
     ) -> Result<(), StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         if let Some(state) = states.get_mut(&path_str) {
@@ -89,6 +90,7 @@ impl UpdateStateTracker {
         failure: TrackerFailure,
     ) -> Result<(), StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         if let Some(state) = states.get_mut(&path_str) {
@@ -143,9 +145,9 @@ impl UpdateStateTracker {
         expected_version: u64,
     ) -> Result<bool, StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
-        let states = self.states.read().await;
+        let loaded = self.ensure_resident(&path_str).await;
 
-        if let Some(state) = states.get(&path_str) {
+        if let Some(state) = loaded.as_ref() {
             if state.version == expected_version {
                 Ok(true)
             } else if state.version > expected_version {
@@ -178,7 +180,7 @@ impl UpdateStateTracker {
     pub async fn get_pending_retries(
         &self,
     ) -> Vec<(String, ModuleType, chrono::DateTime<chrono::Utc>)> {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
         let now = Utc::now();
 
         let mut retries = Vec::new();
@@ -198,7 +200,7 @@ impl UpdateStateTracker {
 
     /// Get all files that are currently being updated
     pub async fn get_updating_files(&self) -> Vec<FileUpdateState> {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
 
         states
             .values()
@@ -212,7 +214,7 @@ impl UpdateStateTracker {
     /// A dead letter on any module makes the file non-resumable; every module
     /// state must be inspected because hash-map iteration order is random.
     pub async fn get_resumable_files(&self) -> Vec<FileUpdateState> {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
 
         states
             .values()
@@ -230,7 +232,7 @@ impl UpdateStateTracker {
 
     /// Get files in a specific phase (for full index)
     pub async fn get_files_in_phase(&self, phase: IndexPhase) -> Vec<FileUpdateState> {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
 
         states
             .values()
@@ -247,24 +249,22 @@ impl UpdateStateTracker {
     /// Remove a specific file state
     pub async fn remove_state(&self, file_path: &Path) -> bool {
         let path_str = file_path.to_string_lossy().to_string();
-        let mut states = self.states.write().await;
-        let removed = states.remove(&path_str).is_some();
-        drop(states);
-        if removed {
+        let existed = self.ensure_resident(&path_str).await.is_some();
+        self.states.write().await.remove(&path_str);
+        if existed {
             self.delete_persisted_state(&path_str).await;
         }
-        removed
+        existed
     }
 
     /// Get count of tracked files
     pub async fn file_count(&self) -> usize {
-        let states = self.states.read().await;
-        states.len()
+        self.merged_states().await.len()
     }
 
     /// Check if all tracked files are complete (all modules Success)
     pub async fn all_complete(&self) -> bool {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
         if states.is_empty() {
             return true;
         }

@@ -97,7 +97,7 @@ pub fn derive_go_implements(global: &TypeMemberIndex) -> Vec<GoImplementsEdge> {
                 if !entry.is_placeholder {
                     struct_repr.entry(key).or_insert((
                         entry.entity_id,
-                        entry.key.file_path.clone(),
+                        entry.key.file_path.to_string(),
                         simple,
                     ));
                 }
@@ -120,7 +120,7 @@ pub fn derive_go_implements(global: &TypeMemberIndex) -> Vec<GoImplementsEdge> {
                     simple.clone(),
                     methods,
                     entry.entity_id,
-                    entry.key.file_path.clone(),
+                    entry.key.file_path.to_string(),
                     simple,
                 ));
             }

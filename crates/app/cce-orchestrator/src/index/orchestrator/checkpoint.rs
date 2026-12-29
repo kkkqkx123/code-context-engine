@@ -472,8 +472,9 @@ impl IndexOrchestrator {
                                 "export spool missing for recovered export accumulation",
                             ));
                         };
+                        let chunk_refs: Vec<_> = complete.chunks.iter().collect();
                         spool
-                            .append(&path_str, complete.chunks, summary)
+                            .append(&path_str, &chunk_refs, summary)
                             .map_err(|error| {
                             OrchestratorError::index(
                                 "export_spool",

@@ -206,17 +206,19 @@ impl FileProcessor {
         path: &str,
         source: &str,
         output_mode: OutputMode,
-    ) -> Result<Vec<ChunkedResult>, OrchestratorError> {
+    ) -> Result<std::sync::Arc<[ChunkedResult]>, OrchestratorError> {
         let cache_key = self.chunk_cache_key(path, source, output_mode_label(output_mode));
 
         // Probe under a read lock so concurrent files sharing the cache do
         // not serialize on an exclusive lock for what is usually a hit check.
         // `peek` leaves recency untouched; the backfill below records the
-        // entry as most-recent.
+        // entry as most-recent. Hits return the shared chunk set; only a
+        // consumer that must rewrite chunk text (dead-letter truncate
+        // retry) clones it first.
         {
             let cache = self.chunk_cache.read().await;
             if let Some(cached) = cache.peek(&cache_key) {
-                return Ok(cached.0.clone());
+                return Ok(std::sync::Arc::clone(&cached.0));
             }
         }
 
@@ -234,9 +236,10 @@ impl FileProcessor {
                 "Document pipeline degraded to plain text; content is incomplete"
             );
         }
+        let shared: std::sync::Arc<[ChunkedResult]> = std::sync::Arc::from(chunks);
         let mut cache = self.chunk_cache.write().await;
-        cache.put(cache_key, (chunks.clone(), 0));
-        Ok(chunks)
+        cache.put(cache_key, (std::sync::Arc::clone(&shared), 0));
+        Ok(shared)
     }
 
     /// Chunk an already-parsed code file for hot updates

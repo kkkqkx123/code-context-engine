@@ -3,6 +3,7 @@ use cce_types::StorageError;
 use cce_storage_common::metadb::{
     ChunkContent, ChunkRecord, EntityDetailMapping, EntityFileWrite, EntityRecord, EntityWithFile,
     FileEnsureEntry, FileEpochEntry, FileHashEntry, FileLightRow, FileRecord, FileSelector,
+    chunk_group_key,
 };
 
 use crate::error::classify_pg;
@@ -225,50 +226,7 @@ impl PostgresClient {
             let tx = client.transaction().await.map_err(classify_pg)?;
             let mut count = 0usize;
             for chunk in &chunks {
-                let project_id: Option<i64> = chunk.project_id;
-                tx.execute(
-                    "INSERT INTO chunks (chunk_id, file_path, content, start_line, end_line, \
-                     entity_ids, entity_names, entity_kinds, group_title, chunk_type, test_status, test_source, created_at, \
-                     updated_at, project_id, epoch, batch_id, path, bm25_keywords, segment_id, \
-                     truncated) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
-                     $16, $17, $18, $19, $20, $21) \
-                     ON CONFLICT (project_id, epoch, file_path, chunk_id) DO UPDATE SET \
-                        file_path = EXCLUDED.file_path, content = EXCLUDED.content, \
-                        start_line = EXCLUDED.start_line, end_line = EXCLUDED.end_line, \
-                        entity_ids = EXCLUDED.entity_ids, entity_names = EXCLUDED.entity_names, \
-                        entity_kinds = EXCLUDED.entity_kinds, group_title = EXCLUDED.group_title, \
-                        chunk_type = EXCLUDED.chunk_type, test_status = EXCLUDED.test_status, \
-                        test_source = EXCLUDED.test_source, updated_at = EXCLUDED.updated_at, \
-                        batch_id = EXCLUDED.batch_id, path = EXCLUDED.path, \
-                        bm25_keywords = EXCLUDED.bm25_keywords, \
-                        segment_id = EXCLUDED.segment_id, truncated = EXCLUDED.truncated",
-                    &[
-                        &chunk.chunk_id,
-                        &chunk.file_path,
-                        &chunk.content,
-                        &chunk.start_line,
-                        &chunk.end_line,
-                        &chunk.entity_ids,
-                        &chunk.entity_names,
-                        &chunk.entity_kinds,
-                        &chunk.group_title,
-                        &chunk.chunk_type,
-                        &(chunk.test_status as i64),
-                        &(chunk.test_source as i64),
-                        &chunk.created_at,
-                        &chunk.updated_at,
-                        &project_id,
-                        &chunk.epoch,
-                        &chunk.batch_id,
-                        &chunk.path,
-                        &chunk.bm25_keywords,
-                        &chunk.segment_id,
-                        &(chunk.truncated as i64),
-                    ],
-                )
-                .await
-                .map_err(classify_pg)?;
+                insert_chunk_in(&tx, chunk).await?;
                 count += 1;
             }
             tx.commit().await.map_err(classify_pg)?;
@@ -294,8 +252,8 @@ impl PostgresClient {
                 client
                     .query(
                         &format!(
-                            "SELECT {CHUNK_COLUMNS} FROM chunks \
-                             WHERE project_id = $1 AND chunk_id = ANY($2)"
+                            "SELECT {CHUNK_COLUMNS} {CHUNK_GROUP_JOIN} \
+                             WHERE c.project_id = $1 AND c.chunk_id = ANY($2)"
                         ),
                         &[&project_id, &chunk_ids],
                     )
@@ -305,8 +263,8 @@ impl PostgresClient {
                 client
                     .query(
                         &format!(
-                            "SELECT {CHUNK_COLUMNS} FROM chunks \
-                             WHERE project_id = $1 AND chunk_id = ANY($2) AND epoch = ANY($3)"
+                            "SELECT {CHUNK_COLUMNS} {CHUNK_GROUP_JOIN} \
+                             WHERE c.project_id = $1 AND c.chunk_id = ANY($2) AND c.epoch = ANY($3)"
                         ),
                         &[&project_id, &chunk_ids, &epochs],
                     )
@@ -324,14 +282,22 @@ impl PostgresClient {
         epoch: i64,
     ) -> Result<usize, StorageError> {
         self.run(async move {
-            let client = self.pooled().await?;
-            let removed = client
+            let mut client = self.pooled().await?;
+            let tx = client.transaction().await.map_err(classify_pg)?;
+            let removed = tx
                 .execute(
                     "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2",
                     &[&project_id, &epoch],
                 )
                 .await
                 .map_err(classify_pg)?;
+            tx.execute(
+                "DELETE FROM chunk_groups WHERE project_id = $1 AND epoch = $2",
+                &[&project_id, &epoch],
+            )
+            .await
+            .map_err(classify_pg)?;
+            tx.commit().await.map_err(classify_pg)?;
             Ok(removed as usize)
         })
         .await
@@ -342,11 +308,19 @@ impl PostgresClient {
         project_id: i64,
     ) -> Result<usize, StorageError> {
         self.run(async move {
-            let client = self.pooled().await?;
-            let removed = client
+            let mut client = self.pooled().await?;
+            let tx = client.transaction().await.map_err(classify_pg)?;
+            let removed = tx
                 .execute("DELETE FROM chunks WHERE project_id = $1", &[&project_id])
                 .await
                 .map_err(classify_pg)?;
+            tx.execute(
+                "DELETE FROM chunk_groups WHERE project_id = $1",
+                &[&project_id],
+            )
+            .await
+            .map_err(classify_pg)?;
+            tx.commit().await.map_err(classify_pg)?;
             Ok(removed as usize)
         })
         .await
@@ -567,20 +541,16 @@ impl PostgresClient {
     ) -> Result<Vec<(ChunkRecord, u8)>, StorageError> {
         self.run(async move {
             let client = self.pooled().await?;
-            let columns = CHUNK_COLUMNS
-                .split(',')
-                .map(|column| format!("c.{}", column.trim()))
-                .collect::<Vec<_>>()
-                .join(", ");
             let rows = client
                 .query(
                     &format!(
-                        "SELECT {columns}, COALESCE(f.category, 4) AS file_category \
-                         FROM chunks c LEFT JOIN files f \
+                        "SELECT {CHUNK_COLUMNS}, COALESCE(f.category, 4) AS file_category \
+                         {CHUNK_GROUP_JOIN} \
+                         LEFT JOIN files f \
                            ON f.project_id = c.project_id AND f.epoch = c.epoch \
-                           AND f.path = c.file_path \
+                           AND f.path = g.file_path \
                          WHERE c.project_id = $1 AND c.epoch = $2 AND c.path = 'emb' \
-                         ORDER BY c.file_path, c.start_line LIMIT $3 OFFSET $4"
+                         ORDER BY g.file_path, c.start_line LIMIT $3 OFFSET $4"
                     ),
                     &[&project_id, &epoch, &limit, &offset],
                 )
@@ -1539,8 +1509,8 @@ impl PostgresClient {
             let rows = client
                 .query(
                     &format!(
-                        "SELECT {CHUNK_COLUMNS} FROM chunks \
-                         WHERE project_id = $1 AND file_path = $2 AND epoch = $3 ORDER BY chunk_id"
+                        "SELECT {CHUNK_COLUMNS} {CHUNK_GROUP_JOIN} \
+                         WHERE c.project_id = $1 AND g.file_path = $2 AND c.epoch = $3 ORDER BY c.chunk_id"
                     ),
                     &[&project_id, &file_path, &epoch],
                 )
@@ -1562,8 +1532,10 @@ impl PostgresClient {
             let client = self.pooled().await?;
             let rows = client
                 .query(
-                    "SELECT chunk_id FROM chunks \
-                     WHERE project_id = $1 AND file_path = $2 AND epoch = $3 ORDER BY chunk_id",
+                    "SELECT c.chunk_id FROM chunks c \
+                     JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch \
+                       AND g.segment_key = c.segment_key \
+                     WHERE c.project_id = $1 AND g.file_path = $2 AND c.epoch = $3 ORDER BY c.chunk_id",
                     &[&project_id, &file_path, &epoch],
                 )
                 .await
@@ -1585,8 +1557,10 @@ impl PostgresClient {
             let client = self.pooled().await?;
             let rows = client
                 .query(
-                    "SELECT chunk_id, content, bm25_keywords FROM chunks \
-                     WHERE project_id = $1 AND epoch = $2 ORDER BY file_path, chunk_id",
+                    "SELECT c.chunk_id, c.content, g.bm25_keywords FROM chunks c \
+                     JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch \
+                       AND g.segment_key = c.segment_key \
+                     WHERE c.project_id = $1 AND c.epoch = $2 ORDER BY g.file_path, c.chunk_id",
                     &[&project_id, &epoch],
                 )
                 .await
@@ -1627,8 +1601,11 @@ impl PostgresClient {
             let client = self.pooled().await?;
             let rows = client
                 .query(
-                    "SELECT entity_ids FROM chunks WHERE project_id = $1 AND epoch = $2 \
-                     AND entity_ids <> '' AND entity_ids <> '[]'",
+                    "SELECT g.entity_ids FROM chunks c \
+                     JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch \
+                       AND g.segment_key = c.segment_key \
+                     WHERE c.project_id = $1 AND c.epoch = $2 \
+                     AND g.entity_ids <> '' AND g.entity_ids <> '[]'",
                     &[&project_id, &epoch],
                 )
                 .await
@@ -1656,14 +1633,25 @@ impl PostgresClient {
     ) -> Result<usize, StorageError> {
         let path = path.to_string();
         self.run(async move {
-            let client = self.pooled().await?;
-            let changed = client
+            let mut client = self.pooled().await?;
+            let tx = client.transaction().await.map_err(classify_pg)?;
+            let changed = tx
                 .execute(
-                    "DELETE FROM chunks WHERE project_id = $1 AND file_path = $2",
+                    "DELETE FROM chunks WHERE project_id = $1 AND segment_key IN \
+                     (SELECT segment_key FROM chunk_groups WHERE project_id = $1 AND file_path = $2)",
                     &[&project_id, &path],
                 )
                 .await
                 .map_err(classify_pg)?;
+            tx.execute(
+                "DELETE FROM chunk_groups WHERE project_id = $1 AND file_path = $2 \
+                 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id \
+                     AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)",
+                &[&project_id, &path],
+            )
+            .await
+            .map_err(classify_pg)?;
+            tx.commit().await.map_err(classify_pg)?;
             Ok(changed as usize)
         })
         .await
@@ -1704,7 +1692,7 @@ impl PostgresClient {
             let client = self.pooled().await?;
             let count: i64 = client
                 .query_one(
-                    "SELECT COUNT(*) FROM chunks WHERE project_id = $1 AND file_path = $2",
+                    "SELECT COUNT(*) FROM chunks c JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch AND g.segment_key = c.segment_key WHERE c.project_id = $1 AND g.file_path = $2",
                     &[&project_id, &file_path],
                 )
                 .await
@@ -1860,26 +1848,56 @@ async fn insert_chunk_in(
     chunk: &ChunkRecord,
 ) -> Result<(), StorageError> {
     let project_id: Option<i64> = chunk.project_id;
+    let segment_key = chunk_group_key(chunk);
     tx.execute(
-        "INSERT INTO chunks (chunk_id, file_path, content, start_line, end_line, entity_ids, \
-         entity_names, entity_kinds, group_title, chunk_type, test_status, test_source, \
-         created_at, updated_at, project_id, epoch, batch_id, path, bm25_keywords, segment_id, \
-         truncated) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
-         $18, $19, $20, $21) \
-         ON CONFLICT (project_id, epoch, file_path, chunk_id) DO UPDATE SET \
-            content = EXCLUDED.content, updated_at = EXCLUDED.updated_at",
+        "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2 AND chunk_id = $3 \
+         AND segment_key <> $4",
+        &[&project_id, &chunk.epoch, &chunk.chunk_id, &segment_key],
+    )
+    .await
+    .map_err(classify_pg)?;
+    tx.execute(
+        "INSERT INTO chunk_groups (project_id, epoch, segment_key, file_path, segment_id, \
+         entity_ids, entity_names, entity_kinds, group_title, chunk_type, bm25_keywords) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+         ON CONFLICT (project_id, epoch, segment_key) DO UPDATE SET \
+            bm25_keywords = CASE WHEN $12 THEN EXCLUDED.bm25_keywords \
+              WHEN chunk_groups.bm25_keywords = '' THEN EXCLUDED.bm25_keywords \
+              ELSE chunk_groups.bm25_keywords END",
         &[
-            &chunk.chunk_id,
+            &project_id,
+            &chunk.epoch,
+            &segment_key,
             &chunk.file_path,
-            &chunk.content,
-            &chunk.start_line,
-            &chunk.end_line,
+            &chunk.segment_id,
             &chunk.entity_ids,
             &chunk.entity_names,
             &chunk.entity_kinds,
             &chunk.group_title,
             &chunk.chunk_type,
+            &chunk.bm25_keywords,
+            &(chunk.path == "bm25"),
+        ],
+    )
+    .await
+    .map_err(classify_pg)?;
+    tx.execute(
+        "INSERT INTO chunks (chunk_id, segment_key, content, start_line, end_line, \
+         test_status, test_source, created_at, updated_at, project_id, epoch, batch_id, \
+         path, truncated) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+         ON CONFLICT (project_id, epoch, segment_key, chunk_id) DO UPDATE SET \
+            content = EXCLUDED.content, start_line = EXCLUDED.start_line, \
+            end_line = EXCLUDED.end_line, test_status = EXCLUDED.test_status, \
+            test_source = EXCLUDED.test_source, updated_at = EXCLUDED.updated_at, \
+            batch_id = EXCLUDED.batch_id, path = EXCLUDED.path, \
+            truncated = EXCLUDED.truncated",
+        &[
+            &chunk.chunk_id,
+            &segment_key,
+            &chunk.content,
+            &chunk.start_line,
+            &chunk.end_line,
             &(chunk.test_status as i64),
             &(chunk.test_source as i64),
             &chunk.created_at,
@@ -1888,8 +1906,6 @@ async fn insert_chunk_in(
             &chunk.epoch,
             &chunk.batch_id,
             &chunk.path,
-            &chunk.bm25_keywords,
-            &chunk.segment_id,
             &(chunk.truncated as i64),
         ],
     )

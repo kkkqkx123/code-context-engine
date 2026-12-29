@@ -7,7 +7,6 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 
 use crate::symbol::Visibility;
 
-use super::string_pool::StringPoolBuilder;
 use super::{MemberEntry, TypeEntry, TypeKey, TypeMemberIndex};
 
 /// rkyv-safe type summary. Strings are replaced by `u32` indices into a
@@ -61,97 +60,128 @@ impl TypeMemberIndex {
     /// and `name` strings, then flattens all types and members into `Vec`-based
     /// structures. O(n) in the number of types + members.
     pub fn to_snapshot(&self) -> TypeMemberSnapshot {
-        let mut pool = StringPoolBuilder::new();
+        // Deterministic layout: types in key order and the string pool
+        // in lexicographic order, so equal indexes snapshot identically.
+        let mut sorted_entries: Vec<(&TypeKey, &TypeEntry)> = self.types.iter().collect();
+        sorted_entries.sort_by_key(|(left, _)| *left);
+
+        let mut all_strings: std::collections::BTreeSet<String> = Default::default();
+        for &(key, entry) in &sorted_entries {
+            all_strings.insert(key.qualified.clone());
+            all_strings.insert(key.simple.clone());
+            all_strings.insert(key.file_path.to_string());
+            for supertype in &entry.supertypes {
+                all_strings.insert(supertype.clone());
+            }
+            for member_list in entry.members.values() {
+                for member in member_list {
+                    all_strings.insert(member.name.clone());
+                    all_strings.insert(member.file_path.clone());
+                }
+            }
+            for field in entry.fields.values() {
+                all_strings.insert(field.name.clone());
+                all_strings.insert(field.file_path.clone());
+            }
+            for ctor in &entry.constructors {
+                all_strings.insert(ctor.name.clone());
+                all_strings.insert(ctor.file_path.clone());
+            }
+        }
+        let string_pool: Vec<String> = all_strings.into_iter().collect();
+        let pool_ids: HashMap<&str, u32> = string_pool
+            .iter()
+            .enumerate()
+            .map(|(idx, value)| (value.as_str(), idx as u32))
+            .collect();
+        let intern = |value: &str| -> u32 { pool_ids[value] };
 
         // Track TypeKey -> position in the types Vec for index construction
         let mut key_to_pos: HashMap<TypeKey, u32> = HashMap::new();
         let mut types = Vec::with_capacity(self.types.len());
         let mut members = Vec::new();
 
-        for (key, entry) in &self.types {
+        for (key, entry) in sorted_entries {
             let pos = types.len() as u32;
             key_to_pos.insert(key.clone(), pos);
             types.push(TypeSummary {
                 entity_id: entry.entity_id,
-                qualified_idx: pool.intern(&key.qualified),
-                simple_idx: pool.intern(&key.simple),
+                qualified_idx: intern(&key.qualified),
+                simple_idx: intern(&key.simple),
                 kind: entry.kind,
                 language: entry.language,
                 visibility: entry.visibility.clone(),
                 is_placeholder: entry.is_placeholder,
-                file_path_idx: pool.intern(&key.file_path),
-                supertype_indices: entry.supertypes.iter().map(|s| pool.intern(s)).collect(),
+                file_path_idx: intern(&key.file_path),
+                supertype_indices: entry.supertypes.iter().map(|s| intern(s)).collect(),
                 member_count: entry.members.len() as u32,
                 field_count: entry.fields.len() as u32,
                 constructor_count: entry.constructors.len() as u32,
             });
 
-            for member_list in entry.members.values() {
+            let mut member_lists: Vec<&Vec<MemberEntry>> = entry.members.values().collect();
+            member_lists.sort_by(|left, right| {
+                left.first()
+                    .map(|m| &m.name)
+                    .cmp(&right.first().map(|m| &m.name))
+            });
+            for member_list in member_lists {
                 for m in member_list {
                     members.push(MemberSummary {
                         entity_id: m.entity_id,
-                        name_idx: pool.intern(&m.name),
+                        name_idx: intern(&m.name),
                         kind: m.kind,
                         visibility: m.visibility.clone(),
                         is_static: m.is_static,
                         is_associated: m.is_associated,
-                        file_path_idx: pool.intern(&m.file_path),
+                        file_path_idx: intern(&m.file_path),
                     });
                 }
             }
-            for field in entry.fields.values() {
+            let mut field_values: Vec<&MemberEntry> = entry.fields.values().collect();
+            field_values.sort_by(|left, right| left.name.cmp(&right.name));
+            for field in field_values {
                 members.push(MemberSummary {
                     entity_id: field.entity_id,
-                    name_idx: pool.intern(&field.name),
+                    name_idx: intern(&field.name),
                     kind: field.kind,
                     visibility: field.visibility.clone(),
                     is_static: field.is_static,
                     is_associated: field.is_associated,
-                    file_path_idx: pool.intern(&field.file_path),
+                    file_path_idx: intern(&field.file_path),
                 });
             }
             for ctor in &entry.constructors {
                 members.push(MemberSummary {
                     entity_id: ctor.entity_id,
-                    name_idx: pool.intern(&ctor.name),
+                    name_idx: intern(&ctor.name),
                     kind: ctor.kind,
                     visibility: ctor.visibility.clone(),
                     is_static: ctor.is_static,
                     is_associated: ctor.is_associated,
-                    file_path_idx: pool.intern(&ctor.file_path),
+                    file_path_idx: intern(&ctor.file_path),
                 });
             }
         }
 
-        // Build qualified_index and simple_index before consuming the pool
-        let mut qualified_map: HashMap<String, Vec<u32>> = HashMap::new();
-        let mut simple_map: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut qualified_map: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        let mut simple_map: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
         for key in self.types.keys() {
             let pos = key_to_pos[key];
             qualified_map
-                .entry(key.qualified.clone())
+                .entry(intern(&key.qualified))
                 .or_default()
                 .push(pos);
-            simple_map.entry(key.simple.clone()).or_default().push(pos);
+            simple_map.entry(intern(&key.simple)).or_default().push(pos);
         }
-
-        let string_pool = pool.into_pool();
-
-        let qualified_index: Vec<(u32, Vec<u32>)> = qualified_map
-            .into_iter()
-            .map(|(name, positions)| {
-                let name_idx = string_pool.iter().position(|s| s == &name).unwrap_or(0) as u32;
-                (name_idx, positions)
-            })
-            .collect();
-
-        let simple_index: Vec<(u32, Vec<u32>)> = simple_map
-            .into_iter()
-            .map(|(name, positions)| {
-                let name_idx = string_pool.iter().position(|s| s == &name).unwrap_or(0) as u32;
-                (name_idx, positions)
-            })
-            .collect();
+        for positions in qualified_map.values_mut() {
+            positions.sort_unstable();
+        }
+        for positions in simple_map.values_mut() {
+            positions.sort_unstable();
+        }
+        let qualified_index: Vec<(u32, Vec<u32>)> = qualified_map.into_iter().collect();
+        let simple_index: Vec<(u32, Vec<u32>)> = simple_map.into_iter().collect();
 
         TypeMemberSnapshot {
             string_pool,
@@ -311,6 +341,9 @@ impl TypeMemberIndex {
             member_to_type,
             qualified_index,
             simple_index,
+            file_pool: Vec::new(),
+            file_pool_ids: HashMap::new(),
+            needs_repool: true,
         }
     }
 }

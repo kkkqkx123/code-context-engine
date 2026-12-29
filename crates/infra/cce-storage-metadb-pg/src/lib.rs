@@ -188,6 +188,11 @@ impl PostgresClient {
                     .await
                     .map_err(error::classify_pg)?;
             }
+            if applied < 8 {
+                tx.batch_execute(schema::V8_DDL)
+                    .await
+                    .map_err(error::classify_pg)?;
+            }
             tx.execute(
                 "INSERT INTO schema_migrations (version) VALUES ($1)",
                 &[&schema::POSTGRES_SCHEMA_VERSION],
@@ -1263,6 +1268,24 @@ impl MetadataStorage for PostgresClient {
         operation_id: &str,
     ) -> Result<Vec<IndexStateProjection>, StorageError> {
         self.projection_load(project_id, operation_id).await
+    }
+
+    async fn projection_get(
+        &self,
+        project_id: i64,
+        operation_id: &str,
+        file_path: &str,
+    ) -> Result<Option<IndexStateProjection>, StorageError> {
+        self.projection_get(project_id, operation_id, file_path)
+            .await
+    }
+
+    async fn projection_stats(
+        &self,
+        project_id: i64,
+        operation_id: &str,
+    ) -> Result<(i64, i64), StorageError> {
+        self.projection_stats(project_id, operation_id).await
     }
 
     async fn projection_upsert_batch(

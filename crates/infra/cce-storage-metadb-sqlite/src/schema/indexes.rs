@@ -95,15 +95,19 @@ pub fn create_all(conn: &Connection) -> Result<(), StorageError> {
     )
     .map_err(|e| StorageError::Table(format!("Failed to create index: {}", e)))?;
 
+    conn.execute("DROP INDEX IF EXISTS idx_chunks_project_file", [])
+        .map_err(|e| StorageError::Table(format!("Failed to drop old index: {}", e)))?;
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_chunks_project_file ON chunks(project_id, file_path)",
+        "CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_file ON chunk_groups(project_id, file_path)",
         [],
     )
     .map_err(|e| StorageError::Table(format!("Failed to create index: {}", e)))?;
 
+    conn.execute("DROP INDEX IF EXISTS idx_chunks_project_file_epoch", [])
+        .map_err(|e| StorageError::Table(format!("Failed to drop old index: {}", e)))?;
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_chunks_project_file_epoch
-         ON chunks(project_id, file_path, epoch)",
+        "CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_file_epoch
+         ON chunk_groups(project_id, file_path, epoch)",
         [],
     )
     .map_err(|e| StorageError::Table(format!("Failed to create index: {}", e)))?;
@@ -121,17 +125,16 @@ pub fn create_all(conn: &Connection) -> Result<(), StorageError> {
     )
     .map_err(|e| StorageError::Table(format!("Failed to create index: {}", e)))?;
 
+    conn.execute("DROP INDEX IF EXISTS idx_chunks_project_type", [])
+        .map_err(|e| StorageError::Table(format!("Failed to drop old index: {}", e)))?;
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_chunks_project_type ON chunks(project_id, chunk_type)",
+        "CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_type ON chunk_groups(project_id, chunk_type)",
         [],
     )
     .map_err(|e| StorageError::Table(format!("Failed to create index: {}", e)))?;
 
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_chunks_project_file_lines ON chunks(project_id, file_path, start_line, end_line)",
-        [],
-    )
-    .map_err(|e| StorageError::Table(format!("Failed to create index: {}", e)))?;
+    conn.execute("DROP INDEX IF EXISTS idx_chunks_project_file_lines", [])
+        .map_err(|e| StorageError::Table(format!("Failed to drop old index: {}", e)))?;
 
     conn.execute("DROP INDEX IF EXISTS idx_entities_symbol_key", [])
         .map_err(|e| StorageError::Table(format!("Failed to migrate symbol index: {}", e)))?;

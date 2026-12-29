@@ -14,7 +14,7 @@ impl UpdateStateTracker {
     /// Files whose dead-letter modules are all acknowledged are excluded:
     /// they were consciously written off by an operator.
     pub async fn get_dead_letters(&self) -> Vec<FileUpdateState> {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
 
         states
             .values()
@@ -36,6 +36,7 @@ impl UpdateStateTracker {
         module: Option<ModuleType>,
     ) -> Result<usize, StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         let Some(state) = states.get_mut(&path_str) else {
@@ -65,6 +66,7 @@ impl UpdateStateTracker {
         module: ModuleType,
     ) -> Result<(), StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         let Some(state) = states.get_mut(&path_str) else {
@@ -87,7 +89,7 @@ impl UpdateStateTracker {
     /// Get files whose Embedding module is eligible for a lossy truncate-retry
     /// (dead letter, never truncated before).
     pub async fn get_truncate_retry_candidates(&self) -> Vec<FileUpdateState> {
-        let states = self.states.read().await;
+        let states = self.merged_states().await;
 
         states
             .values()
@@ -109,6 +111,7 @@ impl UpdateStateTracker {
         module: ModuleType,
     ) -> Result<(), StateTrackerError> {
         let path_str = file_path.to_string_lossy().to_string();
+        self.ensure_resident(&path_str).await;
         let mut states = self.states.write().await;
 
         if let Some(state) = states.get_mut(&path_str) {

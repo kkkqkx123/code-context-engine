@@ -56,9 +56,13 @@ impl ProjectSymbolTable {
         self.packages
             .insert(package_id.clone(), Arc::clone(&package));
         if self.build_view().is_none() {
+            let mut dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
             for file_path in package.module_file_paths() {
                 let normalized = normalize_project_path(&file_path);
-                self.file_to_package.insert(normalized, package_id.clone());
+                dirs.insert(super::parent_package_dir(&normalized));
+            }
+            for dir in dirs {
+                self.dir_to_package.insert(dir, package_id.clone());
             }
         }
         // Fine-grained invalidation: only names exported by this package
@@ -154,12 +158,16 @@ impl ProjectSymbolTable {
         self.packages
             .insert(package_id.clone(), Arc::clone(&package));
         if self.build_view().is_none() {
-            // Register only the delta's changed files; previously this
-            // re-registered every module in the package on every
-            // incremental add, which is O(package files) per file.
+            // Register only the delta's changed files (by directory);
+            // previously this re-registered every module in the package
+            // on every incremental add, which is O(package files) per file.
+            let mut dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
             for file_path in &delta.changed_files {
                 let normalized = normalize_project_path(file_path);
-                self.file_to_package.insert(normalized, package_id.clone());
+                dirs.insert(super::parent_package_dir(&normalized));
+            }
+            for dir in dirs {
+                self.dir_to_package.insert(dir, package_id.clone());
             }
         }
         self.invalidate_cache_for_names(&affected);

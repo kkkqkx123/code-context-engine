@@ -298,6 +298,11 @@ impl MetadataStorage for SqliteClient {
                     rusqlite::params![project_id, epoch],
                 )
                 .map_err(|error| StorageError::delete("chunks", error.to_string()))?;
+            tx.execute(
+                "DELETE FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2",
+                rusqlite::params![project_id, epoch],
+            )
+            .map_err(|error| StorageError::delete("chunk_groups", error.to_string()))?;
             removed += tx
                 .execute(
                     "DELETE FROM entity_detail_mappings WHERE project_id = ?1 AND epoch = ?2",
@@ -573,56 +578,8 @@ impl MetadataStorage for SqliteClient {
             return Ok(0);
         }
         self.with_transaction(|tx| {
-            let mut stmt = tx
-                .prepare(
-                    "INSERT INTO chunks (chunk_id, file_path, content, start_line, end_line, \
-                     entity_ids, entity_names, entity_kinds, group_title, chunk_type, test_status, test_source, created_at, \
-                     updated_at, project_id, epoch, batch_id, path, bm25_keywords, segment_id, truncated)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-                     ?16, ?17, ?18, ?19, ?20, ?21)
-                     ON CONFLICT(project_id, epoch, file_path, chunk_id) DO UPDATE SET
-                        file_path = excluded.file_path, content = excluded.content,
-                        start_line = excluded.start_line, end_line = excluded.end_line,
-                        entity_ids = excluded.entity_ids, entity_names = excluded.entity_names,
-                        entity_kinds = excluded.entity_kinds, group_title = excluded.group_title,
-                        chunk_type = excluded.chunk_type, test_status = excluded.test_status,
-                        test_source = excluded.test_source, updated_at = excluded.updated_at,
-                        batch_id = excluded.batch_id, path = excluded.path,
-                        bm25_keywords = excluded.bm25_keywords, segment_id = excluded.segment_id,
-                        truncated = excluded.truncated",
-                )
-                .map_err(|error| StorageError::insert("chunks", error.to_string()))?;
-            let mut count = 0usize;
-            for chunk in chunks {
-                stmt.execute(
-                    rusqlite::params![
-                        chunk.chunk_id,
-                        chunk.file_path,
-                        chunk.content,
-                        chunk.start_line,
-                        chunk.end_line,
-                        chunk.entity_ids,
-                        chunk.entity_names,
-                        chunk.entity_kinds,
-                        chunk.group_title,
-                        chunk.chunk_type,
-                        chunk.test_status,
-                        chunk.test_source,
-                        chunk.created_at,
-                        chunk.updated_at,
-                        chunk.project_id,
-                        chunk.epoch,
-                        chunk.batch_id,
-                        chunk.path,
-                        chunk.bm25_keywords,
-                        chunk.segment_id,
-                        chunk.truncated,
-                    ],
-                )
-                .map_err(|error| StorageError::insert("chunks", error.to_string()))?;
-                count += 1;
-            }
-            Ok(count)
+            crate::repo::ChunkRepository::insert_batch(tx, chunks)?;
+            Ok(chunks.len())
         })
     }
 
@@ -658,21 +615,35 @@ impl MetadataStorage for SqliteClient {
         epoch: i64,
     ) -> Result<usize, StorageError> {
         self.with_transaction(|tx| {
+            let removed = tx
+                .execute(
+                    "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2",
+                    rusqlite::params![project_id, epoch],
+                )
+                .map_err(|error| StorageError::delete("chunks", error.to_string()))?;
             tx.execute(
-                "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2",
+                "DELETE FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2",
                 rusqlite::params![project_id, epoch],
             )
-            .map_err(|error| StorageError::delete("chunks", error.to_string()))
+            .map_err(|error| StorageError::delete("chunk_groups", error.to_string()))?;
+            Ok(removed)
         })
     }
 
     async fn chunks_delete_by_project(&self, project_id: i64) -> Result<usize, StorageError> {
         self.with_transaction(|tx| {
+            let removed = tx
+                .execute(
+                    "DELETE FROM chunks WHERE project_id = ?1",
+                    rusqlite::params![project_id],
+                )
+                .map_err(|error| StorageError::delete("chunks", error.to_string()))?;
             tx.execute(
-                "DELETE FROM chunks WHERE project_id = ?1",
+                "DELETE FROM chunk_groups WHERE project_id = ?1",
                 rusqlite::params![project_id],
             )
-            .map_err(|error| StorageError::delete("chunks", error.to_string()))
+            .map_err(|error| StorageError::delete("chunk_groups", error.to_string()))?;
+            Ok(removed)
         })
     }
 
@@ -683,7 +654,7 @@ impl MetadataStorage for SqliteClient {
     ) -> Result<i64, StorageError> {
         let conn = self.read_connection()?;
         conn.query_row(
-            "SELECT COUNT(*) FROM chunks WHERE project_id = ?1 AND file_path = ?2",
+            "SELECT COUNT(*) FROM chunks c JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch AND g.segment_key = c.segment_key WHERE c.project_id = ?1 AND g.file_path = ?2",
             rusqlite::params![project_id, file_path],
             |row| row.get(0),
         )
@@ -1709,14 +1680,16 @@ impl MetadataStorage for SqliteClient {
         let conn = self.read_connection()?;
         let mut stmt = conn
             .prepare(
-                "SELECT chunk_id, file_path, content,
-                        start_line, end_line, entity_ids, entity_names, entity_kinds, group_title,
-                        chunk_type, test_status, test_source,
-                        created_at, updated_at, project_id, epoch, batch_id, path,
-                        bm25_keywords, segment_id, truncated
-                 FROM chunks
-                 WHERE project_id = ?1 AND file_path = ?2 AND epoch = ?3
-                 ORDER BY chunk_id",
+                "SELECT c.chunk_id, g.file_path, c.content,
+                        c.start_line, c.end_line, g.entity_ids, g.entity_names, g.entity_kinds, g.group_title,
+                        g.chunk_type, c.test_status, c.test_source,
+                        c.created_at, c.updated_at, c.project_id, c.epoch, c.batch_id, c.path,
+                        g.bm25_keywords, g.segment_id, c.truncated
+                 FROM chunks c
+                 JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch
+                   AND g.segment_key = c.segment_key
+                 WHERE c.project_id = ?1 AND g.file_path = ?2 AND c.epoch = ?3
+                 ORDER BY c.chunk_id",
             )
             .map_err(|e| StorageError::query(format!("chunks_by_file_epoch prepare: {e}")))?;
         stmt.query_map(rusqlite::params![project_id, file_path, epoch], |row| {
@@ -1758,9 +1731,11 @@ impl MetadataStorage for SqliteClient {
         let conn = self.read_connection()?;
         let mut stmt = conn
             .prepare(
-                "SELECT chunk_id FROM chunks
-                 WHERE project_id = ?1 AND file_path = ?2 AND epoch = ?3
-                 ORDER BY chunk_id",
+                "SELECT c.chunk_id FROM chunks c
+                 JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch
+                   AND g.segment_key = c.segment_key
+                 WHERE c.project_id = ?1 AND g.file_path = ?2 AND c.epoch = ?3
+                 ORDER BY c.chunk_id",
             )
             .map_err(|e| StorageError::query(format!("chunks_by_file prepare: {e}")))?;
         let rows = stmt
@@ -2286,8 +2261,10 @@ impl MetadataStorage for SqliteClient {
         let conn = self.read_connection()?;
         let mut stmt = conn
             .prepare(
-                "SELECT chunk_id, content, bm25_keywords FROM chunks
-                 WHERE project_id = ?1 AND epoch = ?2",
+                "SELECT c.chunk_id, c.content, g.bm25_keywords FROM chunks c
+                 JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch
+                   AND g.segment_key = c.segment_key
+                 WHERE c.project_id = ?1 AND c.epoch = ?2",
             )
             .map_err(|error| StorageError::query(error.to_string()))?;
         let rows = stmt
@@ -2613,10 +2590,15 @@ impl MetadataStorage for SqliteClient {
             for path in paths {
                 removed += tx
                     .execute(
-                        "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2 AND file_path = ?3",
+                        "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2 AND segment_key IN (SELECT segment_key FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2 AND file_path = ?3)",
                         rusqlite::params![project_id, epoch, path],
                     )
                     .map_err(|error| StorageError::delete("chunks", error.to_string()))?;
+                tx.execute(
+                    "DELETE FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2 AND file_path = ?3 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)",
+                    rusqlite::params![project_id, epoch, path],
+                )
+                .map_err(|error| StorageError::delete("chunk_groups", error.to_string()))?;
                 removed += tx
                     .execute(
                         "DELETE FROM entities WHERE project_id = ?1 AND epoch = ?2 AND file_id IN
@@ -2642,10 +2624,15 @@ impl MetadataStorage for SqliteClient {
         self.with_transaction(|tx| {
             for path in paths {
                 tx.execute(
-                    "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2 AND file_path = ?3 AND path = ?4",
+                    "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2 AND path = ?4 AND segment_key IN (SELECT segment_key FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2 AND file_path = ?3)",
                     rusqlite::params![project_id, epoch, path, channel],
                 )
                 .map_err(|error| StorageError::delete("chunks", error.to_string()))?;
+                tx.execute(
+                    "DELETE FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2 AND file_path = ?3 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)",
+                    rusqlite::params![project_id, epoch, path],
+                )
+                .map_err(|error| StorageError::delete("chunk_groups", error.to_string()))?;
                 GenerationOverrideRepository::upsert(
                     tx,
                     project_id,
@@ -2685,6 +2672,48 @@ impl MetadataStorage for SqliteClient {
             .map_err(|error| StorageError::query(error.to_string()))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| StorageError::query(error.to_string()))
+    }
+
+    async fn projection_get(
+        &self,
+        project_id: i64,
+        operation_id: &str,
+        file_path: &str,
+    ) -> Result<Option<IndexStateProjection>, StorageError> {
+        let conn = self.read_connection()?;
+        conn.query_row(
+            "SELECT project_id, operation_id, file_path, version, state_json, updated_at
+             FROM index_state_projection
+             WHERE project_id = ?1 AND operation_id = ?2 AND file_path = ?3",
+            rusqlite::params![project_id, operation_id, file_path],
+            |row| {
+                Ok(IndexStateProjection {
+                    project_id: row.get(0)?,
+                    operation_id: row.get(1)?,
+                    file_path: row.get(2)?,
+                    version: row.get(3)?,
+                    state_json: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| StorageError::query(error.to_string()))
+    }
+
+    async fn projection_stats(
+        &self,
+        project_id: i64,
+        operation_id: &str,
+    ) -> Result<(i64, i64), StorageError> {
+        let conn = self.read_connection()?;
+        conn.query_row(
+            "SELECT COALESCE(MAX(version), 0), COUNT(*) FROM index_state_projection
+             WHERE project_id = ?1 AND operation_id = ?2",
+            rusqlite::params![project_id, operation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|error| StorageError::query(error.to_string()))
     }
 
     async fn projection_upsert(&self, row: &IndexStateProjection) -> Result<(), StorageError> {
@@ -3216,6 +3245,10 @@ impl SqliteClient {
                 "DELETE FROM chunks WHERE project_id = ?1 AND epoch = ?2",
             ),
             (
+                "chunk_groups",
+                "DELETE FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2",
+            ),
+            (
                 "entities",
                 "DELETE FROM entities WHERE project_id = ?1 AND epoch = ?2",
             ),
@@ -3224,7 +3257,7 @@ impl SqliteClient {
                 "DELETE FROM files WHERE project_id = ?1 AND epoch = ?2",
             ),
         ] {
-            removed += tx
+            let deleted = tx
                 .execute(sql, rusqlite::params![project_id, epoch])
                 .map_err(|error| {
                     StorageError::delete(
@@ -3232,6 +3265,11 @@ impl SqliteClient {
                         format!("failed to clear candidate generation: {error}"),
                     )
                 })?;
+            // Group rows are storage-internal; the reported removal count
+            // stays defined over the data tables.
+            if table != "chunk_groups" {
+                removed += deleted;
+            }
         }
         Ok(removed)
     }
@@ -3495,7 +3533,7 @@ impl SqliteClient {
             )
             .map_err(|error| StorageError::insert("entity_detail_mappings", error.to_string()))?;
         }
-        let chunks_exclusion_sql = if excluded_paths.is_empty() {
+        let groups_exclusion_sql = if excluded_paths.is_empty() {
             " AND epoch = ?3".to_string()
         } else {
             let placeholders = excluded_paths
@@ -3505,25 +3543,48 @@ impl SqliteClient {
                 .join(",");
             format!(" AND epoch = ?3 AND file_path NOT IN ({placeholders})")
         };
-        let chunks_sql = format!(
-            "INSERT INTO chunks
-                (chunk_id, file_path, content, start_line, end_line,
-                 entity_ids, entity_names, chunk_type, created_at, updated_at,
-                 project_id, epoch, batch_id, truncated)
-             SELECT chunk_id, file_path, content, start_line, end_line,
-                    entity_ids, entity_names, chunk_type, created_at, updated_at,
-                    project_id, ?2, batch_id, truncated
-             FROM chunks WHERE project_id = ?1{chunks_exclusion_sql}"
-        );
-        let mut statement = tx
-            .prepare(&chunks_sql)
-            .map_err(|error| StorageError::insert("chunks", error.to_string()))?;
         let mut params: Vec<&dyn rusqlite::ToSql> = vec![&project_id, &target_epoch, &source_epoch];
         for path in excluded_paths {
             params.push(path);
         }
-        statement
-            .execute(params.as_slice())
+        // Group rows clone first so cloned chunk rows join them in the
+        // target epoch; keywords ride along on the group row.
+        let groups_sql = format!(
+            "INSERT INTO chunk_groups
+                (project_id, epoch, segment_key, file_path, segment_id,
+                 entity_ids, entity_names, entity_kinds, group_title, chunk_type,
+                 bm25_keywords)
+             SELECT project_id, ?2, segment_key, file_path, segment_id,
+                    entity_ids, entity_names, entity_kinds, group_title, chunk_type,
+                    bm25_keywords
+             FROM chunk_groups WHERE project_id = ?1{groups_exclusion_sql}"
+        );
+        tx.execute(&groups_sql, params.as_slice())
+            .map_err(|error| StorageError::insert("chunk_groups", error.to_string()))?;
+        let placeholders = if excluded_paths.is_empty() {
+            String::new()
+        } else {
+            let marks = excluded_paths
+                .iter()
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(" AND g.file_path NOT IN ({marks})")
+        };
+        let chunks_sql = format!(
+            "INSERT INTO chunks
+                (chunk_id, segment_key, content, start_line, end_line,
+                 test_status, test_source, created_at, updated_at,
+                 project_id, epoch, batch_id, path, truncated)
+             SELECT c.chunk_id, c.segment_key, c.content, c.start_line, c.end_line,
+                    c.test_status, c.test_source, c.created_at, c.updated_at,
+                    c.project_id, ?2, c.batch_id, c.path, c.truncated
+             FROM chunks c
+             JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch
+               AND g.segment_key = c.segment_key
+             WHERE c.project_id = ?1 AND c.epoch = ?3{placeholders}"
+        );
+        tx.execute(&chunks_sql, params.as_slice())
             .map_err(|error| StorageError::insert("chunks", error.to_string()))?;
         Ok(())
     }
@@ -3540,7 +3601,9 @@ impl SqliteClient {
         }
         let placeholders = paths.iter().map(|_| "?").collect::<Vec<_>>().join(",");
         let scope = format!(" AND path IN ({placeholders})");
-        let chunk_scope = format!(" AND file_path IN ({placeholders})");
+        let chunk_scope = format!(
+            " AND segment_key IN (SELECT segment_key FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2 AND file_path IN ({placeholders}))"
+        );
         for (table, sql) in [
             (
                 "entity_detail_mappings",
@@ -3577,6 +3640,19 @@ impl SqliteClient {
                 )
             })?;
         }
+        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&project_id, &target_epoch];
+        for path in paths {
+            params.push(path);
+        }
+        tx.execute(
+            &format!(
+                "DELETE FROM chunk_groups WHERE project_id = ?1 AND epoch = ?2 AND file_path IN ({placeholders}) \
+                 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id \
+                     AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)"
+            ),
+            params.as_slice(),
+        )
+        .map_err(|error| StorageError::delete("chunk_groups", error.to_string()))?;
         Ok(())
     }
 

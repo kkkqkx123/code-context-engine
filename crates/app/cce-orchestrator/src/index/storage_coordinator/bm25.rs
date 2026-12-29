@@ -47,12 +47,13 @@ impl StorageCoordinator {
     /// The caller owns the commit boundary: nothing is marked committed here.
     pub(crate) async fn stage_bm25(
         &self,
-        chunks: &[ChunkedResult],
+        chunks: &[&ChunkedResult],
         batch_size: usize,
-        source_entity_ids: Option<&std::collections::HashMap<(String, i64), i64>>,
+        source_entity_ids: &std::collections::HashMap<(String, i64), i64>,
     ) -> Result<StagedBm25Write, OrchestratorError> {
         let bm25_chunks: Vec<&ChunkedResult> = chunks
             .iter()
+            .copied()
             .filter(|c| c.path == ChunkPath::Bm25)
             .collect();
         if bm25_chunks.is_empty() {
@@ -71,14 +72,6 @@ impl StorageCoordinator {
         let wk_op = self.operation_id.clone();
         let mut running = Vec::new();
         let mut staged = StagedBm25Write::default();
-        let loaded_ids;
-        let source_entity_ids = match source_entity_ids {
-            Some(ids) => ids,
-            None => {
-                loaded_ids = self.load_source_entity_ids().await?;
-                &loaded_ids
-            }
-        };
         let committed: std::collections::HashMap<String, WorkUnitStatus> = if let (
             Some(cm),
             Some(op_id),
@@ -203,7 +196,21 @@ impl StorageCoordinator {
         chunks: &[ChunkedResult],
         batch_size: usize,
     ) -> Result<(), OrchestratorError> {
-        let staged = self.stage_bm25(chunks, batch_size, None).await?;
+        let refs: Vec<&ChunkedResult> = chunks.iter().collect();
+        self.store_bm25_refs(&refs, batch_size).await
+    }
+
+    /// Reference-view form of [`Self::store_bm25_batched`] for callers that
+    /// already hold shared chunk sets (document chunk cache hits).
+    pub(crate) async fn store_bm25_refs(
+        &self,
+        chunks: &[&ChunkedResult],
+        batch_size: usize,
+    ) -> Result<(), OrchestratorError> {
+        let source_entity_ids = self.resolve_source_entity_ids(chunks).await?;
+        let staged = self
+            .stage_bm25(chunks, batch_size, &source_entity_ids)
+            .await?;
         self.commit_staged_bm25(&staged).await
     }
 

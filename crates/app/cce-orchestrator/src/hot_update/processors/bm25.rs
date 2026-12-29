@@ -41,7 +41,7 @@ struct PreparedFile {
     file_path: std::path::PathBuf,
     parsed_file: cce_types::ParsedFile,
     module_fp: String,
-    chunks: Vec<ChunkedResult>,
+    chunks: Arc<[ChunkedResult]>,
 }
 
 impl Bm25UpdateProcessor {
@@ -80,7 +80,7 @@ impl Bm25UpdateProcessor {
     async fn generate_chunks(
         &self,
         parse_result: &ParseResultWithChanges,
-    ) -> Result<Option<(String, Vec<ChunkedResult>)>> {
+    ) -> Result<Option<(String, Arc<[ChunkedResult]>)>> {
         let content_hash =
             cce_utils::hash::calculate_hash(parse_result.parsed_file.source.as_bytes());
 
@@ -115,7 +115,7 @@ impl Bm25UpdateProcessor {
             file_processor
                 .process_parsed_file(&parse_result.parsed_file)
                 .await
-                .map(|(chunks, _)| chunks)
+                .map(|(chunks, _)| Arc::from(chunks))
         }
         .map_err(|e| {
             HotUpdateError::bm25(format!(
@@ -439,9 +439,9 @@ impl UpdateProcessor for Bm25UpdateProcessor {
         if !prepared.is_empty() {
             let parsed_refs: Vec<&cce_types::ParsedFile> =
                 prepared.iter().map(|file| &file.parsed_file).collect();
-            let all_chunks: Vec<ChunkedResult> = prepared
+            let all_chunks: Vec<&ChunkedResult> = prepared
                 .iter()
-                .flat_map(|file| file.chunks.iter().cloned())
+                .flat_map(|file| file.chunks.iter())
                 .collect();
 
             match self

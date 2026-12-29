@@ -37,9 +37,17 @@ impl StorageCoordinator {
         batch_size: usize,
         batch_delay_ms: u64,
     ) -> Result<usize, OrchestratorError> {
+        let refs: Vec<&ChunkedResult> = chunks.iter().collect();
+        let source_entity_ids = self.resolve_source_entity_ids(&refs).await?;
         let mut staged = self.vector.clone().map(StagedVectorWrite::new);
         let stored = self
-            .stage_vectors_batched(chunks, batch_size, batch_delay_ms, staged.as_mut(), None)
+            .stage_vectors_batched(
+                chunks,
+                batch_size,
+                batch_delay_ms,
+                staged.as_mut(),
+                &source_entity_ids,
+            )
             .await?;
         if let Some(staged) = staged.as_mut() {
             self.commit_staged_vectors(staged).await?;
@@ -57,7 +65,7 @@ impl StorageCoordinator {
         batch_size: usize,
         batch_delay_ms: u64,
         staged: Option<&mut StagedVectorWrite>,
-        source_entity_ids: Option<&std::collections::HashMap<(String, i64), i64>>,
+        source_entity_ids: &std::collections::HashMap<(String, i64), i64>,
     ) -> Result<usize, OrchestratorError> {
         let embedding_count = chunks
             .iter()
@@ -168,7 +176,7 @@ impl StorageCoordinator {
         batch_size: usize,
         batch_delay_ms: u64,
         staged: Option<&mut StagedVectorWrite>,
-        source_entity_ids: Option<&std::collections::HashMap<(String, i64), i64>>,
+        source_entity_ids: &std::collections::HashMap<(String, i64), i64>,
     ) -> Result<usize, OrchestratorError> {
         // Filter to only Embedding-path chunks first: empty work succeeds
         // regardless of backend configuration. Runs without an embedder or
@@ -292,19 +300,9 @@ impl StorageCoordinator {
         // Work-unit hashes live inside the staging window and are marked
         // Committed only after its points and metadata have been published.
 
-        // The full-index loop owns an incremental map; a single-call path
-        // (hot update, dead-letter retry) loads the epoch's rows on demand.
-        let loaded_ids;
-        let source_entity_ids = match source_entity_ids {
-            Some(ids) => ids,
-            None => {
-                let lookup_started = Instant::now();
-                loaded_ids = self.load_source_entity_ids().await?;
-                self.vector_stage
-                    .add_entity_lookup(lookup_started.elapsed());
-                &loaded_ids
-            }
-        };
+        // Every staging caller resolves the scoped map from its own
+        // chunk references before entering; there is no whole-epoch
+        // fallback here.
 
         // A concurrency above 1 dispatches microbatch embedding calls with
         // bounded overlap; persistence and the deferred retry pass below stay

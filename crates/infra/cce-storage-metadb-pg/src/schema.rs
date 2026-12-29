@@ -1,4 +1,4 @@
-pub const POSTGRES_SCHEMA_VERSION: i64 = 7;
+pub const POSTGRES_SCHEMA_VERSION: i64 = 8;
 
 /// Incremental migration bringing pre-V2 databases to the current shape.
 /// Fresh databases get the column from `V1_DDL` directly.
@@ -116,6 +116,30 @@ CREATE TABLE IF NOT EXISTS relation_analysis (
     FOREIGN KEY (project_id, relation_epoch)
         REFERENCES relation_snapshot_manifest (project_id, relation_epoch) ON DELETE CASCADE
 );
+"#;
+
+/// Chunk rows reference `chunk_groups` by segment key; fresh databases
+/// get both tables from V1_DDL. Databases written under the previous
+/// single-table chunks shape must be rebuilt (full reindex) rather than
+/// migrated in place.
+pub const V8_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS chunk_groups (
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    epoch BIGINT NOT NULL DEFAULT 0,
+    segment_key TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    segment_id TEXT NOT NULL DEFAULT '',
+    entity_ids TEXT NOT NULL DEFAULT '[]',
+    entity_names TEXT NOT NULL DEFAULT '[]',
+    entity_kinds TEXT NOT NULL DEFAULT '[]',
+    group_title TEXT NOT NULL DEFAULT '',
+    chunk_type TEXT NOT NULL DEFAULT 'unknown',
+    bm25_keywords TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (project_id, epoch, segment_key)
+);
+CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_file ON chunk_groups (project_id, file_path);
+CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_file_epoch ON chunk_groups (project_id, file_path, epoch);
+CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_type ON chunk_groups (project_id, chunk_type);
 "#;
 
 pub const V1_DDL: &str = r#"
@@ -240,17 +264,26 @@ CREATE TABLE IF NOT EXISTS entity_detail_mappings (
 );
 CREATE INDEX IF NOT EXISTS idx_detail_mappings_project_epoch_entity
     ON entity_detail_mappings (project_id, epoch, entity_id);
-CREATE TABLE IF NOT EXISTS chunks (
-    chunk_id TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS chunk_groups (
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    epoch BIGINT NOT NULL DEFAULT 0,
+    segment_key TEXT NOT NULL,
     file_path TEXT NOT NULL,
-    content TEXT NOT NULL,
-    start_line BIGINT NOT NULL,
-    end_line BIGINT NOT NULL,
+    segment_id TEXT NOT NULL DEFAULT '',
     entity_ids TEXT NOT NULL DEFAULT '[]',
     entity_names TEXT NOT NULL DEFAULT '[]',
     entity_kinds TEXT NOT NULL DEFAULT '[]',
     group_title TEXT NOT NULL DEFAULT '',
-    chunk_type TEXT NOT NULL,
+    chunk_type TEXT NOT NULL DEFAULT 'unknown',
+    bm25_keywords TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (project_id, epoch, segment_key)
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    chunk_id TEXT NOT NULL,
+    segment_key TEXT NOT NULL,
+    content TEXT NOT NULL,
+    start_line BIGINT NOT NULL,
+    end_line BIGINT NOT NULL,
     test_status BIGINT NOT NULL DEFAULT 0,
     test_source BIGINT NOT NULL DEFAULT 0,
     created_at BIGINT NOT NULL,
@@ -259,12 +292,13 @@ CREATE TABLE IF NOT EXISTS chunks (
     epoch BIGINT NOT NULL DEFAULT 0,
     batch_id BIGINT NOT NULL DEFAULT 0,
     path TEXT NOT NULL DEFAULT 'emb',
-    bm25_keywords TEXT NOT NULL DEFAULT '',
-    segment_id TEXT NOT NULL DEFAULT '',
     truncated BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY (project_id, epoch, file_path, chunk_id)
+    PRIMARY KEY (project_id, epoch, segment_key, chunk_id)
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_project ON chunks (project_id);
+CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_file ON chunk_groups (project_id, file_path);
+CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_file_epoch ON chunk_groups (project_id, file_path, epoch);
+CREATE INDEX IF NOT EXISTS idx_chunk_groups_project_type ON chunk_groups (project_id, chunk_type);
 CREATE TABLE IF NOT EXISTS checkpoint (
     id BIGSERIAL PRIMARY KEY,
     project_id BIGINT NOT NULL,

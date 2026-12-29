@@ -504,9 +504,9 @@ impl IndexOrchestrator {
         ctx.stages.symbol_type_context_files = symbol_capacity.type_context_files;
         ctx.stages.symbol_negative_cache_entries = symbol_capacity.negative_cache_entries;
         ctx.stages.symbol_resolution_cache_entries = symbol_capacity.resolution_cache_entries;
-        ctx.stages.symbol_file_to_package_entries = symbol_capacity.file_to_package_entries;
+        ctx.stages.symbol_dir_to_package_entries = symbol_capacity.dir_to_package_entries;
         // Growth alarm for the two containers that scale with the file
-        // count (per-file contribution table, file-to-package routing).
+        // count (per-file contribution table, directory-to-package routing).
         // The counts themselves are the manifest record; the alarm only
         // warns and counts, never evicts: these containers feed correctness.
         // Zero threshold disables the alarm; the default arms it for huge projects.
@@ -524,12 +524,12 @@ impl IndexOrchestrator {
                         "file-symbol container over the growth warning threshold"
                     );
                 }
-                if symbol_capacity.file_to_package_entries > warn_at {
+                if symbol_capacity.dir_to_package_entries > warn_at {
                     warnings += 1;
                     tracing::warn!(
-                        entries = symbol_capacity.file_to_package_entries,
+                        entries = symbol_capacity.dir_to_package_entries,
                         threshold = warn_at,
-                        "file-to-package container over the growth warning threshold"
+                        "directory-to-package container over the growth warning threshold"
                     );
                 }
                 ctx.stages.symbol_growth_warnings = warnings;

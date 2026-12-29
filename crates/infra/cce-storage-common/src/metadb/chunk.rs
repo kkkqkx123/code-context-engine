@@ -209,6 +209,45 @@ impl ChunkRecord {
     }
 }
 
+/// Deterministic key of the group row holding a chunk record's shared
+/// fields (file path, segment, entity refs/names/kinds, group title,
+/// chunk type).
+///
+/// Two path rows of one group share a key only when their shared-field
+/// tuple is byte-identical: fragments of one segment covering different
+/// entity subsets keep distinct group rows instead of being merged.
+/// BM25 keywords are deliberately excluded from the tuple — they are
+/// fragment-derived and the embedding path's copy is unreachable — so
+/// the group row's keyword copy is owned by the BM25-path writer (see
+/// the storage-layer upsert). The segment component falls back to the
+/// chunk id when the record carries no segment, mirroring the
+/// alignment-key fallback applied at record build time. The hash is
+/// FNV-1a so keys are stable across processes. Keywords excluded;
+/// callers persist the key on the chunk row and join the group row by
+/// `(project_id, epoch, segment_key)`.
+pub fn chunk_group_key(record: &ChunkRecord) -> String {
+    let segment = if record.segment_id.is_empty() {
+        record.chunk_id.as_str()
+    } else {
+        record.segment_id.as_str()
+    };
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(record.entity_ids.as_bytes());
+    mix(record.entity_names.as_bytes());
+    mix(record.entity_kinds.as_bytes());
+    mix(record.group_title.as_bytes());
+    mix(record.chunk_type.as_bytes());
+    format!("{}\u{1f}{}\u{1f}{hash:016x}", record.file_path, segment)
+}
+
 /// Chunk text needed to rebuild BM25 documents during compaction.
 ///
 /// The tantivy `content`/`keywords` fields are index-only, so the clone
@@ -305,5 +344,60 @@ impl EntityDetailMapping {
 
     pub fn try_get_bm25_doc_ids(&self) -> Result<Vec<String>, serde_json::Error> {
         serde_json::from_str(&self.bm25_doc_ids)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(chunk_id: &str, segment: &str, entity_ids: &[i64]) -> ChunkRecord {
+        ChunkRecord::new(
+            chunk_id.to_string(),
+            "src/lib.rs".to_string(),
+            "body".to_string(),
+            1,
+            2,
+        )
+        .with_entity_ids(entity_ids)
+        .with_segment_id(segment.to_string())
+    }
+
+    #[test]
+    fn group_key_merges_identical_tuples_only() {
+        let emb = record("g_emb_0", "g", &[1, 2]);
+        let bm25_same_tuple =
+            record("g_bm25_0", "g", &[1, 2]).with_bm25_keywords("alpha beta".to_string());
+        assert_ne!(emb.bm25_keywords, bm25_same_tuple.bm25_keywords);
+        assert_eq!(chunk_group_key(&emb), chunk_group_key(&bm25_same_tuple));
+
+        let different_entities = record("g_bm25_1", "g", &[1, 3]);
+        assert_ne!(chunk_group_key(&emb), chunk_group_key(&different_entities));
+
+        let different_file = ChunkRecord::new(
+            "g_emb_0".to_string(),
+            "src/other.rs".to_string(),
+            "body".to_string(),
+            1,
+            2,
+        )
+        .with_entity_ids(&[1, 2])
+        .with_segment_id("g".to_string());
+        assert_ne!(chunk_group_key(&emb), chunk_group_key(&different_file));
+    }
+
+    #[test]
+    fn group_key_empty_segment_falls_back_to_chunk_id() {
+        let a = record("a_emb_0", "", &[1]);
+        let b = record("a_bm25_0", "", &[1]);
+        assert_ne!(
+            chunk_group_key(&a),
+            chunk_group_key(&b),
+            "empty segments must not merge distinct chunks"
+        );
+        assert_eq!(
+            chunk_group_key(&a),
+            chunk_group_key(&record("a_emb_0", "", &[1]))
+        );
     }
 }

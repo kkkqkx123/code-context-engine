@@ -780,7 +780,7 @@ fn disk_file_maps_stay_out_of_resident_memory() {
     let package = create_test_package("pkg-a", "crate-a");
     table.add_package(package);
     assert!(
-        table.file_to_package.is_empty(),
+        table.dir_to_package.is_empty(),
         "disk mode must not grow the resident package map"
     );
     assert!(
@@ -814,7 +814,10 @@ fn disk_file_maps_stay_out_of_resident_memory() {
     let capacity = table.capacity_counts();
     assert_eq!(capacity.file_symbol_files, 2);
     assert_eq!(capacity.file_symbol_names, 2);
-    assert_eq!(capacity.file_to_package_entries, 1);
+    assert_eq!(
+        capacity.dir_to_package_entries, 0,
+        "disk-backed routing keeps no resident directory entries"
+    );
 
     let retained: HashSet<String> = HashSet::new();
     table.prune_file_symbols("src/other.rs", &retained);
@@ -901,5 +904,59 @@ fn per_file_propagation_resolves_reverse_ordered_chain() {
             .expect("w2 bound through the w chain on a later iteration")
             .type_name,
         "Gadget"
+    );
+}
+
+#[test]
+fn package_routing_is_directory_scoped_with_longest_prefix() {
+    let table = ProjectSymbolTable::new(PathBuf::from("/project"));
+    table.add_package(create_test_package("root-pkg", "root"));
+    table.add_package(create_test_package("crate-pkg", "crate"));
+
+    // A file at the project root registers the root directory; a file
+    // under crates/foo registers that directory, which wins by longest
+    // prefix for everything beneath it.
+    table.register_file_package("lib.rs", "root-pkg");
+    table.register_file_package("crates/foo/src/lib.rs", "crate-pkg");
+    table.register_file_package("crates/foo/src/util.rs", "crate-pkg");
+
+    assert_eq!(
+        table.dir_to_package.len(),
+        2,
+        "two files in one directory must register a single directory entry"
+    );
+    assert_eq!(
+        table
+            .get_package_for_file("lib.rs")
+            .expect("root package")
+            .package_id,
+        "root-pkg"
+    );
+    assert_eq!(
+        table
+            .get_package_for_file("crates/foo/src/deep/mod.rs")
+            .expect("nested package")
+            .package_id,
+        "crate-pkg",
+        "descendants inherit the nearest registered directory"
+    );
+    assert_eq!(
+        table
+            .get_package_for_file("crates/other/mod.rs")
+            .expect("falls back to root package")
+            .package_id,
+        "root-pkg"
+    );
+
+    // Pruning keeps directories that still cover a valid file.
+    let valid: HashSet<String> = HashSet::from(["crates/foo/src/lib.rs".to_string()]);
+    table.prune_file_package_mappings(&valid);
+    assert!(
+        table.dir_to_package.contains_key("crates/foo/src"),
+        "live directory entry survives pruning"
+    );
+    assert!(
+        !table.dir_to_package.contains_key(""),
+        "root entry pruned when no valid file remains under it"
     );
 }

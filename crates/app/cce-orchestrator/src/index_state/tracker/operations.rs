@@ -56,6 +56,9 @@ impl UpdateStateTracker {
             *op_id = Some(operation_id.clone());
         }
 
+        *self.persisted_entry_count.write().await = 0;
+        *self.projection_backed.write().await = false;
+
         tracing::info!(
             operation_id = %operation_id,
             total_files = total_files,

@@ -10,7 +10,7 @@ use crate::query::error::{QueryError, Result};
 use crate::query::relation_searcher::{PathQueryOptions, RelationSearcher};
 use cce_codegraph::RelationQueryError;
 use cce_codegraph::graph_analysis::{
-    GraphScan, GraphScanError, GraphScanLimits, ScannedEdge, compute_metrics_from_scan,
+    GraphScanError, GraphScanLimits, GraphScanVisitor, ScannedEdge, compute_metrics_streaming,
 };
 use cce_codegraph::graph_metrics::EntityMetrics;
 use cce_codegraph::index::snapshot_index::LayeredSnapshotIndex;
@@ -45,19 +45,24 @@ fn accepts_scanned(filter: &GraphFilter, edge: &ScannedEdge) -> bool {
     true
 }
 
-/// Run a bounded graph scan, mapping budget exhaustion onto the explicit
-/// budget error instead of degrading to a partial graph.
-fn scan_graph(index: &LayeredSnapshotIndex) -> Result<GraphScan> {
+fn map_scan_error(error: GraphScanError) -> QueryError {
+    match error {
+        GraphScanError::Budget(exceeded) => QueryError::BudgetExhausted {
+            resource: exceeded.resource.as_str().to_string(),
+            limit: exceeded.limit,
+            required: exceeded.required,
+        },
+        GraphScanError::Storage(error) => QueryError::Storage(error.to_string()),
+    }
+}
+
+/// Stream a bounded graph scan into a visitor, mapping budget
+/// exhaustion onto the explicit budget error instead of degrading to a
+/// partial graph.
+fn scan_visit<V: GraphScanVisitor>(index: &LayeredSnapshotIndex, visitor: &mut V) -> Result<()> {
     index
-        .scan_graph(GraphScanLimits::for_snapshot(index))
-        .map_err(|error| match error {
-            GraphScanError::Budget(exceeded) => QueryError::BudgetExhausted {
-                resource: exceeded.resource.as_str().to_string(),
-                limit: exceeded.limit,
-                required: exceeded.required,
-            },
-            GraphScanError::Storage(error) => QueryError::Storage(error.to_string()),
-        })
+        .scan_graph_visit(GraphScanLimits::for_snapshot(index), visitor)
+        .map_err(map_scan_error)
 }
 
 fn is_default_community_options(options: &GraphCommunityOptions) -> bool {
@@ -233,8 +238,13 @@ impl GraphService {
         {
             return Ok(project_components(&analysis, pagination, index));
         }
-        let scan = scan_graph(index)?;
-        components_from_scan(&scan, filter, pagination, index)
+        let mut visitor = ComponentsVisitor {
+            filter,
+            node_set: HashSet::new(),
+            parent: HashMap::new(),
+        };
+        scan_visit(index, &mut visitor)?;
+        Ok(visitor.finish(pagination, index))
     }
 
     /// Community partition with relation filtering and pagination.
@@ -360,60 +370,16 @@ impl GraphService {
         inferred_scale: f32,
     ) -> Result<CommunityInputs> {
         let index = self.searcher.query().index();
-        let scan = scan_graph(index)?;
-        let mut nodes: Vec<EntityId> = scan.nodes.clone();
-        let mut member_set: HashSet<EntityId> = nodes.iter().copied().collect();
-        let mut edges: Vec<(EntityId, EntityId, f32)> = Vec::new();
-        for edge in &scan.edges {
-            if !member_set.contains(&edge.caller) {
-                continue;
-            }
-            if !accepts_scanned(filter, edge) {
-                continue;
-            }
-            let Some(callee) = edge.callee else {
-                continue;
-            };
-            if callee == edge.caller {
-                continue;
-            }
-            let mut weight = edge_load(&edge.relation_type, edge.call_frequency);
-            weight *= edge.confidence_scale(inferred_scale);
-            if !weight.is_finite() || weight <= 0.0 {
-                continue;
-            }
-            if !member_set.contains(&callee) {
-                member_set.insert(callee);
-                nodes.push(callee);
-            }
-            edges.push((edge.caller, callee, weight));
-        }
-        let structural_allowed = (filter.relation_domains.is_empty()
-            || filter
-                .relation_domains
-                .iter()
-                .any(|domain| domain == "structural"))
-            && (filter.relation_types.is_empty()
-                || filter
-                    .relation_types
-                    .contains(&cce_types::RelationType::Inheritance));
-        if structural_allowed {
-            let containment_weight = edge_load(&cce_types::RelationType::Inheritance, 1);
-            if containment_weight.is_finite() && containment_weight > 0.0 {
-                for (parent, child) in &scan.containment {
-                    if child == parent
-                        || !member_set.contains(parent)
-                        || !member_set.contains(child)
-                    {
-                        continue;
-                    }
-                    edges.push((*parent, *child, containment_weight));
-                }
-            }
-        }
-        nodes.sort();
-        nodes.dedup();
-        Ok((nodes, edges))
+        let mut visitor = CommunityInputsVisitor {
+            filter,
+            inferred_scale,
+            nodes: Vec::new(),
+            member_set: HashSet::new(),
+            edges: Vec::new(),
+            containment: Vec::new(),
+        };
+        scan_visit(index, &mut visitor)?;
+        Ok(visitor.finish())
     }
 
     /// Community partition over internal edges, uncapped.
@@ -496,23 +462,12 @@ impl GraphService {
                 })
                 .collect()
         } else {
-            let scan = scan_graph(index)?;
-            let mut degrees: HashMap<EntityId, usize> =
-                scan.nodes.iter().map(|id| (*id, 0)).collect();
-            for edge in &scan.edges {
-                if !accepts_scanned(filter, edge) {
-                    continue;
-                }
-                if let Some(count) = degrees.get_mut(&edge.caller) {
-                    *count += 1;
-                }
-                if let Some(callee) = edge.callee
-                    && let Some(count) = degrees.get_mut(&callee)
-                {
-                    *count += 1;
-                }
-            }
-            degrees
+            let mut visitor = DegreesVisitor {
+                filter,
+                degrees: HashMap::new(),
+            };
+            scan_visit(index, &mut visitor)?;
+            visitor.degrees
         };
         let mut ids: Vec<EntityId> = degrees.keys().copied().collect();
         ids.sort_by(|left, right| {
@@ -547,21 +502,19 @@ impl GraphService {
                     )
                 })
                 .collect(),
-            None => {
-                let scan = scan_graph(index)?;
-                compute_metrics_from_scan(&scan)
-                    .into_iter()
-                    .map(|metrics| {
-                        (
-                            EntityId(metrics.entity_id),
-                            EntityMetrics {
-                                degree_centrality: metrics.degree_centrality,
-                                pagerank: metrics.pagerank,
-                            },
-                        )
-                    })
-                    .collect()
-            }
+            None => compute_metrics_streaming(index, GraphScanLimits::for_snapshot(index))
+                .map_err(map_scan_error)?
+                .into_iter()
+                .map(|metrics| {
+                    (
+                        EntityId(metrics.entity_id),
+                        EntityMetrics {
+                            degree_centrality: metrics.degree_centrality,
+                            pagerank: metrics.pagerank,
+                        },
+                    )
+                })
+                .collect(),
         };
         Ok(metrics)
     }
@@ -593,68 +546,192 @@ fn project_components(
     }
 }
 
-fn components_from_scan(
-    scan: &GraphScan,
-    filter: &GraphFilter,
-    pagination: GraphPagination,
-    index: &LayeredSnapshotIndex,
-) -> Result<PagedComponents> {
-    let node_set: HashSet<EntityId> = scan.nodes.iter().copied().collect();
-    let mut parent: HashMap<EntityId, EntityId> = scan.nodes.iter().map(|id| (*id, *id)).collect();
-    fn find(parent: &mut HashMap<EntityId, EntityId>, mut node: EntityId) -> EntityId {
-        while parent[&node] != node {
-            let next = parent[&node];
-            parent.insert(node, parent[&next]);
-            node = next;
-        }
-        node
+fn find_root(parent: &mut HashMap<EntityId, EntityId>, mut node: EntityId) -> EntityId {
+    while parent[&node] != node {
+        let next = parent[&node];
+        parent.insert(node, parent[&next]);
+        node = next;
     }
-    for edge in &scan.edges {
-        if !accepts_scanned(filter, edge) {
-            continue;
+    node
+}
+
+/// Streaming builder for community-detection inputs: filtered weighted
+/// edges plus containment pairs, reduced during the scan.
+struct CommunityInputsVisitor<'a> {
+    filter: &'a GraphFilter,
+    inferred_scale: f32,
+    nodes: Vec<EntityId>,
+    member_set: HashSet<EntityId>,
+    edges: Vec<(EntityId, EntityId, f32)>,
+    containment: Vec<(EntityId, EntityId)>,
+}
+
+impl GraphScanVisitor for CommunityInputsVisitor<'_> {
+    fn on_node(&mut self, id: EntityId, children: &[EntityId]) {
+        self.nodes.push(id);
+        self.member_set.insert(id);
+        for child in children {
+            if *child != id {
+                self.containment.push((id, *child));
+            }
+        }
+    }
+
+    fn on_edge(&mut self, edge: &ScannedEdge) {
+        if !self.member_set.contains(&edge.caller) {
+            return;
+        }
+        if !accepts_scanned(self.filter, edge) {
+            return;
         }
         let Some(callee) = edge.callee else {
-            continue;
+            return;
         };
-        if !node_set.contains(&edge.caller) || !node_set.contains(&callee) {
-            continue;
+        if callee == edge.caller {
+            return;
         }
-        let left = find(&mut parent, edge.caller);
-        let right = find(&mut parent, callee);
+        let mut weight = edge_load(&edge.relation_type, edge.call_frequency);
+        weight *= edge.confidence_scale(self.inferred_scale);
+        if !weight.is_finite() || weight <= 0.0 {
+            return;
+        }
+        if !self.member_set.contains(&callee) {
+            self.member_set.insert(callee);
+            self.nodes.push(callee);
+        }
+        self.edges.push((edge.caller, callee, weight));
+    }
+}
+
+impl CommunityInputsVisitor<'_> {
+    fn finish(mut self) -> CommunityInputs {
+        self.containment.sort();
+        self.containment.dedup();
+        let filter = self.filter;
+        let structural_allowed = (filter.relation_domains.is_empty()
+            || filter
+                .relation_domains
+                .iter()
+                .any(|domain| domain == "structural"))
+            && (filter.relation_types.is_empty()
+                || filter
+                    .relation_types
+                    .contains(&cce_types::RelationType::Inheritance));
+        if structural_allowed {
+            let containment_weight = edge_load(&cce_types::RelationType::Inheritance, 1);
+            if containment_weight.is_finite() && containment_weight > 0.0 {
+                for (parent, child) in &self.containment {
+                    if child == parent
+                        || !self.member_set.contains(parent)
+                        || !self.member_set.contains(child)
+                    {
+                        continue;
+                    }
+                    self.edges.push((*parent, *child, containment_weight));
+                }
+            }
+        }
+        self.nodes.sort();
+        self.nodes.dedup();
+        (self.nodes, self.edges)
+    }
+}
+
+/// Streaming per-node degree counts over filter-accepted edges.
+struct DegreesVisitor<'a> {
+    filter: &'a GraphFilter,
+    degrees: HashMap<EntityId, usize>,
+}
+
+impl GraphScanVisitor for DegreesVisitor<'_> {
+    fn on_node(&mut self, id: EntityId, _children: &[EntityId]) {
+        self.degrees.entry(id).or_insert(0);
+    }
+
+    fn on_edge(&mut self, edge: &ScannedEdge) {
+        if !accepts_scanned(self.filter, edge) {
+            return;
+        }
+        if let Some(count) = self.degrees.get_mut(&edge.caller) {
+            *count += 1;
+        }
+        if let Some(callee) = edge.callee
+            && let Some(count) = self.degrees.get_mut(&callee)
+        {
+            *count += 1;
+        }
+    }
+}
+
+/// Streaming union-find over filter-accepted edges.
+struct ComponentsVisitor<'a> {
+    filter: &'a GraphFilter,
+    node_set: HashSet<EntityId>,
+    parent: HashMap<EntityId, EntityId>,
+}
+
+impl GraphScanVisitor for ComponentsVisitor<'_> {
+    fn on_node(&mut self, id: EntityId, _children: &[EntityId]) {
+        self.node_set.insert(id);
+        self.parent.insert(id, id);
+    }
+
+    fn on_edge(&mut self, edge: &ScannedEdge) {
+        if !accepts_scanned(self.filter, edge) {
+            return;
+        }
+        let Some(callee) = edge.callee else {
+            return;
+        };
+        if !self.node_set.contains(&edge.caller) || !self.node_set.contains(&callee) {
+            return;
+        }
+        let left = find_root(&mut self.parent, edge.caller);
+        let right = find_root(&mut self.parent, callee);
         if left != right {
-            parent.insert(left, right);
+            self.parent.insert(left, right);
         }
     }
-    let mut groups: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
-    let members: Vec<EntityId> = parent.keys().copied().collect();
-    for member in members {
-        let root = find(&mut parent, member);
-        groups.entry(root).or_default().push(member);
+}
+
+impl ComponentsVisitor<'_> {
+    fn finish(
+        mut self,
+        pagination: GraphPagination,
+        index: &LayeredSnapshotIndex,
+    ) -> PagedComponents {
+        let mut groups: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
+        let members: Vec<EntityId> = self.parent.keys().copied().collect();
+        for member in members {
+            let root = find_root(&mut self.parent, member);
+            groups.entry(root).or_default().push(member);
+        }
+        let mut components: Vec<Vec<String>> = groups
+            .into_values()
+            .map(|group| {
+                let mut ids: Vec<String> =
+                    group.into_iter().map(|id| node_id_of(index, id)).collect();
+                ids.sort();
+                ids
+            })
+            .collect();
+        // Largest first so a truncated page keeps the structurally significant
+        // components; ties break on the smallest member for determinism.
+        components.sort_by(|left, right| {
+            right
+                .len()
+                .cmp(&left.len())
+                .then_with(|| left.first().cmp(&right.first()))
+        });
+        let total = components.len();
+        let components = components
+            .into_iter()
+            .skip(pagination.offset)
+            .take(pagination.limit)
+            .collect();
+        PagedComponents {
+            components,
+            total_components: total,
+        }
     }
-    let mut components: Vec<Vec<String>> = groups
-        .into_values()
-        .map(|group| {
-            let mut ids: Vec<String> = group.into_iter().map(|id| node_id_of(index, id)).collect();
-            ids.sort();
-            ids
-        })
-        .collect();
-    // Largest first so a truncated page keeps the structurally significant
-    // components; ties break on the smallest member for determinism.
-    components.sort_by(|left, right| {
-        right
-            .len()
-            .cmp(&left.len())
-            .then_with(|| left.first().cmp(&right.first()))
-    });
-    let total = components.len();
-    let components = components
-        .into_iter()
-        .skip(pagination.offset)
-        .take(pagination.limit)
-        .collect();
-    Ok(PagedComponents {
-        components,
-        total_components: total,
-    })
 }

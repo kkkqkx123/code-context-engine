@@ -367,7 +367,7 @@ const STAGE_COLUMNS: &[&str] = &[
     "symbol_type_context_files",
     "symbol_negative_cache_entries",
     "symbol_resolution_cache_entries",
-    "symbol_file_to_package_entries",
+    "symbol_dir_to_package_entries",
     "error_detail_truncated",
     "relation_resolve_infer_ms",
     "relation_resolve_local_ms",
@@ -384,6 +384,14 @@ const STAGE_COLUMNS: &[&str] = &[
     "bm25_probe_hits",
     "rss_governor_actions",
     "governor_throttled_batches",
+    "chunk_emb_body_bytes",
+    "chunk_bm25_body_bytes",
+    "chunk_shared_field_bytes",
+    "chunk_duplicate_body_bytes",
+    "chunk_duplicate_bodies",
+    "chunk_staging_clone_bytes_max",
+    "chunk_cache_emb_bytes",
+    "chunk_cache_bm25_bytes",
 ];
 
 #[tokio::main]
@@ -759,7 +767,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stages.symbol_type_context_files.to_string(),
         stages.symbol_negative_cache_entries.to_string(),
         stages.symbol_resolution_cache_entries.to_string(),
-        stages.symbol_file_to_package_entries.to_string(),
+        stages.symbol_dir_to_package_entries.to_string(),
         stages.error_detail_truncated.to_string(),
         stages.relation_resolve_infer_ms.to_string(),
         stages.relation_resolve_local_ms.to_string(),
@@ -776,6 +784,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bm25_probe_hits.to_string(),
         stages.rss_governor_actions.to_string(),
         stages.governor_throttled_batches.to_string(),
+        stages.chunk_emb_body_bytes.to_string(),
+        stages.chunk_bm25_body_bytes.to_string(),
+        stages.chunk_shared_field_bytes.to_string(),
+        stages.chunk_duplicate_body_bytes.to_string(),
+        stages.chunk_duplicate_bodies.to_string(),
+        stages.chunk_staging_clone_bytes_max.to_string(),
+        stages.chunk_cache_emb_bytes.to_string(),
+        stages.chunk_cache_bm25_bytes.to_string(),
     ])?;
 
     println!(

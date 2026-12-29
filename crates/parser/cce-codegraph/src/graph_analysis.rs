@@ -173,23 +173,6 @@ impl ScannedEdge {
         }
     }
 
-    fn matches_relation(&self, relation: &ResolvedRelation) -> bool {
-        self.caller == relation.caller
-            && self.callee == relation.callee_id
-            && self.relation_type == relation.relation_type
-            && self.is_external == relation.is_external
-            && self.callsite
-                == relation
-                    .relation_type
-                    .is_call()
-                    .then_some((relation.span.start_byte, relation.span.end_byte))
-            && self.target_name.as_deref()
-                == relation
-                    .callee_id
-                    .is_none()
-                    .then_some(relation.callee_name.as_str())
-    }
-
     /// Confidence multiplier applied to this edge in community weighting.
     ///
     /// Extracted evidence counts fully; weaker evidence counts at the
@@ -220,6 +203,142 @@ pub struct GraphScan {
     pub containment: Vec<(EntityId, EntityId)>,
 }
 
+/// Streaming reduction over one merged graph scan.
+///
+/// Nodes arrive before edges (base entities, then delta-added
+/// entities), so a visitor's per-node state is complete before any
+/// edge referencing it is visited. Delta removals are applied through
+/// identity sets before streaming, never by filtering a materialized
+/// edge collection.
+pub trait GraphScanVisitor {
+    fn on_node(&mut self, id: EntityId, children: &[EntityId]);
+    fn on_edge(&mut self, edge: &ScannedEdge);
+}
+
+/// Identity of one scanned edge for delta overlay matching.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct EdgeKey {
+    caller: EntityId,
+    callee: Option<EntityId>,
+    relation_type: RelationType,
+    is_external: bool,
+    callsite: Option<(usize, usize)>,
+    target_name: Option<String>,
+}
+
+impl EdgeKey {
+    fn from_relation(relation: &ResolvedRelation) -> Self {
+        let scanned = ScannedEdge::from_relation(relation);
+        Self::from_edge(&scanned)
+    }
+
+    fn from_edge(edge: &ScannedEdge) -> Self {
+        Self {
+            caller: edge.caller,
+            callee: edge.callee,
+            relation_type: edge.relation_type,
+            is_external: edge.is_external,
+            callsite: edge.callsite,
+            target_name: edge.target_name.clone(),
+        }
+    }
+}
+
+/// Net effect of the delta chain as identity sets sized by the deltas,
+/// replayed in delta order so add-then-remove and remove-then-re-add
+/// sequences collapse to their final state.
+struct DeltaOverlay {
+    removed_entities: HashSet<EntityId>,
+    added_entities: HashMap<EntityId, Vec<EntityId>>,
+    removed_relations: HashSet<EdgeKey>,
+    /// Base edges replaced by a delta re-add of the same identity.
+    shadowed_relations: HashSet<EdgeKey>,
+    added_relations: Vec<ScannedEdge>,
+}
+
+impl DeltaOverlay {
+    fn build(deltas: &[std::sync::Arc<cce_types::SnapshotDelta>]) -> Self {
+        let mut overlay = Self {
+            removed_entities: HashSet::new(),
+            added_entities: HashMap::new(),
+            removed_relations: HashSet::new(),
+            shadowed_relations: HashSet::new(),
+            added_relations: Vec::new(),
+        };
+        for delta in deltas {
+            for removed in &delta.removed_entities {
+                overlay.added_entities.remove(removed);
+                overlay
+                    .added_relations
+                    .retain(|edge| edge.caller != *removed);
+                overlay.removed_entities.insert(*removed);
+            }
+            for added in &delta.added_entities {
+                overlay.removed_entities.remove(&added.entity.id);
+                overlay
+                    .added_entities
+                    .insert(added.entity.id, added.entity.children.clone());
+            }
+            for removed in &delta.removed_relations {
+                let key = EdgeKey::from_relation(removed);
+                overlay.shadowed_relations.remove(&key);
+                overlay
+                    .added_relations
+                    .retain(|edge| EdgeKey::from_edge(edge) != key);
+                overlay.removed_relations.insert(key);
+            }
+            for added in &delta.added_relations {
+                let edge = ScannedEdge::from_relation(added);
+                let key = EdgeKey::from_edge(&edge);
+                if overlay.removed_relations.remove(&key) {
+                    overlay.shadowed_relations.insert(key);
+                }
+                overlay.added_relations.push(edge);
+            }
+        }
+        overlay
+    }
+}
+
+/// Materializing visitor backing `scan_graph`: the publication path
+/// shares the streaming scan implementation and its delta overlay.
+struct CollectVisitor {
+    node_children: HashMap<EntityId, Vec<EntityId>>,
+    edges: Vec<ScannedEdge>,
+}
+
+impl GraphScanVisitor for CollectVisitor {
+    fn on_node(&mut self, id: EntityId, children: &[EntityId]) {
+        self.node_children.insert(id, children.to_vec());
+    }
+
+    fn on_edge(&mut self, edge: &ScannedEdge) {
+        self.edges.push(edge.clone());
+    }
+}
+
+impl CollectVisitor {
+    fn finish(self) -> GraphScan {
+        let mut nodes: Vec<EntityId> = self.node_children.keys().copied().collect();
+        nodes.sort();
+        let mut containment: Vec<(EntityId, EntityId)> = Vec::new();
+        for (id, children) in &self.node_children {
+            for child in children {
+                if child != id {
+                    containment.push((*id, *child));
+                }
+            }
+        }
+        containment.sort();
+        containment.dedup();
+        GraphScan {
+            nodes,
+            edges: self.edges,
+            containment,
+        }
+    }
+}
+
 impl LayeredSnapshotIndex {
     /// Scan the merged graph under an explicit budget.
     pub fn scan_graph(&self, limits: GraphScanLimits) -> Result<GraphScan, GraphScanError> {
@@ -233,10 +352,35 @@ impl LayeredSnapshotIndex {
             .expect("unbounded graph scan cannot fail")
     }
 
+    /// Stream the merged graph through a visitor under an explicit
+    /// budget. The budget counts emitted nodes and edges after the
+    /// delta overlay; exhaustion is an explicit error, never a
+    /// truncated reduction.
+    pub fn scan_graph_visit<V: GraphScanVisitor>(
+        &self,
+        limits: GraphScanLimits,
+        visitor: &mut V,
+    ) -> Result<(), GraphScanError> {
+        self.scan_graph_visit_impl(Some(limits), visitor)
+    }
+
     fn scan_graph_with_limits(
         &self,
         limits: Option<GraphScanLimits>,
     ) -> Result<GraphScan, GraphScanError> {
+        let mut collector = CollectVisitor {
+            node_children: HashMap::new(),
+            edges: Vec::new(),
+        };
+        self.scan_graph_visit_impl(limits, &mut collector)?;
+        Ok(collector.finish())
+    }
+
+    fn scan_graph_visit_impl<V: GraphScanVisitor>(
+        &self,
+        limits: Option<GraphScanLimits>,
+        visitor: &mut V,
+    ) -> Result<(), GraphScanError> {
         if let Some(limits) = limits
             && let Some(shards) = self.base.scan_shard_count()
             && shards > limits.max_shards
@@ -247,18 +391,23 @@ impl LayeredSnapshotIndex {
                 required: shards,
             }));
         }
+        let overlay = DeltaOverlay::build(&self.deltas);
+        let mut emitted_nodes = 0usize;
+        let mut emitted_edges = 0usize;
 
-        let mut node_children: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
         let mut truncated_nodes = false;
         self.base.for_each_entity_until(|id, entity| {
+            if overlay.removed_entities.contains(&id) {
+                return true;
+            }
             if let Some(limits) = limits
-                && node_children.len() >= limits.max_nodes
-                && !node_children.contains_key(&id)
+                && emitted_nodes >= limits.max_nodes
             {
                 truncated_nodes = true;
                 return false;
             }
-            node_children.insert(id, entity.children.clone());
+            emitted_nodes += 1;
+            visitor.on_node(id, &entity.children);
             true
         });
         if truncated_nodes {
@@ -270,19 +419,44 @@ impl LayeredSnapshotIndex {
             }));
         }
 
-        let mut edges: Vec<ScannedEdge> = Vec::new();
+        let mut added_ids: Vec<EntityId> = overlay.added_entities.keys().copied().collect();
+        added_ids.sort();
+        for id in added_ids {
+            if let Some(limits) = limits
+                && emitted_nodes >= limits.max_nodes
+            {
+                return Err(GraphScanError::Budget(GraphScanBudgetExceeded {
+                    resource: GraphScanResource::Nodes,
+                    limit: limits.max_nodes,
+                    required: emitted_nodes + 1,
+                }));
+            }
+            emitted_nodes += 1;
+            let children = &overlay.added_entities[&id];
+            visitor.on_node(id, children);
+        }
+
         let mut truncated_edges = false;
         self.base.for_each_relation_group_complete(|_, relations| {
             for relation in relations {
+                let edge = ScannedEdge::from_relation(relation);
+                let key = EdgeKey::from_edge(&edge);
+                if overlay.removed_entities.contains(&edge.caller)
+                    || overlay.removed_relations.contains(&key)
+                    || overlay.shadowed_relations.contains(&key)
+                {
+                    continue;
+                }
                 if let Some(limits) = limits
-                    && edges.len() >= limits.max_edges
+                    && emitted_edges >= limits.max_edges
                 {
                     truncated_edges = true;
                     return false;
                 }
-                edges.push(ScannedEdge::from_relation(relation));
+                emitted_edges += 1;
+                visitor.on_edge(&edge);
             }
-            true
+            !truncated_edges
         });
         if truncated_edges {
             let limit = limits.map(|limits| limits.max_edges).unwrap_or_default();
@@ -293,56 +467,20 @@ impl LayeredSnapshotIndex {
             }));
         }
 
-        for delta in &self.deltas {
-            for removed in &delta.removed_entities {
-                node_children.remove(removed);
-                edges.retain(|edge| edge.caller != *removed);
+        for edge in &overlay.added_relations {
+            if let Some(limits) = limits
+                && emitted_edges >= limits.max_edges
+            {
+                return Err(GraphScanError::Budget(GraphScanBudgetExceeded {
+                    resource: GraphScanResource::Edges,
+                    limit: limits.max_edges,
+                    required: emitted_edges + 1,
+                }));
             }
-            for added in &delta.added_entities {
-                node_children.insert(added.entity.id, added.entity.children.clone());
-            }
-            for removed in &delta.removed_relations {
-                edges.retain(|edge| !edge.matches_relation(removed));
-            }
-            for added in &delta.added_relations {
-                edges.push(ScannedEdge::from_relation(added));
-            }
-            if let Some(limits) = limits {
-                if node_children.len() > limits.max_nodes {
-                    return Err(GraphScanError::Budget(GraphScanBudgetExceeded {
-                        resource: GraphScanResource::Nodes,
-                        limit: limits.max_nodes,
-                        required: node_children.len(),
-                    }));
-                }
-                if edges.len() > limits.max_edges {
-                    return Err(GraphScanError::Budget(GraphScanBudgetExceeded {
-                        resource: GraphScanResource::Edges,
-                        limit: limits.max_edges,
-                        required: edges.len(),
-                    }));
-                }
-            }
+            emitted_edges += 1;
+            visitor.on_edge(edge);
         }
-
-        let mut nodes: Vec<EntityId> = node_children.keys().copied().collect();
-        nodes.sort();
-        let mut containment: Vec<(EntityId, EntityId)> = Vec::new();
-        for (id, children) in &node_children {
-            for child in children {
-                if child != id {
-                    containment.push((*id, *child));
-                }
-            }
-        }
-        containment.sort();
-        containment.dedup();
-
-        Ok(GraphScan {
-            nodes,
-            edges,
-            containment,
-        })
+        Ok(())
     }
 }
 
@@ -374,17 +512,12 @@ pub fn build_default_analysis_snapshot(index: &LayeredSnapshotIndex) -> Relation
 }
 
 /// Union-find over dense node positions.
+#[derive(Default)]
 struct DisjointSet {
     parent: Vec<usize>,
 }
 
 impl DisjointSet {
-    fn new(len: usize) -> Self {
-        Self {
-            parent: (0..len).collect(),
-        }
-    }
-
     fn find(&mut self, mut node: usize) -> usize {
         while self.parent[node] != node {
             let next = self.parent[node];
@@ -401,6 +534,164 @@ impl DisjointSet {
             self.parent[left] = right;
         }
     }
+
+    fn push_node(&mut self) -> usize {
+        let index = self.parent.len();
+        self.parent.push(index);
+        index
+    }
+}
+
+/// Streaming components-and-metrics reduction over one graph scan.
+///
+/// Node positions follow arrival order while streaming; `finish`
+/// remaps every array into ascending entity order before PageRank so
+/// the floating-point summation order matches the assembled-scan
+/// reduction exactly.
+#[derive(Default)]
+pub struct GraphMetricsAccumulator {
+    nodes: Vec<EntityId>,
+    positions: HashMap<EntityId, usize>,
+    sets: DisjointSet,
+    adjacency: Vec<Vec<usize>>,
+    out_edges: Vec<Vec<usize>>,
+    weighted_degree: Vec<f64>,
+    degree_internal: Vec<usize>,
+    degree_total: Vec<usize>,
+}
+
+impl GraphScanVisitor for GraphMetricsAccumulator {
+    fn on_node(&mut self, id: EntityId, _children: &[EntityId]) {
+        if self.positions.contains_key(&id) {
+            return;
+        }
+        let index = self.sets.push_node();
+        self.positions.insert(id, index);
+        self.nodes.push(id);
+        self.adjacency.push(Vec::new());
+        self.out_edges.push(Vec::new());
+        self.weighted_degree.push(0.0);
+        self.degree_internal.push(0);
+        self.degree_total.push(0);
+    }
+
+    fn on_edge(&mut self, edge: &ScannedEdge) {
+        let Some(&caller) = self.positions.get(&edge.caller) else {
+            return;
+        };
+        self.degree_total[caller] += 1;
+        if !edge.is_external {
+            self.degree_internal[caller] += 1;
+        }
+        let Some(callee_id) = edge.callee else {
+            return;
+        };
+        let Some(&callee) = self.positions.get(&callee_id) else {
+            return;
+        };
+        self.degree_total[callee] += 1;
+        if !edge.is_external {
+            self.degree_internal[callee] += 1;
+        }
+        if callee == caller {
+            return;
+        }
+        self.sets.union(caller, callee);
+        self.adjacency[caller].push(callee);
+        self.adjacency[callee].push(caller);
+        self.out_edges[caller].push(callee);
+        let weight = f64::from(edge_load(&edge.relation_type, edge.call_frequency));
+        self.weighted_degree[caller] += weight;
+        self.weighted_degree[callee] += weight;
+    }
+}
+
+impl GraphMetricsAccumulator {
+    pub fn finish(mut self) -> (Vec<Vec<u64>>, Vec<AnalysisEntityMetrics>) {
+        let node_count = self.nodes.len();
+        if node_count == 0 {
+            return (Vec::new(), Vec::new());
+        }
+        let mut groups: HashMap<usize, Vec<u64>> = HashMap::new();
+        for (index, id) in self.nodes.iter().enumerate() {
+            let root = self.sets.find(index);
+            groups.entry(root).or_default().push(id.0);
+        }
+        let mut components: Vec<Vec<u64>> = groups.into_values().collect();
+        for component in &mut components {
+            component.sort_unstable();
+        }
+        components.sort_by(|left, right| {
+            right
+                .len()
+                .cmp(&left.len())
+                .then_with(|| left.first().cmp(&right.first()))
+        });
+
+        // Ascending entity order = the assembled scan's node order.
+        let mut order: Vec<usize> = (0..node_count).collect();
+        order.sort_by_key(|&index| self.nodes[index]);
+        let mut remap = vec![0usize; node_count];
+        for (new_index, &old_index) in order.iter().enumerate() {
+            remap[old_index] = new_index;
+        }
+        let adjacency: Vec<Vec<usize>> = order
+            .iter()
+            .map(|&old| {
+                self.adjacency[old]
+                    .iter()
+                    .map(|&target| remap[target])
+                    .collect()
+            })
+            .collect();
+        let out_edges: Vec<Vec<usize>> = order
+            .iter()
+            .map(|&old| {
+                self.out_edges[old]
+                    .iter()
+                    .map(|&target| remap[target])
+                    .collect()
+            })
+            .collect();
+        let permute =
+            |values: &[f64]| -> Vec<f64> { order.iter().map(|&old| values[old]).collect() };
+        let permute_usize =
+            |values: &[usize]| -> Vec<usize> { order.iter().map(|&old| values[old]).collect() };
+        let weighted_degree = permute(&self.weighted_degree);
+        let degree_internal = permute_usize(&self.degree_internal);
+        let degree_total = permute_usize(&self.degree_total);
+
+        let pagerank = compute_pagerank(&out_edges, node_count);
+        let max_degree = node_count.saturating_sub(1) as f64;
+        let mut metrics = Vec::with_capacity(node_count);
+        for new_index in 0..node_count {
+            let id = self.nodes[order[new_index]];
+            let degree = adjacency[new_index].len() as f64;
+            metrics.push(AnalysisEntityMetrics {
+                entity_id: id.0,
+                weighted_degree: weighted_degree[new_index],
+                degree_centrality: if node_count <= 1 {
+                    0.0
+                } else {
+                    degree / max_degree
+                },
+                pagerank: pagerank[new_index],
+                degree_internal: degree_internal[new_index],
+                degree_total: degree_total[new_index],
+            });
+        }
+        (components, metrics)
+    }
+}
+
+/// Streamed metrics for one snapshot under an explicit budget.
+pub fn compute_metrics_streaming(
+    index: &LayeredSnapshotIndex,
+    limits: GraphScanLimits,
+) -> Result<Vec<AnalysisEntityMetrics>, GraphScanError> {
+    let mut accumulator = GraphMetricsAccumulator::default();
+    index.scan_graph_visit(limits, &mut accumulator)?;
+    Ok(accumulator.finish().1)
 }
 
 /// Compute per-entity metrics directly from an already assembled scan.
@@ -409,88 +700,14 @@ pub fn compute_metrics_from_scan(scan: &GraphScan) -> Vec<AnalysisEntityMetrics>
 }
 
 fn components_and_metrics(scan: &GraphScan) -> (Vec<Vec<u64>>, Vec<AnalysisEntityMetrics>) {
-    let node_count = scan.nodes.len();
-    if node_count == 0 {
-        return (Vec::new(), Vec::new());
+    let mut accumulator = GraphMetricsAccumulator::default();
+    for &id in &scan.nodes {
+        accumulator.on_node(id, &[]);
     }
-    let positions: HashMap<EntityId, usize> = scan
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(index, id)| (*id, index))
-        .collect();
-    let mut sets = DisjointSet::new(node_count);
-    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); node_count];
-    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); node_count];
-    let mut weighted_degree: Vec<f64> = vec![0.0; node_count];
-    let mut degree_internal: Vec<usize> = vec![0; node_count];
-    let mut degree_total: Vec<usize> = vec![0; node_count];
-
     for edge in &scan.edges {
-        let Some(&caller) = positions.get(&edge.caller) else {
-            continue;
-        };
-        degree_total[caller] += 1;
-        if !edge.is_external {
-            degree_internal[caller] += 1;
-        }
-        let Some(callee_id) = edge.callee else {
-            continue;
-        };
-        let Some(&callee) = positions.get(&callee_id) else {
-            continue;
-        };
-        degree_total[callee] += 1;
-        if !edge.is_external {
-            degree_internal[callee] += 1;
-        }
-        if callee == caller {
-            continue;
-        }
-        sets.union(caller, callee);
-        adjacency[caller].push(callee);
-        adjacency[callee].push(caller);
-        out_edges[caller].push(callee);
-        let weight = f64::from(edge_load(&edge.relation_type, edge.call_frequency));
-        weighted_degree[caller] += weight;
-        weighted_degree[callee] += weight;
+        accumulator.on_edge(edge);
     }
-
-    let mut groups: HashMap<usize, Vec<u64>> = HashMap::new();
-    for (index, id) in scan.nodes.iter().enumerate() {
-        let root = sets.find(index);
-        groups.entry(root).or_default().push(id.0);
-    }
-    let mut components: Vec<Vec<u64>> = groups.into_values().collect();
-    for component in &mut components {
-        component.sort_unstable();
-    }
-    components.sort_by(|left, right| {
-        right
-            .len()
-            .cmp(&left.len())
-            .then_with(|| left.first().cmp(&right.first()))
-    });
-
-    let pagerank = compute_pagerank(&out_edges, node_count);
-    let max_degree = node_count.saturating_sub(1) as f64;
-    let mut metrics = Vec::with_capacity(node_count);
-    for (index, id) in scan.nodes.iter().enumerate() {
-        let degree = adjacency[index].len() as f64;
-        metrics.push(AnalysisEntityMetrics {
-            entity_id: id.0,
-            weighted_degree: weighted_degree[index],
-            degree_centrality: if node_count <= 1 {
-                0.0
-            } else {
-                degree / max_degree
-            },
-            pagerank: pagerank[index],
-            degree_internal: degree_internal[index],
-            degree_total: degree_total[index],
-        });
-    }
-    (components, metrics)
+    accumulator.finish()
 }
 
 /// PageRank over the directed caller -> callee edges.
@@ -928,5 +1145,47 @@ mod tests {
             .expect("single delta is within the limit");
         let analysis = build_default_analysis_snapshot(&layered);
         assert_eq!(analysis.components, vec![vec![1, 2]]);
+    }
+
+    #[test]
+    fn streaming_scan_matches_assembled_scan_through_deltas() {
+        let view =
+            snapshot_with_relations(&[(1, "a"), (2, "b"), (3, "c"), (4, "d")], &[(1, 2), (2, 3)]);
+        let mut delta1 = empty_delta(1);
+        delta1.removed_relations = vec![relation(1, 2)];
+        delta1.added_relations = vec![relation(3, 4)];
+        let mut delta2 = empty_delta(2);
+        delta2.added_relations = vec![relation(1, 2)];
+        let layered = LayeredSnapshotIndex::with_deltas(
+            Arc::clone(&view.base),
+            vec![Arc::new(delta1), Arc::new(delta2)],
+        )
+        .expect("two deltas are within the limit");
+
+        let scan = layered.scan_graph_complete();
+        assert_eq!(
+            scan.edges.len(),
+            3,
+            "remove-then-re-add must keep exactly one (1, 2) edge"
+        );
+        let streamed = compute_metrics_streaming(
+            &layered,
+            GraphScanLimits {
+                max_shards: 64,
+                max_nodes: 100,
+                max_edges: 100,
+            },
+        )
+        .expect("streaming metrics within budget");
+        assert_eq!(
+            streamed,
+            compute_metrics_from_scan(&scan),
+            "streamed metrics must equal the assembled-scan reduction"
+        );
+        let entity1 = streamed
+            .iter()
+            .find(|metrics| metrics.entity_id == 1)
+            .expect("entity 1 metrics");
+        assert_eq!(entity1.degree_internal, 1);
     }
 }

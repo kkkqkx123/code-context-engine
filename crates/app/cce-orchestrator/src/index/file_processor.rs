@@ -36,21 +36,20 @@ use lru::LruCache;
 /// Estimated resident bytes of one cached chunk set: owned text and
 /// identifiers plus a per-chunk allowance for metadata and collections
 /// that are not individually metered.
+fn estimate_chunk_bytes(chunk: &ChunkedResult) -> usize {
+    512 + chunk.text.len()
+        + chunk.chunk_id.len()
+        + chunk.source_group_id.len()
+        + chunk.bm25_title.as_deref().map_or(0, str::len)
+        + chunk
+            .bm25_keywords
+            .iter()
+            .map(|keyword| keyword.len() + 24)
+            .sum::<usize>()
+}
+
 fn estimate_chunked_bytes(chunks: &[ChunkedResult]) -> usize {
-    chunks
-        .iter()
-        .map(|chunk| {
-            512 + chunk.text.len()
-                + chunk.chunk_id.len()
-                + chunk.source_group_id.len()
-                + chunk.bm25_title.as_deref().map_or(0, str::len)
-                + chunk
-                    .bm25_keywords
-                    .iter()
-                    .map(|keyword| keyword.len() + 24)
-                    .sum::<usize>()
-        })
-        .sum()
+    chunks.iter().map(estimate_chunk_bytes).sum()
 }
 
 /// File chunk cache bounded by both entry count and estimated bytes.
@@ -61,7 +60,7 @@ fn estimate_chunked_bytes(chunks: &[ChunkedResult]) -> usize {
 /// entry larger than the byte budget is never retained.
 #[derive(Debug)]
 pub(crate) struct ChunkCacheState {
-    entries: LruCache<String, (Vec<ChunkedResult>, usize)>,
+    entries: LruCache<String, (Arc<[ChunkedResult]>, usize)>,
     bytes: usize,
     max_entries: usize,
     max_bytes: usize,
@@ -85,7 +84,7 @@ impl ChunkCacheState {
         self.max_entries > 0
     }
 
-    pub(crate) fn peek(&self, key: &str) -> Option<&(Vec<ChunkedResult>, usize)> {
+    pub(crate) fn peek(&self, key: &str) -> Option<&(Arc<[ChunkedResult]>, usize)> {
         if self.is_enabled() {
             self.entries.peek(key)
         } else {
@@ -93,7 +92,7 @@ impl ChunkCacheState {
         }
     }
 
-    pub(crate) fn put(&mut self, key: String, value: (Vec<ChunkedResult>, usize)) {
+    pub(crate) fn put(&mut self, key: String, value: (Arc<[ChunkedResult]>, usize)) {
         if !self.is_enabled() {
             return;
         }
@@ -116,6 +115,25 @@ impl ChunkCacheState {
         }
         self.bytes = self.bytes.saturating_add(cost);
         self.entries.put(key, (value.0, cost));
+    }
+
+    /// Accounted bytes held per retrieval path: (embedding, bm25).
+    pub(crate) fn bytes_by_path(&self) -> (u64, u64) {
+        let mut totals = (0u64, 0u64);
+        for (_, (chunks, _)) in self.entries.iter() {
+            for chunk in chunks.iter() {
+                let bytes = estimate_chunk_bytes(chunk) as u64;
+                match chunk.path {
+                    cce_parser::ast_to_nl::chunker::ChunkPath::Embedding => {
+                        totals.0 += bytes;
+                    }
+                    cce_parser::ast_to_nl::chunker::ChunkPath::Bm25 => {
+                        totals.1 += bytes;
+                    }
+                }
+            }
+        }
+        totals
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -820,6 +838,11 @@ impl FileProcessor {
             cache.clear();
         }
         tracing::debug!("Chunk cache cleared");
+    }
+
+    /// Accounted cache bytes per retrieval path: (embedding, bm25).
+    pub async fn chunk_cache_bytes_by_path(&self) -> (u64, u64) {
+        self.chunk_cache.read().await.bytes_by_path()
     }
 
     /// Get chunk cache statistics

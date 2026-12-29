@@ -230,7 +230,9 @@ pub struct IndexStageTimings {
     pub symbol_type_context_files: u64,
     pub symbol_negative_cache_entries: u64,
     pub symbol_resolution_cache_entries: u64,
-    pub symbol_file_to_package_entries: u64,
+    /// Directory-to-package routing entries (directory count, not file
+    /// count: package ownership is registered per directory).
+    pub symbol_dir_to_package_entries: u64,
     /// Index errors dropped from the detail list after the detail cap.
     /// The total error count stays exact as details plus this overflow.
     pub symbol_view_module_peak_entries: u64,
@@ -261,7 +263,7 @@ pub struct IndexStageTimings {
     /// (delta of the process-wide truncation counter).
     pub ast_truncated_subtrees: u64,
     /// Linear-growth symbol containers over their warning threshold
-    /// (0-2: file-symbol table, file-to-package routing).
+    /// (0-2: file-symbol table, directory-to-package routing).
     pub symbol_growth_warnings: u64,
     pub error_detail_truncated: u64,
     pub cross_file_candidate_truncated: u64,
@@ -280,6 +282,27 @@ pub struct IndexStageTimings {
     pub export_spool_bytes: u64,
     pub entity_id_map_entries: u64,
     pub entity_id_map_estimated_bytes: u64,
+    /// Embedding-path chunk body bytes (sum of chunk texts).
+    pub chunk_emb_body_bytes: u64,
+    /// BM25-path chunk body bytes (sum of chunk texts).
+    pub chunk_bm25_body_bytes: u64,
+    /// Estimated bytes of group-shared fields duplicated on every chunk
+    /// record row (file path, segment, entity refs/names/kinds, group
+    /// title, keywords, chunk type).
+    pub chunk_shared_field_bytes: u64,
+    /// Body bytes of exact-duplicate chunk texts beyond the first copy.
+    pub chunk_duplicate_body_bytes: u64,
+    /// Number of exact-duplicate chunk texts beyond the first copy.
+    pub chunk_duplicate_bodies: u64,
+    /// High-water mark of chunk text bytes deep-cloned by the staging
+    /// split within one batch. Reference-view staging keeps this at zero.
+    pub chunk_staging_clone_bytes_max: u64,
+    /// Accounted resident bytes of embedding-path chunks in the document
+    /// chunk cache at the end of the batch loop.
+    pub chunk_cache_emb_bytes: u64,
+    /// Accounted resident bytes of BM25-path chunks in the document chunk
+    /// cache at the end of the batch loop.
+    pub chunk_cache_bm25_bytes: u64,
 }
 
 impl IndexStageTimings {

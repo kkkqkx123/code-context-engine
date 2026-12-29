@@ -4,11 +4,12 @@
 //!
 //! # Batch Processing
 //!
-//! Chunks are streamed through a fixed-size buffer so embedding requests stay
+//! Chunks are streamed through a segment buffer so embedding requests stay
 //! packed at batch size across file boundaries:
 //! 1. Batch delete old vectors for removed/modified files
-//! 2. Stream added/modified files through the buffer, storing full batches as
-//!    they fill up
+//! 2. Stream added/modified files through the buffer as shared per-file
+//!    segments (document cache hits stay reference-shared), storing whole
+//!    segments once the buffered total reaches the batch size
 //! 3. Persist a file's completion marker as soon as its last chunk leaves the
 //!    buffer (or the final flush drains it)
 //!
@@ -469,7 +470,8 @@ impl EmbeddingUpdateProcessor {
         // Files whose chunks may still sit in the buffer, in fill order:
         // (index into `parse_results`, chunks not yet drained).
         let mut buffered: VecDeque<(usize, usize)> = VecDeque::new();
-        let mut buffer: Vec<_> = Vec::with_capacity(self.batch_size);
+        let mut buffer: VecDeque<Arc<[cce_types::ChunkedResult]>> = VecDeque::new();
+        let mut buffered_chunks_total = 0usize;
         let mut completed_count = 0usize;
 
         let pending_indices: Vec<usize> = (0..parse_results.len())
@@ -485,63 +487,63 @@ impl EmbeddingUpdateProcessor {
             // Branch on the explicit route marker carried by the parse result:
             // document placeholders go through the document pipeline, code
             // files through the AST pipeline.
-            let chunks = if parse_results[index].content_route.is_document() {
-                file_processor
-                    .process_document_chunks(
-                        &parsed_file.path,
-                        &parsed_file.source,
-                        cce_types::OutputMode::Both,
-                    )
-                    .await
-            } else {
-                file_processor
-                    .process_parsed_file(parsed_file)
-                    .await
-                    .map(|(chunks, _)| chunks)
-            }
-            .map_err(|e| {
-                HotUpdateError::embedding(format!(
-                    "Failed to process file {:?}: {}",
-                    parsed_file.path, e
-                ))
-            })?;
+            let chunks: Arc<[cce_types::ChunkedResult]> =
+                if parse_results[index].content_route.is_document() {
+                    file_processor
+                        .process_document_chunks(
+                            &parsed_file.path,
+                            &parsed_file.source,
+                            cce_types::OutputMode::Both,
+                        )
+                        .await
+                } else {
+                    file_processor
+                        .process_parsed_file(parsed_file)
+                        .await
+                        .map(|(chunks, _)| Arc::from(chunks))
+                }
+                .map_err(|e| {
+                    HotUpdateError::embedding(format!(
+                        "Failed to process file {:?}: {}",
+                        parsed_file.path, e
+                    ))
+                })?;
             let file_chunks = chunks.len();
-            buffer.extend(chunks);
+            buffered_chunks_total += file_chunks;
+            buffer.push_back(chunks);
             // Track only this file's own chunk count: leftover chunks from
             // earlier files may still sit in the buffer when batches did not
             // fill up at their boundary.
             buffered.push_back((index, file_chunks));
-            while buffer.len() >= self.batch_size {
-                let batch: Vec<_> = buffer.drain(..self.batch_size).collect();
+            while buffered_chunks_total >= self.batch_size.max(1) {
+                let Some(segment) = buffer.pop_front() else {
+                    break;
+                };
+                buffered_chunks_total -= segment.len();
+                let stored = segment.len();
                 self.context
                     .storage
-                    .store_vectors_batched(&batch, self.batch_size, 0)
+                    .store_vectors_batched(&segment, self.batch_size, 0)
                     .await
                     .map_err(|e| HotUpdateError::embedding(e.to_string()))?;
                 completed_count += self
-                    .settle_stored_files(
-                        ctx,
-                        parse_results,
-                        &mut buffered,
-                        batch.len(),
-                        &chunking_fp,
-                    )
+                    .settle_stored_files(ctx, parse_results, &mut buffered, stored, &chunking_fp)
                     .await?;
             }
         }
         drop(file_processor);
 
-        // Final flush: drain the trailing partial batch so every file's
+        // Final flush: drain the trailing segments so every file's
         // completion marker reflects durably stored vectors.
-        if !buffer.is_empty() {
-            let batch = std::mem::take(&mut buffer);
+        while let Some(segment) = buffer.pop_front() {
+            let stored = segment.len();
             self.context
                 .storage
-                .store_vectors_batched(&batch, self.batch_size, 0)
+                .store_vectors_batched(&segment, self.batch_size, 0)
                 .await
                 .map_err(|e| HotUpdateError::embedding(e.to_string()))?;
             completed_count += self
-                .settle_stored_files(ctx, parse_results, &mut buffered, batch.len(), &chunking_fp)
+                .settle_stored_files(ctx, parse_results, &mut buffered, stored, &chunking_fp)
                 .await?;
         }
 

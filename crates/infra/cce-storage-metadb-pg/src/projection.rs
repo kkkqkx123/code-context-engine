@@ -31,6 +31,52 @@ impl PostgresClient {
         .await
     }
 
+    pub(crate) async fn projection_get(
+        &self,
+        project_id: i64,
+        operation_id: &str,
+        file_path: &str,
+    ) -> Result<Option<IndexStateProjection>, StorageError> {
+        let operation_id = operation_id.to_string();
+        let file_path = file_path.to_string();
+        self.run(async move {
+            let client = self.pooled().await?;
+            let row = client
+                .query_opt(
+                    "SELECT project_id, operation_id, file_path, version, state_json, updated_at \
+                     FROM index_state_projection \
+                     WHERE project_id = $1 AND operation_id = $2 AND file_path = $3",
+                    &[&project_id, &operation_id, &file_path],
+                )
+                .await
+                .map_err(classify_pg)?;
+            row.as_ref().map(projection_from_row).transpose()
+        })
+        .await
+    }
+
+    pub(crate) async fn projection_stats(
+        &self,
+        project_id: i64,
+        operation_id: &str,
+    ) -> Result<(i64, i64), StorageError> {
+        let operation_id = operation_id.to_string();
+        self.run(async move {
+            let client = self.pooled().await?;
+            let row = client
+                .query_one(
+                    "SELECT COALESCE(MAX(version), 0), COUNT(*) \
+                     FROM index_state_projection \
+                     WHERE project_id = $1 AND operation_id = $2",
+                    &[&project_id, &operation_id],
+                )
+                .await
+                .map_err(classify_pg)?;
+            Ok((row.get(0), row.get(1)))
+        })
+        .await
+    }
+
     pub(crate) async fn projection_upsert(
         &self,
         row: &IndexStateProjection,

@@ -114,7 +114,16 @@ impl PostgresClient {
             };
             for path in &source_paths {
                 tx.execute(
-                    "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2 AND file_path = $3",
+                    "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2 AND segment_key IN \
+                     (SELECT segment_key FROM chunk_groups WHERE project_id = $1 AND epoch = $2 AND file_path = $3)",
+                    &[&project_id, &target_epoch, path],
+                )
+                .await
+                .map_err(classify_pg)?;
+                tx.execute(
+                    "DELETE FROM chunk_groups WHERE project_id = $1 AND epoch = $2 AND file_path = $3 \
+                     AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id \
+                         AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)",
                     &[&project_id, &target_epoch, path],
                 )
                 .await
@@ -207,33 +216,57 @@ impl PostgresClient {
             }
             if excluded_paths.is_empty() {
                 tx.execute(
-                    "INSERT INTO chunks (chunk_id, file_path, content, start_line, end_line, \
-                     entity_ids, entity_names, entity_kinds, group_title, chunk_type, \
+                    "INSERT INTO chunk_groups (project_id, epoch, segment_key, file_path, \
+                     segment_id, entity_ids, entity_names, entity_kinds, group_title, \
+                     chunk_type, bm25_keywords) \
+                     SELECT project_id, $2, segment_key, file_path, segment_id, entity_ids, \
+                        entity_names, entity_kinds, group_title, chunk_type, bm25_keywords \
+                     FROM chunk_groups WHERE project_id = $1 AND epoch = $3 \
+                     ON CONFLICT (project_id, epoch, segment_key) DO NOTHING",
+                    &[&project_id, &target_epoch, &source_epoch],
+                )
+                .await
+                .map_err(classify_pg)?;
+                tx.execute(
+                    "INSERT INTO chunks (chunk_id, segment_key, content, start_line, end_line, \
                      test_status, test_source, created_at, updated_at, project_id, epoch, \
-                     batch_id, path, bm25_keywords, segment_id, truncated) \
-                     SELECT chunk_id, file_path, content, start_line, end_line, entity_ids, \
-                        entity_names, entity_kinds, group_title, chunk_type, test_status, \
+                     batch_id, path, truncated) \
+                     SELECT chunk_id, segment_key, content, start_line, end_line, test_status, \
                         test_source, created_at, updated_at, project_id, $2, batch_id, path, \
-                        bm25_keywords, segment_id, truncated \
+                        truncated \
                      FROM chunks WHERE project_id = $1 AND epoch = $3 \
-                     ON CONFLICT (project_id, epoch, file_path, chunk_id) DO NOTHING",
+                     ON CONFLICT (project_id, epoch, segment_key, chunk_id) DO NOTHING",
                     &[&project_id, &target_epoch, &source_epoch],
                 )
                 .await
                 .map_err(classify_pg)?;
             } else {
                 tx.execute(
-                    "INSERT INTO chunks (chunk_id, file_path, content, start_line, end_line, \
-                     entity_ids, entity_names, entity_kinds, group_title, chunk_type, \
-                     test_status, test_source, created_at, updated_at, project_id, epoch, \
-                     batch_id, path, bm25_keywords, segment_id, truncated) \
-                     SELECT chunk_id, file_path, content, start_line, end_line, entity_ids, \
-                        entity_names, entity_kinds, group_title, chunk_type, test_status, \
-                        test_source, created_at, updated_at, project_id, $2, batch_id, path, \
-                        bm25_keywords, segment_id, truncated \
-                     FROM chunks WHERE project_id = $1 AND epoch = $3 \
+                    "INSERT INTO chunk_groups (project_id, epoch, segment_key, file_path, \
+                     segment_id, entity_ids, entity_names, entity_kinds, group_title, \
+                     chunk_type, bm25_keywords) \
+                     SELECT project_id, $2, segment_key, file_path, segment_id, entity_ids, \
+                        entity_names, entity_kinds, group_title, chunk_type, bm25_keywords \
+                     FROM chunk_groups WHERE project_id = $1 AND epoch = $3 \
                         AND file_path <> ALL($4) \
-                     ON CONFLICT (project_id, epoch, file_path, chunk_id) DO NOTHING",
+                     ON CONFLICT (project_id, epoch, segment_key) DO NOTHING",
+                    &[&project_id, &target_epoch, &source_epoch, &excluded_paths],
+                )
+                .await
+                .map_err(classify_pg)?;
+                tx.execute(
+                    "INSERT INTO chunks (chunk_id, segment_key, content, start_line, end_line, \
+                     test_status, test_source, created_at, updated_at, project_id, epoch, \
+                     batch_id, path, truncated) \
+                     SELECT c.chunk_id, c.segment_key, c.content, c.start_line, c.end_line, \
+                        c.test_status, c.test_source, c.created_at, c.updated_at, \
+                        c.project_id, $2, c.batch_id, c.path, c.truncated \
+                     FROM chunks c \
+                     JOIN chunk_groups g ON g.project_id = c.project_id AND g.epoch = c.epoch \
+                       AND g.segment_key = c.segment_key \
+                     WHERE c.project_id = $1 AND c.epoch = $3 \
+                        AND g.file_path <> ALL($4) \
+                     ON CONFLICT (project_id, epoch, segment_key, chunk_id) DO NOTHING",
                     &[&project_id, &target_epoch, &source_epoch, &excluded_paths],
                 )
                 .await
@@ -584,8 +617,17 @@ impl PostgresClient {
             for path in &paths {
                 tx.execute(
                     "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2 \
-                     AND file_path = $3 AND path = $4",
+                     AND path = $4 AND segment_key IN \
+                     (SELECT segment_key FROM chunk_groups WHERE project_id = $1 AND epoch = $2 AND file_path = $3)",
                     &[&project_id, &epoch, path, &channel],
+                )
+                .await
+                .map_err(classify_pg)?;
+                tx.execute(
+                    "DELETE FROM chunk_groups WHERE project_id = $1 AND epoch = $2 AND file_path = $3 \
+                     AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id \
+                         AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)",
+                    &[&project_id, &epoch, path],
                 )
                 .await
                 .map_err(classify_pg)?;
@@ -743,15 +785,30 @@ async fn clear_candidate_rows(
                 .await
                 .map_err(classify_pg)?;
         }
+        tx.execute(
+            "DELETE FROM chunk_groups WHERE project_id = $1 AND epoch = $2",
+            &[&project_id, &epoch],
+        )
+        .await
+        .map_err(classify_pg)?;
     } else {
         for path in paths {
             removed += tx
                 .execute(
-                    "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2 AND file_path = $3",
+                    "DELETE FROM chunks WHERE project_id = $1 AND epoch = $2 AND segment_key IN \
+                     (SELECT segment_key FROM chunk_groups WHERE project_id = $1 AND epoch = $2 AND file_path = $3)",
                     &[&project_id, &epoch, path],
                 )
                 .await
                 .map_err(classify_pg)?;
+            tx.execute(
+                "DELETE FROM chunk_groups WHERE project_id = $1 AND epoch = $2 AND file_path = $3 \
+                 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.project_id = chunk_groups.project_id \
+                     AND c.epoch = chunk_groups.epoch AND c.segment_key = chunk_groups.segment_key)",
+                &[&project_id, &epoch, path],
+            )
+            .await
+            .map_err(classify_pg)?;
             removed += tx
                 .execute(
                     "DELETE FROM entities WHERE project_id = $1 AND epoch = $2 \

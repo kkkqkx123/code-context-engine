@@ -111,6 +111,7 @@ impl IndexOrchestrator {
         let mut source_entity_ids: std::collections::HashMap<(String, i64), i64> =
             std::collections::HashMap::new();
         let mut source_entity_id_peak = 0u64;
+        let mut seen_body_hashes: HashSet<u64> = HashSet::new();
 
         for batch_idx in ctx.start_batch..ctx.total_batches {
             ctx.stages.batches += 1;
@@ -515,18 +516,20 @@ impl IndexOrchestrator {
                             chunks_by_file
                                 .entry(chunk.metadata.file_path.clone())
                                 .or_default()
-                                .push(chunk.clone());
+                                .push(chunk);
                         }
                         for (file_path, chunks) in chunks_by_file {
                             let summary = file_summary_map.get(&file_path).cloned();
-                            spool.append(&file_path, chunks, summary).map_err(|error| {
-                                OrchestratorError::index(
-                                    "export_spool",
-                                    format!(
-                                        "Failed to spool export chunks for {file_path}: {error}"
-                                    ),
-                                )
-                            })?;
+                            spool
+                                .append(&file_path, &chunks, summary)
+                                .map_err(|error| {
+                                    OrchestratorError::index(
+                                        "export_spool",
+                                        format!(
+                                            "Failed to spool export chunks for {file_path}: {error}"
+                                        ),
+                                    )
+                                })?;
                         }
                     }
                     ctx.stages.export_spool_ms += export_spool_started.elapsed().as_millis() as u64;
@@ -554,10 +557,8 @@ impl IndexOrchestrator {
                 // is replaced every batch instead of accumulating across the
                 // whole project, while the lookup remains exact through the
                 // durable `(path, source id)` index.
-                source_entity_ids = self
-                    .storage
-                    .resolve_source_entity_ids(&batch_result.chunks)
-                    .await?;
+                let all_refs: Vec<_> = batch_result.chunks.iter().collect();
+                source_entity_ids = self.storage.resolve_source_entity_ids(&all_refs).await?;
                 source_entity_id_peak = source_entity_id_peak.max(source_entity_ids.len() as u64);
             } else {
                 source_entity_ids.clear();
@@ -603,24 +604,28 @@ impl IndexOrchestrator {
                     ctx.stages.state_projection_ms += state_started.elapsed().as_millis() as u64;
                 }
 
-                // Only send Embedding-path chunks to vector store
-                let embedding_chunks: Vec<_> = if options.store_vectors {
-                    batch_result
-                        .chunks
-                        .iter()
-                        .filter(|c| c.path == cce_parser::ast_to_nl::chunker::ChunkPath::Embedding)
-                        .cloned()
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                // Only send Bm25-path chunks to the fulltext store
-                let bm25_chunks: Vec<_> = if options.store_bm25 {
+                // Byte accounting runs on references before staging so the
+                // manifest prices both paths and exact-duplicate bodies
+                // without copying any chunk text.
+                let measure = crate::index::storage_coordinator::mapping::measure_chunk_batch(
+                    &batch_result.chunks,
+                    &mut seen_body_hashes,
+                );
+                ctx.stages.chunk_emb_body_bytes += measure.emb_body_bytes;
+                ctx.stages.chunk_bm25_body_bytes += measure.bm25_body_bytes;
+                ctx.stages.chunk_shared_field_bytes += measure.shared_field_bytes;
+                ctx.stages.chunk_duplicate_body_bytes += measure.duplicate_body_bytes;
+                ctx.stages.chunk_duplicate_bodies += measure.duplicate_bodies;
+                // Staging consumes reference views of the batch chunks:
+                // the vector and fulltext stages filter by path internally,
+                // so no deep clone of either path's texts is materialized
+                // for the commit window (the staging-clone high-water mark
+                // therefore stays at zero).
+                let bm25_refs: Vec<_> = if options.store_bm25 {
                     batch_result
                         .chunks
                         .iter()
                         .filter(|c| c.path == cce_parser::ast_to_nl::chunker::ChunkPath::Bm25)
-                        .cloned()
                         .collect()
                 } else {
                     Vec::new()
@@ -644,25 +649,25 @@ impl IndexOrchestrator {
                         // guarantees across epochs. Bm25-only runs produce no
                         // Embedding-path chunks, so every chunk of the batch is
                         // persisted here.
-                        let all_chunks: Vec<_> = batch_result.chunks.to_vec();
+                        let all_refs: Vec<_> = batch_result.chunks.iter().collect();
                         storage
-                            .persist_chunks_without_vectors(&all_chunks.iter().collect::<Vec<_>>())
+                            .persist_chunks_without_vectors(&all_refs)
                             .await
                             .map(|_| 0usize)
                     } else if let Some(staged) = vector_staged.as_mut() {
                         storage
                             .stage_vectors_batched(
-                                &embedding_chunks,
+                                &batch_result.chunks,
                                 embedding_batch_size,
                                 embedding_batch_delay_ms,
                                 Some(staged),
-                                Some(&source_entity_ids),
+                                &source_entity_ids,
                             )
                             .await
                     } else {
                         storage
                             .store_vectors_batched(
-                                &embedding_chunks,
+                                &batch_result.chunks,
                                 embedding_batch_size,
                                 embedding_batch_delay_ms,
                             )
@@ -676,7 +681,7 @@ impl IndexOrchestrator {
                         Ok(StagedBm25Write::default())
                     } else {
                         storage
-                            .stage_bm25(&bm25_chunks, 100, Some(&source_entity_ids))
+                            .stage_bm25(&bm25_refs, 100, &source_entity_ids)
                             .await
                     };
                     (stage_started.elapsed(), result)
@@ -1086,6 +1091,21 @@ impl IndexOrchestrator {
         ctx.stages.entity_id_map_entries = source_entity_id_peak;
         ctx.stages.entity_id_map_estimated_bytes =
             ctx.stages.entity_id_map_entries.saturating_mul(128);
+
+        let (cache_emb_bytes, cache_bm25_bytes) =
+            self.file_processor.chunk_cache_bytes_by_path().await;
+        ctx.stages.chunk_cache_emb_bytes = cache_emb_bytes;
+        ctx.stages.chunk_cache_bm25_bytes = cache_bm25_bytes;
+        if ctx.stages.chunk_emb_body_bytes + ctx.stages.chunk_bm25_body_bytes > 0 {
+            let total = ctx.stages.chunk_emb_body_bytes + ctx.stages.chunk_bm25_body_bytes;
+            let duplicate_ratio = ctx.stages.chunk_duplicate_body_bytes as f64 / total as f64;
+            tracing::info!(
+                duplicate_body_bytes = ctx.stages.chunk_duplicate_body_bytes,
+                duplicate_bodies = ctx.stages.chunk_duplicate_bodies,
+                duplicate_ratio,
+                "chunk body duplication measured for run manifest"
+            );
+        }
 
         let timed_ms = ctx.stages.batch_process_ms
             + ctx.stages.batch_setup_ms

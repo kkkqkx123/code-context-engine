@@ -310,7 +310,7 @@ impl ProjectSymbolTable {
         }
         self.simple_name_index.clear();
         self.file_symbol_contrib.clear();
-        self.file_to_package.clear();
+        self.dir_to_package.clear();
         // Resolution entries are keyed by name only; rebuilding may move
         // any name to a new entity id, so both caches must be invalidated.
         self.clear();
@@ -330,8 +330,10 @@ impl ProjectSymbolTable {
             }
             for module in package.value().all_modules() {
                 let normalized = normalize_project_path(&module.file_path);
-                self.file_to_package
-                    .insert(normalized, package.key().clone());
+                self.dir_to_package.insert(
+                    super::parent_package_dir(&normalized),
+                    package.key().clone(),
+                );
             }
         }
         self.invalidate_sorted_packages();
@@ -499,10 +501,7 @@ impl ProjectSymbolTable {
             type_context_files: self.type_inference_contexts.len() as u64,
             negative_cache_entries: self.negative_cache.len() as u64,
             resolution_cache_entries: self.resolution_cache.len() as u64,
-            file_to_package_entries: self
-                .build_view()
-                .map(|view| view.store().file_package_count())
-                .unwrap_or_else(|| self.file_to_package.len() as u64),
+            dir_to_package_entries: self.dir_to_package.len() as u64,
         }
     }
 

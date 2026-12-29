@@ -278,11 +278,15 @@ pub struct ProjectSymbolTable {
     /// Used for ranking candidates by usage frequency
     call_frequency: DashMap<EntityId, u64>,
 
-    /// File path -> package_id mapping for O(1) package lookup.
+    /// Directory -> package_id mapping for package lookup.
     ///
-    /// Avoids linear scans over all packages in hot resolution paths
-    /// (`resolve_via_local_scope`, `resolve_via_module_import`).
-    file_to_package: DashMap<String, String>,
+    /// Package ownership is a directory property (nearest manifest), so
+    /// entries scale with package directories, not files. Lookup walks
+    /// the file's ancestor chain and takes the longest registered
+    /// prefix, avoiding linear scans over all packages in hot
+    /// resolution paths (`resolve_via_local_scope`,
+    /// `resolve_via_module_import`).
+    dir_to_package: DashMap<String, String>,
 
     /// Namespace-qualified index: "package::namespace::symbol" -> EntityId
     namespace_index: DashMap<String, EntityId>,
@@ -357,6 +361,32 @@ impl ExternalSymbolTable {
     }
 }
 
+/// Directory containing a normalized project-relative file path; the
+/// empty string for files at the project root.
+fn parent_package_dir(normalized: &str) -> String {
+    match normalized.rfind('/') {
+        Some(index) => normalized[..index].to_string(),
+        None => String::new(),
+    }
+}
+
+/// Ancestor directories of a normalized path, longest first, ending at
+/// the project root (empty string).
+fn ancestor_package_dirs(normalized: &str) -> Vec<String> {
+    let mut dirs = Vec::new();
+    let mut current = parent_package_dir(normalized);
+    loop {
+        let is_root = current.is_empty();
+        let parent = parent_package_dir(&current);
+        dirs.push(std::mem::take(&mut current));
+        if is_root {
+            break;
+        }
+        current = parent;
+    }
+    dirs
+}
+
 impl ProjectSymbolTable {
     /// Create a new project symbol table with default resolution config.
     pub fn new(root_path: PathBuf) -> Self {
@@ -390,7 +420,7 @@ impl ProjectSymbolTable {
             overload_sets: DashMap::new(),
             overload_by_name: DashMap::new(),
             call_frequency: DashMap::new(),
-            file_to_package: DashMap::new(),
+            dir_to_package: DashMap::new(),
             namespace_index: DashMap::new(),
             current_local_table: Arc::new(std::sync::RwLock::new(None)),
             symbol_resolution_config: Arc::new(std::sync::RwLock::new(config)),
@@ -666,45 +696,56 @@ impl ProjectSymbolTable {
         expanded
     }
 
-    /// Register a file to package mapping for O(1) lookup.
+    /// Register a file's package by registering its directory.
     pub fn register_file_package(&self, file_path: &str, package_id: &str) {
         if self.build_view().is_some() {
             return;
         }
         let normalized = normalize_project_path(file_path);
-        self.file_to_package
-            .insert(normalized, package_id.to_string());
+        self.dir_to_package
+            .insert(parent_package_dir(&normalized), package_id.to_string());
     }
 
-    /// Get the package containing the given file in O(1).
+    /// Get the package containing the given file by longest-prefix
+    /// directory match.
     pub fn get_package_for_file(
         &self,
         file_path: &str,
     ) -> Option<Arc<super::package::PackageSymbolTable>> {
         let normalized = normalize_project_path(file_path);
-        if let Some(package_id) = self.file_to_package.get(&normalized) {
-            return self
-                .packages
-                .get(package_id.value())
-                .map(|p| p.value().clone());
+        for dir in ancestor_package_dirs(&normalized) {
+            let package_id = self
+                .dir_to_package
+                .get(&dir)
+                .map(|entry| entry.value().clone());
+            if let Some(package_id) = package_id {
+                return self.packages.get(&package_id).map(|p| p.value().clone());
+            }
         }
         let view = self.build_view()?;
         let package_id = view.store().package_id_for_path(&normalized)?;
         self.packages.get(&package_id).map(|p| p.value().clone())
     }
 
-    /// Remove stale file->package entries not present in `valid_files`.
+    /// Remove directory->package entries no valid file falls under.
     pub fn prune_file_package_mappings(&self, valid_files: &std::collections::HashSet<String>) {
         if self.build_view().is_some() {
-            self.file_to_package.clear();
+            self.dir_to_package.clear();
             return;
         }
-        let normalized_valid: std::collections::HashSet<String> = valid_files
-            .iter()
-            .map(|p| normalize_project_path(p))
-            .collect();
-        self.file_to_package
-            .retain(|k, _| normalized_valid.contains(k));
+        // A directory entry lives while some valid file's longest
+        // registered ancestor is that directory.
+        let mut live_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for file in valid_files {
+            let normalized = normalize_project_path(file);
+            for dir in ancestor_package_dirs(&normalized) {
+                if self.dir_to_package.contains_key(&dir) {
+                    live_dirs.insert(dir);
+                    break;
+                }
+            }
+        }
+        self.dir_to_package.retain(|dir, _| live_dirs.contains(dir));
     }
 
     /// Access the cross-file type propagator.
@@ -1638,8 +1679,9 @@ pub struct SymbolCapacity {
     pub negative_cache_entries: u64,
     /// Positive resolution cache entries.
     pub resolution_cache_entries: u64,
-    /// File path to package routing entries.
-    pub file_to_package_entries: u64,
+    /// Directory to package routing entries (resident; zero while the
+    /// disk-backed build view owns package routing).
+    pub dir_to_package_entries: u64,
 }
 
 mod enhanced_resolution;

@@ -56,7 +56,7 @@ impl StorageCoordinator {
         if chunks.is_empty() {
             return Ok(0);
         }
-        let source_entity_ids = self.load_source_entity_ids().await?;
+        let source_entity_ids = self.resolve_source_entity_ids(chunks).await?;
         let embeddings = cce_llm::EmbeddingResult {
             embeddings: vec![Vec::new(); chunks.len()],
             prompt_tokens: 0,
@@ -190,7 +190,7 @@ impl StorageCoordinator {
     /// lookup is keyed by `(path, source entity id)` in durable storage.
     pub(crate) async fn resolve_source_entity_ids(
         &self,
-        chunks: &[ChunkedResult],
+        chunks: &[&ChunkedResult],
     ) -> Result<std::collections::HashMap<(String, i64), i64>, OrchestratorError> {
         let Some(store) = self.metadata_store.as_ref() else {
             return Ok(std::collections::HashMap::new());
@@ -232,6 +232,10 @@ impl StorageCoordinator {
         Ok(resolved)
     }
 
+    /// Whole-epoch cursor loader retained for callers that genuinely
+    /// need the full map. Staging paths must not use it as a fallback:
+    /// they resolve the scoped map from their own chunk references.
+    #[allow(dead_code)]
     pub(crate) async fn load_source_entity_ids(
         &self,
     ) -> Result<std::collections::HashMap<(String, i64), i64>, OrchestratorError> {

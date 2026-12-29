@@ -157,6 +157,103 @@ pub(crate) fn build_chunk_record(
     .with_project_id(project_id))
 }
 
+/// Per-batch chunk byte accounting for the run manifest.
+///
+/// Bodies are priced per retrieval path; group-shared fields are priced
+/// at their record-row serialized lengths (JSON arrays measured
+/// analytically, ignoring escape expansion) so the duplicated share of
+/// the chunk tables stays visible across runs. Exact-duplicate bodies
+/// are counted against a run-wide hash set owned by the caller.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChunkBatchMeasure {
+    pub emb_body_bytes: u64,
+    pub bm25_body_bytes: u64,
+    pub shared_field_bytes: u64,
+    pub duplicate_body_bytes: u64,
+    pub duplicate_bodies: u64,
+}
+
+fn json_string_slice_len(values: &[String]) -> u64 {
+    if values.is_empty() {
+        return 2;
+    }
+    values.len() as u64 - 1
+        + 2
+        + values
+            .iter()
+            .map(|value| value.len() as u64 + 2)
+            .sum::<u64>()
+}
+
+fn json_id_slice_len(ids: &[cce_types::EntityId]) -> u64 {
+    if ids.is_empty() {
+        return 2;
+    }
+    let digits: u64 = ids.iter().map(|id| id.0.to_string().len() as u64).sum();
+    digits + ids.len() as u64 - 1 + 2
+}
+
+/// Measure one batch of chunks without cloning any chunk text.
+pub(crate) fn measure_chunk_batch(
+    chunks: &[ChunkedResult],
+    seen_body_hashes: &mut std::collections::HashSet<u64>,
+) -> ChunkBatchMeasure {
+    let mut measure = ChunkBatchMeasure::default();
+    for chunk in chunks {
+        match chunk.path {
+            ChunkPath::Embedding => measure.emb_body_bytes += chunk.text.len() as u64,
+            ChunkPath::Bm25 => measure.bm25_body_bytes += chunk.text.len() as u64,
+        }
+        if !chunk.text.is_empty() {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            chunk.text.hash(&mut hasher);
+            (chunk.text.len() as u64).hash(&mut hasher);
+            if !seen_body_hashes.insert(hasher.finish()) {
+                measure.duplicate_body_bytes += chunk.text.len() as u64;
+                measure.duplicate_bodies += 1;
+            }
+        }
+        let entity_names: Vec<String> = match chunk.metadata.as_code() {
+            Some(code) if !code.content_entity_names.is_empty() => {
+                code.content_entity_names.clone()
+            }
+            _ => chunk
+                .bm25_title
+                .as_ref()
+                .map(|title| vec![title.clone()])
+                .unwrap_or_default(),
+        };
+        let entity_kinds: Vec<String> = match chunk.metadata.as_code() {
+            Some(code) => code.content_entity_kinds.clone(),
+            _ => Vec::new(),
+        };
+        let keywords_len: u64 = chunk
+            .bm25_keywords
+            .iter()
+            .map(|k| k.len() as u64)
+            .sum::<u64>()
+            + chunk.bm25_keywords.len().saturating_sub(1) as u64;
+        let segment_len = if chunk.metadata.segment_id.is_empty() {
+            chunk.chunk_id.len()
+        } else {
+            chunk.metadata.segment_id.len()
+        };
+        let chunk_type_len = chunk
+            .metadata
+            .entity_kind()
+            .map_or(7, |kind| kind.to_string().len()) as u64;
+        measure.shared_field_bytes += chunk.metadata.file_path.len() as u64
+            + segment_len as u64
+            + json_id_slice_len(chunk.metadata.content_entity_ids())
+            + json_string_slice_len(&entity_names)
+            + json_string_slice_len(&entity_kinds)
+            + chunk.bm25_title.as_deref().map_or(0, str::len) as u64
+            + keywords_len
+            + chunk_type_len;
+    }
+    measure
+}
+
 /// Build the globally unique Qdrant point ID used for a project chunk.
 pub(crate) fn project_chunk_point_id(project_group_id: &str, epoch: i64, chunk_id: &str) -> String {
     format!("{project_group_id}::{epoch}::{chunk_id}")
@@ -363,6 +460,60 @@ mod tests {
             segment_id,
             Some("external_bm25_0"),
             "empty segment_id must fall back to the raw chunk id"
+        );
+    }
+
+    #[test]
+    fn measure_chunk_batch_prices_paths_shared_fields_and_duplicates() {
+        use super::measure_chunk_batch;
+        use std::collections::HashSet;
+
+        let mut emb = ChunkedResult::new(
+            "g_emb_0".to_string(),
+            "g".to_string(),
+            ChunkPath::Embedding,
+            0,
+            1,
+        );
+        emb.text = "shared body".to_string();
+        emb.metadata = ChunkMetadata::for_code(
+            "src/lib.rs".to_string(),
+            Span::default(),
+            Language::Rust,
+            CodeSpecificMetadata {
+                content_entity_ids: vec![EntityId(42)],
+                content_entity_names: vec!["f".to_string()],
+                entity_kind: EntityKind::Function,
+                ..Default::default()
+            },
+        );
+        emb.metadata.segment_id = "g".to_string();
+        emb.bm25_title = Some("title".to_string());
+        emb.bm25_keywords = vec!["kw".to_string()];
+
+        let mut bm25 = ChunkedResult::new(
+            "g_bm25_0".to_string(),
+            "g".to_string(),
+            ChunkPath::Bm25,
+            0,
+            1,
+        );
+        bm25.text = "shared body".to_string();
+        bm25.metadata = emb.metadata.clone();
+        bm25.bm25_title = Some("title".to_string());
+        bm25.bm25_keywords = vec!["kw".to_string()];
+
+        let mut seen = HashSet::new();
+        let measure = measure_chunk_batch(&[emb, bm25], &mut seen);
+        assert_eq!(measure.emb_body_bytes, 11);
+        assert_eq!(measure.bm25_body_bytes, 11);
+        assert_eq!(measure.duplicate_bodies, 1);
+        assert_eq!(measure.duplicate_body_bytes, 11);
+        // file(10) + segment(1) + ids "[42]"(4) + names "[\"f\"]"(5)
+        // + kinds "[]"(2) + title(5) + keywords(2) + type "function"(8), times two rows.
+        assert_eq!(
+            measure.shared_field_bytes,
+            2 * (10 + 1 + 4 + 5 + 2 + 5 + 2 + 8)
         );
     }
 

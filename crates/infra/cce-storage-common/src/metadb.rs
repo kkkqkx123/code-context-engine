@@ -40,7 +40,7 @@ pub use checkpoint::{
     BatchCheckpointRecord, CheckpointRecord, CheckpointStatus, FileCheckpointRecord,
     WorkUnitCheckpointRecord, WorkUnitStatus, validate_checkpoint,
 };
-pub use chunk::{ChunkContent, ChunkRecord, EntityDetailMapping};
+pub use chunk::{ChunkContent, ChunkRecord, EntityDetailMapping, chunk_group_key};
 pub use contract_graph::ContractFactRecord;
 pub use entity::{
     DbId, EntityFileWrite, EntityRecord, EntityWithFile, FileEnsureEntry, FileEpochEntry,
@@ -1061,6 +1061,20 @@ metadata_storage_contract! {
     project_id: i64,
     operation_id: &str,
     ) -> Result<Vec<IndexStateProjection>, StorageError>;
+        /// Load one durable projection row by file path.
+    fn projection_get(
+    &self,
+    project_id: i64,
+    operation_id: &str,
+    file_path: &str,
+    ) -> Result<Option<IndexStateProjection>, StorageError>;
+        /// Aggregate `(max version, row count)` of one operation's
+        /// projection rows without loading them.
+    fn projection_stats(
+    &self,
+    project_id: i64,
+    operation_id: &str,
+    ) -> Result<(i64, i64), StorageError>;
         /// Upsert a projection row; an older version never overwrites a newer one.
     fn projection_upsert(
     &self,
