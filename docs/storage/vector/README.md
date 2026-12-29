@@ -193,7 +193,7 @@ distance_metric = "Cosine"
 # preset = "Medium"
 ```
 
-本地引擎常驻治理走建集配置：内存布局（`memory_placement = cold|cached`，cold 打开不预触文件）、字节预算（`memory_budget_bytes`，80% 软配额告警 / 100% 硬配额拒写，按准入高水位估算含 churn、非 RSS 承诺；`storage_build_memory_budget_bytes` 约束构建瞬时内存，超限保留精确扫描）与量化档位（`[database.vector_local.quantization]`，标量 int8 / 乘积 x8–x64 / 二值，`quantization_oversampling` 为候选放大倍数）写入集合元数据，与既有集合不一致时启动显式报错要求全量重建。量化后原始 f32 向量保留供精确重排，配额估算同时计入原始列与量化码；每点足迹以引擎准入估算为准（向量列 + payload 页 + 图节点 + 码 + WAL），开库日志同口径输出。`low_memory` 预设启用 cold 与派生预算（MemTotal 的 1/8、封顶 1 GiB），量化默认关闭直至召回基准验收在案。超预算时开库告警并建议改用 Qdrant 后端（全量重建、不自动切换）。
+本地引擎常驻治理走建集配置：内存布局（`memory_placement = cold|cached`，cold 打开不预触文件）、字节预算（`memory_budget_bytes`，80% 软配额告警 / 100% 硬配额拒写，按准入高水位估算含 churn、非 RSS 承诺；`storage_build_memory_budget_bytes` 约束构建瞬时内存，超限保留精确扫描）与量化档位（`[database.vector_local.quantization]`，标量 int8 / 乘积 x8–x64 / 二值，`quantization_oversampling` 为候选放大倍数）写入集合元数据，与既有集合不一致时启动显式报错要求全量重建。量化后原始 f32 向量保留供精确重排，配额估算同时计入原始列与量化码；每点足迹以引擎准入估算为准（向量列 + payload 页 + 图节点 + 码 + WAL），开库日志同口径输出。`low_memory` 预设启用 cold 与派生预算（有效内存上限的 1/8、封顶 1 GiB）；默认配置下自动预算开关开启，集合预算为 0 时在引擎装配阶段按有效内存上限的 1/4 推导（封顶 4 GiB），构建预算按 1/8 推导（封顶 2 GiB），关闭自动预算后零值保持显式不限；量化默认关闭直至召回基准验收在案。超预算时开库告警并建议改用 Qdrant 后端（全量重建、不自动切换）。
 
 ## 扩展设计
 

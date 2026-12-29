@@ -143,15 +143,11 @@ fn default_metadata_size_warn_bytes_per_file() -> u64 {
 }
 
 fn default_arena_trim_rss_threshold_kb() -> u64 {
-    cce_utils::memory_limit_bytes()
-        .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024) / 1024)
-        .unwrap_or(0)
+    crate::memory_profile::MemoryProfile::detect().arena_trim_rss_threshold_kb()
 }
 
 fn default_rss_ceiling_kb() -> u64 {
-    cce_utils::memory_limit_bytes()
-        .map(|bytes| (bytes / 2).min(8 * 1024 * 1024 * 1024) / 1024)
-        .unwrap_or(0)
+    crate::memory_profile::MemoryProfile::detect().rss_ceiling_kb()
 }
 
 impl Default for OrchestratorConfig {
@@ -384,6 +380,14 @@ impl Validate for BatchConfig {
             errors.push(ConfigValidationError::invalid_field(
                 "embedding_batch_size",
                 "must be greater than 0",
+            ));
+        }
+        if self.rss_ceiling_kb > 0
+            && self.arena_trim_rss_threshold_kb > 0
+            && self.arena_trim_rss_threshold_kb >= self.rss_ceiling_kb
+        {
+            errors.push(ConfigValidationError::dependency_conflict(
+                "arena_trim_rss_threshold_kb must be lower than rss_ceiling_kb when both are set",
             ));
         }
 
@@ -905,6 +909,26 @@ mod tests {
 
         let low_mem = BatchConfig::low_memory();
         assert!(low_mem.process_concurrency < 5);
+    }
+
+    #[test]
+    fn batch_validation_requires_trim_below_ceiling() {
+        let mut batch = BatchConfig::default();
+        batch.rss_ceiling_kb = 1024;
+        batch.arena_trim_rss_threshold_kb = 2048;
+        assert!(
+            batch.validate_structured().is_err(),
+            "trim threshold at or above the ceiling must be rejected"
+        );
+        batch.arena_trim_rss_threshold_kb = 512;
+        batch
+            .validate_structured()
+            .expect("trim threshold below the ceiling must validate");
+        batch.rss_ceiling_kb = 0;
+        batch.arena_trim_rss_threshold_kb = 2048;
+        batch
+            .validate_structured()
+            .expect("zero ceiling disables the ordering constraint");
     }
 
     #[test]

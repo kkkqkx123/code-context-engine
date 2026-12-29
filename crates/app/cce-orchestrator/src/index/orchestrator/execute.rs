@@ -336,11 +336,22 @@ impl IndexOrchestrator {
         ctx.stages.rss_after_relation_kb = cce_utils::rss_kb().unwrap_or(0);
         ctx.stages.rss_file_after_relation_kb = cce_utils::rss_file_kb().unwrap_or(0);
         // Reclaim between the relation finalize and the export stage so
-        // build transients do not compound with export buffers.
-        let _ = cce_utils::trim_allocator_if_rss_above(
+        // build transients do not compound with export buffers. The action
+        // updates the process-wide governor so the reduction is shared with
+        // subsequent stages and concurrent tasks.
+        let relation_action = cce_utils::trim_allocator_if_rss_above(
             self.batch_config.rss_ceiling_kb,
             self.batch_config.arena_trim_rss_threshold_kb,
         );
+        if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = relation_action {
+            tracing::warn!(
+                rss_kb,
+                heap_kb,
+                ceiling_kb = self.batch_config.rss_ceiling_kb,
+                "relation finalize heap RSS above governor ceiling; reclaimed and reducing concurrency"
+            );
+        }
+        cce_utils::apply_pressure_action(relation_action);
 
         // Export NL documents after the relation index is finalized so
         // relation enhancement is active. Only runs when every batch succeeded
@@ -370,11 +381,21 @@ impl IndexOrchestrator {
         ctx.stages.manifest_ms = manifest_started.elapsed().as_millis() as u64;
         self.state_tracker.end_deferred_persistence().await;
         // Final reclamation before the closing water marks so a long-run
-        // server does not idle on build-stage arena retention.
-        let _ = cce_utils::trim_allocator_if_rss_above(
+        // server does not idle on build-stage arena retention. The action
+        // updates the process-wide governor for subsequent runs.
+        let final_action = cce_utils::trim_allocator_if_rss_above(
             self.batch_config.rss_ceiling_kb,
             self.batch_config.arena_trim_rss_threshold_kb,
         );
+        if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = final_action {
+            tracing::warn!(
+                rss_kb,
+                heap_kb,
+                ceiling_kb = self.batch_config.rss_ceiling_kb,
+                "index finalize heap RSS above governor ceiling; reclaimed and reducing concurrency"
+            );
+        }
+        cce_utils::apply_pressure_action(final_action);
         ctx.stages.rss_final_kb = cce_utils::rss_kb().unwrap_or(0);
         ctx.stages.rss_file_final_kb = cce_utils::rss_file_kb().unwrap_or(0);
         ctx.stages.rss_peak_process_kb = cce_utils::peak_rss_kb().unwrap_or(0);

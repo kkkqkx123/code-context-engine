@@ -1,5 +1,10 @@
 //! Process-level resource probes used by index stage reporting.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Maximum concurrency-reduction levels; each level halves concurrency.
+pub const MAX_GOVERNOR_SHIFT: u32 = 32;
+
 /// Current resident set size in KiB, read from the Linux process status file.
 ///
 /// Returns `None` on platforms or containers where the file is unavailable.
@@ -175,6 +180,85 @@ pub fn trim_allocator_if_rss_above(
     } else {
         AllocatorTrimAction::None
     }
+}
+
+/// Process-wide concurrency reduction state driven by allocator trim actions.
+///
+/// The state is shared by every indexing run, hot-update parse batch and
+/// long-lived task so heap pressure observed by one caller throttles the
+/// others. Transitions: a governor hit escalates one level, a conditional
+/// trim holds the level, and no pressure restores one level.
+#[derive(Debug, Default)]
+pub struct PressureGovernor {
+    shift: AtomicU32,
+}
+
+impl PressureGovernor {
+    /// Create a governor at the unreduced level.
+    pub const fn new() -> Self {
+        Self {
+            shift: AtomicU32::new(0),
+        }
+    }
+
+    /// Apply one gap action and return the resulting reduction level.
+    pub fn apply(&self, action: AllocatorTrimAction) -> u32 {
+        let mut current = self.shift.load(Ordering::Relaxed);
+        loop {
+            let next = match action {
+                AllocatorTrimAction::Governor { .. } => {
+                    current.saturating_add(1).min(MAX_GOVERNOR_SHIFT)
+                }
+                AllocatorTrimAction::Trimmed { .. } => current,
+                AllocatorTrimAction::None => current.saturating_sub(1),
+            };
+            match self.shift.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return next,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    /// Current reduction level.
+    pub fn level(&self) -> u32 {
+        self.shift.load(Ordering::Relaxed)
+    }
+
+    /// Effective concurrency for `base` under the current reduction level,
+    /// halving per level with a floor of one. Uses checked shifting so a
+    /// level at or beyond the pointer width cannot overflow.
+    pub fn scale_concurrency(&self, base: usize) -> usize {
+        let level = self.level().min(MAX_GOVERNOR_SHIFT);
+        base.checked_shr(level).unwrap_or(0).max(1)
+    }
+
+    /// Reset the reduction level to zero.
+    pub fn reset(&self) {
+        self.shift.store(0, Ordering::Release);
+    }
+}
+
+/// Process-wide pressure governor shared by all indexing work.
+pub static PROCESS_PRESSURE_GOVERNOR: PressureGovernor = PressureGovernor::new();
+
+/// Apply one gap action to the process-wide governor and return the level.
+pub fn apply_pressure_action(action: AllocatorTrimAction) -> u32 {
+    PROCESS_PRESSURE_GOVERNOR.apply(action)
+}
+
+/// Current process-wide concurrency reduction level.
+pub fn pressure_shift_level() -> u32 {
+    PROCESS_PRESSURE_GOVERNOR.level()
+}
+
+/// Scale a base concurrency by the process-wide pressure level.
+pub fn scale_concurrency_by_pressure(base: usize) -> usize {
+    PROCESS_PRESSURE_GOVERNOR.scale_concurrency(base)
 }
 
 /// Free bytes available to unprivileged callers on the filesystem holding
@@ -369,6 +453,46 @@ mod tests {
             _ => return,
         };
         assert!(peak >= rss, "peak {peak} KiB is below resident {rss} KiB");
+    }
+
+    #[test]
+    fn pressure_governor_escalates_holds_and_recovers() {
+        let governor = PressureGovernor::new();
+        let hit = AllocatorTrimAction::Governor {
+            rss_kb: 100,
+            heap_kb: 100,
+        };
+        let trimmed = AllocatorTrimAction::Trimmed {
+            rss_kb: 100,
+            heap_kb: 100,
+        };
+        assert_eq!(governor.apply(hit), 1);
+        assert_eq!(governor.apply(hit), 2);
+        // Between the thresholds the current level is held.
+        assert_eq!(governor.apply(trimmed), 2);
+        // Pressure cleared: recover one level per observation.
+        assert_eq!(governor.apply(AllocatorTrimAction::None), 1);
+        assert_eq!(governor.apply(AllocatorTrimAction::None), 0);
+        assert_eq!(governor.apply(AllocatorTrimAction::None), 0);
+    }
+
+    #[test]
+    fn pressure_governor_saturates_and_scales_safely() {
+        let governor = PressureGovernor::new();
+        let hit = AllocatorTrimAction::Governor {
+            rss_kb: 0,
+            heap_kb: 0,
+        };
+        for _ in 0..(MAX_GOVERNOR_SHIFT + 8) {
+            governor.apply(hit);
+        }
+        assert_eq!(governor.level(), MAX_GOVERNOR_SHIFT);
+        // Even at the saturation level the concurrency floor stays one.
+        assert_eq!(governor.scale_concurrency(16), 1);
+        governor.reset();
+        assert_eq!(governor.level(), 0);
+        assert_eq!(governor.scale_concurrency(16), 16);
+        assert_eq!(governor.scale_concurrency(0), 1);
     }
 
     #[test]

@@ -1001,12 +1001,15 @@ fn test_memory_budget_summary_counts_component_quotas() {
     config.database.sqlite.read_cache_size = -4 * 1024;
     config.database.sqlite.max_project_clients = 3;
     config.database.vector_local.memory_budget_bytes = 64 * 1024 * 1024;
+    config.database.bm25.enabled = true;
+    config.database.bm25.index_manager.writer_memory_budget = 5 * 1024 * 1024;
 
     let summary = config.memory_budget_summary();
     assert_eq!(summary.cache_bytes, 2 * 30 * 1024 * 1024);
     assert_eq!(summary.relation_shard_bytes, 2 * 2 * 30 * 1024 * 1024);
     assert_eq!(summary.sqlite_cache_bytes, 3 * 20 * 1024 * 1024);
     assert_eq!(summary.vector_budget_bytes, 64 * 1024 * 1024);
+    assert_eq!(summary.bm25_writer_bytes, 5 * 1024 * 1024);
     assert!(summary.unbounded_components.is_empty());
     assert_eq!(
         summary.total_bytes(),
@@ -1014,6 +1017,7 @@ fn test_memory_budget_summary_counts_component_quotas() {
             + summary.sqlite_cache_bytes
             + summary.vector_budget_bytes
             + summary.relation_shard_bytes
+            + summary.bm25_writer_bytes
     );
 }
 
@@ -1027,12 +1031,13 @@ fn test_memory_budget_summary_applies_engine_total_budget() {
     config.relation.shard.shard_lru_bytes = 40 * 1024 * 1024;
 
     let summary = config.memory_budget_summary();
-    // Per-project sum (100 MiB) exceeds the 30 MiB share; scaling brings
-    // one copy of all three caches back to the configured total.
-    let one_copy = summary.cache_bytes + summary.relation_shard_bytes / 2;
+    // Weighted per-project sum (20 + 40 + 2 * 40 = 140 MiB) exceeds the
+    // 30 MiB share; scaling brings every resident copy, including the two
+    // relation snapshot copies, back to the configured total.
     assert!(
-        one_copy.abs_diff(60 * 1024 * 1024) <= 64,
-        "one-copy cache total {one_copy} must match the engine budget"
+        summary.total_bytes().abs_diff(60 * 1024 * 1024) <= 64,
+        "resident cache total {} must match the engine budget",
+        summary.total_bytes()
     );
 }
 
@@ -1065,10 +1070,11 @@ fn test_memory_budget_summary_flags_unbounded_components() {
 fn test_memory_budget_summary_exceeds_limit() {
     let within = MemoryBudgetSummary {
         limit_bytes: Some(100),
-        cache_bytes: 60,
+        cache_bytes: 55,
         sqlite_cache_bytes: 20,
         vector_budget_bytes: 10,
         relation_shard_bytes: 10,
+        bm25_writer_bytes: 5,
         unbounded_components: Vec::new(),
     };
     assert_eq!(within.total_bytes(), 100);
@@ -1085,4 +1091,71 @@ fn test_memory_budget_summary_exceeds_limit() {
         ..within
     };
     assert!(!unknown.exceeds_limit());
+}
+
+#[test]
+fn test_resolve_memory_budgets_scales_relation_copies_and_derives_vector_budget() {
+    let mut config = AppConfig::default();
+    config.cache.engine.max_projects = 2;
+    config.cache.engine.max_total_bytes = 60 * 1024 * 1024;
+    config.cache.chunk.max_bytes = 20 * 1024 * 1024;
+    config.cache.query_result.max_bytes = 40 * 1024 * 1024;
+    config.relation.shard.shard_lru_bytes = 40 * 1024 * 1024;
+
+    let limit = 8 * 1024 * 1024 * 1024;
+    config.resolve_memory_budgets_with_limit(Some(limit));
+
+    // Same weighted scale as the summary: 30 MiB share over 140 MiB.
+    let scale = 30.0 / 140.0;
+    assert_eq!(
+        config.cache.chunk.max_bytes,
+        (20.0 * 1024.0 * 1024.0 * scale) as usize
+    );
+    assert_eq!(
+        config.cache.query_result.max_bytes,
+        (40.0 * 1024.0 * 1024.0 * scale) as u64
+    );
+    assert_eq!(
+        config.relation.shard.shard_lru_bytes,
+        (40.0 * 1024.0 * 1024.0 * scale) as u64
+    );
+    // Local vector budgets derive from the limit when auto derivation is on.
+    assert_eq!(
+        config.database.vector_local.memory_budget_bytes,
+        2 * 1024 * 1024 * 1024
+    );
+    assert_eq!(
+        config
+            .database
+            .vector_local
+            .storage_build_memory_budget_bytes,
+        1024 * 1024 * 1024
+    );
+}
+
+#[test]
+fn test_resolve_memory_budgets_keeps_explicit_budgets_and_allows_unbounded() {
+    let mut config = AppConfig::default();
+    config.database.vector_local.memory_budget_bytes = 64 * 1024 * 1024;
+    config.resolve_memory_budgets_with_limit(Some(8 * 1024 * 1024 * 1024));
+    assert_eq!(
+        config.database.vector_local.memory_budget_bytes,
+        64 * 1024 * 1024
+    );
+
+    let mut unbounded = AppConfig::default();
+    unbounded.database.vector_local.auto_memory_budget = false;
+    unbounded.resolve_memory_budgets_with_limit(Some(8 * 1024 * 1024 * 1024));
+    assert_eq!(unbounded.database.vector_local.memory_budget_bytes, 0);
+    assert_eq!(
+        unbounded
+            .database
+            .vector_local
+            .storage_build_memory_budget_bytes,
+        0
+    );
+
+    let mut missing_limit = AppConfig::default();
+    missing_limit.resolve_memory_budgets_with_limit(None);
+    assert_eq!(missing_limit.database.vector_local.memory_budget_bytes, 0);
 }

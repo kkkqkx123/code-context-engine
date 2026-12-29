@@ -66,10 +66,15 @@ distance_metric = "cosine"
 # Per-collection byte budget by admission estimate (not an RSS promise):
 # 80% soft quota (warn), 100% hard quota (growth rejected). The estimate is
 # a high-water mark including churn slots, so size it above steady-state
-# footprint plus overwrite headroom. 0 disables both quotas.
+# footprint plus overwrite headroom. With auto_memory_budget enabled a zero
+# value derives a quarter of the effective memory limit (capped at 4 GiB) at
+# engine assembly; disable auto derivation to keep 0 as explicitly unbounded.
 # memory_budget_bytes = 536870912
+# auto_memory_budget = true
 # Transient build-memory budget for index/quantization builds; builds over
-# budget are skipped and exact scan keeps serving. 0 = engine default.
+# budget are skipped and exact scan keeps serving. A zero value derives an
+# eighth of the effective memory limit (capped at 2 GiB) when auto derivation
+# is enabled; otherwise 0 = engine default (unbounded).
 # storage_build_memory_budget_bytes = 267755520
 # Quantization tier written at collection creation (changes the search
 # path; switching requires a reindex). Disabled keeps exact f32 storage.
@@ -625,14 +630,16 @@ vector_commit_points = 20000
 batch_stage_overlap = true
 # Concurrent embedding microbatches within one vector stage
 embedding_microbatch_concurrency = 4
-# Anonymous (heap) resident threshold in KiB for conditional batch-gap
-# allocator trim (0 disables; defaults to a quarter of the effective memory
-# limit capped at 2 GiB; file-backed mmap pages are excluded)
+# Anonymous (heap) resident threshold in KiB for conditional allocator trim
+# (0 disables; defaults to a quarter of the effective memory limit capped at
+# 2 GiB; file-backed mmap pages are excluded). When both thresholds are set
+# this value must stay lower than rss_ceiling_kb.
 # arena_trim_rss_threshold_kb = 0
-# Anonymous (heap) resident ceiling in KiB for the batch-gap governor
+# Anonymous (heap) resident ceiling in KiB for the process-wide governor
 # (0 disables; defaults to half of the effective memory limit capped at
-# 8 GiB; hit reclaims, warns, halves subsequent concurrency and recovers
-# one level per batch once pressure clears)
+# 8 GiB; hit reclaims, warns, halves effective concurrency for subsequent
+# waves and tasks, and recovers one level per observation once pressure
+# clears)
 # rss_ceiling_kb = 0
 
 # Hot update configuration
@@ -751,8 +758,9 @@ ttl_secs = 600
 # Maximum number of projects whose components stay cached (0 = unlimited)
 max_projects = 16
 # Total accounted bytes shared by all cached projects' chunk cache,
-# query result cache and relation shard LRU. 0 = no total budget; default
-# derives a quarter of the effective memory limit capped at 2 GiB.
+# query result cache and relation shard LRU (counted at its two resident
+# materializations). 0 = no total budget; default derives a quarter of the
+# effective memory limit capped at 2 GiB.
 # max_total_bytes = 0
 
 # Indexer configuration

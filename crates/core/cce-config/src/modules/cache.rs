@@ -10,6 +10,11 @@ use cce_types::error::config::ConfigValidationError;
 /// Default maximum number of resident projects per component cache.
 pub const DEFAULT_ENGINE_MAX_PROJECTS: usize = 16;
 
+/// Number of resident materializations of a project's relation shard LRU:
+/// the runtime copy and the base cache copy. Budget scaling and the memory
+/// budget summary both account the shard LRU at this multiplicity.
+pub const RELATION_SNAPSHOT_COPIES: u64 = 2;
+
 /// Global cache configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -120,6 +125,22 @@ impl EngineCacheConfig {
             share as f64 / summed_bytes as f64
         }
     }
+
+    /// Scale factor for one project's chunk cache, query result cache and
+    /// relation shard LRU budgets. The relation shard budget counts at its
+    /// two resident materializations so the scaling rule matches the memory
+    /// budget summary accounting.
+    pub fn scale_for_project_caches(
+        &self,
+        chunk_bytes: u64,
+        query_result_bytes: u64,
+        relation_shard_bytes: u64,
+    ) -> f64 {
+        let summed_bytes = chunk_bytes
+            .saturating_add(query_result_bytes)
+            .saturating_add(relation_shard_bytes.saturating_mul(RELATION_SNAPSHOT_COPIES));
+        self.scale_for_budget_sum(summed_bytes)
+    }
 }
 
 fn default_engine_max_projects() -> usize {
@@ -127,9 +148,7 @@ fn default_engine_max_projects() -> usize {
 }
 
 fn default_engine_max_total_bytes() -> u64 {
-    cce_utils::memory_limit_bytes()
-        .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024))
-        .unwrap_or(0)
+    crate::memory_profile::MemoryProfile::detect().engine_cache_total_bytes()
 }
 
 /// Generous ceilings for the entry-count knobs: 0 keeps its documented
@@ -295,5 +314,21 @@ mod tests {
             max_total_bytes: 1024,
         };
         assert_eq!(unlimited_projects.per_project_share(), 1024);
+    }
+
+    #[test]
+    fn project_cache_scaling_counts_relation_shard_twice() {
+        let engine = EngineCacheConfig {
+            max_projects: 2,
+            max_total_bytes: 60 * 1024 * 1024,
+        };
+        // Raw one-copy sum is 20 + 40 + 40 = 100 MiB, weighted is 140 MiB;
+        // the share is 30 MiB, so the scale must use the weighted sum.
+        let scale =
+            engine.scale_for_project_caches(20 * 1024 * 1024, 40 * 1024 * 1024, 40 * 1024 * 1024);
+        assert!((scale - 30.0 / 140.0).abs() < 1e-9);
+        // Zero relation shard leaves the plain sum unchanged.
+        let plain = engine.scale_for_project_caches(20 * 1024 * 1024, 40 * 1024 * 1024, 0);
+        assert!((plain - 0.5).abs() < 1e-9);
     }
 }

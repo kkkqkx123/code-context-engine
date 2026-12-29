@@ -167,17 +167,17 @@ pub struct IndexStageTimings {
     /// Same probe term on every run; guards the writer/commit changes
     /// against silent collection drift beyond the document count.
     pub bm25_probe_hits: u64,
-    /// Batch-gap governor actions (reclaim plus warn) taken.
+    /// Governor actions (reclaim plus warn) taken at wave and batch gaps.
     pub rss_governor_actions: u64,
     /// Deferred commits forced by the staged-vector point bound.
     ///
     /// Zero when the bound never fires; proves the bound
     /// fires on vector-dense input.
     pub vector_forced_commits: u64,
-    /// Batches processed under governor-reduced concurrency.
+    /// Waves processed under governor-reduced concurrency.
     ///
-    /// Zero unless the RSS ceiling fires; each governor action halves
-    /// subsequent effective concurrency (floor one).
+    /// Zero unless heap pressure escalates the process-wide governor; each
+    /// reduction level halves effective concurrency (floor one).
     pub governor_throttled_batches: u64,
     pub vector_pending_points_max: u64,
     pub bm25_pending_documents_max: u64,
@@ -261,7 +261,7 @@ pub struct IndexStageTimings {
     /// (0 for the remote backend or when the file is unavailable).
     /// The bound lives on this disk growth, not on the heap.
     pub metadata_db_bytes: u64,
-    /// Conditional `malloc_trim` calls issued at batch gaps
+    /// Conditional `malloc_trim` calls issued at wave and batch gaps
     /// (only when the arena-trim threshold is configured).
     pub arena_trim_count: u64,
     /// AST subtrees skipped by the parser depth cap during the run

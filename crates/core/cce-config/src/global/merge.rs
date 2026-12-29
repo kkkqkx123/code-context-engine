@@ -106,6 +106,9 @@ fn merge_storage(merged: &mut AppConfig, project: &ProjectAppConfig) {
             if let Some(budget) = project_local.memory_budget_bytes {
                 merged.database.vector_local.memory_budget_bytes = budget;
             }
+            if let Some(auto) = project_local.auto_memory_budget {
+                merged.database.vector_local.auto_memory_budget = auto;
+            }
             if let Some(budget) = project_local.storage_build_memory_budget_bytes {
                 merged
                     .database

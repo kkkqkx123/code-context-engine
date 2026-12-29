@@ -345,7 +345,9 @@ pub struct LocalVectorConfig {
     pub memory_placement: MemoryPlacement,
     /// Per-collection byte budget (admission estimate, not an RSS promise):
     /// 80% maps to the engine soft quota (warn only) and 100% to the hard
-    /// quota (growth rejected). 0 disables both quotas.
+    /// quota (growth rejected). With `auto_memory_budget` enabled a zero
+    /// value derives from the effective memory limit at engine assembly;
+    /// with auto derivation disabled, 0 leaves both quotas disabled.
     ///
     /// The engine estimate is a high-water mark: overwritten points
     /// allocate fresh slots and deletes do not shrink it until
@@ -353,10 +355,15 @@ pub struct LocalVectorConfig {
     /// steady-state footprint. RSS itself stays the deployment layer's
     /// responsibility (cgroup/systemd).
     pub memory_budget_bytes: u64,
+    /// Whether zero byte budgets derive from the effective memory limit at
+    /// engine assembly. Explicit positive budgets always win; disabling this
+    /// switch keeps zero as explicitly unbounded.
+    pub auto_memory_budget: bool,
     /// Engine-level budget for transient index/quantization build memory.
-    /// 0 keeps the engine default (unbounded). When a build exceeds the
-    /// budget the engine skips graph/code construction and keeps serving
-    /// exact scan.
+    /// With `auto_memory_budget` enabled a zero value derives from the
+    /// effective memory limit; otherwise 0 keeps the engine default
+    /// (unbounded). When a build exceeds the budget the engine skips
+    /// graph/code construction and keeps serving exact scan.
     pub storage_build_memory_budget_bytes: u64,
     /// Quantization tier written at collection creation. Disabled keeps
     /// exact f32 storage (historical default). Enabling changes the
@@ -382,6 +389,7 @@ impl Default for LocalVectorConfig {
             hnsw_max_indexing_threads: None,
             memory_placement: MemoryPlacement::Cached,
             memory_budget_bytes: 0,
+            auto_memory_budget: true,
             storage_build_memory_budget_bytes: 0,
             quantization: QuantizationConfig::Disabled,
             quantization_oversampling: None,
@@ -1324,6 +1332,7 @@ mod tests {
         let config = LocalVectorConfig::default();
         assert_eq!(config.memory_placement, MemoryPlacement::Cached);
         assert_eq!(config.memory_budget_bytes, 0);
+        assert!(config.auto_memory_budget);
         assert_eq!(config.storage_build_memory_budget_bytes, 0);
         assert_eq!(config.quantization, QuantizationConfig::Disabled);
         assert_eq!(config.quantization_oversampling, None);

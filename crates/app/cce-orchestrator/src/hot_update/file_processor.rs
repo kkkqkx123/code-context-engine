@@ -159,14 +159,22 @@ impl FileProcessor {
             return outcomes;
         }
         let base = self.entity_id_seed;
-        let parallelism = cce_config::BatchConfig::default_file_concurrency()
+        let base_parallelism = cce_config::BatchConfig::default_file_concurrency()
             .clamp(1, cce_config::BatchConfig::PROCESS_CONCURRENCY_CAP);
         // Overflow seeds start past every interval so a fallback re-parse
         // can never collide with the batch's own intervals.
         let mut overflow_next =
             base.saturating_add((files.len() as u64).saturating_mul(PARALLEL_ENTITY_ID_STRIDE));
         let mut processed = 0usize;
-        for wave in files.chunks(parallelism) {
+        let mut offset = 0usize;
+        while offset < files.len() {
+            // Effective wave size follows the process-wide pressure governor
+            // so heap pressure observed elsewhere throttles hot-update parsing
+            // as well.
+            let parallelism = cce_utils::scale_concurrency_by_pressure(base_parallelism);
+            let end = (offset + parallelism).min(files.len());
+            let wave = &files[offset..end];
+            offset = end;
             // Overlap the reads first: async IO with no CPU involved.
             let contents: Vec<Result<String>> =
                 join_all(wave.iter().map(|(read_path, _, _)| async move {
@@ -283,11 +291,22 @@ impl FileProcessor {
                 }
             }
             // Wave-gap reclamation, mirroring the full-index batch gap:
-            // parse transients stay in arena retention only until here.
-            let _ = cce_utils::trim_allocator_if_rss_above(
+            // parse transients stay in arena retention only until here. The
+            // action feeds the process-wide governor so subsequent waves and
+            // concurrent tasks inherit the reduction.
+            let action = cce_utils::trim_allocator_if_rss_above(
                 self.rss_ceiling_kb,
                 self.arena_trim_rss_threshold_kb,
             );
+            if let cce_utils::AllocatorTrimAction::Governor { rss_kb, heap_kb } = action {
+                tracing::warn!(
+                    rss_kb,
+                    heap_kb,
+                    ceiling_kb = self.rss_ceiling_kb,
+                    "hot-update heap RSS above governor ceiling; reclaimed and reducing concurrency"
+                );
+            }
+            cce_utils::apply_pressure_action(action);
         }
         outcomes
     }

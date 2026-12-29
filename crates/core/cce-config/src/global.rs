@@ -211,10 +211,10 @@ impl AppConfig {
         // stays disabled here: its recall gate (quantized vs exact recall@10
         // on the same corpus) has not been recorded yet, so the preset must
         // not change the search path by default.
-        let host_budget = cce_utils::memory_limit_bytes()
-            .map(|bytes| (bytes / 8).min(1024 * 1024 * 1024))
-            .unwrap_or(0);
+        let host_budget =
+            crate::memory_profile::MemoryProfile::detect().low_memory_vector_budget_bytes();
         config.database.vector_local.memory_placement = crate::modules::MemoryPlacement::Cold;
+        config.database.vector_local.auto_memory_budget = false;
         config.database.vector_local.memory_budget_bytes = host_budget;
         config
             .database
@@ -320,6 +320,8 @@ impl MemoryPreset {
                 preset.database.vector_local.memory_placement;
             config.database.vector_local.memory_budget_bytes =
                 preset.database.vector_local.memory_budget_bytes;
+            config.database.vector_local.auto_memory_budget =
+                preset.database.vector_local.auto_memory_budget;
             config
                 .database
                 .vector_local
@@ -814,6 +816,9 @@ pub struct MemoryBudgetSummary {
     pub vector_budget_bytes: u64,
     /// Relation shard LRU budget across resident projects and snapshot copies.
     pub relation_shard_bytes: u64,
+    /// Local BM25 writer heap budget when the local fulltext backend is
+    /// active and BM25 is enabled.
+    pub bm25_writer_bytes: u64,
     /// Components whose configured budget is unbounded (0 = unlimited).
     pub unbounded_components: Vec<&'static str>,
 }
@@ -825,6 +830,7 @@ impl MemoryBudgetSummary {
             .saturating_add(self.sqlite_cache_bytes)
             .saturating_add(self.vector_budget_bytes)
             .saturating_add(self.relation_shard_bytes)
+            .saturating_add(self.bm25_writer_bytes)
     }
 
     /// Whether the summed component budgets exceed the effective memory
@@ -886,10 +892,7 @@ impl AppConfig {
         let raw_chunk = self.cache.chunk.max_bytes as u64;
         let raw_query = self.cache.query_result.max_bytes;
         let raw_relation_shard = self.relation.shard.shard_lru_bytes;
-        let summed_project = raw_chunk
-            .saturating_add(raw_query)
-            .saturating_add(raw_relation_shard);
-        let scale = engine.scale_for_budget_sum(summed_project);
+        let scale = engine.scale_for_project_caches(raw_chunk, raw_query, raw_relation_shard);
         let scaled_project = |raw: u64| (raw as f64 * scale) as u64;
         let project_factor = if engine.max_projects == 0 {
             unbounded_components.push("cache.engine.max_projects");
@@ -903,10 +906,9 @@ impl AppConfig {
         // Published relation snapshots are materialized by both the runtime
         // and the base cache, so the configured shard LRU has two resident
         // instances per project.
-        const RELATION_SNAPSHOT_COPIES: u64 = 2;
         let relation_shard_bytes = scaled_project(raw_relation_shard)
             .saturating_mul(project_factor)
-            .saturating_mul(RELATION_SNAPSHOT_COPIES);
+            .saturating_mul(crate::modules::cache::RELATION_SNAPSHOT_COPIES);
 
         let sqlite = &self.database.sqlite;
         let connection_cache_bytes = sqlite_cache_bytes(sqlite.cache_size)
@@ -929,13 +931,75 @@ impl AppConfig {
             0
         };
 
+        let bm25_writer_bytes = if self.database.is_local_fulltext() && self.database.bm25.enabled {
+            self.database.bm25.index_manager.writer_memory_budget as u64
+        } else {
+            0
+        };
+
         MemoryBudgetSummary {
             limit_bytes,
             cache_bytes,
             sqlite_cache_bytes,
             vector_budget_bytes,
             relation_shard_bytes,
+            bm25_writer_bytes,
             unbounded_components,
+        }
+    }
+
+    /// Resolve memory budgets from the effective memory limit.
+    ///
+    /// Scales the per-project cache budgets (relation shard counted at its
+    /// two resident materializations) and derives the local vector byte
+    /// budgets when auto derivation is enabled. Runs once at engine
+    /// assembly after dependency resolution; explicit positive budgets stay
+    /// untouched and a missing limit leaves automatic derivations disabled.
+    pub fn resolve_memory_budgets(&mut self) {
+        self.resolve_memory_budgets_with_limit(cce_utils::memory_limit_bytes());
+    }
+
+    /// Deterministic counterpart of [`Self::resolve_memory_budgets`] with an
+    /// explicit effective limit.
+    pub fn resolve_memory_budgets_with_limit(&mut self, limit_bytes: Option<u64>) {
+        let profile = crate::memory_profile::MemoryProfile::from_limit(limit_bytes);
+        let scale = self.cache.engine.scale_for_project_caches(
+            self.cache.chunk.max_bytes as u64,
+            self.cache.query_result.max_bytes,
+            self.relation.shard.shard_lru_bytes,
+        );
+        if scale < 1.0 {
+            self.cache.chunk.max_bytes =
+                ((self.cache.chunk.max_bytes as f64 * scale) as usize).max(1);
+            self.cache.query_result.max_bytes =
+                (self.cache.query_result.max_bytes as f64 * scale) as u64;
+            self.relation.shard.shard_lru_bytes =
+                (self.relation.shard.shard_lru_bytes as f64 * scale) as u64;
+        }
+        if self.database.is_local_vector() && self.database.vector_local.auto_memory_budget {
+            let local = &mut self.database.vector_local;
+            if local.memory_budget_bytes == 0 {
+                let budget = profile.local_vector_budget_bytes();
+                if budget > 0 {
+                    local.memory_budget_bytes = budget;
+                    tracing::info!(
+                        budget_bytes = budget,
+                        limit_bytes = ?profile.limit_bytes(),
+                        "derived local vector collection budget from the effective memory limit"
+                    );
+                }
+            }
+            if local.storage_build_memory_budget_bytes == 0 {
+                let budget = profile.local_vector_build_budget_bytes();
+                if budget > 0 {
+                    local.storage_build_memory_budget_bytes = budget;
+                    tracing::info!(
+                        budget_bytes = budget,
+                        limit_bytes = ?profile.limit_bytes(),
+                        "derived local vector build budget from the effective memory limit"
+                    );
+                }
+            }
         }
     }
 
