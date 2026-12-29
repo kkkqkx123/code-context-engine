@@ -25,7 +25,7 @@ pub const DEFAULT_MAX_SHARD_ITEMS: usize = 4096;
 /// Default number of concurrently resident shards.
 pub const DEFAULT_SHARD_LRU_SHARDS: usize = 4;
 /// Default estimated-byte budget of the shard LRU.
-pub const DEFAULT_SHARD_LRU_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_SHARD_LRU_BYTES: u64 = 64 * 1024 * 1024;
 /// Default upper bound on shards loaded by a single query.
 pub const DEFAULT_SHARD_QUERY_SHARDS: usize = 64;
 /// Default number of cached routing lookups kept alongside the shard LRU.

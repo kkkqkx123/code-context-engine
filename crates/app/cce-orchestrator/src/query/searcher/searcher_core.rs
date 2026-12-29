@@ -320,6 +320,8 @@ impl Searcher {
             options.project_id,
             query_filter,
             options.config.result.max_content_tokens,
+            options.with_source,
+            "bm25",
         )
         .await;
         let results = self.post_process_results(results, options).await;
@@ -474,6 +476,8 @@ impl Searcher {
             options.project_id,
             query_filter,
             options.config.result.max_content_tokens,
+            options.with_source,
+            "hybrid",
         )
         .await;
         let results = self.post_process_results(fused_results, options).await;
@@ -604,6 +608,8 @@ impl Searcher {
             options.project_id,
             query_filter,
             options.config.result.max_content_tokens,
+            options.with_source,
+            "dense",
         )
         .await;
         let results = self.post_process_results(results, options).await;
@@ -653,13 +659,45 @@ impl Searcher {
     /// reference results; enrichment is data-only and never fails the request.
     /// Without a relation store empty bodies still downgrade honestly instead
     /// of keeping a full state with no content.
+    /// Enrich the merged candidate list of an aggregated search exactly
+    /// once, after sub-query recall stayed content-free. The merged
+    /// representative of each dedup key is the only item whose body can
+    /// reach rerank and the caller, so one pass over the merged list
+    /// replaces one full pass per sub-query.
+    pub(crate) async fn enrich_merged_results(
+        &self,
+        results: &mut Vec<SearchResult>,
+        options: &QueryOptions,
+        query_filter: &QueryFilter,
+    ) {
+        self.enrich_results(
+            results,
+            options.project_id,
+            query_filter,
+            options.config.result.max_content_tokens,
+            true,
+            "aggregated",
+        )
+        .await;
+    }
+
     async fn enrich_results(
         &self,
         results: &mut Vec<SearchResult>,
         project_id: i64,
         query_filter: &QueryFilter,
         max_content_tokens: usize,
+        with_source: bool,
+        path: &'static str,
     ) {
+        if !with_source {
+            // Recall-only pass: complete alignment identifiers so dedup
+            // and merging key on the same entity linkage the full
+            // enrichment would provide, without reading chunk bodies.
+            self.complete_alignment_keys(results, project_id, query_filter, path)
+                .await;
+            return;
+        }
         use crate::query::retrieval::primitives::{
             enrich_results as enrich_results_batch, get_chunk_records_from_store,
             resolve_project_root_from_store,

@@ -353,11 +353,10 @@ impl QueryCache {
         // `max_bytes / max_results`, so the total weight cap enforces the
         // entry cap and the byte cap simultaneously (the larger side wins).
         let result_cache = if config.max_bytes > 0 {
-            let entry_floor: u64 = if config.max_results > 0 {
-                (config.max_bytes / config.max_results).max(1)
-            } else {
-                1
-            };
+            let entry_floor: u64 = config
+                .max_bytes
+                .checked_div(config.max_results)
+                .map_or(1, |per_entry| per_entry.max(1));
             Cache::builder()
                 .weigher(move |_key: &CacheKey, value: &QueryResult| {
                     u32::try_from(estimate_query_result_bytes(value).max(entry_floor))

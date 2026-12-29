@@ -1143,7 +1143,10 @@ impl Default for Bm25AlgorithmConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IndexManagerConfig {
-    /// Writer memory budget in bytes (default: 50MB)
+    /// Writer segment buffer budget in bytes (default: 50MB). This sizes
+    /// one in-memory segment; it is not a peak bound. The staged-document
+    /// peak is governed by `orchestrator.batch.bm25_commit_documents`,
+    /// which forces deferred commits.
     pub writer_memory_budget: usize,
     /// Number of writer threads (None for auto-detection)
     pub writer_num_threads: Option<usize>,

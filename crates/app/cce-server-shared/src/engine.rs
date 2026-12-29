@@ -85,8 +85,9 @@ pub struct CodeContextEngine {
     /// global `[cache]` section at startup.
     query_cache_config: CacheConfig,
 
-    /// Maximum entries and TTL for the per-searcher query embedding cache.
-    embedding_cache_config: (u64, Duration),
+    /// Maximum entries, accounted bytes and TTL for the per-searcher
+    /// query embedding cache.
+    embedding_cache_config: (u64, u64, Duration),
 
     /// Capacity controls for shard-backed relation snapshots.
     shard_config: cce_types::ShardQueryConfig,
@@ -175,6 +176,23 @@ impl CodeContextEngine {
         // Resolve configuration dependencies (auto-enable required features)
         config.resolve_dependencies();
 
+        // Enforce the engine cache total budget once, at assembly: when
+        // one project's summed per-project byte budgets exceed its share
+        // of the total, scale all three down by the same factor so the
+        // resident sum over every cached project stays within the total.
+        let summed_cache_bytes = config.cache.chunk.max_bytes as u64
+            + config.cache.query_result.max_bytes
+            + config.relation.shard.shard_lru_bytes;
+        let cache_scale = config.cache.engine.scale_for_budget_sum(summed_cache_bytes);
+        if cache_scale < 1.0 {
+            config.cache.chunk.max_bytes =
+                ((config.cache.chunk.max_bytes as f64 * cache_scale) as usize).max(1);
+            config.cache.query_result.max_bytes =
+                (config.cache.query_result.max_bytes as f64 * cache_scale) as u64;
+            config.relation.shard.shard_lru_bytes =
+                (config.relation.shard.shard_lru_bytes as f64 * cache_scale) as u64;
+        }
+
         // Resolve the shared query result cache configuration once; each
         // project's cache is created lazily from this value.
         let query_cache_config = CacheConfig::from(&config.cache);
@@ -182,6 +200,11 @@ impl CodeContextEngine {
         let embedding_cache_config = (
             if config.cache.enabled {
                 config.cache.query_embedding.max_entries
+            } else {
+                0
+            },
+            if config.cache.enabled {
+                config.cache.query_embedding.max_bytes
             } else {
                 0
             },
@@ -196,6 +219,22 @@ impl CodeContextEngine {
         metrics_registry.update_memory_config(config.metrics.memory.clone());
         if config.metrics.memory.eviction_enabled {
             metrics_registry.start_cleanup_task();
+        }
+        // A long-lived query service sees few index batch gaps, so the
+        // same RSS thresholds also drive a periodic allocator trim.
+        // Disabled entirely when both thresholds are zero.
+        let trim_ceiling_kb = config.orchestrator.batch.rss_ceiling_kb;
+        let trim_threshold_kb = config.orchestrator.batch.arena_trim_rss_threshold_kb;
+        if trim_ceiling_kb > 0 || trim_threshold_kb > 0 {
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    let _ =
+                        cce_utils::trim_allocator_if_rss_above(trim_ceiling_kb, trim_threshold_kb);
+                }
+            });
         }
         let metrics_system_metrics = cce_metrics::MetricsSystemMetrics::new(&metrics_registry);
 

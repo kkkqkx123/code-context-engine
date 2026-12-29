@@ -24,6 +24,9 @@ use moka::future::Cache;
 /// Maximum number of cached query embeddings per searcher.
 const CACHE_MAX_ENTRIES: u64 = 512;
 
+/// Maximum accounted bytes of cached query embeddings per searcher.
+const CACHE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Time-to-live for one cached query embedding.
 const CACHE_TTL: Duration = Duration::from_secs(600);
 
@@ -37,17 +40,32 @@ pub struct CachedEmbedder<E = cce_llm_client::OpenAICompatibleProvider> {
 impl<E: EmbeddingProvider> CachedEmbedder<E> {
     /// Wrap the given embedder with the default TTL cache.
     pub fn new(inner: Arc<E>) -> Self {
-        Self::with_config(inner, CACHE_MAX_ENTRIES, CACHE_TTL)
+        Self::with_config(inner, CACHE_MAX_ENTRIES, CACHE_MAX_BYTES, CACHE_TTL)
     }
 
-    /// Wrap the embedder with an explicit capacity and TTL.
-    pub fn with_config(inner: Arc<E>, max_entries: u64, ttl: Duration) -> Self {
+    /// Wrap the embedder with explicit entry, byte and TTL capacities.
+    /// A zero byte budget keeps the entry limit only. With a byte budget
+    /// each entry weighs at least the budget divided by the entry limit,
+    /// so the byte cap enforces the entry cap as well.
+    pub fn with_config(inner: Arc<E>, max_entries: u64, max_bytes: u64, ttl: Duration) -> Self {
+        let builder = Cache::builder().time_to_live(ttl);
+        let cache = if max_bytes > 0 {
+            let entry_floor: u64 = max_bytes
+                .checked_div(max_entries)
+                .map_or(1, |per_entry| per_entry.max(1));
+            builder
+                .weigher(move |key: &String, value: &Vec<f32>| {
+                    let accounted = key.len() as u64 + value.len() as u64 * 4 + 64;
+                    u32::try_from(accounted.max(entry_floor)).unwrap_or(u32::MAX)
+                })
+                .max_capacity(max_bytes)
+                .build()
+        } else {
+            builder.max_capacity(max_entries).build()
+        };
         Self {
             inner,
-            cache: Cache::builder()
-                .max_capacity(max_entries)
-                .time_to_live(ttl)
-                .build(),
+            cache,
             last_timing: Mutex::new(EmbeddingTiming::default()),
         }
     }
@@ -55,7 +73,7 @@ impl<E: EmbeddingProvider> CachedEmbedder<E> {
     /// Wrap with an explicit TTL; test-only, used for expiry testing.
     #[cfg(test)]
     fn with_ttl(inner: Arc<E>, ttl: Duration) -> Self {
-        Self::with_config(inner, CACHE_MAX_ENTRIES, ttl)
+        Self::with_config(inner, CACHE_MAX_ENTRIES, CACHE_MAX_BYTES, ttl)
     }
 }
 

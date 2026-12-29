@@ -289,6 +289,13 @@ impl QueryCoordinator {
                 combined
             };
 
+            // Bodies are read once, here, for the merged representatives
+            // only: sub-query recall stayed content-free and candidates
+            // that lost their dedup key never pay a chunk read.
+            self.searcher
+                .enrich_merged_results(&mut merged, &merge_options, &view)
+                .await;
+
             // Rerank and result filters run once on the cross-query union.
             // Sub-queries only contribute candidates, so their scores stay
             // comparable when the global ranker observes one merged list.
@@ -440,7 +447,7 @@ impl QueryCoordinator {
             exclude_categories: filters.map_or(Vec::new(), |f| f.exclude_categories.clone()),
             exclude_patterns: agg_options.exclude_patterns.clone(),
             include_patterns: agg_options.include_patterns.clone(),
-            with_source: true,
+            with_source: false,
             query_intent: agg_options.query_intent,
             enable_rerank: Some(false),
             enable_result_filter: Some(false),

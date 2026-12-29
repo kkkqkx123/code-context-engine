@@ -514,19 +514,15 @@ impl GraphService {
             }
             degrees
         };
-        let mut ranked: Vec<(String, EntityId)> = degrees
-            .keys()
-            .map(|id| (node_id_of(index, *id), *id))
-            .collect();
-        ranked.sort_by(|left, right| {
+        let mut ids: Vec<EntityId> = degrees.keys().copied().collect();
+        ids.sort_by(|left, right| {
             degrees
-                .get(&right.1)
+                .get(right)
                 .copied()
                 .unwrap_or_default()
-                .cmp(&degrees.get(&left.1).copied().unwrap_or_default())
-                .then_with(|| left.0.cmp(&right.0))
+                .cmp(&degrees.get(left).copied().unwrap_or_default())
+                .then_with(|| left.cmp(right))
         });
-        let mut ids: Vec<EntityId> = ranked.into_iter().map(|(_, id)| id).collect();
         ids.truncate(limit);
         self.subgraph_with_options(&ids, filter, pagination)
     }

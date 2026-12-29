@@ -32,7 +32,7 @@ pub(crate) struct SearcherBuilder {
     scope: ProjectScope,
     search_metrics: Option<Arc<SearchMetrics>>,
     cache: Option<crate::query::cache::QueryCache>,
-    embedding_cache_config: Option<(u64, Duration)>,
+    embedding_cache_config: Option<(u64, u64, Duration)>,
     annotation_token_estimator: Option<Arc<cce_utils::token_estimation::TokenEstimator>>,
 }
 
@@ -125,8 +125,13 @@ impl SearcherBuilder {
     }
 
     /// Configure capacity and TTL for the query embedding memoization cache.
-    pub fn with_embedding_cache_config(mut self, max_entries: u64, ttl: Duration) -> Self {
-        self.embedding_cache_config = Some((max_entries, ttl));
+    pub fn with_embedding_cache_config(
+        mut self,
+        max_entries: u64,
+        max_bytes: u64,
+        ttl: Duration,
+    ) -> Self {
+        self.embedding_cache_config = Some((max_entries, max_bytes, ttl));
         self
     }
 
@@ -139,11 +144,14 @@ impl SearcherBuilder {
         // Memoize query embeddings so repeated embedding calls within one
         // search flow collapse into a single remote call.
         let embedder = Arc::new(match self.embedding_cache_config {
-            Some((max_entries, ttl)) => crate::query::cached_embedder::CachedEmbedder::with_config(
-                self.embedder.clone(),
-                max_entries,
-                ttl,
-            ),
+            Some((max_entries, max_bytes, ttl)) => {
+                crate::query::cached_embedder::CachedEmbedder::with_config(
+                    self.embedder.clone(),
+                    max_entries,
+                    max_bytes,
+                    ttl,
+                )
+            }
             None => crate::query::cached_embedder::CachedEmbedder::new(self.embedder.clone()),
         });
 

@@ -75,6 +75,15 @@ pub struct SqliteConfig {
     /// Memory-mapped I/O size in bytes (0 to disable)
     /// Default: 268435456 (256MB)
     pub mmap_size: u64,
+    /// Page cache for the read-only connection, same units as
+    /// `cache_size`. The read connection serves queries only, so its
+    /// default is a small fixed cache instead of the write budget.
+    /// Default: -8192 (8MB)
+    pub read_cache_size: i32,
+    /// Memory-mapped I/O size for the read-only connection in bytes
+    /// (0 to disable). Default: 0, so query file pages enter through
+    /// the ordinary page cache instead of a second large mapping.
+    pub read_mmap_size: u64,
     /// Where SQLite places temporary tables and sort results.
     /// Default: FILE to avoid unbounded in-memory temporary structures.
     #[serde(default)]
@@ -98,6 +107,8 @@ impl Default for SqliteConfig {
             cache_size: -64000,
             busy_timeout_ms: 5000,
             mmap_size: 268435456,
+            read_cache_size: -8192,
+            read_mmap_size: 0,
             temp_store: SqliteTempStore::default(),
             max_project_clients: default_max_project_clients(),
         }
@@ -110,6 +121,14 @@ impl Validate for SqliteConfig {
             return Err(ConfigValidationError::out_of_range(
                 "cache_size",
                 self.cache_size.to_string(),
+                "-1048576",
+                "1048576",
+            ));
+        }
+        if self.read_cache_size < -1048576 || self.read_cache_size > 1048576 {
+            return Err(ConfigValidationError::out_of_range(
+                "read_cache_size",
+                self.read_cache_size.to_string(),
                 "-1048576",
                 "1048576",
             ));
@@ -175,6 +194,16 @@ impl SqliteConfig {
 
     pub fn mmap_size(mut self, size: u64) -> Self {
         self.mmap_size = size;
+        self
+    }
+
+    pub fn read_cache_size(mut self, size: i32) -> Self {
+        self.read_cache_size = size;
+        self
+    }
+
+    pub fn read_mmap_size(mut self, size: u64) -> Self {
+        self.read_mmap_size = size;
         self
     }
 

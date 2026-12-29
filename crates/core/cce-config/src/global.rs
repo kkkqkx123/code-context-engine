@@ -198,7 +198,9 @@ impl AppConfig {
         config.cache.query_result.max_entries = 200;
         config.cache.query_result.max_bytes = 8 * 1024 * 1024;
         config.cache.query_embedding.max_entries = 128;
+        config.cache.query_embedding.max_bytes = 1024 * 1024;
         config.cache.engine.max_projects = 4;
+        config.cache.engine.max_total_bytes = 128 * 1024 * 1024;
         config.metrics.memory.eviction_enabled = true;
         // Local vector residency: cold placement keeps idle file pages out
         // of RSS, and a per-collection byte budget derived from host memory

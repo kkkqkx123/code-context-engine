@@ -130,7 +130,9 @@ synchronous = "NORMAL"                # 同步模式: OFF, NORMAL, FULL, EXTRA
 cache_size = -64000                   # 缓存大小（KB），负数表示 KB，正数表示页数
 busy_timeout_ms = 5000               # 锁等待超时时间（毫秒）
 temp_store = "FILE"                   # 临时存储位置: DEFAULT, FILE, MEMORY
-mmap_size = 268435456                 # 内存映射 I/O 大小（字节），0 表示禁用
+mmap_size = 268435456                 # 写连接内存映射 I/O 大小（字节），0 表示禁用
+read_cache_size = -8192               # 只读连接页缓存（KB，负数表示 KB，正数表示页数），默认 8MB
+read_mmap_size = 0                    # 只读连接内存映射 I/O 大小（字节），0 表示禁用，默认禁用
 max_project_clients = 8               # 缓存的项目 SQLite 客户端数上限，0 表示不限
 ```
 
@@ -151,6 +153,8 @@ max_project_clients = 8               # 缓存的项目 SQLite 客户端数上�
 - `CCE_DB_SQLITE_BUSY_TIMEOUT`: 覆盖 busy_timeout_ms
 - `CCE_DB_SQLITE_TEMP_STORE`: 覆盖 temp_store
 - `CCE_DB_SQLITE_MMAP_SIZE`: 覆盖 mmap_size
+- `CCE_DB_SQLITE_READ_CACHE_SIZE`: 覆盖 read_cache_size
+- `CCE_DB_SQLITE_READ_MMAP_SIZE`: 覆盖 read_mmap_size
 - `CCE_DB_SQLITE_MAX_PROJECT_CLIENTS`: 覆盖 max_project_clients
 - `CCE_MEMORY_PRESET`: 选择内存预设（balanced / low_memory / high_throughput）
 
@@ -203,8 +207,13 @@ max_bytes = 33554432                  # 分块缓存字节上限（0 不限字�
 max_entries = 1000                    # 查询结果缓存条目上限
 max_bytes = 67108864                  # 查询结果缓存字节上限（0 不限字节，与条目数取严）
 
+[cache.query_embedding]
+max_entries = 512                     # 查询嵌入缓存条目上限
+max_bytes = 8388608                   # 查询嵌入缓存字节上限（0 仅按条目限）
+
 [cache.engine]
 max_projects = 16                     # 每类引擎项目缓存驻留项目数（0 不限，上限 4096）
+max_total_bytes = 0                   # 全部驻留项目的 chunk/查询结果/关系分片缓存字节总量（0 不启用总量预算）
 ```
 
 #### BM25 参数调优指南

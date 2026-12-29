@@ -697,7 +697,7 @@ impl VectorStorage for LocalVectorStore {
         .map_err(|e| StorageError::query(format!("local search join failed: {e}")))??;
         let mut scored: Vec<ScoredPoint> = Vec::new();
         for item in results {
-            let payload_map = item.payload.clone().unwrap_or_default();
+            let payload_map = item.payload.unwrap_or_default();
             let payload = match map_to_payload(&payload_map) {
                 Ok(p) => p,
                 Err(e) => {

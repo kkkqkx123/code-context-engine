@@ -10,7 +10,6 @@ use tracing::{debug, error, info, warn};
 use crate::metrics::SqliteMetrics;
 use crate::repo::ProjectRepository;
 use crate::schema;
-use cce_config::global::SqliteTempStore;
 use cce_config::validation::Validate;
 use cce_types::StorageError;
 
@@ -216,7 +215,12 @@ impl SqliteClient {
             })?;
         }
 
-        let cache_pragma = format!("PRAGMA cache_size = {};", config.cache_size);
+        let cache_size = if read_only {
+            config.read_cache_size
+        } else {
+            config.cache_size
+        };
+        let cache_pragma = format!("PRAGMA cache_size = {};", cache_size);
         conn.execute_batch(&cache_pragma).map_err(|e| {
             error!(path = %config.path, error = %e, "Failed to set cache size");
             StorageError::Connection(format!("Failed to set cache size: {}", e))
@@ -234,7 +238,12 @@ impl SqliteClient {
             StorageError::Connection(format!("Failed to set temp store: {}", e))
         })?;
 
-        let mmap_pragma = format!("PRAGMA mmap_size = {};", config.mmap_size);
+        let mmap_size = if read_only {
+            config.read_mmap_size
+        } else {
+            config.mmap_size
+        };
+        let mmap_pragma = format!("PRAGMA mmap_size = {};", mmap_size);
         conn.execute_batch(&mmap_pragma).map_err(|e| {
             error!(path = %config.path, error = %e, "Failed to set mmap size");
             StorageError::Connection(format!("Failed to set mmap size: {}", e))
@@ -666,7 +675,8 @@ mod tests {
         assert_eq!(file_value, 1);
 
         let mem_client = SqliteClient::new(
-            SqliteConfig::new(":memory:".to_string()).temp_store(SqliteTempStore::Memory),
+            SqliteConfig::new(":memory:".to_string())
+                .temp_store(cce_config::global::SqliteTempStore::Memory),
         )
         .expect("Failed to create client");
         let conn = mem_client
@@ -676,6 +686,28 @@ mod tests {
             .query_row("PRAGMA temp_store", [], |row| row.get(0))
             .expect("Failed to read temp_store");
         assert_eq!(mem_value, 2);
+    }
+
+    #[test]
+    fn test_read_connection_uses_read_quota() {
+        let temp = NamedTempFile::new().expect("Failed to create temp file");
+        let path = temp.path().to_string_lossy().to_string();
+        let config = SqliteConfig::new(path).read_mmap_size(4096);
+        let client = SqliteClient::new(config).expect("Failed to create client");
+        let write_conn = client.write_connection().expect("Failed to get connection");
+        let write_mmap: i64 = write_conn
+            .query_row("PRAGMA mmap_size", [], |row| row.get(0))
+            .expect("Failed to read write mmap_size");
+        assert_eq!(write_mmap, 268435456);
+        let read_conn = client
+            .read_conn
+            .as_ref()
+            .expect("file-backed client has a read connection")
+            .lock();
+        let read_mmap: i64 = read_conn
+            .query_row("PRAGMA mmap_size", [], |row| row.get(0))
+            .expect("Failed to read read mmap_size");
+        assert_eq!(read_mmap, 4096);
     }
 
     #[test]

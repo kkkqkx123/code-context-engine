@@ -160,8 +160,7 @@ impl FileProcessor {
         }
         let base = self.entity_id_seed;
         let parallelism = cce_config::BatchConfig::default_file_concurrency()
-            .min(cce_config::BatchConfig::PROCESS_CONCURRENCY_CAP)
-            .max(1);
+            .clamp(1, cce_config::BatchConfig::PROCESS_CONCURRENCY_CAP);
         // Overflow seeds start past every interval so a fallback re-parse
         // can never collide with the batch's own intervals.
         let mut overflow_next =

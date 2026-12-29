@@ -42,6 +42,8 @@
 //! - `CCE_DB_SQLITE_CACHE_SIZE` - SQLite cache size in KB
 //! - `CCE_DB_SQLITE_BUSY_TIMEOUT` - SQLite busy timeout in ms
 //! - `CCE_DB_SQLITE_MMAP_SIZE` - SQLite mmap size in bytes
+//! - `CCE_DB_SQLITE_READ_CACHE_SIZE` - SQLite read connection cache size in KB
+//! - `CCE_DB_SQLITE_READ_MMAP_SIZE` - SQLite read connection mmap size in bytes
 //! - `CCE_DB_SQLITE_TEMP_STORE` - SQLite temporary storage (DEFAULT|FILE|MEMORY)
 //! - `CCE_DB_SQLITE_MAX_PROJECT_CLIENTS` - Cached per-project SQLite clients
 //!
@@ -406,6 +408,16 @@ fn apply_database_env_vars(config: &mut AppConfig) -> Result<(), ConfigError> {
     if let Ok(val) = std::env::var("CCE_DB_SQLITE_MMAP_SIZE") {
         config.database.sqlite.mmap_size = val.parse().map_err(|_| {
             ConfigError::invalid_env_var("CCE_DB_SQLITE_MMAP_SIZE", "invalid value")
+        })?;
+    }
+    if let Ok(val) = std::env::var("CCE_DB_SQLITE_READ_CACHE_SIZE") {
+        config.database.sqlite.read_cache_size = val.parse().map_err(|_| {
+            ConfigError::invalid_env_var("CCE_DB_SQLITE_READ_CACHE_SIZE", "invalid value")
+        })?;
+    }
+    if let Ok(val) = std::env::var("CCE_DB_SQLITE_READ_MMAP_SIZE") {
+        config.database.sqlite.read_mmap_size = val.parse().map_err(|_| {
+            ConfigError::invalid_env_var("CCE_DB_SQLITE_READ_MMAP_SIZE", "invalid value")
         })?;
     }
     if let Ok(val) = std::env::var("CCE_DB_SQLITE_TEMP_STORE") {

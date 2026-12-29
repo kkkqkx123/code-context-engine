@@ -531,7 +531,11 @@ impl super::CodeContextEngine {
         .with_capabilities(capabilities)
         .with_metrics_registry(self.metrics_registry.clone())
         .with_shared_cache(self.get_query_cache(project_id).await)
-        .with_embedding_cache_config(self.embedding_cache_config.0, self.embedding_cache_config.1)
+        .with_embedding_cache_config(
+            self.embedding_cache_config.0,
+            self.embedding_cache_config.1,
+            self.embedding_cache_config.2,
+        )
         .with_retry_queue(self.get_retry_queue(project_id).await);
 
         // Annotation budgets price with the default chat model's
