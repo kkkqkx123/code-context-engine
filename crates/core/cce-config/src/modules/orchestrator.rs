@@ -143,13 +143,13 @@ fn default_metadata_size_warn_bytes_per_file() -> u64 {
 }
 
 fn default_arena_trim_rss_threshold_kb() -> u64 {
-    cce_utils::mem_total_bytes()
+    cce_utils::memory_limit_bytes()
         .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024) / 1024)
         .unwrap_or(0)
 }
 
 fn default_rss_ceiling_kb() -> u64 {
-    cce_utils::mem_total_bytes()
+    cce_utils::memory_limit_bytes()
         .map(|bytes| (bytes / 2).min(8 * 1024 * 1024 * 1024) / 1024)
         .unwrap_or(0)
 }
@@ -205,14 +205,17 @@ pub struct BatchConfig {
     /// 0 means auto-derive: microbatch count x per-microbatch retry budget.
     #[serde(default = "default_embedding_stage_timeout_secs")]
     pub embedding_stage_timeout_secs: u64,
-    /// Resident-set threshold in KiB that arms conditional `malloc_trim`
-    /// at batch gaps (0 disables).
+    /// Anonymous resident-set threshold in KiB that arms conditional
+    /// `malloc_trim` at batch gaps (0 disables).
     ///
     /// The batch phase leaves transient high-water allocations parked in
-    /// the allocator; when sampled RSS exceeds this threshold the
-    /// orchestrator asks the allocator to return freed pages to the OS
-    /// between batches. Defaults to a quarter of host memory capped at
-    /// 2 GiB, and is derived from `MemTotal` on Linux only.
+    /// the allocator; when the sampled anonymous (heap) resident set exceeds
+    /// this threshold the orchestrator asks the allocator to return freed
+    /// pages to the OS between batches. File-backed pages (metadata mmap,
+    /// vector mmap) are kernel-reclaimable and excluded from the decision.
+    /// Defaults to a quarter of the effective memory limit (the smaller of
+    /// host `MemTotal` and the visible container cgroup limit), capped at
+    /// 2 GiB, and stays 0 where no limit can be read.
     #[serde(default = "default_arena_trim_rss_threshold_kb")]
     pub arena_trim_rss_threshold_kb: u64,
     /// Per-file metadata growth warning threshold in bytes (1MiB by default).
@@ -258,14 +261,18 @@ pub struct BatchConfig {
     /// either way; merge time records the tradeoff.
     #[serde(default = "default_bm25_commit_documents")]
     pub bm25_commit_documents: usize,
-    /// Resident-set ceiling in KiB that arms the batch-gap governor
-    /// (0 disables).
+    /// Anonymous resident-set ceiling in KiB that arms the batch-gap
+    /// governor (0 disables).
     ///
-    /// When sampled RSS reaches this threshold the orchestrator reclaims
-    /// allocator pages, warns, counts the action, and halves processing
-    /// concurrency for subsequent batches. Only correctness-preserving
-    /// actions run here: reclamation, throttling and accounting, never
-    /// data eviction. Defaults to half of host memory capped at 8 GiB.
+    /// When the sampled anonymous (heap) resident set reaches this threshold
+    /// the orchestrator reclaims allocator pages, warns, counts the action,
+    /// and halves processing concurrency for subsequent batches. Concurrency
+    /// recovers one level per batch once the pressure drops below the trim
+    /// threshold. Only correctness-preserving actions run here: reclamation,
+    /// throttling and accounting, never data eviction. Defaults to half of
+    /// the effective memory limit (host `MemTotal` or container cgroup,
+    /// whichever is smaller), capped at 8 GiB, and stays 0 where no limit
+    /// can be read.
     #[serde(default = "default_rss_ceiling_kb")]
     pub rss_ceiling_kb: u64,
     /// Staged-vector bound in points that forces a deferred commit

@@ -213,8 +213,22 @@ max_bytes = 8388608                   # 查询嵌入缓存字节上限（0 仅�
 
 [cache.engine]
 max_projects = 16                     # 每类引擎项目缓存驻留项目数（0 不限，上限 4096）
-max_total_bytes = 0                   # 全部驻留项目的 chunk/查询结果/关系分片缓存字节总量（0 不启用总量预算）
+max_total_bytes = 0                   # 全部驻留项目的 chunk/查询结果/关系分片缓存字节总量（0 不启用；默认按有效内存上限的 1/4 推导，上限 2 GiB）
 ```
+
+#### 内存控制与预算检查
+
+宿主内存推导统一使用**有效内存上限**：取宿主机 `/proc/meminfo` 的 `MemTotal` 与进程可见 cgroup 限额（v2 `memory.max` / v1 `memory.limit_in_bytes`，沿 cgroup 路径逐级取最小）中的较小值；两者均不可读时回退为关闭语义。
+
+```toml
+[orchestrator.batch]
+arena_trim_rss_threshold_kb = 0       # 匿名（堆）驻留阈值（KiB，0 关闭）：默认有效上限的 1/4，上限 2 GiB；文件后备页不计入判定
+rss_ceiling_kb = 0                    # 匿名（堆）驻留上限（KiB，0 关闭）：默认有效上限的 1/2，上限 8 GiB；命中后回收、告警并将后续并发折半，压力回落后逐批恢复一级
+```
+
+- 引擎启动时汇总当前配置的匿名内存预算（缓存总量、SQLite 项目客户端页缓存、本地向量预算、关系分片 LRU 两份物化），总和超过有效内存上限会打印告警并列出各分量与无上限分量。
+- 内存预设（`memory_preset` / `CCE_MEMORY_PRESET`）在配置文件解析之后覆盖容量相关段；若需在文件中逐项调优，请移除该字段，只有 `CCE_*` 环境变量在预设之后仍可覆盖。
+- 指标新增 `process_anon_rss_bytes`、`process_file_rss_bytes`、`system_memory_limit_bytes`，健康摘要同步暴露。
 
 #### BM25 参数调优指南
 

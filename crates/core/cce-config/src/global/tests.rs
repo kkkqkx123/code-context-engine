@@ -966,3 +966,123 @@ fn test_sqlite_temp_store_env_parsing() {
     assert_eq!(sqlite.max_project_clients, 3);
     assert_eq!(super::SqliteTempStore::File.to_string(), "FILE");
 }
+
+#[test]
+fn test_default_thresholds_derive_from_effective_memory_limit() {
+    let config = AppConfig::default();
+    let batch = &config.orchestrator.batch;
+    match cce_utils::memory_limit_bytes() {
+        Some(limit) => {
+            assert_eq!(
+                batch.arena_trim_rss_threshold_kb,
+                (limit / 4).min(2 * 1024 * 1024 * 1024) / 1024
+            );
+            assert_eq!(
+                batch.rss_ceiling_kb,
+                (limit / 2).min(8 * 1024 * 1024 * 1024) / 1024
+            );
+        }
+        None => {
+            assert_eq!(batch.arena_trim_rss_threshold_kb, 0);
+            assert_eq!(batch.rss_ceiling_kb, 0);
+        }
+    }
+}
+
+#[test]
+fn test_memory_budget_summary_counts_component_quotas() {
+    let mut config = AppConfig::default();
+    config.cache.engine.max_projects = 2;
+    config.cache.engine.max_total_bytes = 0;
+    config.cache.chunk.max_bytes = 10 * 1024 * 1024;
+    config.cache.query_result.max_bytes = 20 * 1024 * 1024;
+    config.relation.shard.shard_lru_bytes = 30 * 1024 * 1024;
+    config.database.sqlite.cache_size = -16 * 1024;
+    config.database.sqlite.read_cache_size = -4 * 1024;
+    config.database.sqlite.max_project_clients = 3;
+    config.database.vector_local.memory_budget_bytes = 64 * 1024 * 1024;
+
+    let summary = config.memory_budget_summary();
+    assert_eq!(summary.cache_bytes, 2 * 30 * 1024 * 1024);
+    assert_eq!(summary.relation_shard_bytes, 2 * 2 * 30 * 1024 * 1024);
+    assert_eq!(summary.sqlite_cache_bytes, 3 * 20 * 1024 * 1024);
+    assert_eq!(summary.vector_budget_bytes, 64 * 1024 * 1024);
+    assert!(summary.unbounded_components.is_empty());
+    assert_eq!(
+        summary.total_bytes(),
+        summary.cache_bytes
+            + summary.sqlite_cache_bytes
+            + summary.vector_budget_bytes
+            + summary.relation_shard_bytes
+    );
+}
+
+#[test]
+fn test_memory_budget_summary_applies_engine_total_budget() {
+    let mut config = AppConfig::default();
+    config.cache.engine.max_projects = 2;
+    config.cache.engine.max_total_bytes = 60 * 1024 * 1024;
+    config.cache.chunk.max_bytes = 20 * 1024 * 1024;
+    config.cache.query_result.max_bytes = 40 * 1024 * 1024;
+    config.relation.shard.shard_lru_bytes = 40 * 1024 * 1024;
+
+    let summary = config.memory_budget_summary();
+    // Per-project sum (100 MiB) exceeds the 30 MiB share; scaling brings
+    // one copy of all three caches back to the configured total.
+    let one_copy = summary.cache_bytes + summary.relation_shard_bytes / 2;
+    assert!(
+        one_copy.abs_diff(60 * 1024 * 1024) <= 64,
+        "one-copy cache total {one_copy} must match the engine budget"
+    );
+}
+
+#[test]
+fn test_memory_budget_summary_flags_unbounded_components() {
+    let mut config = AppConfig::default();
+    config.cache.engine.max_projects = 0;
+    config.database.sqlite.max_project_clients = 0;
+    config.database.vector_local.memory_budget_bytes = 0;
+
+    let summary = config.memory_budget_summary();
+    assert!(
+        summary
+            .unbounded_components
+            .contains(&"cache.engine.max_projects")
+    );
+    assert!(
+        summary
+            .unbounded_components
+            .contains(&"database.sqlite.max_project_clients")
+    );
+    assert!(
+        summary
+            .unbounded_components
+            .contains(&"database.vector_local.memory_budget_bytes")
+    );
+}
+
+#[test]
+fn test_memory_budget_summary_exceeds_limit() {
+    let within = MemoryBudgetSummary {
+        limit_bytes: Some(100),
+        cache_bytes: 60,
+        sqlite_cache_bytes: 20,
+        vector_budget_bytes: 10,
+        relation_shard_bytes: 10,
+        unbounded_components: Vec::new(),
+    };
+    assert_eq!(within.total_bytes(), 100);
+    assert!(!within.exceeds_limit());
+
+    let over = MemoryBudgetSummary {
+        limit_bytes: Some(99),
+        ..within.clone()
+    };
+    assert!(over.exceeds_limit());
+
+    let unknown = MemoryBudgetSummary {
+        limit_bytes: None,
+        ..within
+    };
+    assert!(!unknown.exceeds_limit());
+}

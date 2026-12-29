@@ -88,8 +88,10 @@ pub struct EngineCacheConfig {
     /// cache, query result cache and relation shard LRU.
     /// 0 disables the total budget: each per-project byte budget then
     /// applies independently, so the resident sum scales with the
-    /// number of cached projects.
-    #[serde(default)]
+    /// number of cached projects. Defaults to a quarter of the effective
+    /// memory limit (host `MemTotal` or container cgroup, whichever is
+    /// smaller), capped at 2 GiB, and stays 0 where no limit can be read.
+    #[serde(default = "default_engine_max_total_bytes")]
     pub max_total_bytes: u64,
 }
 
@@ -122,6 +124,12 @@ impl EngineCacheConfig {
 
 fn default_engine_max_projects() -> usize {
     DEFAULT_ENGINE_MAX_PROJECTS
+}
+
+fn default_engine_max_total_bytes() -> u64 {
+    cce_utils::memory_limit_bytes()
+        .map(|bytes| (bytes / 4).min(2 * 1024 * 1024 * 1024))
+        .unwrap_or(0)
 }
 
 /// Generous ceilings for the entry-count knobs: 0 keeps its documented
@@ -232,7 +240,7 @@ impl Default for EngineCacheConfig {
     fn default() -> Self {
         Self {
             max_projects: default_engine_max_projects(),
-            max_total_bytes: 0,
+            max_total_bytes: default_engine_max_total_bytes(),
         }
     }
 }
@@ -252,7 +260,15 @@ mod tests {
         assert_eq!(config.query_embedding.max_entries, 512);
         assert_eq!(config.query_embedding.max_bytes, 8 * 1024 * 1024);
         assert_eq!(config.engine.max_projects, DEFAULT_ENGINE_MAX_PROJECTS);
-        assert_eq!(config.engine.max_total_bytes, 0);
+        assert_eq!(
+            config.engine.max_total_bytes,
+            default_engine_max_total_bytes(),
+            "default total budget must derive from the effective memory limit"
+        );
+        assert!(
+            config.engine.max_total_bytes <= 2 * 1024 * 1024 * 1024,
+            "default total budget must stay capped at 2 GiB"
+        );
     }
 
     #[test]
@@ -267,7 +283,10 @@ mod tests {
         assert_eq!(engine.scale_for_budget_sum(16 * 1024 * 1024), 1.0);
         assert_eq!(engine.scale_for_budget_sum(64 * 1024 * 1024), 0.5);
         // Disabled budget never scales.
-        let disabled = EngineCacheConfig::default();
+        let disabled = EngineCacheConfig {
+            max_projects: 4,
+            max_total_bytes: 0,
+        };
         assert_eq!(disabled.per_project_share(), 0);
         assert_eq!(disabled.scale_for_budget_sum(u64::MAX), 1.0);
         // Unlimited project count uses the total as the single share.

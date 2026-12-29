@@ -203,14 +203,15 @@ impl AppConfig {
         config.cache.engine.max_total_bytes = 128 * 1024 * 1024;
         config.metrics.memory.eviction_enabled = true;
         // Local vector residency: cold placement keeps idle file pages out
-        // of RSS, and a per-collection byte budget derived from host memory
-        // (1/8 of MemTotal, capped at 1 GiB) bounds admission growth. The
+        // of RSS, and a per-collection byte budget derived from the effective
+        // memory limit (1/8 of host or container limit, capped at 1 GiB)
+        // bounds admission growth. The
         // budget is a single-collection quota; the project-cache cap above
         // bounds how many such collections can be open at once. Quantization
         // stays disabled here: its recall gate (quantized vs exact recall@10
         // on the same corpus) has not been recorded yet, so the preset must
         // not change the search path by default.
-        let host_budget = cce_utils::mem_total_bytes()
+        let host_budget = cce_utils::memory_limit_bytes()
             .map(|bytes| (bytes / 8).min(1024 * 1024 * 1024))
             .unwrap_or(0);
         config.database.vector_local.memory_placement = crate::modules::MemoryPlacement::Cold;
@@ -291,8 +292,11 @@ impl MemoryPreset {
 
     /// Overlay the preset's memory-related settings onto an existing config.
     ///
-    /// Storage locations and credentials are preserved; only capacity,
-    /// concurrency, cache and reclamation settings are replaced.
+    /// Storage locations and credentials are preserved; capacity,
+    /// concurrency, cache and reclamation sections are replaced wholesale,
+    /// including values explicitly present in the configuration file. Only
+    /// `CCE_*` environment overrides applied afterwards take precedence over
+    /// the preset.
     pub fn apply(self, config: &mut AppConfig) {
         let preset = match self {
             Self::Balanced => AppConfig::balanced(),
@@ -793,6 +797,57 @@ impl Validate for AppConfig {
     }
 }
 
+/// Configured steady-state anonymous-memory budgets across resident
+/// components. Values are quotas derived from configuration, not
+/// measurements.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryBudgetSummary {
+    /// Effective process memory limit when detectable (host total or
+    /// container cgroup limit, whichever is smaller).
+    pub limit_bytes: Option<u64>,
+    /// Accounted bytes of chunk and query result caches across resident
+    /// projects, after the engine total-budget scaling.
+    pub cache_bytes: u64,
+    /// SQLite per-connection page caches across resident project clients.
+    pub sqlite_cache_bytes: u64,
+    /// Local vector collection admission budget (0 when remote or unbounded).
+    pub vector_budget_bytes: u64,
+    /// Relation shard LRU budget across resident projects and snapshot copies.
+    pub relation_shard_bytes: u64,
+    /// Components whose configured budget is unbounded (0 = unlimited).
+    pub unbounded_components: Vec<&'static str>,
+}
+
+impl MemoryBudgetSummary {
+    /// Sum of the identified steady-state component budgets.
+    pub fn total_bytes(&self) -> u64 {
+        self.cache_bytes
+            .saturating_add(self.sqlite_cache_bytes)
+            .saturating_add(self.vector_budget_bytes)
+            .saturating_add(self.relation_shard_bytes)
+    }
+
+    /// Whether the summed component budgets exceed the effective memory
+    /// limit.
+    pub fn exceeds_limit(&self) -> bool {
+        self.limit_bytes
+            .is_some_and(|limit| limit > 0 && self.total_bytes() > limit)
+    }
+}
+
+/// Convert a SQLite `cache_size` pragma value to bytes.
+///
+/// Negative values are KiB, positive values are pages (SQLite's default
+/// page size is 4 KiB).
+fn sqlite_cache_bytes(cache_size: i32) -> u64 {
+    let magnitude = cache_size.unsigned_abs() as u64;
+    if cache_size < 0 {
+        magnitude.saturating_mul(1024)
+    } else {
+        magnitude.saturating_mul(4096)
+    }
+}
+
 impl AppConfig {
     /// Runtime environment name driving environment-sensitive validation.
     ///
@@ -813,6 +868,75 @@ impl AppConfig {
     pub fn validate_for_current_environment(&self) -> ValidationResult {
         self.server
             .validate_for_environment(&Self::runtime_environment())
+    }
+
+    /// Summarize configured anonymous-memory quotas across resident components.
+    ///
+    /// The engine applies the cache budget as a shared per-project quota, the
+    /// SQLite client caches page data per resident project client, the local
+    /// vector engine enforces its own collection quota, and relation shard
+    /// LRUs materialize per snapshot copy. Comparing the sum with the
+    /// effective memory limit surfaces configurations whose soft quotas
+    /// cannot fit together before a long run reaches them.
+    pub fn memory_budget_summary(&self) -> MemoryBudgetSummary {
+        let mut unbounded_components = Vec::new();
+        let limit_bytes = cce_utils::memory_limit_bytes();
+
+        let engine = &self.cache.engine;
+        let raw_chunk = self.cache.chunk.max_bytes as u64;
+        let raw_query = self.cache.query_result.max_bytes;
+        let raw_relation_shard = self.relation.shard.shard_lru_bytes;
+        let summed_project = raw_chunk
+            .saturating_add(raw_query)
+            .saturating_add(raw_relation_shard);
+        let scale = engine.scale_for_budget_sum(summed_project);
+        let scaled_project = |raw: u64| (raw as f64 * scale) as u64;
+        let project_factor = if engine.max_projects == 0 {
+            unbounded_components.push("cache.engine.max_projects");
+            1
+        } else {
+            engine.max_projects as u64
+        };
+        let cache_bytes = scaled_project(raw_chunk)
+            .saturating_add(scaled_project(raw_query))
+            .saturating_mul(project_factor);
+        // Published relation snapshots are materialized by both the runtime
+        // and the base cache, so the configured shard LRU has two resident
+        // instances per project.
+        const RELATION_SNAPSHOT_COPIES: u64 = 2;
+        let relation_shard_bytes = scaled_project(raw_relation_shard)
+            .saturating_mul(project_factor)
+            .saturating_mul(RELATION_SNAPSHOT_COPIES);
+
+        let sqlite = &self.database.sqlite;
+        let connection_cache_bytes = sqlite_cache_bytes(sqlite.cache_size)
+            .saturating_add(sqlite_cache_bytes(sqlite.read_cache_size));
+        let sqlite_projects = if sqlite.max_project_clients == 0 {
+            unbounded_components.push("database.sqlite.max_project_clients");
+            1
+        } else {
+            sqlite.max_project_clients as u64
+        };
+        let sqlite_cache_bytes = connection_cache_bytes.saturating_mul(sqlite_projects);
+
+        let vector_budget_bytes = if self.database.is_local_vector() {
+            let budget = self.database.vector_local.memory_budget_bytes;
+            if budget == 0 {
+                unbounded_components.push("database.vector_local.memory_budget_bytes");
+            }
+            budget
+        } else {
+            0
+        };
+
+        MemoryBudgetSummary {
+            limit_bytes,
+            cache_bytes,
+            sqlite_cache_bytes,
+            vector_budget_bytes,
+            relation_shard_bytes,
+            unbounded_components,
+        }
     }
 
     /// Validate configuration dependencies

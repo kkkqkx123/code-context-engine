@@ -19,3 +19,4 @@ tokio = { workspace = true }
 parking_lot = { workspace = true }
 sysinfo = { workspace = true }
 procfs = "0.17"
+cce-utils = { version = "0.1.0", path = "../cce-utils" }

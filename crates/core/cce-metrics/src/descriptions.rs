@@ -251,6 +251,14 @@ static DESCRIPTIONS: &[(&str, &str)] = &[
         "Server process CPU usage percentage",
     ),
     (
+        "process_anon_rss_bytes",
+        "Server process anonymous (heap) resident memory in bytes",
+    ),
+    (
+        "process_file_rss_bytes",
+        "Server process file-backed resident memory in bytes",
+    ),
+    (
         "process_open_fds",
         "Server process open file descriptor count",
     ),
@@ -557,6 +565,10 @@ static DESCRIPTIONS: &[(&str, &str)] = &[
     ("system_cpu_usage_percent", "System CPU usage percentage"),
     ("system_disk_read_bytes", "Total bytes read from disk"),
     ("system_disk_write_bytes", "Total bytes written to disk"),
+    (
+        "system_memory_limit_bytes",
+        "Effective memory limit (host total or container cgroup) in bytes",
+    ),
     ("system_memory_total_bytes", "Total system memory in bytes"),
     (
         "system_memory_usage_percent",

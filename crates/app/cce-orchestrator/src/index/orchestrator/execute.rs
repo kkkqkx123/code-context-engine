@@ -377,6 +377,7 @@ impl IndexOrchestrator {
         );
         ctx.stages.rss_final_kb = cce_utils::rss_kb().unwrap_or(0);
         ctx.stages.rss_file_final_kb = cce_utils::rss_file_kb().unwrap_or(0);
+        ctx.stages.rss_peak_process_kb = cce_utils::peak_rss_kb().unwrap_or(0);
 
         // Bound metering for the manifest: the new fields stay zero unless
         // the corresponding backend ran, so default runs keep their shape
